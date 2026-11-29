@@ -21,7 +21,7 @@ import { getConfig } from '../store/config';
 import { reportAwake, reportDown } from '../store/workspaceState';
 import { normStatus } from '../util/taskStatus';
 import { validateHost } from '../util/urlPolicy';
-import { classifyDown, SLEEPING, UNREACHABLE } from '../util/workspaceReach';
+import { classifyDown, DOWN_MESSAGES, SLEEPING, UNREACHABLE } from '../util/workspaceReach';
 import {
   mockApps,
   mockDesktop,
@@ -136,11 +136,6 @@ interface ReqOpts {
   /** A keeper route (#728): its answer says nothing about the workspace pod. */
   keeper?: boolean;
 }
-
-const DOWN_MESSAGES = {
-  [SLEEPING]: 'Your workspace is asleep.',
-  [UNREACHABLE]: "Can't reach your workspace — it may be asleep or restarting.",
-};
 
 function buildUrl(host: string, path: string, query?: ReqOpts['query']): string {
   const base = host.replace(/\/+$/, '');

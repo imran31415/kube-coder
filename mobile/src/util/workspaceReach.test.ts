@@ -9,12 +9,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ControllerWorkspace } from '../api/types';
 import {
+  DOWN_MESSAGES,
   NO_WAKE_PATH,
   SLEEPING,
   UNREACHABLE,
   bannerAction,
   classifyDown,
   isDownError,
+  isDownMessage,
+  isSlowWake,
   matchWorkspace,
   pollDelay,
   reachFromController,
@@ -72,6 +75,35 @@ describe('isDownError', () => {
     expect(isDownError({ code: 'live' })).toBe(false);
     expect(isDownError(new Error('boom'))).toBe(false);
     expect(isDownError(undefined)).toBe(false);
+  });
+});
+
+describe('isDownMessage', () => {
+  it('knows both away messages', () => {
+    expect(isDownMessage(DOWN_MESSAGES[SLEEPING])).toBe(true);
+    expect(isDownMessage(DOWN_MESSAGES[UNREACHABLE])).toBe(true);
+  });
+
+  it('leaves every other error up', () => {
+    // A failure of the user's own action stays on screen after a wake.
+    for (const m of ['Failed to send', 'Microphone access is off', '', null, undefined]) {
+      expect(isDownMessage(m)).toBe(false);
+    }
+  });
+});
+
+describe('isSlowWake', () => {
+  // keeper wake → server.py's first push, from a real workspace's keeper log
+  // (#926). Each of these wakes worked; none may be called slow.
+  const measured = ['3:41', '3:52', '3:57', '4:28'];
+
+  it.each(measured)('a %s cold start is a normal one', (mmss) => {
+    const [m, s] = mmss.split(':').map(Number);
+    expect(isSlowWake((m * 60 + s) * 1000)).toBe(false);
+  });
+
+  it('says so once a wake runs well past that', () => {
+    expect(isSlowWake(6 * 60_000 + 1)).toBe(true);
   });
 });
 

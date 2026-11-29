@@ -124,6 +124,19 @@ jobs:
             --set oauth2.clientId=ci --set oauth2.clientSecret=ci \
             > /dev/null
 
+      # The app's wake route followed across the rendered objects (#926):
+      # ingress location → keeper-<user>-api Service → :8082 → ProxyHandler.
+      # Here rather than in python-tests because it needs helm; it skips there.
+      - name: Set up Python (app wake route)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.15'
+
+      - name: App wake route through the rendered chart (#926)
+        run: |
+          python -m pip install --quiet 'PyYAML==6.0.3'
+          cd charts/workspace && python -m unittest -v tests.keeper_app_wake_route_test
+
       - name: Lint workspace-controller chart
         run: helm lint charts/workspace-controller/ -f charts/workspace-controller/tests/test-values.yaml
 

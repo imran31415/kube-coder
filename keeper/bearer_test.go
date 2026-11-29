@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -216,5 +217,80 @@ func TestAppMessagesAreForPeople(t *testing.T) {
 				t.Fatalf("%q leaks %q into user-facing copy", m, jargon)
 			}
 		}
+	}
+}
+
+// testAPITokenSHA256 is sha256(testAPIToken) as lowercase hex, written out
+// rather than computed so it pins the format the workspace sends:
+// charts/workspace/tests/keeper_app_wake_route_test.py asserts that
+// keeper_push.token_hash produces this same string for the same token. If
+// either side changed how it hashes, the app would be refused with a correct
+// token, and one of the two tests fails instead.
+const testAPITokenSHA256 = "4c238a837ba06fe28f5db71c714793bf8ecf3fc3da1edc29160ac3d7599cbc3a"
+
+// mobileWake is the request mobile/src/api/client.ts makes for wakeViaKeeper,
+// field for field: POST, no body and so no Content-Type, Accept JSON, and the
+// bearer. Nothing a browser would add.
+func mobileWake(h http.Handler, token string) *httptest.ResponseRecorder {
+	return do(h, http.MethodPost, "/api/keeper/wake", map[string]string{
+		"Accept":        "application/json",
+		"Authorization": "Bearer " + token,
+	})
+}
+
+// TestAppWakeEndToEnd is the keeper's half of #926: the app's wake travels the
+// way it does in the chart, not through a store that a test filled in.
+//
+//   - The hash arrives the way keeper_push.py sends it, through the control
+//     listener with the shared secret.
+//   - The wake goes to ProxyHandler, which is what main.go serves on :8082,
+//     the port behind keeper-<user>-api. keeper_app_wake_route_test.py checks
+//     that the bearer ingress sends /api/keeper/wake there, unrewritten.
+//   - A rotation re-pushes, and only the new token wakes afterwards.
+func TestAppWakeEndToEnd(t *testing.T) {
+	if hashOf(testAPIToken) != testAPITokenSHA256 {
+		t.Fatalf("hashOf(testAPIToken) = %s; the pinned vector is wrong", hashOf(testAPIToken))
+	}
+	f, k := newFake(t, 0, 0, FieldManager)
+	s := newStep4Server(t, f, k)
+	app, control := s.ProxyHandler(), s.ControlHandler()
+
+	// Before the workspace has spoken, nothing can be verified.
+	if rec := mobileWake(app, testAPIToken); rec.Code != http.StatusForbidden || errorOf(t, rec) != msgAppForbidden {
+		t.Fatalf("wake before the push = %d %q; want 403 with the reconnect copy", rec.Code, rec.Body.String())
+	}
+
+	push := func(sha string) {
+		t.Helper()
+		body := []byte(`{"sha256": "` + sha + `"}`) // json.dumps spacing, as keeper_push.py sends it
+		if rec := doBody(control, http.MethodPost, "/api/keeper/token-hash", body, authed()); rec.Code != http.StatusOK {
+			t.Fatalf("token-hash push = %d %q", rec.Code, rec.Body.String())
+		}
+	}
+	push(testAPITokenSHA256)
+
+	rec := mobileWake(app, testAPIToken)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("app wake = %d %q; want 200", rec.Code, rec.Body.String())
+	}
+	if got := decode(t, rec); got.State != StateStarting || !got.Woken || got.Reason != reasonApp {
+		t.Fatalf("app wake body = %+v; want starting, woken, reason app", got)
+	}
+	if len(f.scales) != 1 || f.scales[0].Replicas != 1 {
+		t.Fatalf("scales = %+v; want exactly one scale to 1", f.scales)
+	}
+
+	// Settings → regenerate token: the workspace re-pushes. The old token is
+	// refused with copy that says to reconnect; the new one is accepted.
+	const rotated = "tok-after-regenerate"
+	push(hashOf(rotated))
+	if rec := mobileWake(app, testAPIToken); rec.Code != http.StatusForbidden || errorOf(t, rec) != msgAppForbidden {
+		t.Fatalf("wake with the rotated-out token = %d %q; want 403", rec.Code, rec.Body.String())
+	}
+	if rec := mobileWake(app, rotated); rec.Code != http.StatusOK {
+		t.Fatalf("wake with the new token = %d %q; want 200", rec.Code, rec.Body.String())
+	}
+	if len(f.scales) != 1 {
+		t.Fatalf("a second wake of a starting workspace wrote again: %+v", f.scales)
 	}
 }
