@@ -25,6 +25,19 @@ export type DownCode = typeof SLEEPING | typeof UNREACHABLE;
 
 const INGRESS_DOWN_STATUSES = [502, 503, 504];
 
+/** The message an away error carries (client.ts throws it; screens show it). */
+export const DOWN_MESSAGES: Record<DownCode, string> = {
+  [SLEEPING]: 'Your workspace is asleep.',
+  [UNREACHABLE]: "Can't reach your workspace — it may be asleep or restarting.",
+};
+
+/** True for an error message that only said the workspace was away. A screen
+ *  showing one should drop it once the workspace is back (#926): the outage it
+ *  described is over, and leaving it up reads as "the wake didn't work". */
+export function isDownMessage(message: string | null | undefined): boolean {
+  return !!message && Object.values(DOWN_MESSAGES).includes(message);
+}
+
 /** Classify a failed workspace response; null when the workspace answered. */
 export function classifyDown(status: number, isJson: boolean, body: unknown): DownCode | null {
   if (isJson) {
@@ -43,6 +56,19 @@ export function isDownError(e: unknown): boolean {
 // Quick at first — a restart is about a minute — then easing off so a long
 // sleep costs little battery or data.
 const POLL_DELAYS_MS = [2000, 5000, 10000];
+
+/** How long a wake may take before the banner says it is slow. A cold start
+ *  is not "about a minute": the pod is scheduled, start.sh runs, and only then
+ *  does server.py answer /health. Measured on a real workspace, the keeper's
+ *  wake to server.py's first push took 3m41s to 4m28s on every wake (#926),
+ *  so the old 3-minute mark said "it may need an admin" on wakes that were
+ *  about to succeed. */
+export const SLOW_WAKE_MS = 6 * 60_000;
+
+/** Whether a wake started `elapsedMs` ago has run past a normal cold start. */
+export function isSlowWake(elapsedMs: number): boolean {
+  return elapsedMs > SLOW_WAKE_MS;
+}
 
 /** Delay before health check number `attempt` (0-based) while away. */
 export function pollDelay(attempt: number): number {

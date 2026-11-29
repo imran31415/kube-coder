@@ -20,6 +20,7 @@ import { reportAwake, setReach } from '../store/workspaceState';
 import { colors, font, space } from '../theme';
 import {
   bannerAction,
+  isSlowWake,
   matchWorkspace,
   pollDelay,
   reachFromController,
@@ -27,9 +28,6 @@ import {
   type Reach,
 } from '../util/workspaceReach';
 import { Button, Ionicons } from './ui';
-
-// A pod start is about a minute; past this, say so rather than spin forever.
-const SLOW_WAKE_MS = 3 * 60_000;
 
 /** Health-check with backoff while the workspace is away. Stops while the app
  *  is in the background and checks at once when it returns. */
@@ -166,7 +164,7 @@ export function WakeBanner() {
   const detail =
     error ??
     (waking
-      ? now - since > SLOW_WAKE_MS
+      ? isSlowWake(now - since)
         ? 'Taking longer than usual — it may need an admin.'
         : 'Your data will refresh when it is back.'
       : reach === 'unreachable'

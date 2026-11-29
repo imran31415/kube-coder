@@ -72,6 +72,8 @@ import {
   type HvRenderBlock,
 } from '../util/hvTranscript';
 import { useWindowVisible } from '../util/useWindowVisible';
+import { useOnAwake } from '../store/useWorkspaceState';
+import { isDownError, isDownMessage } from '../util/workspaceReach';
 import {
   readSpeakPref,
   writeSpeakPref,
@@ -352,23 +354,12 @@ export default function HypervisorScreen() {
     }
   }, []);
 
-  // The project registry backs the chat↔project binding and the brief sheet
-  // (#683). Cheap and cached; a workspace with none just keeps both hidden.
-  useEffect(() => {
-    let alive = true;
-    listProjects()
-      .then((ps) => {
-        if (alive) setProjects(ps.filter((p) => p.status !== 'archived'));
-      })
-      .catch(() => {
-        /* an unprojected workspace is the normal case, not an error */
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
+  // The screen's one-shot loads. Run at mount and again each time the
+  // workspace comes back (#926): this is the app's home screen, so it is very
+  // often what was open when the workspace slept. Loaded once only, a wake left
+  // it with no threads, no agent picker and a red "Your workspace is asleep."
+  // until the app was restarted — which read as the wake not working.
+  const loadBasics = useCallback(() => {
     void getHypervisorConfig()
       .then((c) => {
         setConfig(c);
@@ -380,13 +371,33 @@ export default function HypervisorScreen() {
         // Seed the folder picker with the server default (HYPERVISOR_WORKDIR).
         setSelectedWorkdir((prev) => prev || c.workdir || '');
       })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Failed to load config'));
+      .catch((e) => {
+        // Away is the WakeBanner's to say, once; the reload below recovers.
+        if (!isDownError(e)) setError(e instanceof Error ? e.message : 'Failed to load config');
+      });
     // Folder choices for new chats; an empty list falls back to free text.
     void listWorkspaceDirs()
       .then(setDirs)
       .catch(() => setDirs([]));
     void refreshThreads();
+    // The project registry backs the chat↔project binding and the brief sheet
+    // (#683). Cheap and cached; a workspace with none just keeps both hidden.
+    void listProjects()
+      .then((ps) => setProjects(ps.filter((p) => p.status !== 'archived')))
+      .catch(() => {
+        /* an unprojected workspace is the normal case, not an error */
+      });
   }, [refreshThreads]);
+
+  useEffect(() => {
+    loadBasics();
+  }, [loadBasics]);
+
+  useOnAwake(() => {
+    // An error that only said the workspace was away is over now.
+    setError((e) => (isDownMessage(e) ? null : e));
+    loadBasics();
+  });
 
   function setTranscript(next: HeldTranscript) {
     held.current = next;
