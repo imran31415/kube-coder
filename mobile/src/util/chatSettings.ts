@@ -3,9 +3,13 @@
  * button that opens it says about the current choices.
  *
  * The Agent / Mode / Project / Model / Folder pickers used to stack above the
- * composer, and the speak toggle and past-chats button sat in the header. They
- * all live behind one header button now; this module holds the visibility
- * rules they had inline, unchanged, so the move cannot quietly drop a control.
+ * composer, and the speak toggle sat in the header. They all live behind one
+ * header button now; this module holds the visibility rules they had inline,
+ * unchanged, so the move cannot quietly drop a control.
+ *
+ * Past chats went behind that button too (#911) and came back out (#936): it
+ * is one of the screen's most-used actions, so it is its own header button
+ * again — see pastChatsButton below.
  *
  * Pure data — no react-native imports — so the node-side vitest suite can
  * assert it without a renderer.
@@ -29,8 +33,6 @@ export interface ChatSettingsInput {
   modelCount: number;
   /** A new chat is being composed in CTO mode. */
   ctoComposing: boolean;
-  /** Past chats in the list. */
-  threadCount: number;
 }
 
 /** How the Folder row behaves: the open chat's folder (read-only), a CTO
@@ -45,8 +47,6 @@ export interface ChatSettingsRows {
   folder: FolderRow;
   /** The speak-replies toggle is always offered. */
   sound: true;
-  /** Past chats — only once there is a chat to list (as the header had it). */
-  chats: boolean;
 }
 
 export function chatSettingsRows(s: ChatSettingsInput): ChatSettingsRows {
@@ -61,7 +61,6 @@ export function chatSettingsRows(s: ChatSettingsInput): ChatSettingsRows {
     model: s.modelCount > 0,
     folder: s.hasThread ? 'thread' : s.ctoComposing ? 'cto' : 'editable',
     sound: true,
-    chats: s.threadCount > 0,
   };
 }
 
@@ -83,4 +82,27 @@ export function chatSettingsLabel(h: ChatSettingsHint): string {
  *  the only setting that changes what the user hears without them looking. */
 export function chatSettingsShowsDot(h: ChatSettingsHint): boolean {
   return h.speakOn;
+}
+
+export interface PastChatsButton {
+  /** Accessibility label — says how many chats are behind it. */
+  label: string;
+  /** The count drawn on the button, capped so the badge stays small. */
+  badge: string;
+}
+
+/** The header's Past chats button (#936): shown once there is a chat to list
+ *  — the rule the settings-sheet row it replaces had — or null to hide it. */
+export function pastChatsButton(threadCount: number): PastChatsButton | null {
+  if (threadCount <= 0) return null;
+  return { label: `Past chats, ${threadCount}`, badge: threadCount > 99 ? '99+' : String(threadCount) };
+}
+
+/** Below this window width the header's New button drops its label and is an
+ *  icon, so the title keeps room beside brief + options + past chats. 360
+ *  keeps the label on every current phone except the 320pt iPhone SE class. */
+export const COMPACT_HEADER_WIDTH = 360;
+
+export function compactChatHeader(windowWidth: number): boolean {
+  return windowWidth < COMPACT_HEADER_WIDTH;
 }
