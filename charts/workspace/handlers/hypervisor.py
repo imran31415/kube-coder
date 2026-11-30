@@ -37,9 +37,10 @@ tests monkeypatch on the server module. Reading them through the bound module
 is what keeps a patched value visible, exactly as it was when these bodies
 read the globals directly.
 """
-from observability_logging import legacy_log
+from observability_logging import event, legacy_log
 
 import json
+import logging
 import re
 import sys
 import urllib.parse
@@ -47,6 +48,33 @@ import urllib.parse
 import handlers
 import runtimes
 from handlers.routing import RouteTable
+
+
+def _create_failure_text(exc):
+    """The short reason a client shows when a chat could not be saved (#924).
+
+    Creating a chat is file work (a directory, its meta, an empty event log),
+    so an OSError's own sentence ("No space left on device", "Permission
+    denied") is the part a person can act on. Anything else is detail for the
+    log, which already has the traceback — not for a one-line message.
+    """
+    if isinstance(exc, OSError) and exc.strerror:
+        return f'Could not save the new chat ({exc.strerror}).'
+    return 'Could not start the chat. Try again.'
+
+
+def _refuse_create(handler, status, reason, error, **fields):
+    """Refuse a chat create and log why (#924).
+
+    `reason` is a fixed code to grep for; `error` is the sentence the client
+    shows. Before this the log held only the request's status, so "I clicked
+    and no chat opened" could not be traced from the server. A function, not a
+    method: the handler tests drive these bodies with a spec'd Mock, which
+    would swallow a call to a new method instead of running it.
+    """
+    event('workspace', 'hypervisor_thread_create_refused', logging.WARNING,
+          status=status, reason=reason, **fields)
+    handler.send_json({'error': error}, status)
 
 
 class HypervisorRoutes:
@@ -220,14 +248,19 @@ class HypervisorRoutes:
             self.send_json({'error': 'Unauthorized'}, 401)
             return
         if not (handlers.server.HYPERVISOR_ENABLED and handlers.server._HYPERVISOR_AVAILABLE):
-            self.send_json({'error': 'Hypervisor is disabled'}, 404)
+            _refuse_create(self, 404, 'disabled', 'Hypervisor is disabled')
             return
         try:
             data = self.read_json_body()
         except (json.JSONDecodeError, ValueError):
-            self.send_json({'error': 'Invalid JSON body'}, 400)
+            _refuse_create(self, 400, 'invalid_json', 'Invalid JSON body')
             return
         message = (data.get('message') or '').strip()
+        # An explicit sidebar title (#924). Optional: without one the chat is
+        # titled by its first message, as before. A caller whose first message
+        # is a set of instructions (the scan report hand-off) would otherwise
+        # get a sentence cut off at 80 characters as its title.
+        title = str(data.get('title') or '').strip()
         # AI CTO persona (#465): a 'cto' thread swaps in CTO_PREAMBLE + the
         # project's markdown brief (injected on turn 1 via the adapter's
         # preamble path) and binds a project_id. Any other/absent persona is a
@@ -289,7 +322,8 @@ class HypervisorRoutes:
         not_ready = handlers.server.ClaudeTaskManager.assistant_not_ready_error(
             data.get('assistant'))
         if not_ready:
-            self.send_json({'error': not_ready}, 400)
+            _refuse_create(self, 400, 'assistant_not_ready', not_ready,
+                           assistant=str(data.get('assistant') or ''))
             return
         assistant = handlers.server.ClaudeTaskManager.resolve_assistant(
             data.get('assistant') or p_assistant or handlers.server.HYPERVISOR_DEFAULT_ASSISTANT)
@@ -337,10 +371,13 @@ class HypervisorRoutes:
         try:
             session = handlers.server.HypervisorSession.create(
                 assistant=assistant, workdir=workdir, cli_cmd=cli_cmd,
-                preamble=preamble, title=message, model=model, effort=effort,
+                preamble=preamble, title=title or message, model=model, effort=effort,
                 persona=persona, project_id=project_id)
         except Exception as e:
-            self.send_json({'error': f'failed to start chat: {e}'}, 500)
+            # The traceback goes to the log; the client gets a short reason.
+            event('workspace', 'hypervisor_thread_create_failed', logging.ERROR,
+                  exc_info=sys.exc_info(), assistant=assistant, workdir=workdir)
+            self.send_json({'error': _create_failure_text(e)}, 500)
             return
         # Bind AFTER create so the binding rides thread meta (and therefore the
         # turn env) exactly like set_project's, rather than becoming another
@@ -349,7 +386,12 @@ class HypervisorRoutes:
             session.set_board(board_id, board_item_id)
         if message:
             session.send(message)
-        self.send_json({'thread': session.summary()}, 201)
+        summary = session.summary()
+        # Lengths only: the message and title are the user's own words.
+        event('workspace', 'hypervisor_thread_created', thread_id=summary.get('id'),
+              assistant=assistant, persona=persona, message_chars=len(message),
+              titled=bool(title))
+        self.send_json({'thread': summary}, 201)
 
     def handle_hypervisor_send_message(self, thread_id):
         if not self.check_claude_auth():
