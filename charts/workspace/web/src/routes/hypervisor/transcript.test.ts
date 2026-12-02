@@ -228,6 +228,57 @@ describe('renderMarkdown code copy (issue #351)', () => {
   });
 });
 
+describe('renderMarkdown workspace-path links (#940)', () => {
+  // A leading word keeps the link off the fragment's first element (see the
+  // happy-dom + DOMPurify note above).
+  function links(md: string): HTMLAnchorElement[] {
+    const host = document.createElement('div');
+    host.innerHTML = renderMarkdown(md);
+    return Array.from(host.querySelectorAll('a'));
+  }
+
+  it('turns a code-span path into a Files link that survives sanitizing', () => {
+    const [a] = links('Create `/home/dev/.credentials/dubsado-session.json` first.');
+    expect(a.getAttribute('href')).toBe('/files?path=.credentials/dubsado-session.json');
+    expect(a.getAttribute('data-kc-file')).toBe('.credentials/dubsado-session.json');
+    expect(a.querySelector('code')?.textContent).toBe('/home/dev/.credentials/dubsado-session.json');
+  });
+
+  it('leaves a command in a code span as plain code', () => {
+    expect(links('Run `ls /home/dev/projects` now')).toHaveLength(0);
+    expect(renderMarkdown('Run `ls /home/dev/projects` now')).toContain('<code>ls /home/dev/projects</code>');
+  });
+
+  it('links a plain-text path without the sentence punctuation', () => {
+    const [a] = links('The worktree is at /home/dev/.worktrees/app/main.');
+    expect(a.textContent).toBe('/home/dev/.worktrees/app/main');
+    expect(a.getAttribute('data-kc-file')).toBe('.worktrees/app/main');
+  });
+
+  it('never nests a link inside a markdown link', () => {
+    const found = links('See [the file /home/dev/x](https://example.com/doc) here');
+    expect(found).toHaveLength(1);
+    expect(found[0].getAttribute('href')).toBe('https://example.com/doc');
+  });
+
+  it('does not hijack a URL that contains the path', () => {
+    const found = links('Open https://example.com/home/dev/x today');
+    expect(found).toHaveLength(1);
+    expect(found[0].getAttribute('href')).toBe('https://example.com/home/dev/x');
+  });
+
+  it('ignores the path when it is the tail of a longer word', () => {
+    expect(links('mount it at srv/home/dev/x please')).toHaveLength(0);
+    expect(links('Look in /home/devops/x')).toHaveLength(0);
+  });
+
+  it('leaves fenced code alone, Copy button included', () => {
+    const html = renderMarkdown('Do this:\n\n```\ncat /home/dev/x.json\n```');
+    expect(html).toContain('class="hv-code-copy"');
+    expect(html).not.toContain('data-kc-file');
+  });
+});
+
 describe('turnCopyText', () => {
   it('joins prose blocks and skips activity/embed blocks', () => {
     const blocks: Block[] = [

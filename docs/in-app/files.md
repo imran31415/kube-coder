@@ -21,9 +21,23 @@
 ## Browsing
 
 Click into a directory to drill down; click a breadcrumb to jump back.
-Hidden dotfiles (`.foo`) are hidden by default; toggle from the
-header. Files are listed with size and mtime; click a file for a quick
+Files are listed with size and mtime; click a file for a quick
 preview (text only — binaries show a download link).
+
+- **Every location has a link.** The address bar follows you as you
+  browse (`/files?path=projects/app`), so you can bookmark or share a
+  folder, reload without losing your place, and use Back/Forward.
+- **Paths in chat are clickable.** When an agent mentions a
+  `/home/dev/...` path, click it to open that folder — or the file's
+  folder with the file selected. If the file doesn't exist yet, Files
+  opens the nearest folder that does and offers to create the missing
+  folders.
+- **Filter or jump.** Type in the box above the list to filter the
+  current folder; paste a full `/home/dev/...` path and press Enter to
+  go straight there.
+- **Hidden (dot) names** like `.credentials` don't appear in listings.
+  Files tells you how many are hidden; to open one, paste its path into
+  the box or follow a link to it.
 
 ## Uploading
 
@@ -31,7 +45,8 @@ Drop files onto the upload zone or click **Upload**. Limits:
 
 - **200 MiB per request.**
 - Destination defaults to the current directory.
-- File names sanitised: leading dots stripped, slashes rejected.
+- File names checked: slashes and `.`/`..` are rejected; a leading dot
+  is kept, so you can upload `.env`.
 
 Uploads go straight to disk — no intermediate copy in `/tmp`.
 

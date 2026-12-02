@@ -25,6 +25,39 @@
 .files-crumb:hover { color: var(--accent); background: var(--accent-soft); }
 .files-crumb-sep { padding: 0 2px; color: var(--text-subtle); }
 
+/* Filter + jump box (#940). */
+.files-filter { padding: 0 0 var(--size-2); max-width: 520px; }
+.files-filter-error { margin: var(--size-1) 0 0; font-size: var(--text-sm); color: var(--danger); }
+
+/* One-line notices (#940): a short reason plus the next step. */
+.files-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--size-2);
+  margin: 0 0 var(--size-2);
+  padding: var(--size-2) var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+.files-notice-danger {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+.files-notice-warn {
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+/* A plain sentence (text + inline link), not the two-sided notice layout. */
+.files-notice-quiet { display: block; border: 0; background: transparent; padding: 0; color: var(--text-muted); }
+.files-notice-actions { display: flex; gap: var(--size-2); }
+.files-notice-link { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.files-row-empty:hover td { background: transparent; }
+
 .files-table {
   width: 100%;
   border-collapse: collapse;

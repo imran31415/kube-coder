@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import {
   currentPath,
+  currentSearch,
   navigate,
   normalize,
   matchRoute,
@@ -20,6 +21,7 @@ import {
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
   currentPath.value = '/';
+  currentSearch.value = '';
 });
 
 describe('normalize()', () => {
@@ -53,6 +55,29 @@ describe('navigate()', () => {
     // history length should be unchanged after replaceState
     expect(window.history.length).toBe(startLen);
     expect(currentPath.value).toBe('/tasks');
+  });
+
+  it('keeps the query out of currentPath so the route still matches (#940)', () => {
+    // The regression: `/board?board=x` matched no route and rendered Chat.
+    navigate('/board?board=acme&review=46');
+    expect(currentPath.value).toBe('/board');
+    expect(currentSearch.value).toBe('?board=acme&review=46');
+    expect(matchRoute(currentPath.value).path).toBe('/board');
+    expect(window.location.pathname).toBe('/board');
+    expect(window.location.search).toBe('?board=acme&review=46');
+  });
+
+  it('clears the query when the next location has none', () => {
+    navigate('/files?path=sub');
+    navigate('/files');
+    expect(currentSearch.value).toBe('');
+  });
+
+  it('follows Back/Forward, query included', () => {
+    window.history.replaceState({}, '', '/files?path=a/b');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(currentPath.value).toBe('/files');
+    expect(currentSearch.value).toBe('?path=a/b');
   });
 });
 

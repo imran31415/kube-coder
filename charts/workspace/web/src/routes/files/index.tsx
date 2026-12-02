@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  listFiles,
   makeDirectory,
   uploadBatch,
   uploadZip,
@@ -21,6 +20,11 @@ import { metrics, refreshMetrics } from '../../store/metrics';
 import { formatBytes } from '../../util/formatBytes';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { ConfirmDialog, PromptDialog } from '../../components/ConfirmDialog';
+import { currentSearch, navigate } from '../../store/router';
+import { WORKSPACE_HOME, baseName, filesLocation, parentDir } from '../../util/workspacePaths';
+import { useFilesLocation } from './useFilesLocation';
+import { HiddenNotice, LoadErrorNotice, MissingNotice, SlowNotice } from './FilesNotice';
+import { PathFilter } from './PathFilter';
 import './files.css';
 
 /** How full the managed upload storage is (#556). Only where a limit exists:
@@ -41,76 +45,74 @@ function UploadUsageNote() {
 }
 
 export function FilesRoute() {
-  const [path, setPath] = useState('');
-  const [entries, setEntries] = useState<FileEntry[]>([]);
+  // The URL (`/files?path=…`) decides what is on screen (#940): browsing
+  // writes the URL, the hook resolves and loads it.
+  const { state, reload } = useFilesLocation(currentSearch.value);
+  const dir = state.dir;
+  const selected = state.file;
+  // True while an upload, mkdir, rename or delete is running.
   const [busy, setBusy] = useState(false);
-  const [loadedOnce, setLoadedOnce] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [mkdirOpen, setMkdirOpen] = useState(false);
-  // Preview pane: the currently-open file (rel path) + its fetched descriptor.
-  const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  // Preview pane: the fetched descriptor for the selected file.
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   // Modal targets (null = closed). rename carries the entry; delete too.
   const [renameTarget, setRenameTarget] = useState<FileEntry | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<FileEntry | null>(null);
+  const selectedRow = useRef<HTMLTableRowElement>(null);
 
-  const rel = (name: string) => (path ? `${path}/${name}` : name);
-
-  async function refresh(p: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await listFiles(p);
-      setEntries(r.entries);
-      setPath(r.path ?? p);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-      setLoadedOnce(true);
-    }
-  }
+  const rel = (name: string) => (dir ? `${dir}/${name}` : name);
 
   useEffect(() => {
-    void refresh('');
     void refreshMetrics();
   }, []);
 
-  async function go(name: string, kind: FileEntry['kind']) {
-    if (kind !== 'dir') return;
-    closePreview();
-    await refresh(rel(name));
+  // A new folder starts unfiltered.
+  useEffect(() => setFilter(''), [dir]);
+
+  // The preview follows the selected file, whether a click or a deep link
+  // chose it. `live` drops an answer that arrives after the selection moved on.
+  useEffect(() => {
+    setPreview(null);
+    setPreviewErr(null);
+    if (!selected) return undefined;
+    let live = true;
+    setPreviewBusy(true);
+    previewFile(selected)
+      .then((p) => { if (live) setPreview(p); })
+      .catch((err) => { if (live) setPreviewErr(err instanceof Error ? err.message : String(err)); })
+      .finally(() => { if (live) setPreviewBusy(false); });
+    return () => { live = false; };
+  }, [selected]);
+
+  // A deep-linked file can sit far down a long folder: bring it into view.
+  useEffect(() => {
+    if (state.status === 'ready' && selected) selectedRow.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [state.status, selected]);
+
+  /** Open a folder. A new history entry, so Back walks back up the trail. */
+  function openDir(path: string) {
+    navigate(filesLocation(path));
   }
 
-  async function goUp() {
-    if (!path) return;
-    closePreview();
-    const parts = path.split('/').filter(Boolean);
-    parts.pop();
-    await refresh(parts.join('/'));
+  /** Select a file (or clear the selection) in the folder on screen. Replaces
+   *  the history entry: the URL stays shareable without cluttering Back. */
+  function selectFile(path: string | null) {
+    navigate(filesLocation(path ?? dir), true);
+  }
+
+  function go(name: string, kind: FileEntry['kind']) {
+    if (kind === 'dir') openDir(rel(name));
+  }
+
+  function goUp() {
+    if (dir) openDir(parentDir(dir));
   }
 
   function closePreview() {
-    setSelected(null);
-    setPreview(null);
-    setPreviewErr(null);
-  }
-
-  async function openPreview(name: string) {
-    const p = rel(name);
-    setSelected(p);
-    setPreview(null);
-    setPreviewErr(null);
-    setPreviewBusy(true);
-    try {
-      setPreview(await previewFile(p));
-    } catch (err) {
-      setPreviewErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPreviewBusy(false);
-    }
+    selectFile(null);
   }
 
   async function onDownload(name: string) {
@@ -142,7 +144,7 @@ export function FilesRoute() {
           kind: 'success',
         });
       }
-      await refresh(path);
+      reload();
       void refreshMetrics();
     } finally {
       setBusy(false);
@@ -154,7 +156,7 @@ export function FilesRoute() {
     const input = e.target as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
-    await runBatch(files.map((file) => ({ file, destPath: path })));
+    await runBatch(files.map((file) => ({ file, destPath: dir })));
   }
 
   /** Folder upload: each picked file carries webkitRelativePath
@@ -166,8 +168,8 @@ export function FilesRoute() {
     await runBatch(
       files.map((file) => {
         const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
-        const dir = relPath.split('/').slice(0, -1).join('/');
-        return { file, destPath: [path, dir].filter(Boolean).join('/') };
+        const sub = relPath.split('/').slice(0, -1).join('/');
+        return { file, destPath: [dir, sub].filter(Boolean).join('/') };
       }),
     );
   }
@@ -183,11 +185,11 @@ export function FilesRoute() {
     try {
       let extracted = 0;
       for (const file of files) {
-        const r = await uploadZip(file, path);
+        const r = await uploadZip(file, dir);
         extracted += r.extracted;
       }
       pushToast(`Extracted ${extracted} file${extracted === 1 ? '' : 's'}`, { kind: 'success' });
-      await refresh(path);
+      reload();
       void refreshMetrics();
     } catch (err) {
       pushUploadError(err, 'Extract failed');
@@ -196,19 +198,24 @@ export function FilesRoute() {
     }
   }
 
-  async function onMkdirConfirm(name: string) {
-    setMkdirOpen(false);
-    if (!name) return;
+  /** Create a folder (and any missing parents) and show the result. Used by
+   *  "+ Folder" and by the missing-path notice's "Create folder". */
+  async function createFolder(path: string, label: string) {
     setBusy(true);
     try {
-      await makeDirectory(rel(name));
-      pushToast(`Created ${name}/`, { kind: 'success' });
-      await refresh(path);
+      await makeDirectory(path);
+      pushToast(`Created ${label}/`, { kind: 'success' });
+      reload();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'mkdir failed', { kind: 'danger' });
     } finally {
       setBusy(false);
     }
+  }
+
+  function onMkdirConfirm(name: string) {
+    setMkdirOpen(false);
+    if (name) void createFolder(rel(name), name);
   }
 
   async function onRenameConfirm(newName: string) {
@@ -222,7 +229,7 @@ export function FilesRoute() {
       await renameFile(from, to);
       pushToast(`Renamed to ${newName}`, { kind: 'success' });
       if (selected === from) closePreview();
-      await refresh(path);
+      reload();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Rename failed', { kind: 'danger' });
     } finally {
@@ -240,7 +247,7 @@ export function FilesRoute() {
       await deleteFile(p);
       pushToast(`Deleted ${target.name}`, { kind: 'success' });
       if (selected === p) closePreview();
-      await refresh(path);
+      reload();
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Delete failed', { kind: 'danger' });
     } finally {
@@ -248,8 +255,13 @@ export function FilesRoute() {
     }
   }
 
-  const dirs = entries.filter((e) => e.kind === 'dir').sort((a, b) => a.name.localeCompare(b.name));
-  const files = entries.filter((e) => e.kind === 'file').sort((a, b) => a.name.localeCompare(b.name));
+  // A value starting with '/' is a path being typed for a jump, not a filter.
+  const query = filter.trim().startsWith('/') ? '' : filter.trim().toLowerCase();
+  const visible = query ? state.entries.filter((e) => e.name.toLowerCase().includes(query)) : state.entries;
+  const dirs = visible.filter((e) => e.kind === 'dir').sort((a, b) => a.name.localeCompare(b.name));
+  const files = visible.filter((e) => e.kind === 'file').sort((a, b) => a.name.localeCompare(b.name));
+  const showSkeleton = state.status === 'loading' && state.entries.length === 0;
+  const showEmpty = state.status === 'ready' && visible.length === 0;
 
   return (
     <div class="route route-files">
@@ -295,19 +307,32 @@ export function FilesRoute() {
       </header>
 
       <nav class="files-crumbs mono">
-        <button class="files-crumb" onClick={() => { closePreview(); void refresh(''); }}>/home/dev</button>
-        {path.split('/').filter(Boolean).map((p, i, arr) => {
+        <button class="files-crumb" onClick={() => openDir('')}>{WORKSPACE_HOME}</button>
+        {dir.split('/').filter(Boolean).map((p, i, arr) => {
           const upTo = arr.slice(0, i + 1).join('/');
           return (
             <span key={upTo}>
               <span class="files-crumb-sep">/</span>
-              <button class="files-crumb" onClick={() => { closePreview(); void refresh(upTo); }}>{p}</button>
+              <button class="files-crumb" onClick={() => openDir(upTo)}>{p}</button>
             </span>
           );
         })}
       </nav>
 
-      {error && <div class="trig-error" role="alert">{error}</div>}
+      <PathFilter value={filter} onChange={setFilter} onJump={openDir} />
+
+      {state.error && <LoadErrorNotice error={state.error} onRetry={reload} onHome={() => openDir('')} />}
+      {state.slow && state.status === 'loading' && <SlowNotice onRetry={reload} />}
+      {/* Notices stay up while the next load runs, like the table does. */}
+      {!state.error && state.missing && (
+        <MissingNotice
+          missing={state.missing}
+          dir={dir}
+          busy={busy}
+          onCreateFolder={(path, label) => void createFolder(path, label)}
+        />
+      )}
+      {!state.error && <HiddenNotice dir={dir} hiddenCount={state.hiddenCount} />}
 
       <UploadUsageNote />
 
@@ -323,7 +348,7 @@ export function FilesRoute() {
               </tr>
             </thead>
             <tbody>
-              {path && (
+              {dir && (
                 <tr class="files-row files-row-up">
                   <td colSpan={4}>
                     <button class="files-row-btn" onClick={goUp}>
@@ -355,10 +380,15 @@ export function FilesRoute() {
               ))}
               {files.map((e) => {
                 const p = rel(e.name);
+                const isSelected = selected === p;
                 return (
-                  <tr class={`files-row${selected === p ? ' files-row-selected' : ''}`} key={`f:${e.name}`}>
+                  <tr
+                    class={`files-row${isSelected ? ' files-row-selected' : ''}`}
+                    key={`f:${e.name}`}
+                    ref={isSelected ? selectedRow : undefined}
+                  >
                     <td>
-                      <button class="files-row-btn" onClick={() => openPreview(e.name)}>
+                      <button class="files-row-btn" onClick={() => selectFile(p)}>
                         <Icon name="inbox" size={14} />
                         <span>{e.name}</span>
                       </button>
@@ -377,7 +407,21 @@ export function FilesRoute() {
                   </tr>
                 );
               })}
-              {busy && (!loadedOnce || entries.length === 0) && (
+              {showEmpty && (
+                <tr class="files-row files-row-empty">
+                  <td colSpan={4} class="muted">
+                    {query ? (
+                      <>
+                        No items match “{filter.trim()}”.{' '}
+                        <button class="files-notice-link" onClick={() => setFilter('')}>Clear filter</button>
+                      </>
+                    ) : (
+                      'This folder is empty.'
+                    )}
+                  </td>
+                </tr>
+              )}
+              {showSkeleton && (
                 <>
                   {Array.from({ length: 5 }, (_, i) => (
                     <tr class="files-row files-row-skeleton" key={`skeleton-${i}`} aria-hidden="true">
@@ -401,7 +445,7 @@ export function FilesRoute() {
             busy={previewBusy}
             error={previewErr}
             onClose={closePreview}
-            onDownload={() => onDownload(selected.split('/').pop() || selected)}
+            onDownload={() => onDownload(baseName(selected))}
           />
         )}
       </div>
@@ -409,7 +453,7 @@ export function FilesRoute() {
       <PromptDialog
         open={mkdirOpen}
         title="New folder"
-        body={path ? `Create under ${path}` : 'Create under /home/dev'}
+        body={dir ? `Create under ${dir}` : `Create under ${WORKSPACE_HOME}`}
         placeholder="folder-name"
         confirmLabel="Create"
         onConfirm={onMkdirConfirm}

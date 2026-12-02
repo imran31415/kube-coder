@@ -6,7 +6,7 @@ wrinkle into the table.
 
 ## The query string
 
-`do_GET` strips the query off before routing, so its five read endpoints match
+`do_GET` strips the query off before routing, so its six read endpoints match
 plain paths even though every one of them takes `?path=<rel>`. Every *other*
 verb routes on `_strip_route_prefix(self.path)`, which leaves the query
 attached — which is why the chain spelled the delete branch
@@ -27,18 +27,30 @@ for every `cls.HOME_DEV` read.
 `AUTH_MODE` and `PUBLIC_FILE_ROOT` still live in server.py and are reached
 through `handlers.server` so they stay late-bound — the gate has to read
 whatever the process (or a test) set, not a value captured at import.
+
+## Errors and logs (list + stat, #940)
+
+A refusal answers `{'error': <text>, 'code': <stable id>}` and logs a
+`files_request_refused` event carrying the endpoint, code and path, so a
+"Files showed an error" report can be matched to its cause. An unexpected
+failure answers the shared `problem()` body: a safe message plus an
+`error_id` the dashboard shows, while the real reason and traceback go only
+to the log under that same id.
 """
 
 import json
+import logging
 import mimetypes
 import os
 import re
+import sys
 import urllib.parse
 import zipfile
 
 import handlers
 import upload_storage
 from handlers.routing import RouteTable
+from observability_logging import event, problem
 
 
 class FilesRoutes:
@@ -120,25 +132,79 @@ class FilesRoutes:
             return False
         return True
 
+    # ── Shared by list + stat (#940) ───────────────────────────────────
+
+    def _query_rel(self) -> str:
+        """The request's `?path=` value, stripped ('' when absent)."""
+        qs = urllib.parse.urlparse(self.path).query
+        return (urllib.parse.parse_qs(qs).get('path', [''])[0] or '').strip()
+
+    def _rel_of(self, abs_path: str) -> str:
+        """abs_path relative to HOME_DEV; '' for HOME_DEV itself."""
+        rel = os.path.relpath(abs_path, self.HOME_DEV)
+        return '' if rel == '.' else rel
+
+    def _send_files_error(self, status: int, code: str, message: str,
+                          endpoint: str, rel: str) -> None:
+        """Answer a refusal and log it with the path that caused it. 400 is a
+        path that tried to leave /home/dev, so it logs as a warning."""
+        level = logging.WARNING if status == 400 else logging.INFO
+        event('workspace', 'files_request_refused', level,
+              endpoint=endpoint, status=status, code=code, path=rel)
+        self.send_json({'error': message, 'code': code}, status)
+
+    def _send_files_failure(self, endpoint: str, rel: str, exc: Exception) -> None:
+        """Answer an unexpected failure. The client gets a safe message and an
+        error_id; the OS error and traceback go only to the log, under that id."""
+        body = problem('workspace', 'internal_error', exc_info=sys.exc_info(),
+                       detail=f'files.{endpoint} {rel!r}: {exc}')
+        self.send_json(body, 500)
+
+    def _locate(self, target: str):
+        """Where the Files page should land for a resolved path under HOME_DEV.
+
+        Returns (kind, folder): ('dir', target), ('file', its parent), or
+        ('missing', the nearest existing ancestor folder). Raises
+        FileNotFoundError when HOME_DEV itself is gone (nothing to fall back to)."""
+        if os.path.isdir(target):
+            return 'dir', target
+        if os.path.isfile(target):
+            return 'file', os.path.dirname(target)
+        folder = target
+        # target is confined under HOME_DEV, so walking up reaches it; the
+        # parent == folder check only stops a walk that somehow hits '/'.
+        while folder != self.HOME_DEV:
+            parent = os.path.dirname(folder)
+            if parent == folder:
+                break
+            folder = parent
+            if os.path.isdir(folder):
+                return 'missing', folder
+        raise FileNotFoundError(f'workspace home is missing: {self.HOME_DEV}')
+
     def handle_files_list(self):
+        """GET /api/files/list?path=<rel> — one folder's entries, dirs first.
+
+        Dot entries are skipped and counted in `hidden_count`, so the page can
+        say why something the agent named isn't in the list (#940)."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
-        qs = urllib.parse.urlparse(self.path).query
-        params = urllib.parse.parse_qs(qs)
-        rel_dir = (params.get('path', [''])[0] or '').strip()
+        rel_dir = self._query_rel()
         try:
             target = self._resolve_under_home_dev(rel_dir)
         except ValueError as e:
-            self.send_json({'error': str(e)}, 400)
+            self._send_files_error(400, 'outside_home', str(e), 'list', rel_dir)
             return
         if not os.path.isdir(target):
-            self.send_json({'error': 'not a directory'}, 404)
+            self._send_files_error(404, 'not_a_directory', 'not a directory', 'list', rel_dir)
             return
         entries = []
+        hidden_count = 0
         try:
             for name in sorted(os.listdir(target), key=str.lower):
                 if name.startswith('.'):  # hide dotfiles
+                    hidden_count += 1
                     continue
                 full = os.path.join(target, name)
                 try:
@@ -152,14 +218,48 @@ class FilesRoutes:
                     'mtime': int(st.st_mtime),
                 })
         except OSError as e:
-            self.send_json({'error': f'list failed: {e}'}, 500)
+            self._send_files_failure('list', rel_dir, e)
             return
         # Surface dirs first so the UI can render a sensible tree.
         entries.sort(key=lambda e: (0 if e['kind'] == 'dir' else 1, e['name'].lower()))
-        rel = os.path.relpath(target, self.HOME_DEV)
-        if rel == '.':
-            rel = ''
-        self.send_json({'path': rel, 'entries': entries})
+        self.send_json({'path': self._rel_of(target), 'entries': entries,
+                        'hidden_count': hidden_count})
+
+    def handle_file_stat(self):
+        """GET /api/files/stat?path=<rel> — where a Files deep link lands (#940).
+
+        Answers {'path', 'kind': 'dir'|'file'|'missing', 'dir'}. `dir` is the
+        folder the page opens: the folder itself, a file's parent, or the
+        nearest existing ancestor of a path that doesn't exist yet (the agent
+        often names a file the user still has to create).
+
+        This lives on the server because listings hide dot-names: from
+        /api/files/list alone the client can't tell /home/dev/.env (exists,
+        hidden) from a missing file. A missing path is an answer (kind
+        'missing'), not a 404. In the public demo, hidden paths and paths
+        outside PUBLIC_FILE_ROOT 404 through the same gate as direct reads,
+        whether or not they exist, so this reveals nothing the reads don't."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        rel = self._query_rel()
+        try:
+            target = self._resolve_under_home_dev(rel)
+        except ValueError as e:
+            self._send_files_error(400, 'outside_home', str(e), 'stat', rel)
+            return
+        if self._reject_public_read(target):
+            event('workspace', 'files_request_refused', logging.INFO,
+                  endpoint='stat', status=404, code='public_read_refused', path=rel)
+            return
+        try:
+            kind, folder = self._locate(target)
+        except OSError as e:
+            self._send_files_failure('stat', rel, e)
+            return
+        body = {'path': self._rel_of(target), 'kind': kind, 'dir': self._rel_of(folder)}
+        event('workspace', 'files_location_resolved', logging.INFO, **body)
+        self.send_json(body)
 
     def handle_file_raw(self):
         """GET /api/files/raw?path=<rel> — stream a workspace MEDIA file.
@@ -790,6 +890,8 @@ class FilesRoutes:
 ROUTES = RouteTable()
 
 ROUTES.add('GET', '/api/files/list', 'handle_files_list')
+# Where a Files deep link lands: dir, file (open its parent) or missing (#940).
+ROUTES.add('GET', '/api/files/stat', 'handle_file_stat')
 # Stream a workspace media file (Hypervisor image/video rendering).
 ROUTES.add('GET', '/api/files/raw', 'handle_file_raw')
 # Download any workspace file as an attachment (Files manager).

@@ -44,8 +44,9 @@ class FilesRouteOrderTests(DomainRouteTests, unittest.TestCase):
                           ('DELETE', '/api/files/list'))
     strip_query_handlers = {'handle_file_delete'}
 
-    def test_the_five_reads(self):
+    def test_the_six_reads(self):
         for suffix, handler in (('list', 'handle_files_list'),
+                                ('stat', 'handle_file_stat'),
                                 ('raw', 'handle_file_raw'),
                                 ('download', 'handle_file_download'),
                                 ('preview', 'handle_file_preview'),
@@ -79,7 +80,7 @@ class FilesEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
 
     def test_reads_are_auth_gated(self):
         # 401 rather than 404 is also the proof the route matched at all.
-        for suffix in ('list', 'raw', 'download', 'preview', 'view'):
+        for suffix in ('list', 'stat', 'raw', 'download', 'preview', 'view'):
             path = f'/api/files/{suffix}?path=notes.txt'
             self.assertEqual(self.get(path)[0], 401, path)
 

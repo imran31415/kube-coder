@@ -1,5 +1,8 @@
-import { Marked } from 'marked';
+import { Marked, type TokenizerAndRendererExtension } from 'marked';
 import DOMPurify from 'dompurify';
+import { escapeHtml } from '../../util/html';
+import { fileLinkHtml } from '../../util/fileLinks';
+import { WORKSPACE_HOME, codeSpanPath, matchWorkspacePathAt } from '../../util/workspacePaths';
 
 /**
  * Turn the Hypervisor's canonical event stream (see hypervisor_session.py) into
@@ -298,9 +301,31 @@ export function turnCopyText(blocks: Block[]): string {
     .join('\n\n');
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+/**
+ * A bare /home/dev/… path in prose becomes a Files link (#940). Code spans are
+ * handled by the `codespan` renderer below; fenced blocks are left alone so
+ * Copy still copies exactly what the agent wrote.
+ */
+const workspacePathInProse: TokenizerAndRendererExtension = {
+  name: 'workspacePath',
+  level: 'inline',
+  start(src) {
+    const i = src.indexOf(WORKSPACE_HOME);
+    return i === -1 ? undefined : i;
+  },
+  tokenizer(src, tokens) {
+    // Never a link inside a link ([see /home/dev/x](…)), and never the tail of
+    // a longer word (`x/home/dev`): the path has to start its run of text.
+    if (this.lexer.state.inLink) return undefined;
+    const prev = tokens.at(-1);
+    if (prev?.type === 'text' && /\w$/.test(prev.raw)) return undefined;
+    const hit = matchWorkspacePathAt(src);
+    return hit ? { type: 'workspacePath', raw: hit.raw, rel: hit.rel } : undefined;
+  },
+  renderer(token) {
+    return fileLinkHtml(token.rel as string, token.raw, false);
+  },
+};
 
 /** Own Marked instance — the Docs tab mutates the shared `marked` singleton's
  *  options per render, so chat rendering keeps its config (and the code-copy
@@ -322,7 +347,14 @@ md.use({
         '</div>'
       );
     },
+    // A code span that is exactly one workspace path opens it in Files
+    // (#940). Anything else (commands, other paths) keeps the default render.
+    codespan({ text }) {
+      const rel = codeSpanPath(text);
+      return rel === null ? false : fileLinkHtml(rel, text, true);
+    },
   },
+  extensions: [workspacePathInProse],
 });
 
 /** Render assistant prose as safe HTML — same marked+DOMPurify approach the
