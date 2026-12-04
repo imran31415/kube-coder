@@ -20,6 +20,7 @@ import {
   Switch,
   Text,
   TextInput,
+  type TextInputKeyPressEvent,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -88,11 +89,29 @@ import { relativeTime } from '../util/format';
 import { sheetMaxHeight } from '../util/sheetSizing';
 import { useKeyboardHeight, useKeyboardVisible } from '../util/useKeyboard';
 import { SearchPicker } from '../components/SearchPicker';
-import { chatSettingsLabel, chatSettingsRows, chatSettingsShowsDot } from '../util/chatSettings';
+import {
+  chatSettingsLabel,
+  chatSettingsRows,
+  chatSettingsShowsDot,
+  compactChatHeader,
+  pastChatsButton,
+} from '../util/chatSettings';
+import { composerKeyAction } from '../util/composerKeys';
+import { isDesktop } from '../desktop/bridge';
 import { ProjectBriefSheet } from '../components/ProjectBriefSheet';
 import { MODE_OPTIONS, personaLabel } from '../util/threadMode';
 import { assistantMarker, missingKeyMessage } from '../util/assistantReady';
 import { colors, font, radius, shadow, space } from '../theme';
+
+// Checked once: the desktop shell injects its bridge before the bundle runs.
+const DESKTOP = isDesktop();
+/** What react-native-web passes onKeyPress: the React keyboard event, whose
+ *  nativeEvent is the DOM KeyboardEvent. Native passes only nativeEvent.key. */
+type WebKeyEvent = {
+  key?: string;
+  shiftKey?: boolean;
+  nativeEvent?: { shiftKey?: boolean; isComposing?: boolean; keyCode?: number };
+};
 
 const SUGGESTIONS = [
   "What's running and how much CPU am I using?",
@@ -168,10 +187,8 @@ export default function HypervisorScreen() {
   const [visibleTurns, setVisibleTurns] = useState(TURN_WINDOW);
   const [chatsOpen, setChatsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Past chats opened from the settings sheet. iOS cannot present one Modal
-  // while another is still dismissing (the second silently never shows), so
-  // there the chats sheet waits for the settings sheet's onDismiss.
-  const chatsAfterSettings = useRef(false);
+  // The header drops the New label on a 320pt phone (#936).
+  const { width: windowWidth } = useWindowDimensions();
   // Assistant chosen for the NEXT new chat (existing threads keep their own).
   const [selectedAssistant, setSelectedAssistant] = useState<string | undefined>(undefined);
   // Model chosen for the NEXT new chat (#308/#361, parity with web selectedModel).
@@ -236,17 +253,6 @@ export default function HypervisorScreen() {
     // Leaving the screen kills any queued speech.
     return () => stopSpeaking();
   }, []);
-
-  function openChatsFromSettings() {
-    setSettingsOpen(false);
-    if (Platform.OS === 'ios') chatsAfterSettings.current = true;
-    else setChatsOpen(true);
-  }
-  function onSettingsDismissed() {
-    if (!chatsAfterSettings.current) return;
-    chatsAfterSettings.current = false;
-    setChatsOpen(true);
-  }
 
   function toggleSpeak() {
     setSpeakOn((v) => {
@@ -737,6 +743,22 @@ export default function HypervisorScreen() {
       );
   const canSend =
     !agentMissingKey && (!!draft.trim() || attachments.some((a) => a.status === 'ready'));
+  // react-native-web hands onKeyPress the React keydown event; preventing it
+  // stops the newline (and RNW's own submit handling, which checks for it).
+  function onComposerKey(e: TextInputKeyPressEvent) {
+    const ev = e as unknown as WebKeyEvent;
+    const action = composerKeyAction({
+      key: ev.key ?? e.nativeEvent.key,
+      shiftKey: ev.shiftKey ?? ev.nativeEvent?.shiftKey,
+      isComposing: ev.nativeEvent?.isComposing,
+      keyCode: ev.nativeEvent?.keyCode,
+      desktop: DESKTOP,
+      canSend: !blocked && canSend,
+    });
+    if (action === 'default') return;
+    e.preventDefault();
+    if (action === 'send') void send();
+  }
   const empty = !activeId && events.length === 0;
   // Model switcher (#308): an open thread uses its own assistant + stored model;
   // a not-yet-created chat uses the new-chat assistant + its default. The picker
@@ -763,9 +785,10 @@ export default function HypervisorScreen() {
     threadProjectId: activeThread?.project_id,
     modelCount: models.length,
     ctoComposing,
-    threadCount: threads.length,
   });
   const settingsHint = { model: rows.model ? currentModel : undefined, speakOn };
+  const pastChats = pastChatsButton(threads.length);
+  const compactHeader = compactChatHeader(windowWidth);
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -790,8 +813,8 @@ export default function HypervisorScreen() {
                 <Ionicons name="reader-outline" size={16} color={colors.text} />
               </Pressable>
             )}
-            {/* One options button instead of the inline pickers, speak toggle
-                and past-chats button — they all live in ChatSettingsSheet. */}
+            {/* One options button instead of the inline pickers and speak
+                toggle — they all live in ChatSettingsSheet. */}
             <Pressable
               onPress={() => setSettingsOpen(true)}
               hitSlop={8}
@@ -802,9 +825,31 @@ export default function HypervisorScreen() {
               <Ionicons name="options-outline" size={18} color={colors.text} />
               {chatSettingsShowsDot(settingsHint) && <View style={styles.settingsDot} />}
             </Pressable>
-            <Pressable onPress={newChat} hitSlop={8} style={({ pressed }) => [styles.newBtn, pressed && { opacity: 0.9 }]}>
+            {/* Past chats (#936) — one tap to the history, not a row inside
+                the options sheet; the badge is the chat count. */}
+            {pastChats && (
+              <Pressable
+                onPress={() => setChatsOpen(true)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel={pastChats.label}
+                style={({ pressed }) => [styles.settingsBtn, pressed && { opacity: 0.6 }]}
+              >
+                <Ionicons name="chatbubbles-outline" size={17} color={colors.text} />
+                <View style={styles.chatsBadge} pointerEvents="none">
+                  <Text style={styles.chatsBadgeText}>{pastChats.badge}</Text>
+                </View>
+              </Pressable>
+            )}
+            <Pressable
+              onPress={newChat}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="New chat"
+              style={({ pressed }) => [styles.newBtn, compactHeader && styles.newBtnCompact, pressed && { opacity: 0.9 }]}
+            >
               <Ionicons name="add" size={18} color={colors.accentText} />
-              <Text style={styles.newBtnText}>New</Text>
+              {!compactHeader && <Text style={styles.newBtnText}>New</Text>}
             </Pressable>
           </View>
         }
@@ -827,17 +872,13 @@ export default function HypervisorScreen() {
 
       {/* Chat settings (the header's options button) — the Agent / Mode /
           Project / Model / Folder pickers that used to stack above the
-          composer, plus the speak toggle and past chats that sat in the
-          header. Same controls, same state and handlers; visibility rules
+          composer, plus the speak toggle that sat in the header. Same controls, same state and handlers; visibility rules
           live in util/chatSettings so the move is testable. */}
       <ChatSettingsSheet
         visible={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        onDismiss={onSettingsDismissed}
         speakOn={speakOn}
         onToggleSpeak={toggleSpeak}
-        threadCount={rows.chats ? threads.length : 0}
-        onOpenChats={openChatsFromSettings}
         agentNotice={agentMissingKey}
       >
         {/* New-chat assistant picker — parity with the web Hypervisor agent
@@ -1255,6 +1296,10 @@ export default function HypervisorScreen() {
             }
             placeholderTextColor={colors.textFaint}
             multiline
+            // Desktop (#936): Enter sends, through the same guard as the send
+            // button; Shift+Enter and IME composition type as usual. A phone's
+            // on-screen Enter stays a newline (composerKeyAction says so).
+            onKeyPress={DESKTOP ? onComposerKey : undefined}
             // Lock input for the whole turn, not just the send request, so the
             // user can't queue a message the server would reject (409).
             editable={!blocked}
@@ -1293,31 +1338,23 @@ export default function HypervisorScreen() {
 
 /**
  * Chat settings sheet — everything that used to crowd the chat: the pickers
- * that stacked above the composer (passed in as children, unchanged), the
- * speak-replies toggle and the way into past chats. Same bottom-sheet shape as
+ * that stacked above the composer (passed in as children, unchanged) and the
+ * speak-replies toggle. Past chats has its own header button (#936). Same bottom-sheet shape as
  * ChatsSheet below. The pickers open their own sheets from inside this one,
  * which nests cleanly on iOS, Android and web.
  */
 function ChatSettingsSheet({
   visible,
   onClose,
-  onDismiss,
   speakOn,
   onToggleSpeak,
-  threadCount,
-  onOpenChats,
   agentNotice,
   children,
 }: {
   visible: boolean;
   onClose: () => void;
-  /** iOS-only Modal callback — fires once the sheet has fully gone. */
-  onDismiss: () => void;
   speakOn: boolean;
   onToggleSpeak: () => void;
-  /** 0 hides the past-chats row, as the header button was hidden. */
-  threadCount: number;
-  onOpenChats: () => void;
   /** The missing-provider-key notice (#702), repeated beside the Agent picker
    *  so switching agents here shows its consequence before the sheet closes. */
   agentNotice: string | null;
@@ -1326,7 +1363,7 @@ function ChatSettingsSheet({
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose} onDismiss={onDismiss}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <Pressable style={styles.sheetScrim} onPress={onClose} accessibilityLabel="Close chat settings" />
       <View
         style={[
@@ -1379,19 +1416,6 @@ function ChatSettingsSheet({
             </View>
           </Pressable>
 
-          {threadCount > 0 && (
-            <Pressable
-              onPress={onOpenChats}
-              accessibilityRole="button"
-              accessibilityLabel={`Past chats, ${threadCount}`}
-              style={({ pressed }) => [styles.settingsRow, pressed && { opacity: 0.7 }]}
-            >
-              <Ionicons name="chatbubbles-outline" size={18} color={colors.textMuted} />
-              <Text style={styles.settingsRowText}>Past chats</Text>
-              <Text style={styles.settingsRowMeta}>{threadCount}</Text>
-              <Ionicons name="chevron-forward" size={15} color={colors.textFaint} />
-            </Pressable>
-          )}
         </ScrollView>
       </View>
     </Modal>
@@ -1989,6 +2013,8 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
   },
   newBtnText: { color: colors.accentText, fontWeight: '700', fontSize: font.size.sm },
+  // Icon-only New on a 320pt phone — the same 34pt square as its neighbours.
+  newBtnCompact: { width: 34, height: 34, paddingHorizontal: 0, paddingVertical: 0, justifyContent: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   chatsBtn: {
     flexDirection: 'row',
@@ -2023,6 +2049,23 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     backgroundColor: colors.accent,
   },
+  // The Past chats button's count. Neutral, not accent: it is a count of
+  // history, not something new waiting (that is the settings dot's colour).
+  chatsBadge: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface3,
+    borderWidth: 1.5,
+    borderColor: colors.bg,
+  },
+  chatsBadgeText: { color: colors.text, fontSize: 10, fontWeight: '700', lineHeight: 12 },
   // Chat settings sheet
   settingsBody: { paddingBottom: space.sm },
   settingsDivider: {
@@ -2039,7 +2082,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
   },
   settingsRowText: { flex: 1, color: colors.text, fontSize: font.size.md },
-  settingsRowMeta: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600' },
   dot: { width: 7, height: 7, borderRadius: 4 },
   // Past-chats sheet
   sheetScrim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
