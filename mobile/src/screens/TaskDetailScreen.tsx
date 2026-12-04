@@ -27,6 +27,7 @@ import { getTask, getTaskOutput, killTask, sendKey, sendMessage, uploadTaskImage
 import { AppEmbed } from '../components/AppEmbed';
 import { AppPickerSheet } from '../components/AppPickerSheet';
 import { KeyboardDoneBar } from '../components/KeyboardDoneBar';
+import { ContextGaugeChip } from '../components/ContextGaugeChip';
 import { WorktreeSheet } from '../components/WorktreeSheet';
 import { Loading, StatusPill } from '../components/ui';
 import { TerminalView } from '../components/TerminalView';
@@ -421,6 +422,13 @@ export default function TaskDetailScreen() {
                 {task.workdir ?? '/home/dev'}
               </Text>
             </View>
+            {/* Context-window + prompt-cache gauge for the Build's latest API
+                call (#946), off the usage ledger the server keeps (#574). */}
+            {task.usage?.context_gauge ? (
+              <View style={styles.gaugeRow}>
+                <ContextGaugeChip gauge={task.usage.context_gauge} />
+              </View>
+            ) : null}
             {task.worktree?.branch ? (
               <Pressable
                 onPress={() => setChangesOpen(true)}
@@ -643,6 +651,7 @@ const styles = StyleSheet.create({
   time: { color: colors.textFaint, fontSize: font.size.xs },
   id: { color: colors.textFaint, fontSize: font.size.xs, fontFamily: font.mono },
   prompt: { color: colors.text, fontSize: 16, fontWeight: '600', lineHeight: 22 },
+  gaugeRow: { flexDirection: 'row', marginTop: space.sm },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   assistantChip: {
     flexDirection: 'row',
