@@ -1,3 +1,4 @@
+import { ContextGauge } from '../../components/ContextGauge';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../../components/Icon';
 import { GuidePanel } from '../../components/GuidePanel';
@@ -1176,6 +1177,11 @@ export function HypervisorRoute() {
             {activeThread ? activeThread.title || 'Chat' : 'Kube-Coder'}
           </span>
           <div class="hv-topbar-meta">
+            {/* Context-window + prompt-cache gauge for the latest turn (#946);
+                refreshed by the thread poll after every turn. */}
+            {activeThread?.context_gauge && (
+              <ContextGauge gauge={activeThread.context_gauge} compact={isMobile} />
+            )}
             {/* On a phone the brief is a bottom sheet rather than a third
                 column — same treatment the AI CTO page used (#683). */}
             {isMobile && briefShown && (

@@ -1,3 +1,5 @@
+import { ContextGauge } from '../../components/ContextGauge';
+import type { ContextGauge as ContextGaugeData } from '../../api/contextGauge';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import './detail.css';
 import type { TaskDetail as TaskDetailType } from '../../api/tasks';
@@ -439,6 +441,13 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
   );
 }
 
+/** The Build's gauge off its usage ledger (`usage.context_gauge`, #946), or
+ *  null — TaskDetail's index signature types `usage` as unknown. */
+function buildGauge(task: TaskDetailType): ContextGaugeData | null {
+  const u = task.usage as { context_gauge?: ContextGaugeData | null } | null | undefined;
+  return u && typeof u === 'object' ? u.context_gauge ?? null : null;
+}
+
 /** Skinny unified bar replacing the prior 3 stacked rows (task header,
  *  meta strip, term-pane action bar). Holds: status dot, scroll-mode
  *  indicator, tabs, fullscreen toggle (Preview only), and a single
@@ -518,6 +527,9 @@ function TaskBar({
         ))}
       </nav>
       <span class="td-bar-grow" />
+      {/* Context-window + prompt-cache gauge for the Build's latest API call
+          (#946), from the usage ledger the server already keeps (#574). */}
+      <ContextGauge gauge={buildGauge(task)} compact />
       {/* Hidden file input must live in the DOM near the trigger so
           synthetic click works. Outside the popover panel so its lifecycle
           isn't bound to popover open/close. */}
