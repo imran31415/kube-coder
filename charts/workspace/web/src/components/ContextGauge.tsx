@@ -70,7 +70,7 @@ export function ContextGauge({ gauge, compact = false }: { gauge: Gauge | null |
         title={summary}
         data-testid="context-gauge"
       >
-        <span class="ctx-gauge-label">ctx</span>
+        {!compact && <span class="ctx-gauge-label">ctx</span>}
         {known ? (
           <span
             class="ctx-gauge-bar"
@@ -84,10 +84,12 @@ export function ContextGauge({ gauge, compact = false }: { gauge: Gauge | null |
           </span>
         ) : null}
         <span class="ctx-gauge-val mono">{ctxLabel}</span>
-        {cacheLabel && (
+        {/* Compact (phone header): the cache share moves into the popover
+            unless it just went cold — the one cache state worth the width. */}
+        {cacheLabel && (!compact || cache.cold) && (
           <>
             <span class="ctx-gauge-sep" aria-hidden="true">·</span>
-            <span class="ctx-gauge-label">cache</span>
+            {!compact && <span class="ctx-gauge-label">cache</span>}
             <span class={`ctx-gauge-val mono ${cache.cold ? 'ctx-gauge-cold' : ''}`}>{cacheLabel}</span>
           </>
         )}

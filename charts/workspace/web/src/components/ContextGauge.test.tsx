@@ -74,6 +74,18 @@ describe('ContextGauge (#946)', () => {
     expect(queryByRole('dialog')).toBeNull();
   });
 
+  it('compact keeps the context % and shows the cache only when cold', () => {
+    const warm = render(<ContextGauge gauge={gauge()} compact />);
+    const w = warm.getByTestId('context-gauge');
+    expect(w.textContent).toContain('42%');
+    expect(w.textContent).not.toContain('98%');
+    expect(w.getAttribute('title')).toContain('Cache 98%');
+    warm.unmount();
+    const cold = render(<ContextGauge gauge={gauge({
+      cache: { pct: 3, prev_pct: 97, cold: true, cause: '', cause_text: '' } })} compact />);
+    expect(cold.getByTestId('context-gauge').textContent).toContain('cold');
+  });
+
   it('formats tokens and percentages', () => {
     expect(fmtTokens(950)).toBe('950');
     expect(fmtTokens(1234)).toBe('1.2k');

@@ -435,9 +435,10 @@ export default function HypervisorScreen() {
     if (!alive() || detail.thread.id !== id || held.current !== before) return;
     if (next) setTranscript(next);
     if (detail.thread.status !== statusNow.current) setStatus(detail.thread.status);
+    // An older server omits the field entirely: keep the list's value then.
     const g = detail.thread.context_gauge ?? null;
     const k = `${id}|${gaugeKey(g)}`;
-    if (k !== gaugeSeen.current) {
+    if (detail.thread.context_gauge !== undefined && k !== gaugeSeen.current) {
       gaugeSeen.current = k;
       setLiveGauge({ id, gauge: g });
     }
