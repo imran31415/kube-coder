@@ -185,6 +185,8 @@ export const listDeletedThreads = () =>
 
 export const createThread = (opts: {
   message?: string;
+  // Sidebar title (#924). Omitted → the server titles the chat by `message`.
+  title?: string;
   assistant?: string;
   workdir?: string;
   model?: string;

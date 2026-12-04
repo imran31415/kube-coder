@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { chatSettingsLabel, chatSettingsRows, chatSettingsShowsDot, type ChatSettingsInput } from './chatSettings';
+import {
+  chatSettingsLabel,
+  chatSettingsRows,
+  chatSettingsShowsDot,
+  compactChatHeader,
+  pastChatsButton,
+  type ChatSettingsInput,
+} from './chatSettings';
 
 const NEW_CHAT: ChatSettingsInput = {
   hasActiveId: false,
@@ -9,7 +16,6 @@ const NEW_CHAT: ChatSettingsInput = {
   threadProjectId: null,
   modelCount: 2,
   ctoComposing: false,
-  threadCount: 4,
 };
 
 describe('chatSettingsRows', () => {
@@ -21,7 +27,6 @@ describe('chatSettingsRows', () => {
       model: true,
       folder: 'editable',
       sound: true,
-      chats: true,
     });
   });
 
@@ -66,12 +71,12 @@ describe('chatSettingsRows', () => {
     expect(chatSettingsRows({ ...NEW_CHAT, modelCount: 0 }).model).toBe(false);
   });
 
-  it('lists past chats only once there are some', () => {
-    expect(chatSettingsRows({ ...NEW_CHAT, threadCount: 0 }).chats).toBe(false);
+  it('no longer lists past chats — the header has its own button (#936)', () => {
+    expect(chatSettingsRows(NEW_CHAT)).not.toHaveProperty('chats');
   });
 
   it('always offers the sound toggle', () => {
-    expect(chatSettingsRows({ ...NEW_CHAT, threadCount: 0, modelCount: 0 }).sound).toBe(true);
+    expect(chatSettingsRows({ ...NEW_CHAT, modelCount: 0 }).sound).toBe(true);
   });
 });
 
@@ -91,5 +96,31 @@ describe('chatSettingsShowsDot', () => {
   it('marks the button only while replies are spoken', () => {
     expect(chatSettingsShowsDot({ speakOn: true })).toBe(true);
     expect(chatSettingsShowsDot({ speakOn: false, model: 'opus' })).toBe(false);
+  });
+});
+
+describe('pastChatsButton', () => {
+  it('is hidden until there is a chat to list', () => {
+    expect(pastChatsButton(0)).toBeNull();
+  });
+
+  it('labels the button with the count', () => {
+    expect(pastChatsButton(1)).toEqual({ label: 'Past chats, 1', badge: '1' });
+    expect(pastChatsButton(42)).toEqual({ label: 'Past chats, 42', badge: '42' });
+  });
+
+  it('caps the badge but keeps the real count in the label', () => {
+    expect(pastChatsButton(99)?.badge).toBe('99');
+    expect(pastChatsButton(150)).toEqual({ label: 'Past chats, 150', badge: '99+' });
+  });
+});
+
+describe('compactChatHeader', () => {
+  it('drops the New label on a 320pt phone only', () => {
+    expect(compactChatHeader(320)).toBe(true);
+    expect(compactChatHeader(359)).toBe(true);
+    expect(compactChatHeader(360)).toBe(false);
+    expect(compactChatHeader(390)).toBe(false);
+    expect(compactChatHeader(1280)).toBe(false);
   });
 });

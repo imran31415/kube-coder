@@ -318,6 +318,13 @@
   font-family: var(--font-mono); font-size: var(--text-xs);
   line-height: 1.5; color: var(--text-muted); word-break: break-all;
 }
+/* Wraps rather than scrolls: two buttons do not fit side by side in the
+   narrowest panel or on a phone. */
+.scan-report-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); }
+.scan-report-saved-body .scan-report-error {
+  font-size: var(--text-xs); font-weight: var(--weight-normal);
+  line-height: 1.5; color: var(--danger);
+}
 
 .scan-report-body {
   flex: 1; min-height: 0;

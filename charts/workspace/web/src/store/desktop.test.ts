@@ -37,7 +37,7 @@ vi.mock('./hypervisor', () => ({
   refreshThreads: (...a: unknown[]) => refreshThreads(...a),
 }));
 
-import { startBuildFromPrompt, startChatFromPrompt } from './desktop';
+import { openNewChat, startBuildFromPrompt, startChatFromPrompt } from './desktop';
 
 beforeEach(() => {
   createTask.mockReset();
@@ -154,5 +154,51 @@ describe('startChatFromPrompt', () => {
     createThread.mockResolvedValue({ id: 'a b/c' });
     await startChatFromPrompt('x', '/home/dev');
     expect(navigate).toHaveBeenCalledWith('/hypervisor/a%20b%2Fc');
+  });
+
+  it('surfaces a toast when the server answers without a thread', async () => {
+    hvConfig.value = { defaultAssistant: 'claude' };
+    createThread.mockResolvedValue(undefined);
+    const ok = await startChatFromPrompt('anything', '/home/dev');
+    expect(ok).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(pushToast).toHaveBeenCalledWith('The server did not return the new chat.', { kind: 'danger' });
+  });
+});
+
+describe('openNewChat', () => {
+  it('passes a title through and lands in the new chat', async () => {
+    hvConfig.value = { defaultAssistant: 'claude' };
+    createThread.mockResolvedValue({ id: 't-9' });
+    await openNewChat('read the report', '/home/dev', { title: 'Security report · juice-shop' });
+    expect(createThread).toHaveBeenCalledWith({
+      message: 'read the report',
+      assistant: 'claude',
+      workdir: '/home/dev',
+      title: 'Security report · juice-shop',
+    });
+    expect(navigate).toHaveBeenCalledWith('/hypervisor/t-9');
+    // The caller shows the reason itself; no toast on the way.
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it('throws the server reason and stays put when creation fails', async () => {
+    hvConfig.value = { defaultAssistant: 'claude' };
+    createThread.mockRejectedValue(new Error('Hypervisor is disabled'));
+    await expect(openNewChat('x', '/home/dev')).rejects.toThrow('Hypervisor is disabled');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(pushToast).not.toHaveBeenCalled();
+  });
+
+  it('throws instead of failing silently when no thread comes back', async () => {
+    hvConfig.value = { defaultAssistant: 'claude' };
+    createThread.mockResolvedValue({});
+    await expect(openNewChat('x', '/home/dev')).rejects.toThrow('did not return the new chat');
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty message without calling the server', async () => {
+    await expect(openNewChat('   ', '/home/dev')).rejects.toThrow();
+    expect(createThread).not.toHaveBeenCalled();
   });
 });

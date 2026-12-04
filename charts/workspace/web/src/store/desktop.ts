@@ -105,34 +105,54 @@ export async function startBuildFromPrompt(
   return true;
 }
 
-/** Start a Hypervisor chat directly from the Desktop composer. Mirrors
- *  startBuildFromPrompt but creates a structured chat thread instead of a
- *  build, then deep-links into it (URL-driven, so the thread opens on both
- *  desktop split-view and the mobile full-screen chat). The chat runs in the
- *  chosen workdir and uses the workspace's default assistant unless one is
- *  passed. Returns true on success so the caller can clear its input. */
+export interface NewChatOptions {
+  /** Defaults to the workspace's default assistant. */
+  assistant?: string;
+  /** Sidebar title. Defaults to the first message, titled by the server. */
+  title?: string;
+}
+
+/** Create a Hypervisor chat whose first message is `prompt`, then deep-link
+ *  into it (URL-driven, so the thread opens on both desktop split-view and the
+ *  mobile full-screen chat). Throws an Error carrying a short reason the
+ *  caller can show — it never fails silently. Callers that want the reason in
+ *  place (the scan report's "Open in new chat", #924) use this directly. */
+export async function openNewChat(
+  prompt: string,
+  workdir: string,
+  opts: NewChatOptions = {},
+): Promise<void> {
+  const text = prompt.trim();
+  if (!text) throw new Error('There is no message to start the chat with.');
+  // Resolve the default assistant lazily — the Desktop route doesn't init the
+  // Hypervisor store, so config may not be loaded yet on first use.
+  let agent = opts.assistant;
+  if (!agent) {
+    const cfg = hypervisorConfig.value ?? (await getHypervisorConfig());
+    hypervisorConfig.value = cfg;
+    agent = cfg.defaultAssistant || undefined;
+  }
+  const thread = await createThread({ message: text, assistant: agent, workdir, title: opts.title });
+  // A 2xx without a thread (e.g. a proxy's HTML page) used to end the click
+  // with nothing on screen.
+  if (!thread?.id) throw new Error('The server did not return the new chat.');
+  // Refresh the thread list so the sidebar/activity reflect the new chat,
+  // then land the user straight in it.
+  await refreshThreads();
+  navigate(`/hypervisor/${encodeURIComponent(thread.id)}`);
+}
+
+/** Start a chat from the Desktop composer or the Skills page. Mirrors
+ *  startBuildFromPrompt: a failure is a toast, and the result is a boolean so
+ *  the caller can clear its input on success. */
 export async function startChatFromPrompt(
   prompt: string,
   workdir: string,
   assistant?: string,
 ): Promise<boolean> {
-  const text = prompt.trim();
-  if (!text) return false;
+  if (!prompt.trim()) return false;
   try {
-    // Resolve the default assistant lazily — the Desktop route doesn't init the
-    // Hypervisor store, so config may not be loaded yet on first use.
-    let agent = assistant;
-    if (!agent) {
-      const cfg = hypervisorConfig.value ?? (await getHypervisorConfig());
-      hypervisorConfig.value = cfg;
-      agent = cfg.defaultAssistant || undefined;
-    }
-    const thread = await createThread({ message: text, assistant: agent, workdir });
-    if (!thread || !thread.id) return false;
-    // Refresh the thread list so the sidebar/activity reflect the new chat,
-    // then land the user straight in it.
-    await refreshThreads();
-    navigate(`/hypervisor/${encodeURIComponent(thread.id)}`);
+    await openNewChat(prompt, workdir, { assistant });
     return true;
   } catch (e) {
     pushToast(e instanceof Error ? e.message : 'Failed to start chat', { kind: 'danger' });
