@@ -455,6 +455,23 @@ class TaskUsageTest(unittest.TestCase):
         for k in ('input', 'cache_read', 'cache_write', 'output', 'by_model'):
             self.assertIn(k, view)
 
+    def test_usage_view_carries_the_context_gauge(self):
+        """#946: the Build's gauge comes from the main transcript's last API
+        call — the fixture's second response, served by claude-opus-4-8."""
+        meta, d = self._task()
+        self._put_transcript(meta)
+        CTM.ingest_usage(meta, d)
+        with open(os.path.join(d, 'task.json')) as f:
+            on_disk = json.load(f)
+        g = CTM.usage_view(on_disk)['context_gauge']
+        self.assertEqual(g['model'], 'claude-opus-4-8')
+        self.assertEqual(g['unit'], 'call')
+        self.assertEqual(g['context']['tokens'], 2 + 18426 + 20628)
+        self.assertEqual(g['context']['window'], 1_000_000)
+        self.assertEqual(g['context']['pct'], 3.9)
+        self.assertEqual(g['cache']['prev_pct'], 49.3)
+        self.assertFalse(g['cache']['cold'])
+
     def test_usage_view_on_a_task_that_was_never_ingested(self):
         meta, _ = self._task(assistant='ante')
         view = CTM.usage_view(meta)
