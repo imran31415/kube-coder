@@ -240,7 +240,11 @@ export function ScanLive({ scan }: { scan: ScanDetail }) {
           showed a blank page. Beside the scan rather than under it, so it
           can be read alongside the findings it explains. */}
       {report && reportOpen ? (
-        <ScanReportPanel report={report} onClose={() => setReportOpen(false)} />
+        <ScanReportPanel
+          report={report}
+          target={scan.target}
+          onClose={() => setReportOpen(false)}
+        />
       ) : null}
 
       <ConfirmDialog
