@@ -11,7 +11,13 @@ import { ProviderKeysCard } from '../components/ProviderKeysCard';
 import { MessagingCard } from '../components/MessagingCard';
 import { UpdatesCard } from '../components/UpdatesCard';
 import { mockSleep } from '../mock/mockData';
-import { clearConnection, clearControllerConnection, hasController, isDemoHost } from '../store/config';
+import {
+  clearConnection,
+  clearControllerConnection,
+  exitDemoMode,
+  hasController,
+  isDemoHost,
+} from '../store/config';
 import { isDesktop } from '../desktop/bridge';
 import { unregisterForPush } from '../push/notifications';
 import { useConfig } from '../store/useConfig';
@@ -54,6 +60,16 @@ export default function SettingsScreen() {
     });
   }
 
+  function leaveDemoMode() {
+    confirmAction({
+      title: 'Exit demo mode?',
+      message:
+        "The sample data goes away and you'll return to the connect screen, where you can enter your own workspace host and API token.",
+      confirmLabel: 'Exit demo',
+      onConfirm: exitDemoMode,
+    });
+  }
+
   function disconnectController() {
     confirmAction({
       title: 'Disconnect controller?',
@@ -68,23 +84,42 @@ export default function SettingsScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScreenHeader title="Settings" subtitle="Connection, identity & updates" />
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
-        <Card style={{ gap: space.md }}>
-          <View>
-            <Label>Workspace host</Label>
-            <Text style={styles.value}>{cfg.host || '—'}</Text>
-          </View>
-          <View>
-            <Label>API token</Label>
-            <Text style={[styles.value, { fontFamily: font.mono }]}>{masked || '—'}</Text>
-          </View>
-          {cfg.mock || isDemo ? (
+        {cfg.mock ? (
+          // Demo mode (App Review 2.1(a)): say plainly what this is, and lead
+          // with the way out, so nobody mistakes the sample data for theirs.
+          <Card style={{ gap: space.md }}>
             <View style={styles.demoBadge}>
-              <Text style={styles.demoText}>
-                {cfg.mock ? 'DEMO MODE — showing mock data' : 'PUBLIC DEMO — read-only'}
-              </Text>
+              <Text style={styles.demoText}>DEMO MODE</Text>
             </View>
-          ) : null}
-        </Card>
+            <Text style={styles.value}>You're exploring a sample workspace.</Text>
+            <Text style={styles.ctrlHelp}>
+              Everything here is sample data held on this device. Actions work against it, nothing
+              is sent to a server, and sign-ins are simulated. Exit to connect your own workspace.
+            </Text>
+            <Button
+              title="Exit demo mode"
+              icon="log-out-outline"
+              variant="danger"
+              onPress={leaveDemoMode}
+            />
+          </Card>
+        ) : (
+          <Card style={{ gap: space.md }}>
+            <View>
+              <Label>Workspace host</Label>
+              <Text style={styles.value}>{cfg.host || '—'}</Text>
+            </View>
+            <View>
+              <Label>API token</Label>
+              <Text style={[styles.value, { fontFamily: font.mono }]}>{masked || '—'}</Text>
+            </View>
+            {isDemo ? (
+              <View style={styles.demoBadge}>
+                <Text style={styles.demoText}>PUBLIC DEMO — read-only</Text>
+              </View>
+            ) : null}
+          </Card>
+        )}
 
         {!cfg.mock ? (
           <Button
@@ -106,21 +141,21 @@ export default function SettingsScreen() {
         )}
 
         {/* Push on/off for this phone (#685). Not on the public demo, which
-            refuses registration; shown in the mock build, where it is inert. */}
+            refuses registration; in demo mode it saves the choice but never
+            asks for permission (there is no workspace to push from). */}
         {!isDemo ? <NotificationsCard /> : null}
 
-        {!cfg.mock ? <ProviderKeysCard readOnly={isDemo} /> : null}
+        {/* Read-only on the public demo. In demo mode every card is live
+            against the mock backend, so a reviewer can use each of them. */}
+        <ProviderKeysCard readOnly={isDemo} />
 
-        {!cfg.mock ? <McpServersCard readOnly={isDemo} /> : null}
+        <McpServersCard readOnly={isDemo} />
 
-        {!cfg.mock ? <MessagingCard readOnly={isDemo} /> : null}
+        <MessagingCard readOnly={isDemo} />
 
-        {/* Identity + self-serve updates. Shown read-only on the public demo and
-            in the mock build (where they render canned data), interactive on a
-            real workspace connection. */}
-        <GitIdentityCard readOnly={isDemo || cfg.mock} />
+        <GitIdentityCard readOnly={isDemo} />
 
-        <UpdatesCard readOnly={isDemo || cfg.mock} />
+        <UpdatesCard readOnly={isDemo} />
 
         {/* Admin controller — a second, optional connection. Not in the
             desktop app yet (#833): its core talks to one host, the workspace. */}

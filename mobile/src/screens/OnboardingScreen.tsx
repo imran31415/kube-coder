@@ -1,4 +1,13 @@
-/** First-run screen: enter workspace host + API token, validate, persist. */
+/** First-run screen: try the on-device demo, or enter a workspace host + API
+ *  token, validate, persist.
+ *
+ *  "Try the demo" leads because it is the one path that needs nothing: no
+ *  workspace, no account, no network. It is also how App Review (guideline
+ *  2.1(a)) reaches every feature. It replaced "Explore the public demo", which
+ *  connected to a live READ-ONLY workspace: every write there (new Build, chat,
+ *  memory, settings) was refused, so a reviewer following it hit dead ends.
+ *  Settings still recognises an existing public-demo connection (isDemoHost)
+ *  and offers a clear way out of it. */
 import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -15,7 +24,7 @@ import { Button, Label } from '../components/ui';
 import { ping } from '../api/client';
 import { registerForPush } from '../push/notifications';
 import { validateHost } from '../util/urlPolicy';
-import { DEMO_HOST, getConfig, saveConnection } from '../store/config';
+import { enterDemoMode, getConfig, saveConnection } from '../store/config';
 import { colors, font, gradients, radius, space } from '../theme';
 
 export default function OnboardingScreen() {
@@ -59,20 +68,11 @@ export default function OnboardingScreen() {
     }
   }
 
-  async function connectDemo() {
+  async function startDemo() {
     setError(null);
-    setBusy(true);
-    // The public demo is read-only (AUTH_MODE=none), so the token is ignored —
-    // a placeholder satisfies the client's "configured" check.
-    await saveConnection(DEMO_HOST, 'public-demo');
-    try {
-      await ping();
-    } catch (e) {
-      setError(`Couldn't reach the demo: ${(e as Error).message}`);
-      await saveConnection('', '');
-    } finally {
-      setBusy(false);
-    }
+    // No ping: demo mode never touches the network, so it cannot fail here.
+    // App re-renders into the tab navigator via the config subscription.
+    await enterDemoMode();
   }
 
   return (
@@ -92,7 +92,26 @@ export default function OnboardingScreen() {
               <Text style={styles.logoText}>{'</>'}</Text>
             </LinearGradient>
             <Text style={styles.title}>kube-coder</Text>
-            <Text style={styles.subtitle}>Connect to your workspace</Text>
+            <Text style={styles.subtitle}>Drive your coding workspace from your phone</Text>
+          </View>
+
+          <View style={styles.demoCard}>
+            <Button
+              title="Try the demo — no account needed"
+              icon="play-circle-outline"
+              onPress={() => void startDemo()}
+              disabled={busy}
+            />
+            <Text style={styles.demoNote}>
+              Every feature, with sample data. Runs entirely on this device, so nothing you do
+              is sent anywhere. Leave the demo any time from Settings.
+            </Text>
+          </View>
+
+          <View style={styles.divider}>
+            <View style={styles.dividerLine} />
+            <Text style={styles.dividerText}>or connect your workspace</Text>
+            <View style={styles.dividerLine} />
           </View>
 
           <View style={styles.form}>
@@ -124,20 +143,6 @@ export default function OnboardingScreen() {
 
             <Button title="Connect" onPress={connect} loading={busy} style={{ marginTop: space.xl }} />
 
-            <View style={styles.divider}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>or</Text>
-              <View style={styles.dividerLine} />
-            </View>
-
-            <Button
-              title="Explore the public demo"
-              variant="secondary"
-              onPress={connectDemo}
-              disabled={busy}
-            />
-            <Text style={styles.demoNote}>Read-only · no account or token needed</Text>
-
             <Text style={styles.hint}>
               Point this at any kube-coder workspace: a cloud host
               (https://you.example.com) or a local one (http://localhost:6080 via
@@ -155,7 +160,15 @@ export default function OnboardingScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   scroll: { flexGrow: 1, justifyContent: 'center', padding: space.xl },
-  logoWrap: { alignItems: 'center', marginBottom: space.xxl },
+  logoWrap: { alignItems: 'center', marginBottom: space.xl },
+  demoCard: {
+    backgroundColor: colors.bgElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: space.lg,
+    gap: space.sm,
+  },
   logo: {
     width: 76,
     height: 76,
@@ -182,6 +195,6 @@ const styles = StyleSheet.create({
   divider: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginVertical: space.lg },
   dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
   dividerText: { color: colors.textFaint, fontSize: font.size.sm },
-  demoNote: { color: colors.textFaint, fontSize: font.size.xs, textAlign: 'center', marginTop: space.sm },
+  demoNote: { color: colors.textMuted, fontSize: font.size.sm, textAlign: 'center', lineHeight: 19 },
   hint: { color: colors.textFaint, fontSize: font.size.sm, marginTop: space.xl, lineHeight: 19 },
 });

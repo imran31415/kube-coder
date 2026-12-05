@@ -121,3 +121,119 @@ describe('config — pushEnabled', () => {
     }
   });
 });
+
+/**
+ * Runtime demo mode (App Review 2.1(a)): a production build reaches the mock
+ * backend from onboarding, keeps it across restarts, and leaves it cleanly.
+ */
+describe('config — runtime demo mode', () => {
+  beforeEach(() => {
+    store.clear();
+    holdWrites = false;
+    heldWrites.length = 0;
+  });
+
+  it('a production build starts unconfigured, out of demo mode', async () => {
+    const config = await launch();
+    await config.hydrate();
+    expect(config.getConfig().mock).toBe(false);
+    expect(config.isConfigured()).toBe(false);
+  });
+
+  it('entering switches to the mock backend at once and is persisted', async () => {
+    const config = await launch();
+    await config.hydrate();
+    const seen: boolean[] = [];
+    config.subscribe((c) => seen.push(c.mock));
+
+    await config.enterDemoMode();
+    expect(config.getConfig().mock).toBe(true);
+    expect(config.isDemoMode()).toBe(true);
+    expect(config.isConfigured()).toBe(true);
+    expect(config.hasController()).toBe(true);
+    expect(seen).toEqual([true]);
+    expect(store.get('kc.demoMode')).toBe('1');
+  });
+
+  it('never writes the placeholder connection over the real host/token keys', async () => {
+    const config = await launch();
+    await config.hydrate();
+    await config.enterDemoMode();
+    expect(store.has('kc.apiBase')).toBe(false);
+    expect(store.has('kc.devToken')).toBe(false);
+    // ...and the placeholder host can never resolve.
+    expect(config.getConfig().host).toMatch(/\.invalid$/);
+  });
+
+  it('survives a restart', async () => {
+    const config = await launch();
+    await config.hydrate();
+    await config.enterDemoMode();
+
+    const next = await launch();
+    expect(next.getConfig().mock).toBe(false); // not until hydrated
+    await next.hydrate();
+    expect(next.getConfig().mock).toBe(true);
+    expect(next.isConfigured()).toBe(true);
+  });
+
+  it('exiting returns to onboarding, and stays out after a restart', async () => {
+    const config = await launch();
+    await config.hydrate();
+    await config.enterDemoMode();
+    await config.exitDemoMode();
+    expect(config.getConfig().mock).toBe(false);
+    expect(config.getConfig().host).toBe('');
+    expect(config.getConfig().controllerHost).toBe('');
+    expect(config.isConfigured()).toBe(false);
+
+    const next = await launch();
+    await next.hydrate();
+    expect(next.getConfig().mock).toBe(false);
+    expect(next.isConfigured()).toBe(false);
+  });
+
+  it('exiting restores a real connection saved before the demo', async () => {
+    store.set('kc.apiBase', 'https://ws.example');
+    store.set('kc.devToken', 'api-token');
+    const config = await launch();
+    await config.hydrate();
+    await config.enterDemoMode();
+    expect(config.getConfig().host).not.toBe('https://ws.example');
+    await config.exitDemoMode();
+    expect(config.getConfig().host).toBe('https://ws.example');
+    expect(config.getConfig().token).toBe('api-token');
+    expect(config.getConfig().mock).toBe(false);
+  });
+
+  it('keeps the Notifications choice across entering and leaving', async () => {
+    store.set('kc.pushEnabled', '0');
+    const config = await launch();
+    await config.hydrate();
+    await config.enterDemoMode();
+    expect(config.getConfig().pushEnabled).toBe(false);
+    await config.exitDemoMode();
+    expect(config.getConfig().pushEnabled).toBe(false);
+  });
+
+  it('Disconnect also ends demo mode, so no path leaves the app stuck in it', async () => {
+    const config = await launch();
+    await config.hydrate();
+    await config.enterDemoMode();
+    await config.clearConnection();
+    expect(config.getConfig().mock).toBe(false);
+    expect(config.isConfigured()).toBe(false);
+    const next = await launch();
+    await next.hydrate();
+    expect(next.getConfig().mock).toBe(false);
+  });
+
+  it('a normal connection is unaffected by the demo flag being absent', async () => {
+    const config = await launch();
+    await config.hydrate();
+    await config.saveConnection('https://ws.example/', ' api-token ');
+    const next = await launch();
+    await next.hydrate();
+    expect(next.getConfig()).toMatchObject({ host: 'https://ws.example', token: 'api-token', mock: false });
+  });
+});

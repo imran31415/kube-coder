@@ -1,7 +1,14 @@
 /**
  * Connection config: the workspace host URL and the Bearer API token, plus a
- * "mock" flag used by the demo/screenshot build. Backed by secure storage on
- * native (token) and AsyncStorage (host/flags).
+ * "mock" flag for demo mode. Backed by secure storage on native (token) and
+ * AsyncStorage (host/flags).
+ *
+ * Demo mode (`mock`) serves every API call from src/mock with no network. It is
+ * reachable two ways: at build time (EXPO_PUBLIC_MOCK=1, the screenshot/web
+ * build) and at RUNTIME from onboarding's "Try the demo" button, which is how
+ * an App Store reviewer with no workspace sees every feature (App Review
+ * 2.1(a)). The runtime choice is persisted, so it survives a restart, and
+ * Settings → "Exit demo mode" returns to host/token entry.
  *
  * A tiny pub/sub lets React screens re-render when config changes without
  * pulling in a heavier state library.
@@ -21,6 +28,17 @@ const CTRL_TOKEN_KEY = 'kc.controllerToken';
 // connection, so disconnecting or switching workspaces leaves it as it was.
 // Stored as '0' / '1'; anything else (including never set) means on.
 const PUSH_KEY = 'kc.pushEnabled';
+// Runtime demo mode ('1' = on). Kept apart from the real host/token, which
+// demo mode never reads or writes: leaving the demo restores whatever real
+// connection was saved (normally none, so the user lands on onboarding).
+const DEMO_MODE_KEY = 'kc.demoMode';
+
+// The placeholder connection demo mode runs under. Nothing is ever sent to
+// these: every client call short-circuits on `mock` before it builds a URL.
+// `.invalid` (RFC 2606) can never resolve, so a call that slipped through would
+// fail at once instead of reaching a stranger's server.
+export const MOCK_HOST = 'https://demo.kube-coder.invalid';
+export const MOCK_CONTROLLER_HOST = 'https://controller.kube-coder.invalid';
 
 // The project's public, read-only demo workspace (AUTH_MODE=none) — reached via
 // the "Explore the public demo" button on onboarding. Override for a fork with
@@ -64,19 +82,34 @@ const FORCE_HOST = (process.env.EXPO_PUBLIC_HOST ?? '').trim().replace(/\/+$/, '
 const FORCE_TOKEN = (process.env.EXPO_PUBLIC_TOKEN ?? '').trim();
 const FORCE_CONN = !FORCE_MOCK && !!FORCE_HOST && !!FORCE_TOKEN;
 
-let state: Config = {
-  host: FORCE_MOCK ? 'https://demo.kube-coder.app' : FORCE_CONN ? FORCE_HOST : '',
-  token: FORCE_MOCK ? 'demo-token' : FORCE_CONN ? FORCE_TOKEN : '',
-  // Mock build shows the Controller tab from mock data; real launches start
-  // without a controller until the user adds one.
-  controllerHost: FORCE_MOCK ? 'https://controller.kube-coder.app' : '',
-  controllerToken: FORCE_MOCK ? 'demo-controller-token' : '',
-  mock: FORCE_MOCK,
+/** The demo connection, layered over `base` (which keeps pushEnabled). The
+ *  demo shows the Controller tab from mock data too. */
+function demoState(base: Config): Config {
+  return {
+    ...base,
+    host: MOCK_HOST,
+    token: 'demo-token',
+    controllerHost: MOCK_CONTROLLER_HOST,
+    controllerToken: 'demo-controller-token',
+    mock: true,
+    loaded: true,
+  };
+}
+
+const EMPTY: Config = {
+  host: FORCE_CONN ? FORCE_HOST : '',
+  token: FORCE_CONN ? FORCE_TOKEN : '',
+  // Real launches start without a controller until the user adds one.
+  controllerHost: '',
+  controllerToken: '',
+  mock: false,
   // Until hydrate() reads the saved choice — which it does even for a seeded
   // build, so a kiosk phone that switched push off stays off.
   pushEnabled: true,
-  loaded: FORCE_MOCK || FORCE_CONN, // a seeded build needs no async hydration
+  loaded: FORCE_CONN, // a seeded build needs no async hydration
 };
+
+let state: Config = FORCE_MOCK ? demoState(EMPTY) : EMPTY;
 
 type Listener = (c: Config) => void;
 const listeners = new Set<Listener>();
@@ -104,14 +137,22 @@ export async function hydrate(): Promise<void> {
     }
     return;
   }
-  const [host, token, ctrlHost, ctrlToken, push] = await Promise.all([
+  state = await readStored();
+  emit();
+}
+
+/** The saved connection as the next launch would see it: demo mode when its
+ *  flag is set, otherwise the real host/token (possibly empty → onboarding). */
+async function readStored(): Promise<Config> {
+  const [host, token, ctrlHost, ctrlToken, push, demo] = await Promise.all([
     getItem(HOST_KEY),
     getSecret(TOKEN_KEY),
     getItem(CTRL_HOST_KEY),
     getSecret(CTRL_TOKEN_KEY),
     getItem(PUSH_KEY),
+    getItem(DEMO_MODE_KEY),
   ]);
-  state = {
+  const real: Config = {
     host: host ?? '',
     token: token ?? '',
     controllerHost: ctrlHost ?? '',
@@ -120,7 +161,29 @@ export async function hydrate(): Promise<void> {
     pushEnabled: push !== '0',
     loaded: true,
   };
+  return demo === '1' ? demoState(real) : real;
+}
+
+/** Switch to demo mode: sample data, no network, no account. Persisted, so the
+ *  app reopens in the demo until the user exits it from Settings. */
+export async function enterDemoMode(): Promise<void> {
+  state = demoState(state);
   emit();
+  await setItem(DEMO_MODE_KEY, '1');
+}
+
+/** Leave demo mode and go back to the saved real connection — normally none,
+ *  which lands on onboarding's host/token entry. Also leaves a build-time
+ *  (EXPO_PUBLIC_MOCK) demo for this session. */
+export async function exitDemoMode(): Promise<void> {
+  await setItem(DEMO_MODE_KEY, '');
+  state = await readStored();
+  emit();
+}
+
+/** True when the app is showing demo data rather than a real workspace. */
+export function isDemoMode(c: Config = state): boolean {
+  return c.mock;
 }
 
 /** Save the Notifications switch. The in-memory value flips BEFORE the write,
@@ -141,8 +204,12 @@ export async function saveConnection(host: string, token: string): Promise<void>
 }
 
 export async function clearConnection(): Promise<void> {
-  await Promise.all([setItem(HOST_KEY, ''), deleteSecret(TOKEN_KEY)]);
-  state = { ...state, host: '', token: '', loaded: true };
+  // Disconnecting also ends demo mode, so no path out of Settings can leave
+  // the app stuck in the demo.
+  await Promise.all([setItem(HOST_KEY, ''), deleteSecret(TOKEN_KEY), setItem(DEMO_MODE_KEY, '')]);
+  state = state.mock
+    ? { ...state, host: '', token: '', controllerHost: '', controllerToken: '', mock: false, loaded: true }
+    : { ...state, host: '', token: '', loaded: true };
   emit();
 }
 

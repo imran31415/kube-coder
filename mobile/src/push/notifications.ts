@@ -79,8 +79,10 @@ export async function registerForPush(): Promise<void> {
     // The desktop app (#833) raises its own notifications from the Feed; it
     // has no Expo push token and must not prompt for web push permission.
     if (isDesktop()) return;
-    const { host, token, pushEnabled } = getConfig();
+    const { host, token, pushEnabled, mock } = getConfig();
     if (!host || !token) return; // not connected yet — register after onboarding
+    // Demo mode has no workspace to push from: never prompt for permission.
+    if (mock) return;
     if (!pushEnabled) return; // switched off: don't even ask for permission
 
     const existing = await Notifications.getPermissionsAsync();
