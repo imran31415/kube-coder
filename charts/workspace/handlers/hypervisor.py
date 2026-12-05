@@ -97,7 +97,9 @@ class HypervisorRoutes:
             # route when this is false. Rides the Hypervisor, so it's never true
             # when the Hypervisor is unavailable.
             'ctoEnabled': handlers.server.cto_available(),
-            'defaultAssistant': handlers.server.HYPERVISOR_DEFAULT_ASSISTANT,
+            # The user's own default agent (#958) when set, else the
+            # operator's. resolve_assistant below applies the same rule.
+            'defaultAssistant': handlers.server.hypervisor_default_assistant(),
             'workdir': handlers.server.HYPERVISOR_WORKDIR,
             'readOnly': handlers.server.READONLY_MODE,
             'assistants': handlers.server.ClaudeTaskManager.available_assistants(),
@@ -326,7 +328,7 @@ class HypervisorRoutes:
                            assistant=str(data.get('assistant') or ''))
             return
         assistant = handlers.server.ClaudeTaskManager.resolve_assistant(
-            data.get('assistant') or p_assistant or handlers.server.HYPERVISOR_DEFAULT_ASSISTANT)
+            data.get('assistant') or p_assistant or handlers.server.hypervisor_default_assistant())
         # Per-thread model choice (#308) — validated against the assistant's
         # allow-list; '' when the assistant offers no choice (adapter default).
         model = handlers.server.ClaudeTaskManager.resolve_model(

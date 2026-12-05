@@ -6,6 +6,10 @@ import {
   submitClaudeConnectCode,
   pollClaudeConnect,
   cancelClaudeConnect,
+  startAntigravityConnect,
+  submitAntigravityConnectCode,
+  pollAntigravityConnect,
+  cancelAntigravityConnect,
 } from './subscriptions';
 
 const realFetch = globalThis.fetch;
@@ -87,5 +91,22 @@ describe('claude connect api', () => {
     await cancelClaudeConnect();
     expect(calls[0].url).toContain('/api/subscriptions/claude/login/cancel');
     expect(calls[0].method).toBe('POST');
+  });
+});
+
+describe('antigravity connect api (#958)', () => {
+  it('hits the four antigravity login endpoints with POST', async () => {
+    const calls = capture({ url: 'https://accounts.google.com/o', in_progress: true, ok: true, connected: false });
+    const r = await startAntigravityConnect();
+    expect(r.url).toContain('accounts.google.com');
+    await submitAntigravityConnectCode('4/abc');
+    await pollAntigravityConnect();
+    await cancelAntigravityConnect();
+    expect(calls.map((c) => [c.url.replace(/^.*\/api/, '/api'), c.method])).toEqual([
+      ['/api/subscriptions/antigravity/login/start', 'POST'],
+      ['/api/subscriptions/antigravity/login/code', 'POST'],
+      ['/api/subscriptions/antigravity/login/poll', 'POST'],
+      ['/api/subscriptions/antigravity/login/cancel', 'POST'],
+    ]);
   });
 });

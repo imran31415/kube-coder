@@ -71,6 +71,7 @@ CLASSES: Tuple[str, ...] = ('input', 'cache_read', 'cache_write', 'output')
 #: transcript covers Builds, which have no stream at all.
 SOURCE_STREAM = 'claude_stream'
 SOURCE_TRANSCRIPT = 'claude_transcript'
+SOURCE_AGY_STREAM = 'antigravity_stream'
 
 #: Coverage markers — a 0 must be distinguishable from "never measured".
 COVERAGE_MEASURED = 'measured'            # instrumented; 0 means 0
@@ -97,6 +98,13 @@ COVERAGE_NO_SESSION = 'no_session_id'     # Claude, but no session id to read
 #: this question is answerable in one run. If it does, map it in the adapter and
 #: add the id here; the coverage marker then flips for both surfaces at once.
 INSTRUMENTED_ASSISTANTS = frozenset({'claude'})
+
+#: Assistants whose CHAT threads report usage, a superset of the above.
+#: Antigravity (#958) prints a per-turn `usage` block on its `--output-format
+#: stream-json` result event (input / output / thinking / cache-read tokens),
+#: which the Hypervisor adapter reads. Its Builds run the interactive TUI and
+#: write no transcript this module reads, so it stays out of the Build set.
+THREAD_INSTRUMENTED_ASSISTANTS = INSTRUMENTED_ASSISTANTS | frozenset({'antigravity'})
 
 #: Cap on retained warning strings per ledger — bounded so a persistently
 #: broken transcript can't grow task.json without limit.
@@ -158,6 +166,18 @@ def assistant_coverage(assistant: Optional[str]) -> str:
 
 def is_instrumented(assistant: Optional[str]) -> bool:
     return (assistant or '') in INSTRUMENTED_ASSISTANTS
+
+
+def thread_coverage(assistant: Optional[str]) -> str:
+    """assistant_coverage for a Hypervisor CHAT thread, whose stream may be
+    measured even where the assistant's Builds are not (see
+    THREAD_INSTRUMENTED_ASSISTANTS)."""
+    return (COVERAGE_MEASURED if (assistant or '') in THREAD_INSTRUMENTED_ASSISTANTS
+            else COVERAGE_NOT_INSTRUMENTED)
+
+
+def is_thread_instrumented(assistant: Optional[str]) -> bool:
+    return (assistant or '') in THREAD_INSTRUMENTED_ASSISTANTS
 
 
 # ── usage dicts ──────────────────────────────────────────────────────────────
@@ -390,6 +410,44 @@ def usage_from_stream_result(obj: Any,
     name = _model_name(fallback_model)
     add_usage(out, {**cls, 'records': 1,
                     'by_model': {name: {**cls, 'records': 1}}})
+    return out
+
+
+#: Antigravity (`agy`) result-event `usage` keys (agy 1.5.15 headless docs).
+_AGY_USAGE_KEYS = ('input_tokens', 'output_tokens', 'thinking_tokens',
+                   'cache_read_tokens', 'total_tokens')
+
+
+def usage_from_agy_result(obj: Any, model: str = '') -> Optional[Dict[str, Any]]:
+    """A turn's usage from an Antigravity `result` event's `usage` block, or
+    None when the event carries none (#958).
+
+    agy reports Gemini-style counts, which differ from Anthropic's in two ways
+    that matter for pricing:
+
+    * `input_tokens` INCLUDES `cache_read_tokens` (Gemini's prompt count
+      covers the cached part), so fresh input is the difference. Counting both
+      as-is would bill the cached prefix twice.
+    * `thinking_tokens` is already inside `output_tokens`: the documented
+      example has total = input + output exactly (10302 + 582 = 10884) with
+      551 thinking tokens, so adding thinking again would double it.
+
+    Gemini has no cache-WRITE charge on this path, so that class stays 0. A
+    turn that failed before any model call reports all zeros, which is still a
+    measurement (0 means 0) and is returned as such.
+    """
+    if not isinstance(obj, dict):
+        return None
+    u = obj.get('usage')
+    if not isinstance(u, dict) or not any(k in u for k in _AGY_USAGE_KEYS):
+        return None
+    cache_read = _int(u.get('cache_read_tokens'))
+    fresh = max(0, _int(u.get('input_tokens')) - cache_read)
+    cls = {'input': fresh, 'cache_read': cache_read, 'cache_write': 0,
+           'output': _int(u.get('output_tokens'))}
+    out = empty_usage(source=SOURCE_AGY_STREAM, coverage=COVERAGE_MEASURED)
+    add_usage(out, {**cls, 'records': 1,
+                    'by_model': {_model_name(model): {**cls, 'records': 1}}})
     return out
 
 

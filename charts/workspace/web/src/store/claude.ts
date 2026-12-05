@@ -17,10 +17,15 @@ export const claudeReady = signal<boolean | null>(null);
 // while a failed probe still releases them rather than locking them forever.
 export const claudeProbed = signal(false);
 
+// Same idea for Antigravity (#958): a Gemini key OR a Google sign-in. Filled by
+// the same probe; stays `null` against an older server that doesn't report it.
+export const antigravityReady = signal<boolean | null>(null);
+
 export async function refreshClaudeReady(): Promise<boolean | null> {
   try {
     const r = await getSubscriptions();
     claudeReady.value = !!r.claude_ready;
+    if (typeof r.antigravity_ready === 'boolean') antigravityReady.value = r.antigravity_ready;
   } catch {
     // Server unreachable (tests, dev_server, outage) — leave the last-known
     // value. Never flip a real user into the gated state on a transient error.
@@ -28,4 +33,10 @@ export async function refreshClaudeReady(): Promise<boolean | null> {
     claudeProbed.value = true;
   }
   return claudeReady.value;
+}
+
+/** Re-probe readiness (one request covers every agent) and return Antigravity's. */
+export async function refreshAntigravityReady(): Promise<boolean | null> {
+  await refreshClaudeReady();
+  return antigravityReady.value;
 }

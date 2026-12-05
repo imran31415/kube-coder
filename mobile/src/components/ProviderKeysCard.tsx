@@ -20,11 +20,20 @@ import {
   dashboardUrl,
   setProviderKey,
   deleteProviderKey,
+  getSubscriptions,
+  getDefaultAssistant,
+  setDefaultAssistant,
+  listAssistants,
+  type Assistant,
+  type DefaultAssistantView,
   type ProviderVar,
   type ProviderKeysView,
+  type SubscriptionStatus,
 } from '../api/client';
 import { colors, font, radius, space } from '../theme';
 import { Button, Card, Label } from './ui';
+import { SearchPicker } from './SearchPicker';
+import { isAssistantReady } from '../util/assistantReady';
 import type { HypervisorConfig } from '../api/types';
 import { openLink } from '../util/openLink';
 
@@ -34,6 +43,7 @@ const PROVIDERS: { var: ProviderVar; label: string; hint: string }[] = [
   { var: 'DEEPSEEK_API_KEY', label: 'DeepSeek', hint: 'DeepSeek API' },
   { var: 'ANTHROPIC_API_KEY', label: 'Anthropic', hint: 'Overrides the Claude oauth default' },
   { var: 'OPENAI_API_KEY', label: 'OpenAI', hint: 'Whisper transcription for the voice mic' },
+  { var: 'GEMINI_API_KEY', label: 'Gemini (Antigravity)', hint: 'Antigravity uses the Gemini API with this key instead of Google sign-in' },
 ];
 
 export function ProviderKeysCard({ readOnly }: { readOnly?: boolean }) {
@@ -42,12 +52,18 @@ export function ProviderKeysCard({ readOnly }: { readOnly?: boolean }) {
   const [linkError, setLinkError] = useState<string | null>(null);
   const [view, setView] = useState<ProviderKeysView | null>(null);
   const [editing, setEditing] = useState<ProviderVar | null>(null);
+  const [agy, setAgy] = useState<SubscriptionStatus | null>(null);
 
   async function refresh() {
     try {
       setView(await listProviderKeys());
     } catch {
       // server unavailable — leave null
+    }
+    try {
+      setAgy((await getSubscriptions()).subscriptions.antigravity ?? null);
+    } catch {
+      // older server / unavailable — no Antigravity block
     }
   }
   useEffect(() => { void refresh(); }, []);
@@ -77,6 +93,8 @@ export function ProviderKeysCard({ readOnly }: { readOnly?: boolean }) {
           {helpAgent === id && <Text style={styles.help}>{help.instructions.replaceAll('below', 'in Provider settings')}</Text>}
         </View>
       ))}
+      <DefaultAgentPicker readOnly={readOnly} />
+      {agy && agy.available !== false ? <AntigravityStatus st={agy} /> : null}
       <Text style={styles.help}>
         Set your own model-provider keys for this workspace. Used the next time an assistant runs — no
         redeploy. Leave unset to use the workspace default.
@@ -107,6 +125,87 @@ export function ProviderKeysCard({ readOnly }: { readOnly?: boolean }) {
         onDone={async () => { setEditing(null); await refresh(); }}
       />
     </Card>
+  );
+}
+
+/** Antigravity's sign-in state (#958). `agy` has no headless sign-out, so a
+ *  signed-in row explains the terminal step instead of offering a button. */
+function AntigravityStatus({ st }: { st: SubscriptionStatus }) {
+  const state = st.logged_in ? 'Google · signed in' : st.unknown ? 'status unknown' : 'not signed in';
+  return (
+    <View style={{ gap: space.xs }}>
+      <View style={styles.row}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.provName}>Antigravity</Text>
+          <Text style={[styles.provState, { color: st.logged_in || st.api_key ? colors.success : colors.textFaint }]}>
+            {state}{st.api_key ? ' · API key in use' : ''}
+          </Text>
+        </View>
+      </View>
+      <Text style={styles.help}>
+        {st.logged_in
+          ? 'To sign out of Google, open the workspace terminal, run agy, then type /logout.'
+          : st.api_key
+            ? 'Antigravity uses the saved Gemini key. Clear it below to use Google sign-in.'
+            : 'Sign in with Google from Workspace sign-in options, or save a Gemini key below.'}
+      </Text>
+    </View>
+  );
+}
+
+/** The agent new chats and Builds start on (#958). Only ready agents are
+ *  offered: a default that can't run would fail every new chat. */
+function DefaultAgentPicker({ readOnly }: { readOnly?: boolean }) {
+  const [view, setView] = useState<DefaultAssistantView | null>(null);
+  const [assistants, setAssistants] = useState<Assistant[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void Promise.all([getDefaultAssistant(), listAssistants()])
+      .then(([v, list]) => {
+        if (!live) return;
+        setView(v);
+        setAssistants(list);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  if (!view) return null;
+  const labelOf = (id: string) => assistants.find((a) => a.id === id)?.label || id;
+  const options = assistants
+    .filter((a) => isAssistantReady(a) || a.id === view.default_assistant)
+    .map((a) => ({ value: a.id, label: a.label || a.id }));
+
+  async function choose(next: string) {
+    if (!view || next === view.default_assistant) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setView(await setDefaultAssistant(next));
+    } catch (e) {
+      setError(`Couldn't change it: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={{ gap: space.xs }}>
+      <SearchPicker
+        label="Default agent"
+        icon="sparkles-outline"
+        value={view.default_assistant}
+        options={options}
+        emptyLabel={`Workspace default (${labelOf(view.workspace_default)})`}
+        onChange={(v) => void choose(v)}
+        disabled={readOnly || busy}
+      />
+      <Text style={styles.help}>New chats and Builds start on {labelOf(view.effective)}.</Text>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+    </View>
   );
 }
 

@@ -15,6 +15,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -203,9 +204,33 @@ class RealProviderInstallDirTests(unittest.TestCase):
         a = AnteProvider()
         self.assertIn(os.path.join('.ante', 'skills'), a._install_dir('user'))
 
-    def test_antigravity_not_writable(self):
+    def test_antigravity_dirs(self):
+        # agy's own layout (#958): ~/.gemini/config/skills for the user,
+        # .agents/skills in a checkout — not the old ~/.antigravity guess.
         ag = AntigravityProvider()
-        self.assertFalse(ag.writable())  # disabled stub
+        with mock.patch.dict(os.environ, {'KC_GEMINI_DIR': '/x/.gemini',
+                                          'KC_SKILLS_PROJECT_ROOTS': '/x/none'}):
+            self.assertEqual(ag._install_dir('user'), '/x/.gemini/config/skills')
+            self.assertTrue(ag.writable())
+            self.assertEqual(ag.scan_roots(), [('user', '/x/.gemini/config/skills')])
+            self.assertEqual(ag._install_dir('project'), '/x/none/.agents/skills')
+        self.assertIsNone(ag._install_dir('plugin'))
+
+    def test_antigravity_install_roundtrip(self):
+        # A skill written for agy is found again by its own scan.
+        import tempfile, shutil
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        rec = SkillRecord(name='deploy-it', description='Deploys it.',
+                          body='Run make deploy.\n')
+        with mock.patch.dict(os.environ, {'KC_GEMINI_DIR': tmp,
+                                          'KC_SKILLS_PROJECT_ROOTS': tmp + '/none'}):
+            ag = AntigravityProvider()
+            path = ag.install(rec)
+            self.assertEqual(path, os.path.join(tmp, 'config', 'skills',
+                                                'deploy-it', 'SKILL.md'))
+            names = [r.name for r in ag.scan()]
+        self.assertEqual(names, ['deploy-it'])
 
 
 if __name__ == '__main__':

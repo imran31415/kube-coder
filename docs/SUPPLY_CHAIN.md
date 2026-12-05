@@ -36,15 +36,23 @@ mismatch** (download → verify → install; no `curl | bash`, no `curl | tar`):
 | sqlite-vec | `devlaptop` | release `checksums.txt` (reversed `<file> <hash>` layout) |
 | librefang | `devlaptop` | per-asset `.tar.gz.sha256` sidecar |
 | Ante | `devlaptop` | pinned release `manifest.json` `sha256` (download tarball direct, no installer pipe) |
+| Antigravity (`agy`) | `devlaptop` | per-arch `sha512` pinned as `AGY_SHA512_{AMD64,ARM64}`, read from the vendor's release manifest (`…/manifests/linux_<arch>.json`: `version`, versioned `url`, `sha512`); tarball downloaded direct, no installer pipe |
 | docker-compose, kubectl | `devlaptop` | vendor-published `.sha256` |
 | helm, kubectl | `provisioner` | `get.helm.sh` `.sha256sum` / `dl.k8s.io` `.sha256` |
 
-**Accepted exception (one):** **Antigravity (`agy`)** is distributed *only* as a
-`curl | bash` installer that resolves `latest` server-side with no versioned URL
-and no published per-artifact checksum, so there is nothing to pin or verify. It
-is documented here and marked `# SUPPLY-CHAIN … ACCEPTED EXCEPTION` in the
-Dockerfile; it will be pinned the moment the vendor exposes a versioned URL +
-checksum.
+**No accepted exceptions remain.** Antigravity (`agy`) used to be one: it was
+installed with the vendor's `curl | bash` installer, which always takes the
+latest release. That installer reads a per-platform release manifest whose
+`url` is a versioned, build-numbered object and whose `sha512` is its digest,
+so since #958 the Dockerfile pins `AGY_VERSION`, `AGY_BUILD` and both digests
+and verifies the tarball itself. Renovate does not bump it yet (the URL carries
+a build number the version alone does not give); the Dockerfile comment says
+how to bump it by hand.
+
+Note that agy updates itself at run time (it stages a new binary under
+`/home/dev/.antigravity/bin`). The image pin fixes what a fresh pod starts
+with — start.sh re-seeds the PVC copy from the image whenever they differ — not
+what agy may download later.
 
 Each pinned `ARG *_VERSION` in the Dockerfile carries a `# renovate:` annotation
 naming its datasource, so Renovate's custom manager can resolve upgrades.

@@ -463,6 +463,17 @@ tests:
             name: KC_ANTIGRAVITY_MODEL
             value: "gemini-3-pro"
 
+  - it: injects Antigravity effort env when antigravity.effort is set (#958)
+    template: templates/deployment.yaml
+    set:
+      assistant.antigravity.effort: xhigh
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KC_ANTIGRAVITY_EFFORT
+            value: "xhigh"
+
   - it: injects fallback env when fallback.baseUrl is set
     template: templates/deployment.yaml
     set:

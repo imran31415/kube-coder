@@ -37,7 +37,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_available_efforts_empty_hides_selector(self):
         for a in ('opencode-openrouter', 'opencode-deepseek', 'ante',
-                  'librefang', 'antigravity', 'unknown'):
+                  'librefang', 'unknown'):
             self.assertEqual(CTM.available_efforts(a), [])
 
     def test_default_effort_is_high(self):

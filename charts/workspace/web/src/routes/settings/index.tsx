@@ -7,6 +7,7 @@ import { Button } from '../../components/primitives/Button';
 import { Icon, type IconName } from '../../components/Icon';
 import { GitSection } from './GitSection';
 import { ProviderKeysSection } from './ProviderKeysSection';
+import { DefaultAgentSection } from './DefaultAgentSection';
 import { McpServersSection } from './McpServersSection';
 import { MessagingSection } from './MessagingSection';
 import { BrowserSection } from './BrowserSection';
@@ -248,6 +249,7 @@ function GroupSections({ slug }: { slug: string }) {
     case 'providers':
       return (
         <>
+          <Anchor id="default-agent"><DefaultAgentSection /></Anchor>
           <Anchor id="providers"><ProviderKeysSection /></Anchor>
           <Anchor id="mcp"><McpServersSection /></Anchor>
         </>
