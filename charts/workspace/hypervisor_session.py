@@ -1379,7 +1379,10 @@ class AntigravityAdapter(_StructuredCliAdapter):
                 '--dangerously-skip-permissions']
         # A per-thread model (#308) wins over the pod default; read fresh each
         # turn so a mid-session switch takes effect on the next turn.
-        model = (ctx.get('model') or os.environ.get('KC_ANTIGRAVITY_MODEL', '')).strip()
+        # agy_usable_model swaps a model the account no longer offers (a
+        # thread saved on the old hard-coded Neon default) for its default.
+        model = runtimes.agy_usable_model(
+            ctx.get('model') or os.environ.get('KC_ANTIGRAVITY_MODEL', ''))
         if model:
             argv += ['--model', model]
         # Reasoning effort (#362), clamped first to the assistant ceiling and

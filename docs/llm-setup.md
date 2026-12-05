@@ -289,13 +289,21 @@ waiting a minute for a pasted code.
 
 ### Models and effort
 
-The model picker offers `gemini-4-neon` (Gemini 4 Neon, the default),
-`gemini-4-hydrogen`, `gemini-4-carbon` and `gemini-3.8-flash`
-(`assistant.antigravity.model` / `KC_ANTIGRAVITY_MODELS` change this). Which
-ones work depends on the account's plan or API key. Effort defaults to
-`medium`, Neon's own default. agy rejects an effort its model does not offer,
-so the level is clamped per model: Neon and Hydrogen go up to `xhigh`, Carbon
-and Flash up to `high`, and `max` becomes the model's ceiling.
+The model picker offers the models the signed-in account actually has, read
+from `agy models` (cached for ten minutes). Known models keep the order
+`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-3.8-flash`, and
+the first one the account offers is the default. A Google sign-in on some plans
+lists only Hydrogen, for example, so Hydrogen becomes the default there. A chat
+saved on a model the account no longer offers moves to that default on its next
+turn. When agy can't answer (not signed in, or a timeout), the picker shows
+those four models. `assistant.antigravity.model` pins the default, and
+`KC_ANTIGRAVITY_MODELS` replaces the list.
+
+Effort defaults to `medium`. agy rejects an effort level its model does not
+offer, so the level is lowered to the model's ceiling. That ceiling is the
+highest effort `agy models` lists for the model. If agy can't answer, Neon and
+Hydrogen go up to `xhigh` and Carbon and Flash to `high`. A model listed with no
+effort levels gets no `--effort` flag.
 
 ### Tools, MCP servers and skills
 

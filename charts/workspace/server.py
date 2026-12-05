@@ -446,8 +446,6 @@ _OPENCODE_ZEN_FREE_MODELS = runtimes.OPENCODE_ZEN_FREE_MODELS
 _OPENCODE_ZEN_DEFAULT_MODEL = runtimes.OPENCODE_ZEN_DEFAULT_MODEL
 _DSH_MODELS = runtimes.DSH_MODELS
 _DSH_DEFAULT_MODEL = runtimes.DSH_DEFAULT_MODEL
-_AGY_MODELS = runtimes.AGY_MODELS
-_AGY_DEFAULT_MODEL = runtimes.AGY_DEFAULT_MODEL
 # Short context note pasted as the first message of a new chat, so the agent
 # knows its role + that it has the dashboard tools. Kept terse on purpose —
 # a big preamble front-loads noise and some CLIs handle it poorly.
@@ -2579,7 +2577,9 @@ class ClaudeTaskManager:
         if shutil.which('agy'):
             out.append(dict(
                 ClaudeTaskManager.ASSISTANTS['antigravity'],
-                model=os.environ.get('KC_ANTIGRAVITY_MODEL') or _AGY_DEFAULT_MODEL,
+                # The account's own default (#958 follow-up): what `agy
+                # models` lists, not a hard-coded Neon the plan may lack.
+                model=ClaudeTaskManager.available_models('antigravity')[0],
             ))
         # Codex — listed only when its CLI is resolvable (older images predate
         # it). Auth is ChatGPT OAuth (`codex login` once in the pod), so binary
@@ -2763,10 +2763,12 @@ class ClaudeTaskManager:
             return _dedup_keep_order([default, *_DSH_MODELS])
         if assistant_id == 'antigravity':
             # agy's own ids without the effort suffix (#958): effort is its own
-            # selector, sent as `--effort`. Gemini 4 Neon first, unless the
-            # operator pinned a different default with KC_ANTIGRAVITY_MODEL.
-            default = os.environ.get('KC_ANTIGRAVITY_MODEL') or _AGY_DEFAULT_MODEL
-            return _dedup_keep_order([default, *_AGY_MODELS])
+            # selector, sent as `--effort`. The models the signed-in account
+            # lists (`agy models`, cached), Neon first when offered, unless the
+            # operator pinned a default with KC_ANTIGRAVITY_MODEL; the static
+            # catalog only when agy cannot be asked.
+            return runtimes.agy_model_choices(
+                os.environ.get('KC_ANTIGRAVITY_MODEL', ''))
         return []
 
     @staticmethod

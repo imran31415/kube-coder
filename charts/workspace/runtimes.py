@@ -53,6 +53,13 @@ and #604 is a refactor that must not change a single emitted byte. Converging
 them is a deliberate follow-up, not a side effect of this one.
 """
 
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
 # ── Placeholders ─────────────────────────────────────────────────────────────
 MODEL = '{{model}}'    # resolved model id (with `model_prefix`), shell-quoted
 PROMPT = '{{prompt}}'  # the sub-agent's prompt, shell-quoted
@@ -97,9 +104,10 @@ DSH_DEFAULT_MODEL = DSH_MODELS[0]
 
 # Antigravity (#958) model ids, as `agy models` lists them without their
 # effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`; agy 1.5.15 accepts
-# the bare id with a separate `--effort`). Gemini 4 Neon is first, so it is the
-# default the chat and Build pickers offer. Which of these an account may use
-# depends on its plan; agy itself reports a model the account cannot use.
+# the bare id with a separate `--effort`). Which of these an account may use
+# depends on its plan, so the pickers follow the account's own listing
+# (agy_model_choices, below); this tuple orders it, Neon first, and is the
+# fallback when agy cannot be asked.
 AGY_MODELS = ('gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon',
               'gemini-3.8-flash')
 AGY_DEFAULT_MODEL = AGY_MODELS[0]
@@ -118,20 +126,133 @@ AGY_MODEL_EFFORT_CAP = {
 AGY_FALLBACK_EFFORT_CAP = 'high'
 _EFFORT_AXIS = ('low', 'medium', 'high', 'xhigh', 'max')
 
+# ── What the signed-in account actually offers ──────────────────────────────
+# The tables above are a guess about the plan. agy 1.5.24 on a Google sign-in
+# can list Hydrogen alone, and the hard-coded Neon default then fails every
+# turn with "invalid model selection (--model "gemini-4-neon" --effort
+# "medium"): --effort is not supported for model "gemini-4-neon"" — agy's
+# wording for a model it does not recognise at all. So `agy models` is the
+# source of truth whenever it answers, and the tables are the fallback when it
+# does not (no binary, not signed in, timeout).
+#
+# `agy models` prints `<id>\t<label>` lines, one per model×effort
+# (`gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)`), after a
+# "Fetching available models..." banner. A bare id with no effort suffix is a
+# model that takes no `--effort` at all.
+AGY_DISCOVERY_TTL = 600        # seconds a successful listing is reused
+AGY_DISCOVERY_FAIL_TTL = 60    # seconds before a failed listing is retried
+AGY_DISCOVERY_TIMEOUT = 20     # seconds `agy models` may take
+_AGY_ID_LINE = re.compile(r'^([a-z0-9][a-z0-9._-]*)\t')
+_AGY_CACHE = {'at': None, 'models': None}
+_AGY_CACHE_LOCK = threading.Lock()
+
+
+def parse_agy_models(text):
+    """`agy models` output → {model id: highest effort it lists, or ''}, in
+    listing order. '' marks a model listed only bare (no `--effort`)."""
+    out = {}
+    for line in (text or '').splitlines():
+        m = _AGY_ID_LINE.match(line)
+        if not m:
+            continue
+        model, level = m.group(1), ''
+        for lvl in _EFFORT_AXIS:
+            if model.endswith('-' + lvl):
+                model, level = model[:-len(lvl) - 1], lvl
+                break
+        prev = out.get(model)
+        if prev is None or (level and (not prev or
+                                       _EFFORT_AXIS.index(level) > _EFFORT_AXIS.index(prev))):
+            out[model] = level
+    return out
+
+
+def agy_cached_models():
+    """The last `agy models` answer without running agy; None if unknown."""
+    return _AGY_CACHE['models']
+
+
+def agy_account_models():
+    """{model: effort ceiling} the signed-in agy account offers, listing order;
+    None when agy cannot say. Cached (AGY_DISCOVERY_TTL), so a request path
+    pays for at most one ~2s `agy models` run per ten minutes."""
+    with _AGY_CACHE_LOCK:
+        at, models = _AGY_CACHE['at'], _AGY_CACHE['models']
+        ttl = AGY_DISCOVERY_TTL if models else AGY_DISCOVERY_FAIL_TTL
+        if at is not None and time.monotonic() - at < ttl:
+            return models
+        models = None
+        if shutil.which('agy'):
+            try:
+                proc = subprocess.run(
+                    ['agy', 'models'], capture_output=True, text=True,
+                    stdin=subprocess.DEVNULL, timeout=AGY_DISCOVERY_TIMEOUT)
+                if proc.returncode == 0:
+                    models = parse_agy_models(proc.stdout) or None
+            except (OSError, subprocess.SubprocessError):
+                models = None
+        _AGY_CACHE['at'], _AGY_CACHE['models'] = time.monotonic(), models
+        return models
+
+
+def reset_agy_account_models(models=None):
+    """Forget (or, for tests, preset) the cached account listing."""
+    with _AGY_CACHE_LOCK:
+        _AGY_CACHE['models'] = models
+        _AGY_CACHE['at'] = time.monotonic() if models is not None else None
+
+
+def agy_model_choices(pinned=''):
+    """Model ids for the pickers, default first: the operator's pin, then the
+    account's models (known ones in AGY_MODELS order, then any new ones agy
+    lists). Falls back to the static AGY_MODELS when agy cannot be asked."""
+    offered = agy_account_models()
+    if offered:
+        ordered = [m for m in AGY_MODELS if m in offered]
+        ordered += [m for m in offered if m not in ordered]
+    else:
+        ordered = list(AGY_MODELS)
+    pinned = (pinned or '').strip()
+    return ([pinned] if pinned else []) + [m for m in ordered if m != pinned]
+
+
+def agy_usable_model(model):
+    """`model` when the account offers it (or agy cannot say); otherwise the
+    account's default, so a thread saved on a model the plan no longer has —
+    every thread created while Neon was the hard-coded default — keeps
+    working instead of failing each turn. An operator's KC_ANTIGRAVITY_MODELS
+    list is theirs to own (it may name a custom model agy does not list), so
+    it turns the swap off."""
+    model = (model or '').strip()
+    if not model or (os.environ.get('KC_ANTIGRAVITY_MODELS') or '').strip():
+        return model
+    offered = agy_account_models()
+    if not offered or model in offered:
+        return model
+    return agy_model_choices()[0]
+
 
 def antigravity_effort(model, level):
     """The `--effort` value to hand agy for `model` at canonical `level`.
 
     '' when there is nothing safe to send: no model (agy picks its own, and
-    its effort range is unknown here) or no valid level. Otherwise the level
-    clamped DOWN to the model's ceiling — so a thread switched from Neon at
-    xhigh to Carbon keeps working, at high.
+    its effort range is unknown here), no valid level, or a model the account
+    listing shows without effort variants. Otherwise the level clamped DOWN to
+    the model's ceiling — the listed one when `agy models` has answered, else
+    AGY_MODEL_EFFORT_CAP — so a thread switched from Neon at xhigh to Carbon
+    keeps working, at high. Reads the cached listing only; never runs agy.
     """
     model = (model or '').strip()
     level = (level or '').strip().lower()
     if not model or level not in _EFFORT_AXIS:
         return ''
-    cap = AGY_MODEL_EFFORT_CAP.get(model, AGY_FALLBACK_EFFORT_CAP)
+    offered = agy_cached_models() or {}
+    if model in offered:
+        cap = offered[model]
+        if not cap:
+            return ''
+    else:
+        cap = AGY_MODEL_EFFORT_CAP.get(model, AGY_FALLBACK_EFFORT_CAP)
     if _EFFORT_AXIS.index(level) > _EFFORT_AXIS.index(cap):
         return cap
     return level
