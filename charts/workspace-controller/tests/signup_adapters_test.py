@@ -135,6 +135,24 @@ class BackendTest(unittest.TestCase):
         self.assertNotIn('ttlSecondsAfterFinished', created['spec'])
         self.assertEqual(created['spec']['template']['spec']['containers'][0]['env'], [{'name': 'GITOPS_COMMIT', 'value': 'a' * 40}])
 
+    def test_a_refused_job_logs_why_without_the_token(self):
+        manifest = {'metadata': {'labels': {}}, 'spec': {'template': {'spec': {'containers': [{'env': []}]}}}}
+        controller = Mock()
+        controller.KubectlError = type('KubectlError', (RuntimeError,), {})
+        controller.build_job_manifest.return_value = manifest
+        refusal = controller.KubectlError('kubectl apply failed')
+        refusal.stderr = "denied: image must be pinned by digest; env GITOPS_TOKEN value 'tok-123'"
+        controller._kubectl_apply.side_effect = refusal
+        controller._redact.side_effect = lambda text: text.replace('tok-123', '***')
+        backend = Backend(controller, 'https://auth.test', True)
+        backend.job = Mock(return_value=None)
+        with self.assertLogs('controller', 'INFO') as logs, self.assertRaises(SignupError) as raised:
+            backend.deploy({'slug': 'octocat', 'operationId': 'abc', 'attempt': 1, 'gitCommit': 'a' * 40})
+        self.assertEqual(raised.exception.code, 'deploy_failed')
+        record = next(r for r in logs.records if getattr(r, 'event', '') == 'signup_job_apply_failed')
+        self.assertIn('pinned by digest', record.fields['reason'])
+        self.assertNotIn('tok-123', record.fields['reason'])
+
     def test_publish_passes_the_signup_workspace_options(self):
         controller = Mock(WORKSPACE_DOMAIN='example.test')
         options = {'buildMode': 'kaniko', 'runtimeClassName': '', 'keeperImage': ''}

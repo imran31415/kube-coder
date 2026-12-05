@@ -132,6 +132,25 @@ class HelmSignupTest(unittest.TestCase):
         self.assertIn('- apiGroups: ["cert-manager.io"]\n  resources: ["certificates"]\n  verbs: ["get"]', text)
         self.assertIn('  signup_access.py: |\n', text)
 
+    def test_provisioner_holds_everything_it_binds_for_the_controller(self):
+        # The workspace chart binds the controller's ClusterRole in every
+        # tenant namespace, and Kubernetes refuses a binding that grants more
+        # than its creator holds. A rule added to the controller role but not
+        # to the provisioner's fails every workspace deploy at runtime.
+        import yaml
+        text = self.render('charts/workspace-controller', *self.SIGNUP)
+        roles = {d['metadata']['name']: d['rules'] for d in yaml.safe_load_all(text)
+                 if d and d.get('kind') == 'ClusterRole'}
+
+        def grants(rules):
+            return {(group, resource, verb) for rule in rules for group in rule.get('apiGroups', [])
+                    for resource in rule.get('resources', []) for verb in rule.get('verbs', [])}
+
+        held = grants(roles['workspace-provisioner'])
+        missing = {g for g in grants(roles['workspace-controller'])
+                   if g not in held and (g[0], g[1], '*') not in held}
+        self.assertEqual(missing, set())
+
     def test_dex_private_admin_api_and_shared_storage(self):
         text = self.render('charts/dex', '-f', str(ROOT / 'charts/dex/tests/test-values.yaml'))
         for expected in ('replicas: 2', 'type: kubernetes', 'tlsClientCA: /grpc/ca.crt', 'useLoginAsID: false', 'app: workspace-controller'):

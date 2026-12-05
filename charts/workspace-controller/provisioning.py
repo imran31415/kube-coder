@@ -116,19 +116,25 @@ class Provisioning:
 
     def retry(self, owner, admin=False, login=None):
         record = self.get(owner)
+        decision = {'state': 'allowed', 'via': 'admin'}
         if not admin:
             # Same rules as create: someone let in through a seat keeps it while
             # their record lives; a deleted workspace needs a new seat.
-            self.access.require(owner, (record or {}).get('login') or login)
+            decision = self.access.require(owner, (record or {}).get('login') or login)
         if not record or record['stage'] not in ('failed', 'deleted'):
             return record
         if record['stage'] == 'deleted':
             record.update(stage='identity', attempt=record['attempt'] + 1,
                           startedAt=time.time(), updatedAt=time.time(), error=None)
             try:
-                return self.store.save('owner-' + owner, record)
+                saved = self.store.save('owner-' + owner, record)
             except Conflict:
                 return self.get(owner)
+            # Recreating takes a seat exactly like creating: logged, and the
+            # waitlist entry goes, or a later deletion would put them back in
+            # line at their old place, ahead of everyone who joined since.
+            self._admitted(owner, decision)
+            return saved
         if not record.get('error', {}).get('retryable'):
             raise SignupError('identity_conflict')
         if time.time() - record['updatedAt'] < 15:

@@ -140,7 +140,12 @@ class Backend:
         manifest['spec'].pop('ttlSecondsAfterFinished', None)
         try:
             self.c._kubectl_apply(manifest)
-        except self.c.KubectlError:
+        except self.c.KubectlError as exc:
+            # The API's answer (an admission policy denial, a quota) is the only
+            # clue to why setup never started. The manifest carries the GitOps
+            # token, so the reason is redacted before it is logged.
+            event('controller', 'signup_job_apply_failed', logging.WARNING,
+                  operation_id=record['operationId'], reason=self.c._redact(exc.stderr or str(exc))[:500])
             raise SignupError('deploy_failed') from None
 
     def job_failed(self, record):

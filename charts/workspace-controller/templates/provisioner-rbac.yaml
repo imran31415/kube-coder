@@ -106,6 +106,14 @@ rules:
 - apiGroups: ["batch"]
   resources: ["jobs", "cronjobs"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+# The same rule for the controller's ClusterRole, which the workspace chart
+# binds in each tenant namespace (controller-rbac.yaml): the provisioner must
+# hold everything in it. Signup readiness reads the workspace's cert-manager
+# Certificate, so without this every workspace deploy is refused as an
+# escalation. tests/helm_signup_test.py checks the whole role stays covered.
+- apiGroups: ["cert-manager.io"]
+  resources: ["certificates"]
+  verbs: ["get"]
 # Read pods so `helm --wait` and any troubleshooting can observe rollout.
 - apiGroups: [""]
   resources: ["pods", "pods/log", "events"]

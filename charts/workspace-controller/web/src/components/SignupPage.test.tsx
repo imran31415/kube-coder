@@ -207,6 +207,24 @@ describe('who gets in', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('a seat from the line after a removed workspace says it is their turn, and recreates it', async () => {
+    request.mockResolvedValueOnce({ ...me, access: { state: 'allowed', position: 1 }, operation: { ...op, stage: 'deleted' } })
+      .mockResolvedValueOnce({ operation: op });
+    render(<SignupPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('It’s your turn');
+    expect(screen.queryByText('Your workspace was removed')).toBeNull();
+    fireEvent.click(screen.getByText('Create workspace'));
+    await waitFor(() => expect(calls('retry')).toBe(1));
+    expect(calls('workspace')).toBe(0);
+  });
+
+  it('an allowlisted person whose workspace was removed can simply recreate it', async () => {
+    request.mockResolvedValue({ ...me, operation: { ...op, stage: 'deleted' } });
+    render(<SignupPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Your workspace was removed');
+    expect(screen.getByText('Create workspace again')).toBeEnabled();
+  });
+
   it('a removed workspace without a seat shows the way back in', async () => {
     request.mockResolvedValue(denied('joinable', { operation: { ...op, stage: 'deleted' } }));
     render(<SignupPage />);

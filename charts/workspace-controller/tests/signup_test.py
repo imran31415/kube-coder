@@ -400,6 +400,33 @@ class AccessWorkflowTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, 'signup_full')
         self.assertEqual(service.get('5')['stage'], 'deleted')
 
+    def test_recreating_a_deleted_workspace_takes_the_seat_like_a_create(self):
+        # Found on a real cluster: someone whose workspace was deleted waits in
+        # line, gets a seat and recreates through retry. Without the same
+        # bookkeeping as create, their waitlist entry stayed, and a later
+        # deletion put them back at their OLD place, ahead of later joiners.
+        service = auto_fixture(seats=1)
+        service.create('5', 'u5')
+        record = service.get('5')
+        record['stage'] = 'deleted'
+        service.store.save('owner-5', record)
+        service.create('6', 'u6')                     # the seat is taken
+        service.access.join('5', 'u5')                # 5 waits for it...
+        service.access.join('7', 'u7')                # ...and so does 7, later
+        record = service.get('6')
+        record['stage'] = 'deleted'
+        service.store.save('owner-6', record)         # the seat frees up
+        with patch('provisioning.event') as logged:
+            self.assertEqual(service.retry('5', login='u5')['stage'], 'identity')
+        admitted = [c.kwargs for c in logged.call_args_list if c.args[1] == 'signup_admitted']
+        self.assertEqual(admitted, [{'github_id': '5', 'via': 'seat', 'seats_used': 1, 'seats_limit': 1}])
+        self.assertFalse(service.access.waitlist.contains('5', fresh=True))
+        record = service.get('5')
+        record['stage'] = 'deleted'
+        service.store.save('owner-5', record)         # deleted again: 7 is first now
+        self.assertEqual(service.access.decide('7', 'u7', fresh=True)['state'], 'allowed')
+        self.assertEqual(service.access.decide('5', 'u5', fresh=True)['state'], 'joinable')
+
     def test_a_block_stops_create_and_retry_but_keeps_the_workspace(self):
         service = auto_fixture(seats=5)
         service.create('5', 'u5')

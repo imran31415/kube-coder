@@ -31,8 +31,11 @@ export function SignupPage() {
   const inFlight = useRef(false);
   const submitting = useRef(false);
   const mounted = useRef(true);
-  // A removed workspace with no way back in: show why, not the old record.
-  const operation = me?.operation && !(me.operation.stage === 'deleted' && !me.eligible) ? me.operation : null;
+  const removed = me?.operation?.stage === 'deleted';
+  // A removed workspace shows only while it can simply be recreated. With no
+  // way back in, or with a seat that just came from the line, the access
+  // screen says what happens next ("We're at capacity", "It's your turn").
+  const operation = me?.operation && !(removed && (!me.eligible || me.access.position)) ? me.operation : null;
   const active = !!operation && !['ready', 'failed', 'deleted'].includes(operation.stage);
   const waiting = !operation && me?.access.state === 'waitlisted';
   const ready = operation?.stage === 'ready';
@@ -163,7 +166,8 @@ export function SignupPage() {
         <div class="signup-account">Signed in as <strong>@{me.login}</strong><a href="/oauth2/sign_out?rd=%2Fsignup">Sign out</a></div>
         {!operation && <AccessAction
           me={me} busy={busy} checking={checking} uncertain={uncertain}
-          onCreate={() => submit(false)} onJoin={join} onCheck={() => void checkAgain()}
+          // A removed workspace is recreated through retry: create would return the old record.
+          onCreate={() => submit(removed)} onJoin={join} onCheck={() => void checkAgain()}
         />}
         {operation && <div aria-live="polite" role="status">
           <p class="signup-workspace">{operation.slug}</p>
