@@ -325,24 +325,39 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node22/bin/npm \
 
 # Antigravity CLI (agy) — Google's terminal-native coding agent. Selected
 # per-task in the dashboard (the `antigravity` assistant) and spawnable via the
-# agent-orchestrator. Auth is OAuth Google Sign-In (no API key) — the user runs
-# `agy` once in the pod to log in. Same PVC-persistence pattern as Ante below:
-# we install the binary to /opt/antigravity/agy and make /usr/local/bin/agy a
-# *symlink* to the PVC-backed path /home/dev/.antigravity/bin/agy that start.sh
-# seeds on boot — a writable, persistent location for the binary across pod
-# restarts (the pod blocks runtime sudo). The official installer (curl|bash,
-# --dir to place the binary) is the only distribution channel, same mechanism
-# as Ante/LibreFang. https://antigravity.google
-# SUPPLY-CHAIN (finding 7, ACCEPTED EXCEPTION — the only one left): Antigravity
-# is distributed *solely* as a curl|bash installer that resolves "latest" server
-# side, with no versioned download URL and no publishable per-artifact checksum
-# or signature. There is therefore nothing to pin or verify — unlike every other
-# installer in this file, which is now checksum- or GPG-verified. `test -x` only
-# confirms a binary landed, not its integrity. Documented in docs/SUPPLY_CHAIN.md
-# as the sole remaining unverifiable artifact; pin the moment the vendor exposes
-# a versioned URL + checksum, mirroring the Ante manifest-pinned pattern below.
-RUN curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir /opt/antigravity \
-    && test -x /opt/antigravity/agy \
+# agent-orchestrator. Signs in with a Gemini API key or a Google account, both
+# from Settings (#958). Same PVC-persistence pattern as Ante below: the binary
+# lives at /opt/antigravity/agy and /usr/local/bin/agy is a *symlink* to the
+# PVC-backed path /home/dev/.antigravity/bin/agy that start.sh seeds on boot.
+# https://antigravity.google
+# SUPPLY-CHAIN (finding 7, resolved in #958): the vendor's curl|bash installer
+# is no longer run. It reads a per-platform release manifest
+#   https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_<amd64|arm64>.json
+# whose `url` is a versioned, build-numbered object on storage.googleapis.com
+# and whose `sha512` is that object's digest. We pin both here and
+# `sha512sum -c` the tarball before extracting the `antigravity` binary, so a
+# changed or tampered artifact fails the build and nothing runs unverified.
+# To bump: read `version`, `url` and `sha512` from both manifests, then update
+# AGY_VERSION, AGY_BUILD (the number after the version in `url`) and both
+# digests together. Not yet wired to Renovate: the path carries a build number
+# the version alone does not give.
+ARG AGY_VERSION=1.5.24
+ARG AGY_BUILD=5270640559783936
+ARG AGY_SHA512_AMD64=00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4
+ARG AGY_SHA512_ARM64=5349ccec3d7bafc36cbdd06237a190717c24df57288cbcc26636fec4b9d2f366ff7337cc1c64c50e028ad251de2a48e1b83baaa0682fba7921e5e3149936186c
+RUN ARCH=$(dpkg --print-architecture) \
+    && case "$ARCH" in \
+         amd64) AGY_PLAT=linux-x64/cli_linux_x64; AGY_SHA512="$AGY_SHA512_AMD64" ;; \
+         arm64) AGY_PLAT=linux-arm/cli_linux_arm64; AGY_SHA512="$AGY_SHA512_ARM64" ;; \
+         *) echo "FATAL: no pinned agy build for arch $ARCH" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL "https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_VERSION}-${AGY_BUILD}/${AGY_PLAT}.tar.gz" -o /tmp/agy.tar.gz \
+    && echo "${AGY_SHA512}  /tmp/agy.tar.gz" | sha512sum -c - \
+    && mkdir -p /opt/antigravity /tmp/agy-extract \
+    && tar -xzf /tmp/agy.tar.gz -C /tmp/agy-extract antigravity \
+    && install -m 0755 /tmp/agy-extract/antigravity /opt/antigravity/agy \
+    && /opt/antigravity/agy --version | grep -qx "${AGY_VERSION}" \
+    && rm -rf /tmp/agy.tar.gz /tmp/agy-extract \
     && ln -sfn /home/dev/.antigravity/bin/agy /usr/local/bin/agy
 
 # Ante CLI — terminal-native AI coding agent from Antigma Labs.
