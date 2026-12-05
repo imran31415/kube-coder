@@ -22,6 +22,7 @@ import errno
 import http.server
 import io
 import json
+import logging
 import os
 import shutil
 import socket
@@ -467,6 +468,107 @@ class FilesApiTests(_Base):
         self.assertTrue(os.path.exists(os.path.join(self.tmpdir, 'symdir', 'real.txt')))
 
 
+class FilesLocationTests(_Base):
+    """#940: /api/files/stat (where a deep link lands) and the list's
+    hidden_count, error codes and logs. Authed, over the seeded tmp tree."""
+
+    def _stat(self, rel):
+        q = urllib.parse.quote(rel, safe='')
+        return self._req('GET', f'/api/files/stat?path={q}')[:2]
+
+    def _list(self, rel):
+        q = urllib.parse.quote(rel, safe='')
+        return self._req('GET', f'/api/files/list?path={q}')[:2]
+
+    @staticmethod
+    def _events(cm, name):
+        return [r for r in cm.records if getattr(r, 'event', None) == name]
+
+    def test_stat_dir(self):
+        self.assertEqual(self._stat('sub'), (200, {'path': 'sub', 'kind': 'dir', 'dir': 'sub'}))
+
+    def test_stat_home(self):
+        self.assertEqual(self._stat(''), (200, {'path': '', 'kind': 'dir', 'dir': ''}))
+
+    def test_stat_file_opens_its_parent(self):
+        self.assertEqual(self._stat('sub/nested.txt'),
+                         (200, {'path': 'sub/nested.txt', 'kind': 'file', 'dir': 'sub'}))
+
+    def test_stat_finds_a_hidden_file_the_listing_hides(self):
+        # The case the client can't solve alone: .env is absent from the
+        # root listing, yet it exists.
+        self.assertEqual(self._stat('.env'), (200, {'path': '.env', 'kind': 'file', 'dir': ''}))
+
+    def test_stat_missing_file_opens_its_existing_parent(self):
+        self.assertEqual(self._stat('sub/new.json'),
+                         (200, {'path': 'sub/new.json', 'kind': 'missing', 'dir': 'sub'}))
+
+    def test_stat_missing_folders_fall_back_to_nearest_existing(self):
+        self.assertEqual(self._stat('.credentials/a/b.json'),
+                         (200, {'path': '.credentials/a/b.json', 'kind': 'missing', 'dir': ''}))
+
+    def test_stat_path_below_a_file_is_missing(self):
+        self.assertEqual(self._stat('hello.txt/x'),
+                         (200, {'path': 'hello.txt/x', 'kind': 'missing', 'dir': ''}))
+
+    def test_stat_traversal_is_refused_with_a_code_and_logged(self):
+        with self.assertLogs('workspace', level='INFO') as cm:
+            status, body = self._stat('../etc')
+        self.assertEqual(status, 400)
+        self.assertEqual(body['code'], 'outside_home')
+        refused = self._events(cm, 'files_request_refused')
+        self.assertTrue(refused, 'refusal not logged')
+        self.assertEqual(refused[0].levelno, logging.WARNING)
+        self.assertEqual(refused[0].fields['endpoint'], 'stat')
+        self.assertEqual(refused[0].fields['path'], '../etc')
+
+    def test_stat_logs_where_the_link_landed(self):
+        with self.assertLogs('workspace', level='INFO') as cm:
+            self._stat('sub/nested.txt')
+        landed = self._events(cm, 'files_location_resolved')
+        self.assertTrue(landed, 'resolution not logged')
+        self.assertEqual(landed[0].fields, {'path': 'sub/nested.txt', 'kind': 'file', 'dir': 'sub'})
+
+    def test_list_counts_the_hidden_entries_it_skips(self):
+        status, body = self._list('')
+        self.assertEqual(status, 200)
+        dot_names = [n for n in os.listdir(self.tmpdir) if n.startswith('.')]
+        self.assertEqual(body['hidden_count'], len(dot_names))
+        self.assertFalse(any(e['name'].startswith('.') for e in body['entries']))
+
+    def test_list_inside_a_hidden_folder_works(self):
+        # A deep link into .config opens it: only dot NAMES are hidden.
+        status, body = self._list('.config')
+        self.assertEqual(status, 200)
+        self.assertEqual([e['name'] for e in body['entries']], ['gh'])
+
+    def test_list_of_a_file_is_404_with_a_code(self):
+        status, body = self._list('hello.txt')
+        self.assertEqual(status, 404)
+        self.assertEqual(body['code'], 'not_a_directory')
+
+    def test_list_traversal_is_400_with_a_code(self):
+        status, body = self._list('../etc')
+        self.assertEqual(status, 400)
+        self.assertEqual(body['code'], 'outside_home')
+
+    def test_list_failure_hides_the_os_error_and_logs_it_under_an_error_id(self):
+        boom = PermissionError(errno.EACCES, 'Permission denied', '/secret/place')
+        with mock.patch('os.listdir', side_effect=boom), \
+                self.assertLogs('workspace', level='ERROR') as cm:
+            status, body = self._list('sub')
+        self.assertEqual(status, 500)
+        self.assertEqual(body['code'], 'internal_error')
+        self.assertTrue(body['error_id'])
+        self.assertNotIn('Permission denied', json.dumps(body))
+        self.assertNotIn('/secret/place', json.dumps(body))
+        logged = [r for r in cm.records
+                  if getattr(r, 'fields', {}).get('error_id') == body['error_id']]
+        self.assertTrue(logged, 'failure not logged under its error_id')
+        self.assertIn("files.list 'sub'", logged[0].fields['detail'])
+        self.assertIsNotNone(logged[0].exc_info)
+
+
 class UploadStorageTests(_Base):
     """The aggregate bounds on /api/files/upload (issue #556)."""
 
@@ -907,6 +1009,21 @@ class FilesApiPublicDemoTests(_Base):
             link = os.path.join(self.tmpdir, 'escape')
             if os.path.islink(link):
                 os.remove(link)
+
+    def test_public_cannot_stat_hidden(self):
+        # #940: the deep-link resolver follows the same gate as reads.
+        q = urllib.parse.quote('.claude-tasks/.api-token', safe='')
+        status, _body, _ = self._req('GET', f'/api/files/stat?path={q}')
+        self.assertEqual(status, 404)
+
+    def test_public_stat_does_not_reveal_whether_a_hidden_path_exists(self):
+        status, _body, _ = self._req('GET', '/api/files/stat?path=.nope')
+        self.assertEqual(status, 404)
+
+    def test_public_can_stat_normal_file(self):
+        status, body, _ = self._req('GET', '/api/files/stat?path=hello.txt')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'path': 'hello.txt', 'kind': 'file', 'dir': ''})
 
 
 class FilesApiAuthedHiddenAccessTests(_Base):

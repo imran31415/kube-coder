@@ -1,4 +1,4 @@
-import { signal } from '@preact/signals';
+import { batch, signal } from '@preact/signals';
 
 /**
  * Tiny history-API router.
@@ -27,7 +27,18 @@ function readCurrent(): string {
   return normalize(window.location.pathname);
 }
 
+function readSearch(): string {
+  if (typeof window === 'undefined') return '';
+  return window.location.search;
+}
+
+/** The app-level path, never with a query string (`/files`, not `/files?…`). */
 export const currentPath = signal<string>(readCurrent());
+
+/** The query string of the current URL, `?` included, or '' (#940). Routes
+ *  that take parameters (`/files?path=…`, `/board?board=…`) read it here so
+ *  they re-render when only the query changes. */
+export const currentSearch = signal<string>(readSearch());
 
 /** The ingress prefix currently in use (e.g. `/oauth`), or '' at the root. */
 function currentPrefix(): string {
@@ -48,21 +59,36 @@ export function routeHref(path: string): string {
   return `${currentPrefix()}${path === '/' ? '/' : path}`;
 }
 
-export function navigate(path: string, replace = false) {
-  if (typeof window === 'undefined') {
-    currentPath.value = path;
-    return;
+/**
+ * Go to an app-level location, optionally with a query (`/files?path=a`).
+ *
+ * The query is split off before it reaches `currentPath` (#940): matchRoute()
+ * reads the first path segment, so `/board?board=x` used to match no route
+ * and render Chat. Both signals change in one batch so no render sees the new
+ * path with the old query.
+ */
+export function navigate(target: string, replace = false) {
+  const q = target.indexOf('?');
+  const path = q === -1 ? target : target.slice(0, q);
+  const search = q === -1 ? '' : target.slice(q);
+  if (typeof window !== 'undefined') {
+    // Keep pushState under the same external URL shape (ingress-aware).
+    const url = routeHref(target);
+    if (replace) window.history.replaceState({}, '', url);
+    else window.history.pushState({}, '', url);
   }
-  // Keep pushState under the same external URL shape (ingress-aware).
-  const url = routeHref(path);
-  if (replace) window.history.replaceState({}, '', url);
-  else window.history.pushState({}, '', url);
-  currentPath.value = path;
+  batch(() => {
+    currentPath.value = path;
+    currentSearch.value = search;
+  });
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
-    currentPath.value = readCurrent();
+    batch(() => {
+      currentPath.value = readCurrent();
+      currentSearch.value = readSearch();
+    });
   });
 }
 

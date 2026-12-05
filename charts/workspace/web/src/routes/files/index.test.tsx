@@ -1,14 +1,21 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   uploadBatch: vi.fn(),
   uploadZip: vi.fn(),
+  listFiles: vi.fn(),
+  statFile: vi.fn(),
+  previewFile: vi.fn(),
+  makeDirectory: vi.fn(),
 }));
 
 vi.mock('../../api/files', async (orig) => ({
   ...(await orig<typeof import('../../api/files')>()),
-  listFiles: () => Promise.resolve({ path: '', entries: [] }),
+  listFiles: mocks.listFiles,
+  statFile: mocks.statFile,
+  previewFile: mocks.previewFile,
+  makeDirectory: mocks.makeDirectory,
   uploadBatch: mocks.uploadBatch,
   uploadZip: mocks.uploadZip,
 }));
@@ -22,10 +29,34 @@ import { ApiError } from '../../api/client';
 import { metrics } from '../../store/metrics';
 import { toasts } from '../../store/ui';
 import { serverMode } from '../../store/server-mode';
+import { currentPath, currentSearch, navigate } from '../../store/router';
 import type { SystemMetrics } from '../../api/metrics';
+import type { FileEntry, FileStat } from '../../api/files';
+import { SLOW_AFTER_MS, describeFilesError } from './useFilesLocation';
 
-const Files = Object.values(FilesRoute)[0] as () => preact.JSX.Element;
+const Files = FilesRoute.FilesRoute;
 const MSG = 'Upload storage is full: raise files.uploadQuota in the chart values.';
+
+const entry = (name: string, kind: FileEntry['kind'] = 'file'): FileEntry =>
+  ({ name, kind, size: 5, mtime: 1_700_000_000 });
+
+/** Open the page at a URL query, as a deep link or a reload would. */
+function at(search: string) {
+  window.history.replaceState({}, '', `/files${search}`);
+  currentSearch.value = search;
+}
+
+beforeEach(() => {
+  mocks.listFiles.mockReset().mockResolvedValue({ path: '', entries: [] });
+  mocks.statFile.mockReset();
+  mocks.previewFile.mockReset().mockResolvedValue(
+    { kind: 'text', path: '', mime: 'text/plain', size: 5, content: 'hello', truncated: false });
+  mocks.makeDirectory.mockReset().mockResolvedValue(undefined);
+  metrics.value = null;
+  serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
+  at('');
+  currentPath.value = '/files';
+});
 
 function setUsage(used: number, quota: number) {
   metrics.value = {
@@ -86,5 +117,171 @@ describe('Files upload storage (#556)', () => {
     const { container } = render(<Files />);
     pick(container, 'input[accept=".zip"]', new File(['x'], 'a.zip'));
     await waitFor(() => expect(toasts.value.map((t) => t.message)).toContain(MSG));
+  });
+});
+
+describe('Files deep links (#940)', () => {
+  it('opens the folder a link names', async () => {
+    mocks.statFile.mockResolvedValue({ path: 'sub', kind: 'dir', dir: 'sub' });
+    mocks.listFiles.mockResolvedValue({ path: 'sub', entries: [entry('nested.txt')] });
+    at('?path=sub');
+    const { container } = render(<Files />);
+    await screen.findByText('nested.txt');
+    expect(mocks.listFiles).toHaveBeenCalledWith('sub');
+    expect(container.querySelector('.files-crumbs')?.textContent).toBe('/home/dev/sub');
+  });
+
+  it('opens a linked file in its folder, selected and previewed, and re-lists nothing to switch files', async () => {
+    mocks.statFile.mockImplementation((p: string) => Promise.resolve({ path: p, kind: 'file', dir: 'sub' }));
+    mocks.listFiles.mockResolvedValue({ path: 'sub', entries: [entry('nested.txt'), entry('other.txt')] });
+    at('?path=sub/nested.txt');
+    const { container } = render(<Files />);
+    await waitFor(() => expect(container.querySelector('.files-row-selected')?.textContent).toContain('nested.txt'));
+    // The preview loads in an effect after the row renders.
+    await waitFor(() => expect(mocks.previewFile).toHaveBeenCalledWith('sub/nested.txt'));
+    await screen.findByText('hello');
+
+    fireEvent.click(screen.getByText('other.txt'));
+    await waitFor(() => expect(mocks.previewFile).toHaveBeenLastCalledWith('sub/other.txt'));
+    expect(currentSearch.value).toBe('?path=sub/other.txt');
+    expect(mocks.listFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes the folder into the URL when you open it', async () => {
+    mocks.listFiles.mockResolvedValue({ path: '', entries: [entry('sub', 'dir')] });
+    render(<Files />);
+    fireEvent.click(await screen.findByText('sub/'));
+    expect(currentPath.value).toBe('/files');
+    expect(currentSearch.value).toBe('?path=sub');
+  });
+
+  it('offers to create missing folders, then says the file is still to add', async () => {
+    const target = '.credentials/dubsado-session.json';
+    mocks.statFile
+      .mockResolvedValueOnce({ path: target, kind: 'missing', dir: '' })
+      .mockResolvedValueOnce({ path: target, kind: 'missing', dir: '.credentials' });
+    mocks.listFiles.mockImplementation((p: string) => Promise.resolve({ path: p, entries: [], hidden_count: 0 }));
+    at(`?path=${target}`);
+    render(<Files />);
+
+    const create = await screen.findByRole('button', { name: 'Create folder .credentials' });
+    expect(screen.getByText(/doesn't exist yet/).textContent).toContain('dubsado-session.json');
+    fireEvent.click(create);
+    await waitFor(() => expect(mocks.makeDirectory).toHaveBeenCalledWith('.credentials'));
+
+    await screen.findByText(/Use Upload to add it here/);
+    expect(mocks.listFiles).toHaveBeenLastCalledWith('.credentials');
+    expect(screen.getByText(/Hidden folder/)).toBeTruthy();
+  });
+
+  it('says how many hidden items the folder has and how to open one', async () => {
+    mocks.listFiles.mockResolvedValue({ path: '', entries: [entry('a.txt')], hidden_count: 4 });
+    render(<Files />);
+    await screen.findByText(/4 hidden items/);
+    expect(screen.getByText('Open one by path').getAttribute('for')).toBe('files-filter');
+  });
+
+  it('explains an unavailable location and offers a way home', async () => {
+    mocks.statFile.mockRejectedValue(new ApiError('not a file', 404, { error: 'not a file' }));
+    at('?path=.claude-tasks');
+    render(<Files />);
+    expect((await screen.findByRole('alert')).textContent).toContain("This location isn't available.");
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Go to /home/dev' }));
+    expect(currentPath.value).toBe('/files');
+    expect(currentSearch.value).toBe('');
+  });
+
+  it('shows the server reference on a failure and retries on demand', async () => {
+    mocks.listFiles.mockRejectedValueOnce(
+      new ApiError('The request could not be completed. Try again.', 500,
+        { code: 'internal_error', error_id: 'abc123def456' }));
+    render(<Files />);
+    expect((await screen.findByRole('alert')).textContent).toContain("Couldn't read this folder (ref abc123def456).");
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(mocks.listFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a link outside the workspace without asking the server', async () => {
+    at('?path=/etc/passwd');
+    render(<Files />);
+    expect((await screen.findByRole('alert')).textContent).toContain('That path is outside /home/dev.');
+    expect(mocks.statFile).not.toHaveBeenCalled();
+    expect(mocks.listFiles).not.toHaveBeenCalled();
+  });
+
+  it('offers Retry when a load hangs instead of loading forever', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.statFile.mockReturnValue(new Promise(() => {}));
+      at('?path=sub');
+      render(<Files />);
+      expect(screen.queryByText(/taking longer than usual/)).toBeNull();
+      await act(() => { vi.advanceTimersByTime(SLOW_AFTER_MS); });
+      expect(screen.getByText(/taking longer than usual/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(mocks.statFile).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops a late answer for a folder the user already left', async () => {
+    let answerA: (s: FileStat) => void = () => {};
+    mocks.statFile.mockImplementation((p: string) => (p === 'a'
+      ? new Promise<FileStat>((resolve) => { answerA = resolve; })
+      : Promise.resolve({ path: p, kind: 'dir', dir: p })));
+    mocks.listFiles.mockImplementation((p: string) => Promise.resolve({ path: p, entries: [entry(`${p}-file`)] }));
+    at('?path=a');
+    render(<Files />);
+    act(() => navigate('/files?path=b'));
+    await screen.findByText('b-file');
+    await act(async () => answerA({ path: 'a', kind: 'dir', dir: 'a' }));
+    expect(screen.queryByText('a-file')).toBeNull();
+    expect(screen.getByText('b-file')).toBeTruthy();
+  });
+
+  it('filters the folder as you type and says when nothing matches', async () => {
+    mocks.listFiles.mockResolvedValue({ path: '', entries: [entry('alpha.txt'), entry('beta.txt')] });
+    render(<Files />);
+    await screen.findByText('beta.txt');
+    const box = screen.getByLabelText('Filter this folder or open a path');
+    fireEvent.input(box, { target: { value: 'alp' } });
+    expect(screen.queryByText('beta.txt')).toBeNull();
+    expect(screen.getByText('alpha.txt')).toBeTruthy();
+    fireEvent.input(box, { target: { value: 'zzz' } });
+    expect(screen.getByText(/No items match/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
+    expect(screen.getByText('beta.txt')).toBeTruthy();
+  });
+
+  it('jumps to a pasted /home/dev path on Enter', async () => {
+    render(<Files />);
+    const box = await screen.findByLabelText('Filter this folder or open a path');
+    fireEvent.input(box, { target: { value: '/home/dev/.credentials' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(currentSearch.value).toBe('?path=.credentials');
+  });
+
+  it('explains why a path outside the workspace cannot be opened', async () => {
+    render(<Files />);
+    const box = await screen.findByLabelText('Filter this folder or open a path');
+    fireEvent.input(box, { target: { value: '/etc/hosts' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(screen.getByRole('alert').textContent).toBe('Only paths inside /home/dev can be opened.');
+    expect(currentSearch.value).toBe('');
+  });
+});
+
+describe('describeFilesError (#940)', () => {
+  it.each([
+    [new ApiError('path escapes /home/dev', 400, { code: 'outside_home' }), 'That path is outside /home/dev.', false],
+    [new ApiError('not a file', 404, null), "This location isn't available.", false],
+    [new ApiError('Bad Gateway', 502, '<html>'), "Couldn't read this folder.", true],
+    [new ApiError('Session expired — redirecting to sign in.', 401, null), 'Session expired — redirecting to sign in.', true],
+    [new Error('boom'), 'Something went wrong loading this folder.', true],
+  ])('%s', (err, message, canRetry) => {
+    expect(describeFilesError(err)).toEqual({ message, canRetry });
   });
 });

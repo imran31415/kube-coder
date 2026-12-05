@@ -3,7 +3,7 @@ import { render } from '@testing-library/preact';
 import { WaitingBadge, waitingTasks, boardsAwaitingReview } from './WaitingBadge';
 import { tasks } from '../store/tasks';
 import { feedItems } from '../store/feed';
-import { currentPath } from '../store/router';
+import { currentPath, currentSearch } from '../store/router';
 import type { TaskSummary } from '../api/tasks';
 import type { FeedItem } from '../api/feed';
 
@@ -144,7 +144,9 @@ describe('WaitingBadge — board reviews', () => {
     currentPath.value = '/desktop';
     const r = render(<WaitingBadge />);
     (r.container.querySelector('.waiting-badge') as HTMLButtonElement).click();
-    expect(currentPath.value).toBe('/board?board=acme-jira&review=46');
+    // The path alone, so the Board route matches (#940); the item rides the query.
+    expect(currentPath.value).toBe('/board');
+    expect(currentSearch.value).toBe('?board=acme-jira&review=46');
   });
 
   it('keeps an item id that contains colons intact', () => {
@@ -154,8 +156,6 @@ describe('WaitingBadge — board reviews', () => {
     currentPath.value = '/desktop';
     const r = render(<WaitingBadge />);
     (r.container.querySelector('.waiting-badge') as HTMLButtonElement).click();
-    expect(currentPath.value).toBe(
-      '/board?board=acme&review=gid%3A%2F%2Fissue%2F46',
-    );
+    expect(currentSearch.value).toBe('?board=acme&review=gid%3A%2F%2Fissue%2F46');
   });
 });

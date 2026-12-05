@@ -15,6 +15,7 @@ import { ShortcutsHelp } from '../components/ShortcutsHelp';
 import { Onboarding } from '../components/Onboarding';
 import { MoreSheet } from './more/index';
 import { waitingTasks } from '../components/WaitingBadge';
+import { handleFileLinkClick } from '../util/fileLinks';
 import './Shell.css';
 
 // Routes are code-split: each becomes its own chunk fetched on first visit, so
@@ -68,6 +69,13 @@ export function Shell() {
   useEffect(() => {
     if (currentPath.value === '/' || currentPath.value === '') navigate(HOME_PATH, true);
   }, [currentPath.value]);
+
+  // Workspace-path links in rendered markdown (Chat, Feed, scan reports) open
+  // the Files page in-app (#940). One listener covers every surface.
+  useEffect(() => {
+    document.addEventListener('click', handleFileLinkClick);
+    return () => document.removeEventListener('click', handleFileLinkClick);
+  }, []);
 
   // Cmd-K / Ctrl-K toggles the palette globally.
   useShortcut({ key: 'k', meta: true, allowInInput: true }, (e) => {

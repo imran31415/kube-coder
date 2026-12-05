@@ -9,9 +9,22 @@ export interface FileEntry {
 export interface FileListing {
   path: string;
   entries: FileEntry[];
+  /** Dot entries the listing skipped (#940). Older pods omit it. */
+  hidden_count?: number;
 }
 
 export const listFiles = (path = '') => apiGet<FileListing>('/api/files/list', { path });
+
+/** Where a Files deep link lands (#940): `dir` is the folder to open — the
+ *  folder itself, a file's parent, or the nearest existing ancestor of a path
+ *  that doesn't exist yet. */
+export interface FileStat {
+  path: string;
+  kind: 'dir' | 'file' | 'missing';
+  dir: string;
+}
+
+export const statFile = (path: string) => apiGet<FileStat>('/api/files/stat', { path });
 
 /** Preview descriptor returned by GET /api/files/preview. Text files carry
  *  their (size-capped) content; images/video signal an inline render via the
