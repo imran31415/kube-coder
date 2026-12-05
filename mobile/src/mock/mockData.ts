@@ -7,6 +7,7 @@
  * "1h ago") read realistically whenever screenshots are regenerated.
  */
 import { isActiveStatus } from '../util/taskStatus';
+import { demoListThreads } from './demoChat';
 import type {
   AppEntry,
   ControllerCapacity,
@@ -48,6 +49,7 @@ import type {
   Finding,
   ScanConnection,
   ScanDetail,
+  ScanMode,
   ScanSummary,
   ScanTarget,
 } from '../api/types';
@@ -178,12 +180,91 @@ const mockOutputs: Record<string, string> = {
   unknown provider, and the happy path for github/stripe/slack.`,
 };
 
+/** Seconds a demo-created Build "works" before it asks you something. */
+export const DEMO_BUILD_WORK_S = 8;
+
+/** A Build started in the demo: when it started, and every follow-up sent. */
+const demoBuilds = new Map<string, { started: number; replies: { at: number; text: string }[] }>();
+
+/** Register a Build the demo just created, so its output can progress. */
+export function mockStartBuild(id: string, at = Math.floor(Date.now() / 1000)): void {
+  demoBuilds.set(id, { started: at, replies: [] });
+}
+
+/** A follow-up to a demo Build: it goes back to work, then finishes. */
+export function mockReplyToBuild(id: string, text: string, at = Math.floor(Date.now() / 1000)): void {
+  const b = demoBuilds.get(id);
+  if (b) b.replies.push({ at, text });
+  const t = mockTasks.find((x) => x.id === id);
+  if (t) {
+    t.status = 'running';
+    t.waiting_for_input = false;
+    t.updated_at = at;
+  }
+}
+
+/** Advance a demo Build by the clock, and return its terminal output so far.
+ *  Simulated on the device and says so; a reviewer sees it start, ask a
+ *  question, take an answer and finish. */
+function demoBuildOutput(t: TaskSummary, at: number): string | null {
+  const b = demoBuilds.get(t.id);
+  if (!b) return null;
+  const lines = [
+    `● ${t.prompt}`,
+    '',
+    '  (Demo mode: this Build is simulated on your device.)',
+    '',
+    '  Read README.md',
+    '  $ git status --short',
+  ];
+  const asked = at - b.started >= DEMO_BUILD_WORK_S;
+  if (!asked) {
+    lines.push('', '  Working…');
+    return lines.join('\n');
+  }
+  lines.push(
+    '   M src/app.ts',
+    '',
+    '● I have a plan: two files change and the existing tests still pass.',
+    '',
+    '❓ Shall I go ahead and commit it on a new branch?',
+    '   [waiting for your reply]',
+  );
+  const last = b.replies[b.replies.length - 1];
+  if (!last) {
+    if (t.status === 'running') {
+      t.status = 'waiting';
+      t.waiting_for_input = true;
+      t.updated_at = b.started + DEMO_BUILD_WORK_S;
+    }
+    return lines.join('\n');
+  }
+  for (const r of b.replies) lines.push('', `> ${r.text}`);
+  if (at - last.at < DEMO_BUILD_WORK_S / 2) {
+    lines.push('', '  Working on it…');
+    return lines.join('\n');
+  }
+  lines.push('', '  $ git commit -m "demo change"', '  [kc/demo 1a2b3c4] demo change', '', '✓ Done.');
+  if (t.status === 'running') {
+    t.status = 'done';
+    t.updated_at = last.at + DEMO_BUILD_WORK_S / 2;
+  }
+  return lines.join('\n');
+}
+
+/** Advance every demo Build. The task list calls this so a Build's status
+ *  moves even while its detail screen is closed. */
+export function mockTickBuilds(at = Math.floor(Date.now() / 1000)): void {
+  for (const t of mockTasks) if (demoBuilds.has(t.id)) demoBuildOutput(t, at);
+}
+
 export function mockTaskDetail(id: string): TaskDetail | null {
   const t = mockTasks.find((x) => x.id === id);
   if (!t) return null;
+  const live = demoBuildOutput(t, Math.floor(Date.now() / 1000));
   return {
     ...t,
-    output: mockOutputs[id] ?? `● Task ${id}\n\n  (no recent output captured)`,
+    output: live ?? mockOutputs[id] ?? `● ${t.prompt}\n\n  (no recent output captured)`,
     tmux_session: `claude-${id}`,
     usage: { context_gauge: MOCK_BUILD_GAUGE },
   };
@@ -484,12 +565,78 @@ const SCAN_SUMMARIES: Record<string, string> = {
     'The scan of port 8080 could not run, so nothing was checked. The provider did not accept this key.',
 };
 
+const mockDispositions: Record<string, Record<string, 'dismissed'>> = {};
+/** Seconds a scan started in the demo runs before it reports. */
+export const DEMO_SCAN_S = 12;
+let demoScanSeq = 0;
+
+/** A scan the demo started finishes on its own after DEMO_SCAN_S. */
+function settleScan(s: ScanSummary, at: number): void {
+  if (!s.id.startsWith('scn_demo_') || s.status !== 'running') return;
+  if (at - s.started_at < DEMO_SCAN_S) return;
+  s.status = 'done';
+  s.end_reason = 'completed';
+  s.ended_at = s.started_at + DEMO_SCAN_S;
+  s.usage = { requests: 31, input_tokens: 640200, output_tokens: 2900, total_tokens: 643100, cost_usd: 0.162 };
+  s.counts = { critical: 0, high: 1, medium: 0, low: 1, other: 0, total: 2 };
+  SCAN_SUMMARIES[s.id] = `A ${s.mode} scan of ${s.target.name || `port ${s.target.port}`} found 2 to look at.`;
+}
+
+export function mockListScans(at = Math.floor(Date.now() / 1000)): ScanSummary[] {
+  mockScans.forEach((s) => settleScan(s, at));
+  return mockScans.map((s) => ({ ...s }));
+}
+
+export function mockCreateScan(input: { port: number; mode: ScanMode; budget_usd?: number | null; instruction?: string }): string {
+  const target = mockScanTargets.find((t) => t.port === input.port);
+  const id = `scn_demo_${String(++demoScanSeq).padStart(4, '0')}`;
+  mockScans.unshift({
+    id,
+    status: 'running',
+    backend: 'local-strix',
+    target: { port: input.port, name: target?.name ?? '', url: `http://10.0.0.1:${input.port}` },
+    mode: input.mode,
+    model: mockScanConnection.model,
+    budget_usd: input.budget_usd ?? null,
+    instruction: input.instruction ?? '',
+    usage: { requests: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0, cost_usd: 0 },
+    counts: { critical: 0, high: 0, medium: 0, low: 0, other: 0, total: 0 },
+    started_at: Math.floor(Date.now() / 1000),
+    ended_at: null,
+    error: null,
+  });
+  SCAN_SUMMARIES[id] = `Scanning ${target?.name || `port ${input.port}`}…`;
+  return id;
+}
+
+export function mockStopScan(id: string): void {
+  const s = mockScans.find((x) => x.id === id);
+  if (!s || s.status !== 'running') return;
+  s.status = 'stopped';
+  s.end_reason = 'stopped';
+  s.ended_at = Math.floor(Date.now() / 1000);
+  SCAN_SUMMARIES[id] = `You stopped the scan of ${s.target.name || `port ${s.target.port}`} before it finished.`;
+}
+
+export function mockSetDisposition(
+  scanId: string,
+  findingId: string,
+  disposition: 'open' | 'dismissed',
+): Record<string, 'dismissed'> {
+  const d = { ...(mockDispositions[scanId] ?? {}) };
+  if (disposition === 'dismissed') d[findingId] = 'dismissed';
+  else delete d[findingId];
+  mockDispositions[scanId] = d;
+  return { ...d };
+}
+
 export function mockScanDetail(id: string): ScanDetail {
   const summary = mockScans.find((s) => s.id === id) ?? mockScans[0];
+  settleScan(summary, Math.floor(Date.now() / 1000));
   return {
     ...summary,
     findings: summary.status === 'done' ? mockFindings : [],
-    dispositions: {},
+    dispositions: { ...(mockDispositions[summary.id] ?? {}) },
     summary: SCAN_SUMMARIES[summary.id] ?? '',
   };
 }
@@ -729,7 +876,7 @@ function mockWs(
     state,
     desiredReplicas: state === 'stopped' ? 0 : 1,
     readyReplicas: state === 'running' ? 1 : 0,
-    url: `https://${user}.kube-coder.app`,
+    url: `https://${user}.kube-coder.invalid`,
     detail,
     version,
     updateAvailable,
@@ -743,6 +890,16 @@ export const mockWorkspaces: ControllerWorkspace[] = [
   mockWs('db-migration', 'transitioning', true, '0/1 starting', 'v1.12.0'),
   mockWs('nightly', 'degraded', true, 'CrashLoopBackOff', 'v1.10.0', true),
 ];
+
+/** Start/stop from the Controller screen: the workspace really changes state. */
+export function mockSetWorkspaceRunning(user: string, running: boolean): void {
+  const w = mockWorkspaces.find((x) => x.user === user);
+  if (!w) return;
+  w.state = running ? 'running' : 'stopped';
+  w.desiredReplicas = running ? 1 : 0;
+  w.readyReplicas = running ? 1 : 0;
+  w.detail = running ? '1/1 ready' : 'scaled to 0';
+}
 
 export const mockCapacity: ControllerCapacity = {
   generatedAt: NOW,
@@ -806,6 +963,37 @@ export function mockFileListing(path: string): FileListing {
     mtime: n.mtime ?? NOW,
   }));
   return { path, entries };
+}
+
+/** The folder holding `path` and its own name in it, or null. */
+function mockParent(path: string): { level: Record<string, MockNode>; name: string } | null {
+  const parts = path.split('/').filter(Boolean);
+  const name = parts.pop();
+  if (!name) return null;
+  const level = parts.length ? mockResolve(parts.join('/'))?.entries : MOCK_TREE;
+  return level && level[name] ? { level, name } : null;
+}
+
+export function mockDeleteFile(path: string): void {
+  const p = mockParent(path);
+  if (!p) throw new Error('No such file');
+  const node = p.level[p.name];
+  if (node.entries && Object.keys(node.entries).length) throw new Error('Directory not empty');
+  delete p.level[p.name];
+}
+
+/** Move/rename within the mock tree; returns the path it settled on. */
+export function mockRenameFile(from: string, to: string): string {
+  const src = mockParent(from);
+  if (!src) throw new Error('No such file');
+  const parts = to.split('/').filter(Boolean);
+  const name = parts.pop();
+  const level = parts.length ? mockResolve(parts.join('/'))?.entries : MOCK_TREE;
+  if (!name || !level) throw new Error('Destination folder does not exist');
+  if (level[name]) throw new Error('A file with that name already exists');
+  level[name] = { ...src.level[src.name], mtime: NOW };
+  delete src.level[src.name];
+  return [...parts, name].join('/');
 }
 
 export function mockFilePreview(path: string): FilePreview {
@@ -991,18 +1179,8 @@ export function mockProjectBrief(id: string): ProjectBrief {
   };
 }
 
-/** One chat list for every mode (#683) — a plain workspace chat, a CTO one and
- *  a Board Processor one, so the mock exercises the mode badges the merged list
- *  renders. Before the merge the CTO thread was the only mocked thread, and it
- *  was reachable only through `persona=cto`. */
-/** A context/cache gauge as the server sends it (#946) — 42% of a 1M window,
- *  cache warm. The Build variant went cold after an idle gap. */
-const MOCK_GAUGE: ContextGauge = {
-  model: 'claude-opus-5-5', unit: 'turn', at: NOW - 120,
-  context: { tokens: 421_400, window: 1_000_000, pct: 42.1, level: 'ok', warning: '' },
-  cache: { pct: 98.3, prev_pct: 99.0, cold: false, cause: '', cause_text: '' },
-  split: { input: 14, cache_read: 414_200, cache_write: 7_186, output: 1_240 },
-};
+/** A Build's context/cache gauge as the server sends it (#946): it went cold
+ *  after an idle gap. (The chat gauge lives in ./demoChat.) */
 const MOCK_BUILD_GAUGE: ContextGauge = {
   model: 'claude-opus-5-5', unit: 'call', at: NOW - 60,
   context: { tokens: 812_000, window: 1_000_000, pct: 81.2, level: 'high', warning: 'Context filling up' },
@@ -1011,12 +1189,12 @@ const MOCK_BUILD_GAUGE: ContextGauge = {
   split: { input: 6, cache_read: 33_300, cache_write: 778_694, output: 2_310 },
 };
 
+/** One chat list for every mode (#683) — a plain workspace chat, a CTO one and
+ *  a Board Processor one, so the mock exercises the mode badges the merged list
+ *  renders. The chat list. Backed by ./demoChat, which holds each thread's transcript
+ *  and answers sends, so the list and the open thread never disagree. */
 export function mockThreads(): HypervisorThread[] {
-  return [
-    { id: 'th-1', title: 'Ship the chart change', assistant: 'claude', status: 'idle', created_at: NOW - 9000, updated_at: NOW - 120, persona: '', project_id: 'kube-coder', context_gauge: MOCK_GAUGE },
-    { id: 'th-cto-1', title: 'What should I focus on?', assistant: 'claude', status: 'idle', created_at: NOW - 5000, updated_at: NOW - 300, persona: 'cto', project_id: 'kube-coder' },
-    { id: 'th-board-1', title: 'Triage KC-214', assistant: 'claude', status: 'idle', created_at: NOW - 40000, updated_at: NOW - 20000, persona: 'board', project_id: 'kube-coder' },
-  ];
+  return demoListThreads();
 }
 
 export function mockFeed(): FeedItem[] {
@@ -1050,6 +1228,7 @@ export function mockFeed(): FeedItem[] {
     ...mockBoardFeedRows(),
   ];
   return items
+    .filter((it) => !mockDismissedIds.has(it.id))
     .map((it) => (mockReadIds.has(it.id) ? { ...it, read: true } : it))
     .sort((a, b) => b.ts - a.ts);
 }
@@ -1489,6 +1668,16 @@ export function mockBoardStanding(boardId: string): BoardStanding {
 
 /** Feed ids the demo has marked read — `markFeedRead` writes here. */
 const mockReadIds = new Set<string>();
+const mockDismissedIds = new Set<string>();
+
+/** Dismiss drops the row from the Feed, as the server does. */
+export function mockDismissFeed(id: string): void {
+  mockDismissedIds.add(id);
+}
+
+export function mockFeedUnread(): number {
+  return mockFeed().filter((i) => !i.read).length;
+}
 
 export function mockMarkFeedRead(id: string): void {
   mockReadIds.add(id);

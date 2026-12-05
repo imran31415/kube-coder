@@ -40,7 +40,6 @@ import {
   mockWorkdirs,
   mockProjects,
   mockProjectBrief,
-  mockThreads,
   mockFeed,
   mockWebhooks,
   mockCrons,
@@ -61,7 +60,51 @@ import {
   mockScanConnection,
   mockSleep,
   wakeMockWorkspace,
+  mockCreateScan,
+  mockDeleteFile,
+  mockDismissFeed,
+  mockFeedUnread,
+  mockListScans,
+  mockRenameFile,
+  mockReplyToBuild,
+  mockSetDisposition,
+  mockStartBuild,
+  mockStopScan,
+  mockTickBuilds,
 } from '../mock/mockData';
+import {
+  demoCreateThread,
+  demoDelete,
+  demoListThreads,
+  demoRename,
+  demoRestore,
+  demoSendMessage,
+  demoSetModel,
+  demoStop,
+  demoThreadDetail,
+} from '../mock/demoChat';
+import {
+  DEMO_GATEWAY_PROVIDERS,
+  demoCreateGatewayLink,
+  demoDeleteGatewayCredentials,
+  demoDeleteGatewayLink,
+  demoDeleteMcp,
+  demoDeleteProviderKey,
+  demoGatewayCredentials,
+  demoGatewayLinks,
+  demoGenerateSshKey,
+  demoGithubStatus,
+  demoListMcp,
+  demoPutGatewayCredentials,
+  demoProviderKeys,
+  demoRolling,
+  demoRunUpdate,
+  demoSaveMcp,
+  demoSetGitConfig,
+  demoSetProviderKey,
+  demoTestGateway,
+  demoWorkspaceVersion,
+} from '../mock/demoSettings';
 import type {
   AppEntry,
   DesktopItem,
@@ -255,7 +298,8 @@ function withId<T extends { id?: string; task_id?: string; status?: string }>(
 export async function listTasks(): Promise<TaskSummary[]> {
   if (getConfig().mock) {
     await delay(120);
-    return [...mockTasks];
+    mockTickBuilds();
+    return mockTasks.map((t) => ({ ...t }));
   }
   const data = await request<{ tasks?: TaskSummary[] } | TaskSummary[]>('/api/claude/tasks');
   const list = Array.isArray(data) ? data : data.tasks ?? [];
@@ -335,7 +379,7 @@ export interface GithubStatus {
 }
 
 export async function githubDisplayName(): Promise<string | null> {
-  if (getConfig().mock) return 'imran31415';
+  if (getConfig().mock) return demoGithubStatus().gh_cli?.username ?? null;
   try {
     const s = await request<GithubStatus>('/api/github/status');
     return s?.gh_cli?.username?.trim() || s?.git_config?.user_name?.trim() || null;
@@ -349,27 +393,23 @@ export async function githubDisplayName(): Promise<string | null> {
 // dashboard's GitSection: /api/github/status (nested payload above), POST
 // /api/github/config (set name+email) and POST /api/github/ssh/generate.
 
-const MOCK_GITHUB_STATUS: GithubStatus = {
-  ssh: {
-    configured: true,
-    key_type: 'ed25519',
-    key_fingerprint: 'SHA256:demo0000demo0000demo0000demo0000demo0000abc',
-    public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1demoKEYdemoKEYdemoKEYdemoKEY demo@kube-coder',
-  },
-  gh_cli: { installed: true, authenticated: true, username: 'imran31415' },
-  git_config: { user_name: 'Imran Hassanali', user_email: 'develop.imran@gmail.com' },
-};
-
 /** Full GitHub/SSH/identity status. Unlike githubDisplayName() this surfaces
  *  the whole payload so the Settings card can render SSH + identity state. */
 export async function getGithubStatus(): Promise<GithubStatus> {
-  if (getConfig().mock) return MOCK_GITHUB_STATUS;
+  if (getConfig().mock) {
+    await delay(80);
+    return demoGithubStatus();
+  }
   return request<GithubStatus>('/api/github/status');
 }
 
 /** Persist git user.name / user.email globally on the workspace. */
 export async function setGitConfig(name: string, email: string): Promise<void> {
-  if (getConfig().mock) return;
+  if (getConfig().mock) {
+    await delay(150);
+    demoSetGitConfig(name, email);
+    return;
+  }
   await request('/api/github/config', { method: 'POST', body: { name, email } });
 }
 
@@ -392,7 +432,10 @@ export async function unregisterPushToken(token: string): Promise<void> {
 /** Generate a fresh ed25519 key pair (overwrites any existing one) and return
  *  the refreshed SSH status, including the new public key to add to GitHub. */
 export async function generateSshKey(email: string): Promise<GithubStatus['ssh']> {
-  if (getConfig().mock) return MOCK_GITHUB_STATUS.ssh;
+  if (getConfig().mock) {
+    await delay(300);
+    return demoGenerateSshKey(email);
+  }
   return request<NonNullable<GithubStatus['ssh']>>('/api/github/ssh/generate', {
     method: 'POST',
     body: { email },
@@ -417,6 +460,7 @@ export async function createTask(input: {
       created_at: Math.floor(Date.now() / 1000),
     };
     mockTasks.unshift(t);
+    mockStartBuild(t.id);
     return t;
   }
   return withId(await request<TaskSummary>('/api/claude/tasks', { method: 'POST', body: input }));
@@ -439,6 +483,7 @@ export async function sendMessage(id: string, prompt: string): Promise<void> {
     await delay(120);
     const t = mockTasks.find((x) => x.id === id);
     if (t) t.status = 'running';
+    mockReplyToBuild(id, prompt);
     return;
   }
   await request(`/api/claude/tasks/${id}/message`, { method: 'POST', body: { prompt, submit: true } });
@@ -732,6 +777,7 @@ export async function launchDesktopItem(id: string): Promise<LaunchResult> {
       created_at: Math.floor(Date.now() / 1000),
     };
     mockTasks.unshift(t);
+    mockStartBuild(t.id);
     return { kind: 'task', task_id: t.id };
   }
   return request<LaunchResult>(`/api/desktop/${id}/launch`, { method: 'POST', body: {} });
@@ -755,7 +801,7 @@ export async function listApps(): Promise<AppEntry[]> {
 export async function listScans(): Promise<ScanSummary[]> {
   if (getConfig().mock) {
     await delay(120);
-    return [...mockScans];
+    return mockListScans();
   }
   const data = await request<{ scans?: ScanSummary[] }>('/api/scans');
   return data.scans ?? [];
@@ -788,7 +834,7 @@ export async function createScan(input: {
 }): Promise<string> {
   if (getConfig().mock) {
     await delay(150);
-    return mockScans[0].id;
+    return mockCreateScan(input);
   }
   const res = await request<{ scan_id: string }>('/api/scans', {
     method: 'POST',
@@ -798,7 +844,11 @@ export async function createScan(input: {
 }
 
 export async function stopScan(id: string): Promise<void> {
-  if (getConfig().mock) return;
+  if (getConfig().mock) {
+    await delay(120);
+    mockStopScan(id);
+    return;
+  }
   await request(`/api/scans/${id}/stop`, { method: 'POST', body: {} });
 }
 
@@ -807,7 +857,7 @@ export async function setFindingDisposition(
   findingId: string,
   disposition: 'open' | 'dismissed',
 ): Promise<Record<string, 'dismissed'>> {
-  if (getConfig().mock) return {};
+  if (getConfig().mock) return mockSetDisposition(scanId, findingId, disposition);
   const res = await request<{ dispositions: Record<string, 'dismissed'> }>(
     `/api/scans/${scanId}/findings/${encodeURIComponent(findingId)}/disposition`,
     { method: 'POST', body: { disposition } },
@@ -920,6 +970,8 @@ export async function getHealth(): Promise<Health> {
   if (getConfig().mock) {
     await delay(100);
     if (mockSleep.asleep) throw new ApiError(DOWN_MESSAGES[SLEEPING], 503, SLEEPING);
+    // Settings → Updates' simulated restart reads as a pod going down.
+    if (demoRolling()) return { ...mockHealth, ok: false };
     return mockHealth;
   }
   const d = await request<RawHealth>('/health');
@@ -972,6 +1024,8 @@ export async function getHypervisorConfig(): Promise<HypervisorConfig> {
           default: true,
           models: ['default', 'opus', 'sonnet', 'haiku', 'claude-fable-5'],
         },
+        { id: 'codex', label: 'Codex', models: ['default', 'gpt-5-codex', 'gpt-5-codex-mini'] },
+        { id: 'ante', label: 'Ante CLI', model: 'openrouter/auto', models: [] },
       ],
       stt: true,
     };
@@ -1034,7 +1088,8 @@ export async function listThreads(filter?: {
     // One list (#683): no filter → every thread, whatever its persona. The
     // server-side filter is still honoured so the mock and the real endpoint
     // answer the same question the same way.
-    const all = mockThreads();
+    const all = demoListThreads();
+    if (filter?.project) return all.filter((t) => t.project_id === filter.project);
     if (filter?.persona === 'cto') return all.filter((t) => t.persona === 'cto');
     if (filter?.persona === 'default') return all.filter((t) => !t.persona);
     return all;
@@ -1049,7 +1104,7 @@ export async function listThreads(filter?: {
 export async function listDeletedThreads(): Promise<HypervisorThread[]> {
   if (getConfig().mock) {
     await delay(80);
-    return [];
+    return demoListThreads(true);
   }
   const d = await request<{ threads?: HypervisorThread[] }>('/api/hypervisor/threads', {
     query: { deleted: 1 },
@@ -1067,6 +1122,10 @@ export async function createThread(
   persona?: string,
   projectId?: string,
 ): Promise<HypervisorThread> {
+  if (getConfig().mock) {
+    await delay(200);
+    return demoCreateThread({ message, assistant, workdir, model, persona, projectId });
+  }
   const d = await request<{ thread: HypervisorThread }>('/api/hypervisor/threads', {
     method: 'POST',
     // `model` is validated server-side by resolve_model(); omit when unset so
@@ -1080,6 +1139,10 @@ export async function createThread(
  *  server carries the session via --resume) and is persisted in the thread's
  *  meta. Mirrors the web setThreadModel. */
 export async function setThreadModel(id: string, model: string): Promise<HypervisorThread> {
+  if (getConfig().mock) {
+    await delay(100);
+    return demoSetModel(id, model);
+  }
   const d = await request<{ thread: HypervisorThread }>(
     `/api/hypervisor/threads/${encodeURIComponent(id)}/model`,
     { method: 'POST', body: { model } },
@@ -1088,6 +1151,14 @@ export async function setThreadModel(id: string, model: string): Promise<Hypervi
 }
 
 export async function getThreadDetail(id: string, since = 0): Promise<HypervisorThreadDetail> {
+  if (getConfig().mock) {
+    await delay(60);
+    try {
+      return demoThreadDetail(id, since);
+    } catch {
+      throw new ApiError('Thread not found', 404);
+    }
+  }
   return request<HypervisorThreadDetail>(`/api/hypervisor/threads/${encodeURIComponent(id)}`, {
     query: { since },
   });
@@ -1099,6 +1170,11 @@ export async function listBoardRequests(id: string): Promise<{ requests: import(
 }
 
 export async function sendThreadMessage(id: string, message: string): Promise<void> {
+  if (getConfig().mock) {
+    await delay(150);
+    demoSendMessage(id, message);
+    return;
+  }
   await request(`/api/hypervisor/threads/${encodeURIComponent(id)}/messages`, {
     method: 'POST',
     body: { message },
@@ -1106,6 +1182,10 @@ export async function sendThreadMessage(id: string, message: string): Promise<vo
 }
 
 export async function renameThread(id: string, title: string): Promise<HypervisorThread> {
+  if (getConfig().mock) {
+    await delay(80);
+    return demoRename(id, title);
+  }
   const d = await request<{ thread: HypervisorThread }>(
     `/api/hypervisor/threads/${encodeURIComponent(id)}/rename`,
     { method: 'POST', body: { title } },
@@ -1114,15 +1194,30 @@ export async function renameThread(id: string, title: string): Promise<Hyperviso
 }
 
 export async function stopThread(id: string): Promise<void> {
+  if (getConfig().mock) {
+    await delay(80);
+    demoStop(id);
+    return;
+  }
   await request(`/api/hypervisor/threads/${encodeURIComponent(id)}/stop`, { method: 'POST' });
 }
 
 export async function deleteThread(id: string): Promise<void> {
+  if (getConfig().mock) {
+    await delay(80);
+    demoDelete(id);
+    return;
+  }
   await request(`/api/hypervisor/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 /** Undo a soft-delete: clears deleted_at so the chat reappears in the list. */
 export async function restoreThread(id: string): Promise<void> {
+  if (getConfig().mock) {
+    await delay(80);
+    demoRestore(id);
+    return;
+  }
   await request(`/api/hypervisor/threads/${encodeURIComponent(id)}/restore`, { method: 'POST' });
 }
 
@@ -1224,6 +1319,11 @@ export async function previewFile(path: string): Promise<FilePreview> {
 export async function deleteFile(path: string): Promise<void> {
   if (getConfig().mock) {
     await delay(100);
+    try {
+      mockDeleteFile(path);
+    } catch (e) {
+      throw new ApiError((e as Error).message, 400);
+    }
     return;
   }
   await request('/api/files', { method: 'DELETE', query: { path } });
@@ -1233,7 +1333,11 @@ export async function deleteFile(path: string): Promise<void> {
 export async function renameFile(from: string, to: string): Promise<string> {
   if (getConfig().mock) {
     await delay(100);
-    return to;
+    try {
+      return mockRenameFile(from, to);
+    } catch (e) {
+      throw new ApiError((e as Error).message, 400);
+    }
   }
   const r = await request<{ ok: boolean; path: string }>('/api/files/rename', {
     method: 'POST',
@@ -1276,27 +1380,30 @@ export interface ProviderKeyStatus {
 
 export type ProviderKeysView = Record<ProviderVar, ProviderKeyStatus>;
 
-const EMPTY_PROVIDER_VIEW: ProviderKeysView = {
-  OPENCODE_API_KEY: { set: false, hint: '' },
-  OPENROUTER_API_KEY: { set: false, hint: '' },
-  DEEPSEEK_API_KEY: { set: false, hint: '' },
-  ANTHROPIC_API_KEY: { set: false, hint: '' },
-  OPENAI_API_KEY: { set: false, hint: '' },
-};
-
 export async function listProviderKeys(): Promise<ProviderKeysView> {
-  if (getConfig().mock) return EMPTY_PROVIDER_VIEW;
+  if (getConfig().mock) {
+    await delay(80);
+    return demoProviderKeys();
+  }
   const r = await request<{ providers: ProviderKeysView }>('/api/provider-keys');
   return r.providers;
 }
 
 export async function setProviderKey(provider: ProviderVar, key: string): Promise<void> {
-  if (getConfig().mock) return;
+  if (getConfig().mock) {
+    await delay(150);
+    demoSetProviderKey(provider, key);
+    return;
+  }
   await request('/api/provider-keys', { method: 'POST', body: { provider, key } });
 }
 
 export async function deleteProviderKey(provider: ProviderVar): Promise<void> {
-  if (getConfig().mock) return;
+  if (getConfig().mock) {
+    await delay(100);
+    demoDeleteProviderKey(provider);
+    return;
+  }
   await request(`/api/provider-keys/${provider}`, { method: 'DELETE' });
 }
 
@@ -1334,13 +1441,19 @@ export interface McpServerInput {
 }
 
 export async function listMcpServers(): Promise<McpServerEntry[]> {
-  if (getConfig().mock) return [];
+  if (getConfig().mock) {
+    await delay(80);
+    return demoListMcp();
+  }
   const r = await request<{ servers: McpServerEntry[] }>('/api/mcp-servers');
   return r.servers;
 }
 
 export async function saveMcpServer(entry: McpServerInput): Promise<McpSyncResults> {
-  if (getConfig().mock) return {};
+  if (getConfig().mock) {
+    await delay(200);
+    return demoSaveMcp(entry);
+  }
   const r = await request<{ ok: true; sync: McpSyncResults }>('/api/mcp-servers', {
     method: 'POST',
     body: entry,
@@ -1349,7 +1462,10 @@ export async function saveMcpServer(entry: McpServerInput): Promise<McpSyncResul
 }
 
 export async function deleteMcpServer(name: string): Promise<McpSyncResults> {
-  if (getConfig().mock) return {};
+  if (getConfig().mock) {
+    await delay(150);
+    return demoDeleteMcp(name);
+  }
   const r = await request<{ ok: true; sync: McpSyncResults }>(
     `/api/mcp-servers/${encodeURIComponent(name)}`,
     { method: 'DELETE' },
@@ -1360,16 +1476,15 @@ export async function deleteMcpServer(name: string): Promise<McpSyncResults> {
 // ---- Messaging gateway config (issues #328/#329/#330) ----------------------
 // Same endpoints the web dashboard uses; the provider catalog drives the
 // Settings card so a new provider needs zero mobile changes.
-const EMPTY_CREDENTIALS: GatewayCredentialsView = { configured: false, provider_id: null, fields: {} };
 
 export async function getGatewayProviders(): Promise<GatewayProviderSpec[]> {
-  if (getConfig().mock) return [];
+  if (getConfig().mock) return DEMO_GATEWAY_PROVIDERS;
   const r = await request<{ providers: GatewayProviderSpec[]; available: boolean }>('/api/gateway/providers');
   return r.providers || [];
 }
 
 export async function getGatewayCredentials(): Promise<GatewayCredentialsView> {
-  if (getConfig().mock) return EMPTY_CREDENTIALS;
+  if (getConfig().mock) return demoGatewayCredentials();
   const r = await request<{ credentials: GatewayCredentialsView }>('/api/gateway/credentials');
   return r.credentials;
 }
@@ -1379,7 +1494,10 @@ export async function putGatewayCredentials(body: {
   creds: Record<string, string>;
   sender_number?: string;
 }): Promise<GatewayCredentialsView> {
-  if (getConfig().mock) return EMPTY_CREDENTIALS;
+  if (getConfig().mock) {
+    await delay(200);
+    return demoPutGatewayCredentials(body);
+  }
   const r = await request<{ ok: boolean; credentials: GatewayCredentialsView }>('/api/gateway/credentials', {
     method: 'PUT',
     body,
@@ -1388,26 +1506,40 @@ export async function putGatewayCredentials(body: {
 }
 
 export async function deleteGatewayCredentials(): Promise<void> {
-  if (getConfig().mock) return;
+  if (getConfig().mock) {
+    demoDeleteGatewayCredentials();
+    return;
+  }
   await request('/api/gateway/credentials', { method: 'DELETE' });
 }
 
 export async function testGatewayConnection(): Promise<{ ok: boolean; detail: string }> {
-  if (getConfig().mock) return { ok: false, detail: 'demo mode' };
+  if (getConfig().mock) {
+    await delay(400);
+    return demoTestGateway();
+  }
   return request<{ ok: boolean; detail: string }>('/api/gateway/test', { method: 'POST', body: {} });
 }
 
 export async function createGatewayLink(workspace = 'workspace'): Promise<GatewayPairingCode> {
+  if (getConfig().mock) {
+    await delay(150);
+    return demoCreateGatewayLink(workspace);
+  }
   return request<GatewayPairingCode>('/api/gateway/link', { method: 'POST', body: { workspace } });
 }
 
 export async function listGatewayLinks(): Promise<GatewayLink[]> {
-  if (getConfig().mock) return [];
+  if (getConfig().mock) return demoGatewayLinks();
   const r = await request<{ links: GatewayLink[]; available: boolean }>('/api/gateway/links');
   return r.links || [];
 }
 
 export async function deleteGatewayLink(id: string): Promise<void> {
+  if (getConfig().mock) {
+    demoDeleteGatewayLink(id);
+    return;
+  }
   await request(`/api/gateway/link/${id}`, { method: 'DELETE' });
 }
 
@@ -1477,19 +1609,15 @@ export interface UpdateResult {
 }
 
 export async function getWorkspaceVersion(): Promise<WorkspaceVersion> {
-  if (getConfig().mock) {
-    return {
-      available: true,
-      version: 'v0.42.0',
-      latestVersion: 'v0.43.0',
-      updateAvailable: true,
-    };
-  }
+  if (getConfig().mock) return demoWorkspaceVersion();
   return request<WorkspaceVersion>('/api/workspace/version');
 }
 
 export async function updateWorkspace(): Promise<UpdateResult> {
-  if (getConfig().mock) return { ok: true, rolled: false, toVersion: 'v0.42.0' };
+  if (getConfig().mock) {
+    await delay(300);
+    return demoRunUpdate();
+  }
   return request<UpdateResult>('/api/workspace/update', { method: 'POST', body: {} });
 }
 
@@ -1534,7 +1662,7 @@ export async function listFeed(opts: { kinds?: FeedKind[]; project?: string } = 
 }
 
 export async function feedUnreadCount(): Promise<number> {
-  if (getConfig().mock) return 2;
+  if (getConfig().mock) return mockFeedUnread();
   const d = await request<{ count?: number }>('/api/feed/unread_count');
   return d.count ?? 0;
 }
@@ -1548,7 +1676,10 @@ export async function markFeedRead(id: string): Promise<void> {
 }
 
 export async function dismissFeedItem(id: string): Promise<void> {
-  if (getConfig().mock) return;
+  if (getConfig().mock) {
+    mockDismissFeed(id);
+    return;
+  }
   await request(`/api/feed/${encodeURIComponent(id)}/dismiss`, { method: 'POST' });
 }
 
