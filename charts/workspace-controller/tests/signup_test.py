@@ -14,7 +14,8 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from provision_store import Conflict
 from provisioning import Provisioning
-from signup_allowlist import Allowlist
+from signup_access import Access, Policy
+from signup_allowlist import Allowlist, Blocklist, Waitlist
 from signup import handler, identity, signup_html
 from signup_errors import SignupError
 
@@ -58,7 +59,7 @@ def fixture():
     backend.valid_slug.return_value = True
     backend.occupied.return_value = False
     backend.publish.return_value = 'a' * 40
-    backend.ready.return_value = True
+    backend.pending.return_value = None
     backend.absent.return_value = True
     backend.job_failed.return_value = False
     return Provisioning(store, dex, backend, 'example.test', Allowlist(store, {'123'}))
@@ -160,7 +161,7 @@ class WorkflowTest(unittest.TestCase):
     def test_missing_job_retry_returns_to_deployment(self):
         self.service.create('123', 'octocat')
         for _ in range(3): self.service.tick()
-        self.service.backend.ready.side_effect = SignupError('deploy_failed')
+        self.service.backend.pending.side_effect = SignupError('deploy_failed')
         self.service.tick()
         record = self.service.get('123')
         record['updatedAt'] -= 20
@@ -175,7 +176,7 @@ class WorkflowTest(unittest.TestCase):
     def test_failed_job_retry_uses_new_attempt_and_cooldown(self):
         self.service.create('123', 'octocat')
         for _ in range(3): self.service.tick()
-        self.service.backend.ready.side_effect = SignupError('deploy_failed')
+        self.service.backend.pending.side_effect = SignupError('deploy_failed')
         self.service.tick()
         with self.assertRaises(SignupError) as caught:
             self.service.retry('123')
@@ -250,7 +251,7 @@ class WorkflowTest(unittest.TestCase):
         record = self.service.get('123')
         record['startedAt'] -= 1300
         self.service.store.save('owner-123', record)
-        self.service.backend.ready.return_value = False
+        self.service.backend.pending.return_value = 'workspace'
         self.service.tick()
         result = self.service.public(self.service.get('123'))
         self.assertEqual(result['error']['code'], 'readiness_timeout')
@@ -320,6 +321,211 @@ class SignupHTTPTest(unittest.TestCase):
         self.assertEqual(status['operation']['stage'], 'ready')
         other = dict(self.headers, **{'X-Forwarded-Groups': '999'})
         self.assertIsNone(self.request('GET', '/api/signup/status', headers=other)[1]['operation'])
+
+    def test_me_reports_access_the_estimate_and_support(self):
+        _, me = self.request('GET', '/api/signup/me', headers=self.headers)
+        self.assertEqual((me['eligible'], me['access'], me['typicalSeconds'], me['supportUrl']),
+                         (True, {'state': 'allowed'}, None, ''))
+        _, other = self.request('GET', '/api/signup/me', headers=self.headers | {'X-Forwarded-Groups': '999'})
+        self.assertEqual((other['eligible'], other['access']), (False, {'state': 'closed'}))
+
+
+def auto_fixture(seats=1, waitlist=True, min_age_days=0):
+    """A service with automatic approval on. Logins are 'u<id>'."""
+    service = fixture()
+    store = service.store
+    service.access = Access(store, Allowlist(store, set()), Blocklist(store), Waitlist(store), service.backend,
+                            Policy(auto_approve=True, seats=seats, waitlist=waitlist, min_age_days=min_age_days))
+    service.backend.lookup.side_effect = lambda login: {
+        'id': int(login[1:]), 'login': login, 'type': 'User', 'created_at': '2015-01-01T00:00:00Z'}
+    return service
+
+
+def fail(service, owner):
+    """Make the owner's setup fail with a retryable error, long enough ago to retry."""
+    record = service.get(owner)
+    record.update(stage='failed', failedStage='identity', updatedAt=time.time() - 60,
+                  error={'code': 'dex_unavailable', 'retryable': True})
+    service.store.save('owner-' + owner, record)
+
+
+class AccessWorkflowTest(unittest.TestCase):
+    """Automatic approval through the workflow: create, retry, the worker."""
+
+    def test_a_freed_seat_admits_the_first_in_line_who_then_leaves_the_waitlist(self):
+        service = auto_fixture(seats=1)
+        service.create('1', 'u1')
+        self.assertEqual(service.access.join('5', 'u5'), {'state': 'waitlisted', 'position': 1})
+        record = service.get('1')
+        record['stage'] = 'deleted'
+        service.store.save('owner-1', record)
+        with patch('provisioning.event') as logged:
+            self.assertEqual(service.create('5', 'u5')['stage'], 'identity')
+        self.assertFalse(service.access.waitlist.contains('5', fresh=True))
+        admitted = [c for c in logged.call_args_list if c.args[1] == 'signup_admitted']
+        self.assertEqual(admitted[0].kwargs, {'github_id': '5', 'via': 'seat', 'seats_used': 1, 'seats_limit': 1})
+
+    def test_a_failed_waitlist_cleanup_never_fails_the_create(self):
+        service = auto_fixture(seats=2)
+        service.access.waitlist.add('5', 'u5', 'self')   # in line, within the free seats
+        service.access.waitlist.remove = Mock(side_effect=SignupError('busy'))
+        with patch('provisioning.event') as logged:
+            self.assertEqual(service.create('5', 'u5')['stage'], 'identity')
+        self.assertIn('signup_waitlist_cleanup_failed', [c.args[1] for c in logged.call_args_list])
+
+    def test_sequential_creates_fill_the_cap_exactly(self):
+        service = auto_fixture(seats=2, waitlist=False)
+        service.create('5', 'u5'), service.create('6', 'u6')
+        with self.assertRaises(SignupError) as raised:
+            service.create('7', 'u7')
+        self.assertEqual(raised.exception.code, 'signup_full')
+        self.assertNotIn('owner-7', service.store.records)
+        self.assertNotIn('slug-u7', service.store.records)
+
+    def test_retry_keeps_the_seat_while_the_record_lives(self):
+        service = auto_fixture(seats=1, waitlist=False)
+        service.create('5', 'u5')
+        fail(service, '5')
+        self.assertEqual(service.retry('5', login='u5')['stage'], 'identity')
+
+    def test_a_deleted_workspace_needs_a_new_seat_to_come_back(self):
+        service = auto_fixture(seats=1, waitlist=False)
+        service.create('5', 'u5')
+        record = service.get('5')
+        record['stage'] = 'deleted'
+        service.store.save('owner-5', record)
+        service.create('6', 'u6')   # took the freed seat
+        with self.assertRaises(SignupError) as raised:
+            service.retry('5', login='u5')
+        self.assertEqual(raised.exception.code, 'signup_full')
+        self.assertEqual(service.get('5')['stage'], 'deleted')
+
+    def test_a_block_stops_create_and_retry_but_keeps_the_workspace(self):
+        service = auto_fixture(seats=5)
+        service.create('5', 'u5')
+        before = service.get('5')
+        service.access.blocklist.add('5', 'u5', 'alice')
+        for call in (lambda: service.create('5', 'u5'), lambda: service.retry('5', login='u5')):
+            with self.assertRaises(SignupError) as raised:
+                call()
+            self.assertEqual(raised.exception.code, 'signup_blocked')
+        self.assertEqual(service.get('5'), before)
+
+    def test_retry_without_a_record_follows_the_same_rules(self):
+        service = fixture()
+        self.assertIsNone(service.retry('123', login='octocat'))
+        with self.assertRaises(SignupError) as raised:
+            service.retry('999', login='other')
+        self.assertEqual(raised.exception.code, 'not_eligible')
+
+
+class WorkerTest(unittest.TestCase):
+    def setUp(self):
+        self.service = fixture()
+        self.service.backend.deleted.return_value = False
+
+    def add_ready(self, count):
+        for index in range(count):
+            self.service.store.save(f'owner-9{index:02d}', {
+                'owner': f'9{index:02d}', 'slug': f'r{index}', 'stage': 'ready', 'operationId': f'op{index}',
+                'startedAt': 1.0, 'readyAt': 2.0, 'updatedAt': time.time() - 1000 - index})
+
+    def test_a_crowd_of_ready_workspaces_never_starves_a_new_signup(self):
+        self.add_ready(30)
+        self.service.create('123', 'octocat')
+        for _ in range(4):
+            self.service.tick()
+        self.assertEqual(self.service.get('123')['stage'], 'ready')
+        # ... and every tick still re-checked one ready workspace.
+        self.assertEqual(self.service.backend.deleted.call_count, 4)
+
+    def test_the_recheck_runs_even_when_advancing_fails(self):
+        self.add_ready(1)
+        self.service.create('123', 'octocat')
+        with patch.object(self.service, 'advance', side_effect=RuntimeError('boom')):
+            with self.assertRaises(RuntimeError):
+                self.service.tick()
+        self.service.backend.deleted.assert_called_once_with('r0')
+
+    def test_ready_records_their_time_and_the_wait_names_what_is_missing(self):
+        self.service.create('123', 'octocat')
+        for _ in range(3):
+            self.service.tick()
+        self.service.backend.pending.return_value = 'certificate'
+        self.service.tick()
+        self.assertEqual(self.service.get('123')['waitingFor'], 'certificate')
+        record = self.service.get('123')
+        record['startedAt'] -= 1300
+        self.service.store.save('owner-123', record)
+        with patch('signup_errors.event') as logged:
+            self.service.tick()
+        self.assertEqual(self.service.get('123')['error']['code'], 'readiness_timeout')
+        self.assertEqual(logged.call_args.kwargs['waiting_for'], 'certificate')
+        self.service.backend.pending.return_value = None
+        fail(self.service, '123')
+        record = self.service.get('123')
+        record.update(stage='readiness', startedAt=time.time())
+        self.service.store.save('owner-123', record)
+        self.service.tick()
+        done = self.service.get('123')
+        self.assertEqual(done['stage'], 'ready')
+        self.assertNotIn('waitingFor', done)
+        self.assertGreaterEqual(done['readyAt'], done['startedAt'])
+
+    def test_typical_setup_time(self):
+        self.assertIsNone(self.service.typical_seconds())
+        for index, seconds in enumerate((100, 200, 600, 50_000)):
+            self.service.store.save(f'owner-8{index}', {
+                'owner': f'8{index}', 'stage': 'ready', 'startedAt': 1000.0, 'readyAt': 1000.0 + seconds,
+                'updatedAt': time.time(), 'migrate': seconds == 50_000})
+        self.service._typical_expires = 0
+        self.assertEqual(self.service.typical_seconds(), 200)   # migration excluded
+        self.service._typical_expires = 0
+        self.service.store.operations = Mock(side_effect=SignupError('state_unavailable'))
+        self.assertIsNone(self.service.typical_seconds())       # never fails the page
+
+
+class WaitlistHTTPTest(unittest.TestCase):
+    def setUp(self):
+        self.service = auto_fixture(seats=1)
+        self.service.create('1', 'u1')
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler(
+            self.service, 'https://signup.example.test', 's' * 32, b'<html>signup</html>', 'https://help.test'))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.headers = {'X-Forwarded-Groups': '5', 'X-Forwarded-Preferred-Username': 'u5', 'Cookie': 'session=test'}
+
+    request = SignupHTTPTest.request
+
+    def write_headers(self):
+        _, me = self.request('GET', '/api/signup/me', headers=self.headers)
+        return dict(self.headers, Origin='https://signup.example.test', **{'X-CSRF-Token': me['csrfToken']})
+
+    def test_join_over_http_is_idempotent_and_shows_on_me(self):
+        _, me = self.request('GET', '/api/signup/me', headers=self.headers)
+        self.assertEqual((me['access'], me['supportUrl']), ({'state': 'joinable'}, 'https://help.test'))
+        headers = self.write_headers()
+        for _ in range(2):
+            self.assertEqual(self.request('POST', '/api/signup/waitlist', '{}', headers),
+                             (200, {'access': {'state': 'waitlisted', 'position': 1}}))
+        _, me = self.request('GET', '/api/signup/me', headers=self.headers)
+        self.assertEqual((me['eligible'], me['access']), (False, {'state': 'waitlisted', 'position': 1}))
+
+    def test_join_needs_the_same_proof_as_create(self):
+        headers = self.write_headers()
+        for override, body, status in (({'Origin': 'https://attacker.test'}, '{}', 403),
+                                       ({'X-CSRF-Token': 'forged'}, '{}', 403),
+                                       ({}, '{"login":"other"}', 400), ({}, ' ' * 1025, 400)):
+            with self.subTest(override=override, body=body[:10]):
+                self.assertEqual(self.request('POST', '/api/signup/waitlist', body, headers | override)[0], status)
+        self.assertIsNone(self.service.store.get('signup-waitlist'))
+
+    def test_creating_while_in_line_shows_the_state_not_a_crash(self):
+        headers = self.write_headers()
+        self.request('POST', '/api/signup/waitlist', '{}', headers)
+        status, payload = self.request('POST', '/api/signup/workspace', '{}', headers)
+        self.assertEqual((status, payload['code']), (409, 'signup_waitlisted'))
 
 
 if __name__ == '__main__':

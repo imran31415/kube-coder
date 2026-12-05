@@ -8,6 +8,22 @@
 {{- end }}
 {{- if not (regexMatch "^[1-9][0-9]{0,5}$" (toString .Values.signup.allowlist.maxEntries)) }}{{ fail "signup.allowlist.maxEntries must be a whole number from 1 to 999999" }}{{ end }}
 {{- if not .Values.provision.enabled }}{{ fail "dex.enabled requires provision.enabled" }}{{ end }}
+{{- $auto := .Values.signup.autoApprove }}
+{{- $work := .Values.signup.workspace }}
+{{- if and (or $auto.enabled .Values.signup.waitlist.enabled) (not .Values.signup.enabled) }}{{ fail "signup.autoApprove and signup.waitlist require signup.enabled" }}{{ end }}
+{{- if not (regexMatch "^[0-9]{1,4}$" (toString $auto.minAccountAgeDays)) }}{{ fail "signup.autoApprove.minAccountAgeDays must be a whole number from 0 to 3650" }}{{ end }}
+{{- if gt (int $auto.minAccountAgeDays) 3650 }}{{ fail "signup.autoApprove.minAccountAgeDays must be a whole number from 0 to 3650" }}{{ end }}
+{{- if not (regexMatch "^[0-9]{1,6}$" (toString $auto.seats)) }}{{ fail "signup.autoApprove.seats must be a whole number from 0 to 100000" }}{{ end }}
+{{- if gt (int $auto.seats) 100000 }}{{ fail "signup.autoApprove.seats must be a whole number from 0 to 100000" }}{{ end }}
+{{- if and $auto.enabled (lt (int $auto.seats) 1) }}{{ fail "signup.autoApprove.seats must be at least 1 when automatic approval is on" }}{{ end }}
+{{- if and $auto.enabled (not .Values.signup.sharedCertificate) }}{{ fail "signup.autoApprove requires signup.sharedCertificate: per-workspace certificates would hit Let's Encrypt's weekly limit" }}{{ end }}
+{{- if not (regexMatch "^[1-9][0-9]{0,3}$" (toString .Values.signup.waitlist.maxEntries)) }}{{ fail "signup.waitlist.maxEntries must be a whole number from 1 to 5000" }}{{ end }}
+{{- if gt (int .Values.signup.waitlist.maxEntries) 5000 }}{{ fail "signup.waitlist.maxEntries must be a whole number from 1 to 5000" }}{{ end }}
+{{- if and .Values.signup.supportUrl (not (hasPrefix "https://" .Values.signup.supportUrl)) }}{{ fail "signup.supportUrl must start with https://" }}{{ end }}
+{{- if not (has $work.buildMode (list "kaniko" "buildkit")) }}{{ fail "signup.workspace.buildMode must be kaniko or buildkit" }}{{ end }}
+{{- if and $work.runtimeClassName (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $work.runtimeClassName)) }}{{ fail "signup.workspace.runtimeClassName must be a RuntimeClass name" }}{{ end }}
+{{- if and (eq $work.buildMode "buildkit") (not $work.runtimeClassName) }}{{ fail "signup.workspace.buildMode buildkit needs signup.workspace.runtimeClassName" }}{{ end }}
+{{- if regexMatch `[\s"\\]` $work.keeperImage }}{{ fail "signup.workspace.keeperImage must be an image reference" }}{{ end }}
 {{- if eq .Values.dex.stateNamespace .Values.namespace }}{{ fail "dex.stateNamespace must be separate from the controller namespace" }}{{ end }}
 apiVersion: v1
 kind: Namespace

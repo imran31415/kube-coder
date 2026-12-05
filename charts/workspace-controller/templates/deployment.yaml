@@ -72,6 +72,24 @@ spec:
           value: {{ join "," .Values.signup.allowedGithubIds | quote }}
         - name: SIGNUP_ALLOWLIST_MAX_ENTRIES
           value: {{ .Values.signup.allowlist.maxEntries | int | quote }}
+        - name: SIGNUP_AUTO_APPROVE
+          value: {{ .Values.signup.autoApprove.enabled | quote }}
+        - name: SIGNUP_MIN_ACCOUNT_AGE_DAYS
+          value: {{ .Values.signup.autoApprove.minAccountAgeDays | int | quote }}
+        - name: SIGNUP_SEATS
+          value: {{ .Values.signup.autoApprove.seats | int | quote }}
+        - name: SIGNUP_WAITLIST
+          value: {{ .Values.signup.waitlist.enabled | quote }}
+        - name: SIGNUP_WAITLIST_MAX_ENTRIES
+          value: {{ .Values.signup.waitlist.maxEntries | int | quote }}
+        - name: SIGNUP_SUPPORT_URL
+          value: {{ .Values.signup.supportUrl | quote }}
+        - name: SIGNUP_WORKSPACE_BUILD_MODE
+          value: {{ .Values.signup.workspace.buildMode | quote }}
+        - name: SIGNUP_WORKSPACE_RUNTIME_CLASS
+          value: {{ .Values.signup.workspace.runtimeClassName | quote }}
+        - name: SIGNUP_WORKSPACE_KEEPER_IMAGE
+          value: {{ .Values.signup.workspace.keeperImage | quote }}
         {{- if .Values.signup.enabled }}
         - name: SIGNUP_ORIGIN
           value: {{ printf "https://%s" (required "signup.host is required" .Values.signup.host) | quote }}

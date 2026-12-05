@@ -1,14 +1,40 @@
 """Bridge the signup state machine to the existing GitOps/Job implementation."""
 import json
 import logging
+import re
 import subprocess
+import time
 from signup_errors import SignupError
 from observability_logging import event
 
+BUILD_MODES = ('kaniko', 'buildkit')
+CERTIFICATE_LOG_SECONDS = 60
+_DNS_LABEL = re.compile(r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?')
+
+
+def workspace_options(env):
+    """Helm `signup.workspace` for Dex-pipeline workspaces (#963). Raises
+    ValueError naming the bad setting; the controller refuses to start."""
+    mode = (env.get('SIGNUP_WORKSPACE_BUILD_MODE') or 'kaniko').strip()
+    runtime = (env.get('SIGNUP_WORKSPACE_RUNTIME_CLASS') or '').strip()
+    keeper = (env.get('SIGNUP_WORKSPACE_KEEPER_IMAGE') or '').strip()
+    if mode not in BUILD_MODES:
+        raise ValueError('SIGNUP_WORKSPACE_BUILD_MODE must be kaniko or buildkit')
+    if runtime and not _DNS_LABEL.fullmatch(runtime):
+        raise ValueError('SIGNUP_WORKSPACE_RUNTIME_CLASS must be a RuntimeClass name')
+    if mode == 'buildkit' and not runtime:
+        raise ValueError('SIGNUP_WORKSPACE_BUILD_MODE=buildkit needs SIGNUP_WORKSPACE_RUNTIME_CLASS')
+    if any(ch.isspace() or ch in '"\\' for ch in keeper):
+        raise ValueError('SIGNUP_WORKSPACE_KEEPER_IMAGE must be an image reference')
+    return {'buildMode': mode, 'runtimeClassName': runtime, 'keeperImage': keeper}
+
 
 class Backend:
-    def __init__(self, controller, issuer, shared_tls):
-        self.c, self.issuer, self.shared_tls = controller, issuer, shared_tls
+    def __init__(self, controller, issuer, shared_tls, workspace=None):
+        """`workspace` is workspace_options(): rendered into every workspace
+        this pipeline creates. None keeps the renderer's legacy output."""
+        self.c, self.issuer, self.shared_tls, self.workspace = controller, issuer, shared_tls, workspace
+        self._certificate_logged = {}   # certificate name -> when it was last logged as waiting
 
     def lookup(self, login):
         if not self.valid_slug(login):
@@ -68,6 +94,8 @@ class Backend:
                 'host': record['slug'] + '.' + self.c.WORKSPACE_DOMAIN,
                 'ownerGithubId': record['owner'], 'oidcIssuer': self.issuer,
                 'sharedTls': self.shared_tls, 'migrate': record.get('migrate', False)}
+        if self.workspace:
+            opts['workspace'] = self.workspace
         # Each retry re-clones the branch, incorporating unrelated remote commits.
         for attempt in range(3):
             try:
@@ -120,23 +148,49 @@ class Backend:
         return bool(job and any(c.get('type') == 'Failed' and c.get('status') == 'True'
             for c in job.get('status', {}).get('conditions', [])))
 
-    def ready(self, record):
+    def pending(self, record):
+        """None when the workspace is ready to open, otherwise the first thing
+        still missing: 'job', 'workspace', 'oauth2-proxy' or 'certificate'.
+        Raises deploy_failed when the deploy Job is gone or failed, and
+        state_unavailable when Kubernetes can't be asked."""
         job = self.job(record)
         if not job:
             raise SignupError('deploy_failed')
         if self.job_failed(record):
             raise SignupError('deploy_failed')
         if not job.get('status', {}).get('succeeded'):
-            return False
+            return 'job'
         ns = self.c.ns_for_user(record['slug'])
-        for name in (self.c.WORKSPACE_PREFIX + record['slug'], 'oauth2-proxy-' + record['slug']):
+        for name, waiting in ((self.c.WORKSPACE_PREFIX + record['slug'], 'workspace'),
+                              ('oauth2-proxy-' + record['slug'], 'oauth2-proxy')):
             deployment = self.resource('deployment', name, ns)
             if not deployment:
-                return False
+                return waiting
             status = deployment.get('status', {})
             desired = deployment.get('spec', {}).get('replicas', 1)
             if (desired < 1 or status.get('observedGeneration', 0) < deployment['metadata'].get('generation', 1)
                     or status.get('availableReplicas', 0) < desired
                     or status.get('updatedReplicas', 0) < desired):
-                return False
-        return True
+                return waiting
+        if not self.shared_tls and not self.certificate_ready(record['slug'], ns):
+            # Without this the first visit can hit a browser "not private"
+            # warning while cert-manager is still issuing the certificate.
+            return 'certificate'
+        return None
+
+    def certificate_ready(self, slug, namespace):
+        name = self.c.workspace_tls_secret(slug)
+        certificate = self.resource('certificates.cert-manager.io', name, namespace)
+        conditions = (certificate or {}).get('status', {}).get('conditions', [])
+        ready = next((c for c in conditions if c.get('type') == 'Ready'), {})
+        if ready.get('status') == 'True':
+            return True
+        # Missing or not yet Ready is normal for a minute or two; the reason
+        # (e.g. a rate limit) is what explains a setup stuck on this step.
+        # Once a minute per certificate: readiness is checked every few seconds.
+        now = time.monotonic()
+        if now - self._certificate_logged.get(name, -CERTIFICATE_LOG_SECONDS) >= CERTIFICATE_LOG_SECONDS:
+            self._certificate_logged[name] = now
+            event('controller', 'signup_certificate_waiting', certificate=name, namespace=namespace,
+                  found=certificate is not None, reason=ready.get('reason'))
+        return False

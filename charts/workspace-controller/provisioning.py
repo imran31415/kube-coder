@@ -1,24 +1,46 @@
 """Durable Dex provisioning workflow, independent of HTTP and UI.
 
-Every external effect can be observed/repeated after process death. The worker
-advances one persisted stage under the shared Kubernetes Lease per iteration.
+Every external effect can be observed/repeated after process death. Each worker
+iteration, under the shared Kubernetes Lease, advances the oldest setup by one
+persisted stage and re-checks the oldest ready workspace.
 """
+import logging
 import secrets
+import statistics
+import sys
+import threading
 import time
 import uuid
 from observability_logging import event
 from observability_http import DEADLINE
 from observability_metrics import REGISTRY
 from provision_store import Conflict
+from signup_access import Access
+from signup_allowlist import Blocklist, Waitlist
 from signup_errors import SignupError
 
 STAGES = ('identity', 'configuration', 'deployment', 'readiness')
+READY_RECHECK_SECONDS = 60
+READINESS_LIMIT_SECONDS = 1200
+TYPICAL_SAMPLES, TYPICAL_MIN_SAMPLES, TYPICAL_CACHE_SECONDS = 20, 3, 60.0
 
 
 class Provisioning:
-    def __init__(self, store, dex, backend, domain, allowlist):
-        self.store, self.dex, self.backend = store, dex, backend
-        self.domain, self.allowlist = domain, allowlist
+    def __init__(self, store, dex, backend, domain, allowlist, access=None):
+        """`access` decides who may create (signup_access.py). Without one,
+        only the allowlist can: the behaviour from before automatic approval."""
+        self.store, self.dex, self.backend, self.domain = store, dex, backend, domain
+        self.access = access or Access(store, allowlist, Blocklist(store), Waitlist(store), backend)
+        self._typical_lock = threading.Lock()
+        self._typical, self._typical_expires = None, 0.0
+
+    @property
+    def allowlist(self):
+        return self.access.allowlist
+
+    @allowlist.setter
+    def allowlist(self, allowlist):
+        self.access.allowlist = allowlist
 
     def get(self, owner):
         return self.store.get('owner-' + owner)
@@ -33,10 +55,9 @@ class Provisioning:
     def create(self, owner, login, admin=False, migrate=False):
         if migrate and not admin:
             raise SignupError('forbidden')
-        # Fresh read: a removal in the console must block creation at once,
+        # Fresh read: a block or a console removal must stop creation at once,
         # whichever replica serves this request.
-        if not admin and not self.allowlist.allows(owner, fresh=True):
-            raise SignupError('not_eligible')
+        decision = {'state': 'allowed', 'via': 'admin'} if admin else self.access.require(owner, login)
         current = self.get(owner)
         if current:
             return current
@@ -68,14 +89,37 @@ class Provisioning:
                   'operationId': uuid.uuid4().hex, 'stage': 'identity', 'attempt': 1,
                   'startedAt': time.time(), 'updatedAt': time.time(), 'error': None, 'migrate': migrate}
         try:
-            return self.store.save('owner-' + owner, record)
+            saved = self.store.save('owner-' + owner, record)
         except Conflict:
             return self.get(owner)
+        self._admitted(owner, decision)
+        return saved
 
-    def retry(self, owner, admin=False):
-        if not admin and not self.allowlist.allows(owner, fresh=True):
-            raise SignupError('not_eligible')
+    def _admitted(self, owner, decision):
+        """Log who got in and how, and take them off the waitlist. Runs after
+        the record is saved, so nothing here may fail the create: the cleanup
+        is best effort, and a leftover entry is skipped by the queue anyway."""
+        try:
+            # Fresh: also refreshes this replica's cache, so the next visitor's
+            # page counts the seat just taken instead of offering it again.
+            seats_used = len(self.access.live_owners(fresh=True))
+        except SignupError:
+            seats_used = None
+        event('controller', 'signup_admitted', github_id=owner, via=decision.get('via'),
+              seats_used=seats_used, seats_limit=self.access.policy.seats or None)
+        try:
+            if self.access.waitlist.contains(owner, fresh=True):
+                self.access.waitlist.remove(owner, 'self', reason='created')
+        except SignupError as exc:
+            event('controller', 'signup_waitlist_cleanup_failed', logging.WARNING,
+                  github_id=owner, code=exc.code)
+
+    def retry(self, owner, admin=False, login=None):
         record = self.get(owner)
+        if not admin:
+            # Same rules as create: someone let in through a seat keeps it while
+            # their record lives; a deleted workspace needs a new seat.
+            self.access.require(owner, (record or {}).get('login') or login)
         if not record or record['stage'] not in ('failed', 'deleted'):
             return record
         if record['stage'] == 'deleted':
@@ -104,30 +148,56 @@ class Provisioning:
             return self.get(owner)
 
     def tick(self):
+        """One iteration: advance the oldest setup AND re-check the oldest
+        ready workspace. Two separate steps so a crowd of ready workspaces can
+        never starve a new signup (each used to wait one tick per ready
+        workspace). The re-check runs even if advancing failed; a failure still
+        propagates to reconcile_forever, which logs it (both, chained)."""
         with self.store.leader() as acquired:
             if not acquired:
                 return
-            records = self.store.operations()
-            records.sort(key=lambda item: item[1]['updatedAt'])
-            for name, record in records:
-                if record['stage'] == 'ready' and time.time() - record['updatedAt'] > 60:
-                    # Observe namespace deletion twice. API failures propagate,
-                    # never becoming a destructive absence signal.
-                    if self.backend.deleted(record['slug']):
-                        if record.get('missingSince') and time.time() - record['missingSince'] >= 60:
-                            self.dex.delete('workspace-' + record['owner'])
-                            record['stage'] = 'deleted'
-                        else:
-                            record['missingSince'] = time.time()
-                    else:
-                        record.pop('missingSince', None)
-                    record['updatedAt'] = time.time()
-                    self.store.save(name, record)
-                    return
-                if record['stage'] not in STAGES:
-                    continue
-                self.advance(name, record)
-                return
+            records = sorted(self.store.operations(), key=lambda item: item[1]['updatedAt'])
+            setup = next(((n, r) for n, r in records if r['stage'] in STAGES), None)
+            stale = next(((n, r) for n, r in records if r['stage'] == 'ready'
+                          and time.time() - r['updatedAt'] > READY_RECHECK_SECONDS), None)
+            try:
+                if setup:
+                    self.advance(*setup)
+            finally:
+                if stale:
+                    self._recheck(*stale)
+
+    def _recheck(self, name, record):
+        # Observe namespace deletion twice. API failures propagate, never
+        # becoming a destructive absence signal.
+        if self.backend.deleted(record['slug']):
+            if record.get('missingSince') and time.time() - record['missingSince'] >= 60:
+                self.dex.delete('workspace-' + record['owner'])
+                record['stage'] = 'deleted'
+            else:
+                record['missingSince'] = time.time()
+        else:
+            record.pop('missingSince', None)
+        record['updatedAt'] = time.time()
+        self.store.save(name, record)
+
+    def typical_seconds(self):
+        """Median setup time of recent workspaces, for the wait screen. None
+        until there are enough samples, or when the records can't be read:
+        an estimate is never worth failing the page for."""
+        with self._typical_lock:
+            if time.monotonic() < self._typical_expires:
+                return self._typical
+        try:
+            ready = [r for _, r in self.store.operations() if r.get('readyAt') and not r.get('migrate')]
+        except SignupError:
+            return None
+        ready.sort(key=lambda r: r['readyAt'])
+        durations = [r['readyAt'] - r['startedAt'] for r in ready[-TYPICAL_SAMPLES:]]
+        value = round(statistics.median(durations)) if len(durations) >= TYPICAL_MIN_SAMPLES else None
+        with self._typical_lock:
+            self._typical, self._typical_expires = value, time.monotonic() + TYPICAL_CACHE_SECONDS
+        return value
 
     def advance(self, name, record):
         with REGISTRY.operation('signup_' + record['stage']) as result:
@@ -155,17 +225,23 @@ class Provisioning:
                 self.backend.deploy(record)
                 record['stage'] = 'readiness'
             elif stage == 'readiness':
-                if self.backend.ready(record):
-                    record['stage'] = 'ready'
-                elif time.time() - record['startedAt'] > 1200:
-                    raise SignupError('readiness_timeout')
+                waiting = self.backend.pending(record)
+                if waiting is None:
+                    record.pop('waitingFor', None)
+                    record.update(stage='ready', readyAt=time.time())
+                else:
+                    record['waitingFor'] = waiting
+                    if time.time() - record['startedAt'] > READINESS_LIMIT_SECONDS:
+                        raise SignupError('readiness_timeout')
             record['error'] = None
         except SignupError as exc:
+            # A stuck setup names what it waited for (job / workspace /
+            # oauth2-proxy / certificate), so the log alone explains it.
+            fields = {'waiting_for': record['waitingFor']} if record.get('waitingFor') else {}
             record.update(stage='failed', failedStage=stage,
-                          error=exc.public(operation_id=record['operationId'], stage=stage))
+                          error=exc.public(operation_id=record['operationId'], stage=stage, **fields))
         except Exception:
             # Unexpected exceptions are logged with stack locations, not values.
-            import sys
             event('controller', 'signup_exception', exc_info=sys.exc_info(),
                   operation_id=record['operationId'], stage=stage)
             record.update(stage='failed', failedStage=stage,

@@ -2097,6 +2097,31 @@ def gen_cookie_secret():
     return pool[:32]
 
 
+def workspace_tls_secret(slug):
+    """The per-workspace certificate Secret (and cert-manager Certificate) name.
+    Shared by the renderer and the signup readiness check."""
+    return f"{slug}-{WORKSPACE_DOMAIN.replace('.', '-')}-tls"
+
+
+def _signup_workspace_values(workspace):
+    """Values only Dex-pipeline workspaces get (#963), from Helm
+    `signup.workspace`: the build mode, an optional runtime class, and
+    sleep-when-idle when a keeper image is set. Returns the pull
+    policy, the build mode, and the text for the top-level runtime class and
+    the keeper (appended at the end of the file, with no `resources` block, so
+    _swap_resource_limits keeps editing the workspace's own limits)."""
+    if not workspace:
+        return 'Always', 'buildkit', '', ''
+    runtime = workspace.get('runtimeClassName') or ''
+    keeper = workspace.get('keeperImage') or ''
+    runtime_text = f'\nruntimeClassName: {json.dumps(runtime)}\n' if runtime else ''
+    keeper_text = (f'\nkeeper:\n  enabled: true\n  image: {json.dumps(keeper)}\n'
+                   '  sleep:\n    enabled: true\n') if keeper else ''
+    # Release tags are never re-pushed, so a restart or a wake needn't ask the
+    # registry first.
+    return 'IfNotPresent', workspace.get('buildMode') or 'kaniko', runtime_text, keeper_text
+
+
 def render_values_yaml(opts, client_id, cookie_secret):
     """Render the workspace values.yaml. Mirrors scripts/user-template/
     values.yaml.tmpl so a provisioned workspace is byte-compatible with a
@@ -2104,6 +2129,7 @@ def render_values_yaml(opts, client_id, cookie_secret):
     image ships only this file via ConfigMap."""
     slug = opts['slug']
     host = opts['host']
+    pull_policy, build_mode, runtime_text, keeper_text = _signup_workspace_values(opts.get('workspace'))
     # Default new workspaces to the latest published release so they aren't
     # pinned to a stale version at create time. Precedence: an explicit
     # per-request imageTag wins (admin pinned a specific version); otherwise the
@@ -2146,7 +2172,7 @@ user:
 image:
   repository: registry.digitalocean.com/resourceloop/coder
   tag: devlaptop-{tag}
-  pullPolicy: Always
+  pullPolicy: {pull_policy}
   pullSecretName: regcred
 
 ingress:
@@ -2156,7 +2182,7 @@ ingress:
     secretName: api-basic-auth
   tls:
     enabled: true
-    secretName: {slug}-{WORKSPACE_DOMAIN.replace('.', '-')}-tls
+    secretName: {workspace_tls_secret(slug)}
     clusterIssuer: {"''" if opts.get('sharedTls') else 'letsencrypt-production'}
     sharedCertificate: {str(bool(opts.get('sharedTls'))).lower()}
 
@@ -2176,7 +2202,7 @@ resources:
     memory: {json.dumps(lim_mem)}
 
 build:
-  mode: buildkit
+  mode: {build_mode}
   kanikoImage: gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
   pushSecretName: regcred
   defaultDestinationRepo: registry.digitalocean.com/resourceloop/coder
@@ -2201,7 +2227,7 @@ github:
     appId: ""
     installationId: ""
     privateKey: ""
-"""
+{runtime_text}{keeper_text}"""
 
 
 def render_oauth_secret_yaml(client_secret):
@@ -2896,9 +2922,11 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
             self.send_json({'error': str(exc)[:200]}, 502)
 
     ALLOWLIST_ENTRY_RE = re.compile(r'/api/allowlist/([0-9]{1,20})')
+    WAITLIST_ENTRY_RE = re.compile(r'/api/allowlist/waitlist/([0-9]{1,20})(/admit)?')
+    BLOCKED_ENTRY_RE = re.compile(r'/api/allowlist/blocked/([0-9]{1,20})')
 
     def handle_allowlist(self, method, path):
-        """Admin console: the runtime signup allowlist.
+        """Admin console: the signup allowlist, waitlist and block list.
 
         Admin listener only — the signup listener has its own closed route set
         and never reaches this Handler. Writes need the admin boundary, a
@@ -2921,23 +2949,39 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
             return
         console = AllowlistConsole(SIGNUP_SERVICE, os.environ.get('SIGNUP_ORIGIN', ''))
         entry = self.ALLOWLIST_ENTRY_RE.fullmatch(path)
+        waiting = self.WAITLIST_ENTRY_RE.fullmatch(path)
+        blocked = self.BLOCKED_ENTRY_RE.fullmatch(path)
         try:
             if method != 'GET' and not self._same_origin():
                 event('controller', 'signup_allowlist_cross_origin', logging.WARNING, method=method,
                       origin=self.headers.get('Origin'), host=self.headers.get('Host'))
                 raise SignupError('forbidden')
+            body = None
+            if method == 'POST':
+                if not self.headers.get('Content-Type', '').startswith('application/json'):
+                    raise SignupError('invalid_request')
+                body = json.loads(raw.decode('utf-8') or '{}')
             if method == 'GET' and path == '/api/allowlist':
                 self.send_json(console.overview())
             elif method == 'GET' and path == '/api/allowlist/lookup':
                 query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 self.send_json(console.lookup(query.get('login', [''])[0].strip()))
             elif method == 'POST' and path == '/api/allowlist':
-                if not self.headers.get('Content-Type', '').startswith('application/json'):
-                    raise SignupError('invalid_request')
-                result = console.add(json.loads(raw.decode('utf-8') or '{}'), self._admin_actor())
+                result = console.add(body, self._admin_actor())
                 self.send_json(result, 201 if result['created'] else 200)
             elif method == 'DELETE' and entry:
                 self.send_json(console.remove(entry[1], self._admin_actor()))
+            elif method == 'POST' and waiting and waiting[2]:
+                if body != {}:
+                    raise SignupError('invalid_request')   # "Let in" takes an empty body
+                self.send_json(console.admit(waiting[1], self._admin_actor()))
+            elif method == 'DELETE' and waiting and not waiting[2]:
+                self.send_json(console.unwait(waiting[1], self._admin_actor()))
+            elif method == 'POST' and path == '/api/allowlist/blocked':
+                result = console.block(body, self._admin_actor())
+                self.send_json(result, 201 if result['created'] else 200)
+            elif method == 'DELETE' and blocked:
+                self.send_json(console.unblock(blocked[1], self._admin_actor()))
             else:
                 self.send_json({'error': 'not found'}, 404)
         except SignupError as exc:
@@ -2953,7 +2997,7 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
         path = self._norm_path()
         if self._restricted_block(path, _SELF_SERVE_POST_RE):
             return
-        if path == '/api/allowlist':
+        if path == '/api/allowlist' or path.startswith('/api/allowlist/'):
             self.handle_allowlist('POST', path)
             return
         if path == '/api/provision/create':
@@ -3162,10 +3206,11 @@ def main():
     if DEX_ENABLED:
         from dex_client import DexClient
         from provision_store import KubeStore
-        from provision_backend import Backend
+        from provision_backend import Backend, workspace_options
         from provisioning import Provisioning
         from signup import handler as signup_handler, reconcile_forever, signup_html
-        from signup_allowlist import Allowlist, MAX_ENTRIES
+        from signup_access import Access, Policy
+        from signup_allowlist import Allowlist, Blocklist, Waitlist, MAX_ENTRIES
         required = ('DEX_GRPC_ADDRESS', 'DEX_ISSUER_URL', 'SIGNUP_STATE_NAMESPACE')
         if not provisioning_enabled() or any(not os.environ.get(k) for k in required):
             raise ValueError('Dex provisioning configuration is incomplete')
@@ -3179,11 +3224,20 @@ def main():
         max_entries = os.environ.get('SIGNUP_ALLOWLIST_MAX_ENTRIES') or str(MAX_ENTRIES)
         if not max_entries.isdigit() or int(max_entries) < 1:
             raise ValueError('SIGNUP_ALLOWLIST_MAX_ENTRIES must be a whole number of at least 1')
-        SIGNUP_SERVICE = Provisioning(store,
-            DexClient(os.environ['DEX_GRPC_ADDRESS'], '/dex-client'),
-            Backend(sys.modules[__name__], os.environ['DEX_ISSUER_URL'],
-                    os.environ.get('SIGNUP_SHARED_TLS', '').lower() == 'true'),
-            WORKSPACE_DOMAIN, Allowlist(store, seed_ids, int(max_entries)))
+        # Who may create (#963). Each of these raises ValueError on a bad
+        # setting, so a typo stops the controller instead of opening signup.
+        policy = Policy.from_env(os.environ)
+        support_url = os.environ.get('SIGNUP_SUPPORT_URL', '').strip()
+        if support_url and not support_url.startswith('https://'):
+            raise ValueError('SIGNUP_SUPPORT_URL must start with https://')
+        backend = Backend(sys.modules[__name__], os.environ['DEX_ISSUER_URL'],
+                          os.environ.get('SIGNUP_SHARED_TLS', '').lower() == 'true',
+                          workspace_options(os.environ))
+        allowlist = Allowlist(store, seed_ids, int(max_entries))
+        access = Access(store, allowlist, Blocklist(store), Waitlist(store, policy.waitlist_max),
+                        backend, policy)
+        SIGNUP_SERVICE = Provisioning(store, DexClient(os.environ['DEX_GRPC_ADDRESS'], '/dex-client'),
+                                      backend, WORKSPACE_DOMAIN, allowlist, access)
         threading.Thread(target=reconcile_forever, args=(SIGNUP_SERVICE,), daemon=True).start()
         if SIGNUP_ENABLED:
             origin = os.environ.get('SIGNUP_ORIGIN', '')
@@ -3193,7 +3247,7 @@ def main():
             with open(os.path.join(DIST_DIR, 'index.html'), 'rb') as f:
                 html = signup_html(f.read())
             signup_httpd = http.server.ThreadingHTTPServer(('0.0.0.0', 8082),
-                signup_handler(SIGNUP_SERVICE, origin, secret, html))
+                signup_handler(SIGNUP_SERVICE, origin, secret, html, support_url))
             signup_httpd.signup = True
             threading.Thread(target=signup_httpd.serve_forever, daemon=True).start()
     if os.environ.get('CONTROLLER_METRICS_ENABLED', '').lower() == 'true':

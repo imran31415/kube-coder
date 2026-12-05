@@ -272,7 +272,7 @@ class ConsoleTest(unittest.TestCase):
         account = self.console.lookup('mona')
         self.assertEqual(account, {'githubId': '456', 'login': 'Mona', 'name': 'Mona Lisa',
                                    'avatarUrl': 'https://a.test/456', 'allowed': False,
-                                   'source': None, 'workspace': None})
+                                   'source': None, 'blocked': False, 'workspace': None})
         self.add()
         self.assertEqual(self.console.lookup('mona')['source'], 'console')
         self.assertEqual(self.console.lookup('octocat')['source'], 'helm')
