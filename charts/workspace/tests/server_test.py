@@ -429,10 +429,12 @@ class AssistantSelectionTests(unittest.TestCase):
     def test_command_antigravity_runs_bare_repl(self):
         cmd = server.ClaudeTaskManager.assistant_command('antigravity')
         self.assertEqual(cmd, "agy")
+        # With a model, its effort rides along (#958): Antigravity's default
+        # is medium, which every adjustable Gemini model accepts.
         os.environ['KC_ANTIGRAVITY_MODEL'] = 'gemini-3-pro'
         self.assertEqual(
             server.ClaudeTaskManager.assistant_command('antigravity'),
-            "agy --model gemini-3-pro",
+            "agy --model gemini-3-pro --effort medium",
         )
 
     def test_kc_harness_listed_when_fallback_env_set(self):
@@ -597,7 +599,7 @@ class AssistantSelectionTests(unittest.TestCase):
         os.environ['KC_ANTIGRAVITY_MODEL'] = 'gemini-3-pro'
         self.assertEqual(
             server.ClaudeTaskManager.assistant_command('antigravity', auto_approve=True),
-            'agy --dangerously-skip-permissions --model gemini-3-pro',
+            'agy --dangerously-skip-permissions --model gemini-3-pro --effort medium',
         )
         # Default (Build tab) still launches the bare REPL — approvals prompt.
         self.assertEqual(
