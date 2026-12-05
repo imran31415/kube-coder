@@ -5,7 +5,9 @@ authentication until an administrator explicitly migrates them. Public signup
 allows authentication by any GitHub user, but workspace creation is restricted
 to the signup allowlist: the IDs an admin adds in the console's **Signup
 access** page, plus the read-only seed in `signup.allowedGithubIds`. An empty
-list permits no public creation.
+list permits no public creation. Automatic approval and a waitlist can open it
+further; both are off by default (see "Automatic approval, the waitlist and
+the block list").
 
 ## Components and boundaries
 
@@ -243,6 +245,129 @@ cd .users && git add users-private/_controller/values.yaml \
 make ship-controller-config
 ```
 
+## Automatic approval, the waitlist and the block list
+
+All three are off by default. With them off, signup behaves exactly as above:
+the allowlist only.
+
+```yaml
+signup:
+  autoApprove:
+    enabled: false          # requires signup.sharedCertificate: true
+    minAccountAgeDays: 30   # 0–3650; 0 turns the check off
+    seats: 0                # 1–100000 when enabled
+  waitlist:
+    enabled: false
+    maxEntries: 2000        # 1–5000
+  supportUrl: ""            # empty or https://…; "Contact support" on refusals
+```
+
+### Who gets in
+
+The controller decides on every visit, in this order:
+
+1. **Blocked:** can't create a workspace or join the waitlist.
+2. **On the allowlist** (console or Helm): can create. Uses no seat, has no cap.
+3. **Automatic approval on and already has a workspace** that isn't deleted:
+   keeps access, so retry and status keep working.
+4. **Both off:** allowlist only.
+5. **Automatic approval on, account younger than `minAccountAgeDays`:** "too
+   new", with the UTC day it opens. With `0`, GitHub isn't asked.
+6. **Waitlist on, automatic approval off:** the person joins the line; an admin
+   lets people in from the console.
+7. **Automatic approval on:** free seats go to the first people in line, in
+   order; with nobody waiting, a newcomer takes one directly. Otherwise they
+   can join the waitlist (if on) or see "We're at capacity".
+
+- **Seats:** every signup workspace that isn't deleted holds one: ready,
+  setting up, failed, and workspaces an admin created in Dex mode. Deleting a
+  workspace frees its seat.
+- **The cap is soft:** creates in the same second or two can both pass, so the
+  count can go over by the number of simultaneous creates. One after another,
+  it is exact.
+- **No background job:** a freed seat goes to the first person in line on
+  their next visit; an open waiting page re-checks about once a minute. Each
+  replica caches seat counts and lists for up to 5 seconds; creating always
+  reads fresh.
+- **Fail closed:** if the state namespace or GitHub can't be read, nobody new
+  is let in. The page shows a short message with a way to try again.
+- **Shared certificate required:** Let's Encrypt issues about 50 certificates
+  per domain per week, so the chart refuses `autoApprove` without
+  `signup.sharedCertificate: true` (see "Wildcard TLS").
+
+### In the console
+
+- The top of **Signup access** shows the rules and seats in use. They are set
+  in Helm; the console only shows them.
+- **Waitlist**, in queue order. **Seat held** means a free seat is theirs and
+  they can create now. **Let in** adds them to the allowlist (note "From the
+  waitlist") and takes them out of the line. **Remove** takes them out; they
+  can rejoin at the back.
+- **Block:** look the account up, then **Block**, with an optional note.
+  Blocked people can't create a workspace or join the waitlist. An existing
+  workspace keeps working; delete it from its page if access must end.
+  **Unblock** from the Blocked list or the lookup.
+- The `signup-waitlist` (up to `signup.waitlist.maxEntries`) and
+  `signup-blocklist` (up to 1000) ConfigMaps sit next to `signup-allowlist` in
+  the state namespace. Include them in backups.
+
+### What people see
+
+| State | Signup page |
+|---|---|
+| Can create | **Create workspace**; "It's your turn" when the seat came from the line |
+| Can join | "We're at capacity", **Join the waitlist** |
+| In line | "You're #N in line"; updates itself |
+| Full, waitlist off | "We're at capacity", **Check again** |
+| Too new | "You can sign up from <date>" |
+| Blocked | One line, and **Contact support** when `supportUrl` is set |
+| Allowlist only | "Signup is invite-only right now" |
+| Setting up | Elapsed time and the usual time (median of the last 20 setups, from 3) |
+
+### Events
+
+| Event | Meaning |
+|---|---|
+| `signup_admitted` | A create passed: `github_id`, `via` (`allowlist`, `seat`, `record`, `admin`), `seats_used`, `seats_limit` |
+| `signup_waitlist_added` / `signup_waitlist_removed` | Joined or left the line; `reason` is `admin`, `admitted` or `created` |
+| `signup_blocklist_added` / `signup_blocklist_removed` | Block or unblock, with `actor` |
+| `signup_waitlist_cleanup_failed` | WARNING. A let-in or create couldn't remove the waitlist entry. Harmless: the line skips them |
+| `signup_account_age_invalid` | WARNING. GitHub returned no usable `created_at`; the person is refused until it does |
+| `signup_blocked`, `account_too_new`, `signup_waitlisted`, `signup_full`, `waitlist_full` | A refused create or join, with `error_id` |
+
+## Workspace settings for signup
+
+```yaml
+signup:
+  workspace:
+    buildMode: kaniko       # kaniko | buildkit (buildkit needs runtimeClassName)
+    runtimeClassName: ""    # an existing RuntimeClass, e.g. kata
+    keeperImage: ""         # ghcr.io/imran31415/kube-coder/keeper:<version>
+```
+
+These apply to every workspace created through the Dex pipeline: public signup
+and admin creation in Dex mode. Workspaces from the GitHub-App flow render
+exactly as before.
+
+- `buildMode`: `kaniko`, the default, is the recommended mode for public
+  signup. `buildkit` is accepted only with a `runtimeClassName`.
+- `runtimeClassName`: sets the workspace pod's RuntimeClass. It must exist in
+  the cluster.
+- `keeperImage`: when set, signup workspaces sleep when idle and wake on the
+  next visit. Empty leaves them always on.
+- Images are pulled `IfNotPresent` (release tags are never re-pushed), so a
+  restart or wake doesn't depend on the registry.
+
+Readiness also waits for the workspace's cert-manager Certificate unless the
+certificate is shared; the controller's ClusterRole includes `get` on
+`certificates.cert-manager.io` for this. A timeout's `readiness_timeout` event
+names what it was waiting for in `waiting_for` (`job`, `workspace`,
+`oauth2-proxy` or `certificate`), and `signup_certificate_waiting` is logged at
+most once a minute while it waits.
+
+The controller refuses to start, and Helm refuses to render, on an invalid
+value, each with a message naming the setting.
+
 ## Troubleshooting
 
 - **Dex pods CrashLoopBackOff with `cannot create temp file:
@@ -271,6 +396,15 @@ make ship-controller-config
   `maxEntries` won't help; remove people or shorten notes.
 - **An error in the console shows "Ref …"**: that is the `error_id`; grep the
   controller logs for it to find the matching event.
+- **People wait in line although no one seems to be using a seat**: failed and
+  stuck setups hold seats too. Delete the workspaces you don't need, or raise
+  `signup.autoApprove.seats`.
+- **A real person is told their account is too new**: lower
+  `minAccountAgeDays`, or add them to the allowlist, which skips the check.
+- **Setup stops at "Checking readiness" with `waiting_for: certificate`**:
+  cert-manager hasn't issued the workspace's certificate. Check
+  `kubectl -n ws-<slug> describe certificate`; Let's Encrypt rate limits are
+  the usual cause. Use the shared wildcard certificate.
 - **`make ship-controller-config` reports "rollout timed out"** right after a
   release: usually the first pull of the multi-GB devlaptop image on a node.
   Check `kubectl -n coder get pods`; it typically finishes a minute later.
@@ -298,10 +432,11 @@ issuance and renewal validation require the deployment owner's infrastructure.
 | Endpoint | Authorization and behavior |
 |---|---|
 | `GET /api/signup/config` | Public; enabled display state only |
-| `GET /api/signup/me` | Verified proxy identity; eligibility, CSRF token and own operation |
-| `POST /api/signup/workspace` | Approved ID, same origin, session-bound CSRF; empty JSON body; returns existing/new operation with 202 |
+| `GET /api/signup/me` | Verified proxy identity; access state, eligibility, CSRF token, own operation, typical setup time, support link |
+| `POST /api/signup/waitlist` | Same origin and CSRF; empty JSON body; joins the line when the rules allow; idempotent; returns the access state |
+| `POST /api/signup/workspace` | Allowed by the access rules, same origin, session-bound CSRF; empty JSON body; returns existing/new operation with 202 |
 | `GET /api/signup/status` | Own persisted progress only |
-| `POST /api/signup/retry` | Approved ID and CSRF; resumes retryable work with 202 |
+| `POST /api/signup/retry` | Allowed by the access rules, and CSRF; resumes retryable work with 202 |
 | `DELETE /api/provision/<slug>/identity` | Existing admin boundary; requires workspace absence |
 
 Signup rejects caller-supplied owner, host, image, resource settings or OAuth
@@ -383,7 +518,8 @@ callers without client certificates.
 
 For the full signup browser flow, build the controller web app, start
 `charts/workspace-controller/tests/integration/signup_fixture.py`, and run
-`node charts/workspace/web/scripts/signup-e2e.mjs`. This uses the actual UI,
+`node charts/workspace/web/scripts/signup-e2e.mjs` and
+`node charts/workspace/web/scripts/allowlist-e2e.mjs`. This uses the actual UI,
 HTTP handler and provisioning state machine with fixture infrastructure. CI
 runs both browser suites and the mTLS test.
 
