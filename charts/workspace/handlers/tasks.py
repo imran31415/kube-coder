@@ -374,6 +374,33 @@ class TaskRoutes:
             return
         self.send_json(report)
 
+    def handle_worktrees_cleanup_suggestions(self):
+        """GET /api/worktrees/cleanup-suggestions — dry-run preview of
+        worktrees and idle sessions safe to clean up (#853)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        self.send_json(handlers.server.WorktreeManager.suggest_cleanup())
+
+    def handle_worktrees_cleanup(self):
+        """POST /api/worktrees/cleanup {targets, approved} — remove
+        explicitly user-approved worktrees/idle sessions (#853)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body() if int(
+                self.headers.get('Content-Length') or 0) else {}
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        if not isinstance(data, dict):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        body, status = handlers.server.WorktreeManager.cleanup_approved(
+            data.get('targets'), approved=data.get('approved') is True)
+        self.send_json(body, status)
+
     def handle_claude_create_task(self):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
@@ -896,6 +923,8 @@ ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/worktree/diff$'),
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/worktree$'),
            'handle_task_worktree_status', sets='_claude_task_id')
 ROUTES.add('GET', '/api/worktrees', 'handle_worktrees_list')
+ROUTES.add('GET', '/api/worktrees/cleanup-suggestions',
+           'handle_worktrees_cleanup_suggestions')
 # Build publishing (#710). The handler takes the task id and the sub-action
 # positionally; `/publish/diff` reads its parameters from the query string.
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish$'),
@@ -912,6 +941,7 @@ ROUTES.add('POST', '/api/claude/tasks', 'handle_claude_create_task')
 ROUTES.add('POST', '/api/claude/tasks/terminal',
            'handle_claude_create_terminal_task')
 ROUTES.add('POST', '/api/worktrees/sweep', 'handle_worktrees_sweep')
+ROUTES.add('POST', '/api/worktrees/cleanup', 'handle_worktrees_cleanup')
 ROUTES.add('POST', '/api/claude/auth/token/regenerate',
            'handle_claude_regenerate_token')
 
