@@ -102,6 +102,9 @@ import { ProjectBriefSheet } from '../components/ProjectBriefSheet';
 import { MODE_OPTIONS, personaLabel } from '../util/threadMode';
 import { assistantMarker, missingKeyMessage } from '../util/assistantReady';
 import { colors, font, radius, shadow, space } from '../theme';
+import { ContextGaugeChip } from '../components/ContextGaugeChip';
+import { gaugeKey } from '../util/contextGauge';
+import type { ContextGauge } from '../api/types';
 
 // Checked once: the desktop shell injects its bridge before the bundle runs.
 const DESKTOP = isDesktop();
@@ -216,6 +219,11 @@ export default function HypervisorScreen() {
   // calling setEvents (#833: see the poll below).
   const held = useRef<HeldTranscript>({ events: [], source: null });
   const statusNow = useRef(status);
+  // Context/cache gauge (#946) for the open thread, refreshed by the thread
+  // poll. Held apart from `threads` and set only when the turn it describes
+  // changes, so an idle poll never queues a no-op update (#833).
+  const [liveGauge, setLiveGauge] = useState<{ id: string; gauge: ContextGauge | null } | null>(null);
+  const gaugeSeen = useRef('');
   statusNow.current = status;
   const focused = useIsFocused();
   const visible = useWindowVisible();
@@ -427,6 +435,13 @@ export default function HypervisorScreen() {
     if (!alive() || detail.thread.id !== id || held.current !== before) return;
     if (next) setTranscript(next);
     if (detail.thread.status !== statusNow.current) setStatus(detail.thread.status);
+    // An older server omits the field entirely: keep the list's value then.
+    const g = detail.thread.context_gauge ?? null;
+    const k = `${id}|${gaugeKey(g)}`;
+    if (detail.thread.context_gauge !== undefined && k !== gaugeSeen.current) {
+      gaugeSeen.current = k;
+      setLiveGauge({ id, gauge: g });
+    }
   }, []);
 
   // Poll the open thread while it is on screen: the tab is focused and the
@@ -726,6 +741,9 @@ export default function HypervisorScreen() {
   // Bounded render window over the tail of the transcript (#525).
   const { start: turnStart, hidden: hiddenTurns } = turnWindow(turns.length, visibleTurns);
   const activeThread = threads.find((t) => t.id === activeId) || null;
+  const activeGauge = liveGauge && liveGauge.id === activeId
+    ? liveGauge.gauge
+    : activeThread?.context_gauge ?? null;
   const agentName = (activeId ? activeThread?.assistant : selectedAssistant || config?.defaultAssistant) || 'agent';
   const working = status === 'running';
   const blocked = sending || working;
@@ -854,6 +872,15 @@ export default function HypervisorScreen() {
           </View>
         }
       />
+
+      {/* Context-window + prompt-cache gauge for the latest turn (#946) —
+          a slim strip under the header so the crowded header row (320pt
+          phones, #936) keeps its buttons. Tap for the token split. */}
+      {activeThread && activeGauge && (
+        <View style={styles.gaugeStrip}>
+          <ContextGaugeChip gauge={activeGauge} />
+        </View>
+      )}
 
       <ChatsSheet
         visible={chatsOpen}
@@ -2016,6 +2043,15 @@ const styles = StyleSheet.create({
   // Icon-only New on a 320pt phone — the same 34pt square as its neighbours.
   newBtnCompact: { width: 34, height: 34, paddingHorizontal: 0, paddingVertical: 0, justifyContent: 'center' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  gaugeStrip: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: space.lg,
+    paddingVertical: space.xs,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.bgElevated,
+  },
   chatsBtn: {
     flexDirection: 'row',
     alignItems: 'center',

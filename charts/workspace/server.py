@@ -251,6 +251,16 @@ except Exception as _tu_import_err:
     _TOKEN_USAGE_AVAILABLE = False
     legacy_log('workspace', f'[token-usage] import failed: {_tu_import_err}', file=sys.stderr)
 
+# context_gauge: the context-window + prompt-cache gauge (#946), computed here
+# once so the web dashboard and the mobile app render the same numbers.
+try:
+    import context_gauge as cg
+    _CONTEXT_GAUGE_AVAILABLE = True
+except Exception as _cg_import_err:
+    cg = None  # type: ignore
+    _CONTEXT_GAUGE_AVAILABLE = False
+    legacy_log('workspace', f'[context-gauge] import failed: {_cg_import_err}', file=sys.stderr)
+
 # gateway: the Conversation Gateway (issue #306) — chat with the Hypervisor from
 # outside the app over a channel (WhatsApp first). Channel-agnostic core here;
 # the WhatsApp adapter lives in adapters/whatsapp.py. Same colocated-package
@@ -6434,6 +6444,9 @@ class ClaudeTaskManager:
             usage['assistant'] = assistant
             usage['session_id'] = session_id
             usage['transcript_found'] = bool(paths)
+            # Context/cache gauge (#946): the main transcript's last two
+            # API calls — subagents run in their own context window.
+            usage['recent_calls'] = tu.recent_calls(new_state, main)
             new_state['final'] = not live
             return ClaudeTaskManager._store_usage(meta, task_dir, usage, new_state)
         except Exception as e:
@@ -6496,7 +6509,26 @@ class ClaudeTaskManager:
             transcript_found=bool(u.get('transcript_found')),
             warnings=list(u.get('warnings') or []),
             updated_at=u.get('updated_at'),
+            context_gauge=ClaudeTaskManager._build_gauge(u),
         )
+
+    @staticmethod
+    def _build_gauge(u):
+        """Context/cache gauge (#946) for a Build's latest main-thread API
+        call, from the records ingest_usage keeps. None when unavailable."""
+        if not _CONTEXT_GAUGE_AVAILABLE:
+            return None
+        try:
+            recent = [r for r in (u.get('recent_calls') or []) if isinstance(r, dict)]
+            if not recent:
+                return None
+            records = [cg.make_record(r, r, model=r.get('model') or '', at=r.get('at'))
+                       for r in recent[-2:]]
+            last = records[-1]
+            prev = records[-2] if len(records) > 1 else None
+            return cg.gauge(last, prev, unit='call')
+        except Exception:
+            return None
 
     @staticmethod
     def _store_usage(meta, task_dir, usage, ingest_state):

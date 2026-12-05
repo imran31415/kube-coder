@@ -1,3 +1,4 @@
+import type { ContextGauge } from './contextGauge';
 import { apiGet, apiPost, apiDelete } from './client';
 import type { HvEvent } from '../routes/hypervisor/transcript';
 
@@ -91,6 +92,9 @@ export interface HypervisorThread {
   workdir?: string;
   // Present (unix seconds) only on soft-deleted threads in the trash view.
   deleted_at?: number | null;
+  // Context-window + prompt-cache gauge for the latest turn (#946); null until
+  // a measured turn has finished (and for assistants that report no usage).
+  context_gauge?: ContextGauge | null;
 }
 
 /** Filter for GET /api/hypervisor/threads (#465). No filter → all threads;

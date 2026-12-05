@@ -33,6 +33,7 @@ import type {
   ProjectBrief,
   FeedItem,
   HypervisorThread,
+  ContextGauge,
   CronRecord,
   PageWatchRecord,
   DocsManifest,
@@ -184,6 +185,7 @@ export function mockTaskDetail(id: string): TaskDetail | null {
     ...t,
     output: mockOutputs[id] ?? `● Task ${id}\n\n  (no recent output captured)`,
     tmux_session: `claude-${id}`,
+    usage: { context_gauge: MOCK_BUILD_GAUGE },
   };
 }
 
@@ -993,9 +995,25 @@ export function mockProjectBrief(id: string): ProjectBrief {
  *  a Board Processor one, so the mock exercises the mode badges the merged list
  *  renders. Before the merge the CTO thread was the only mocked thread, and it
  *  was reachable only through `persona=cto`. */
+/** A context/cache gauge as the server sends it (#946) — 42% of a 1M window,
+ *  cache warm. The Build variant went cold after an idle gap. */
+const MOCK_GAUGE: ContextGauge = {
+  model: 'claude-opus-5-5', unit: 'turn', at: NOW - 120,
+  context: { tokens: 421_400, window: 1_000_000, pct: 42.1, level: 'ok', warning: '' },
+  cache: { pct: 98.3, prev_pct: 99.0, cold: false, cause: '', cause_text: '' },
+  split: { input: 14, cache_read: 414_200, cache_write: 7_186, output: 1_240 },
+};
+const MOCK_BUILD_GAUGE: ContextGauge = {
+  model: 'claude-opus-5-5', unit: 'call', at: NOW - 60,
+  context: { tokens: 812_000, window: 1_000_000, pct: 81.2, level: 'high', warning: 'Context filling up' },
+  cache: { pct: 4.1, prev_pct: 97.6, cold: true, cause: 'idle',
+    cause_text: 'Idle 42 min since the previous call — the prompt cache likely expired' },
+  split: { input: 6, cache_read: 33_300, cache_write: 778_694, output: 2_310 },
+};
+
 export function mockThreads(): HypervisorThread[] {
   return [
-    { id: 'th-1', title: 'Ship the chart change', assistant: 'claude', status: 'idle', created_at: NOW - 9000, updated_at: NOW - 120, persona: '', project_id: 'kube-coder' },
+    { id: 'th-1', title: 'Ship the chart change', assistant: 'claude', status: 'idle', created_at: NOW - 9000, updated_at: NOW - 120, persona: '', project_id: 'kube-coder', context_gauge: MOCK_GAUGE },
     { id: 'th-cto-1', title: 'What should I focus on?', assistant: 'claude', status: 'idle', created_at: NOW - 5000, updated_at: NOW - 300, persona: 'cto', project_id: 'kube-coder' },
     { id: 'th-board-1', title: 'Triage KC-214', assistant: 'claude', status: 'idle', created_at: NOW - 40000, updated_at: NOW - 20000, persona: 'board', project_id: 'kube-coder' },
   ];

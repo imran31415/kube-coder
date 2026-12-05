@@ -68,6 +68,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 # speak one vocabulary (four priceable classes, per-model breakdown, coverage
 # marker, schema version). Colocated module, same delivery as this file.
 import token_usage as tu
+import context_gauge as cg
 
 # Blocking-wait detection (#747). Shared with the PreToolUse hook that denies
 # these calls — same module is both the library and the hook entrypoint, so the
@@ -650,6 +651,10 @@ class ClaudeAdapter(Adapter):
         # The model is read fresh from this turn's own assistant events (#574) —
         # a stale one would misattribute usage after an in-chat model switch.
         ctx.pop('_turn_model', None)
+        # Context/cache gauge (#946): the last main-thread API call's usage and
+        # the one-off system-prompt notes are per-turn, so start clean.
+        ctx.pop('_turn_last_call', None)
+        ctx.pop('_turn_sys_notes', None)
         argv = [
             'claude', '-p', text,
             '--output-format', 'stream-json',
@@ -693,6 +698,13 @@ class ClaudeAdapter(Adapter):
             sys_prompt.append(_lost_workflow_note(lost_wf))
         if sys_prompt:
             argv += ['--append-system-prompt', '\n\n'.join(sys_prompt)]
+            # Remember which one-off notes rode this turn (#946): they change
+            # the cached prefix, which is the likeliest reason its cache went
+            # cold. The preamble only rides a first turn, which is already
+            # explained by "first turn".
+            ctx['_turn_sys_notes'] = [k for k, v in (
+                ('lost_watchers', lost), ('fg_waits', fg_waits),
+                ('lost_workflows', lost_wf)) if v]
         # Per-thread model (#308): read fresh each turn so an in-chat switch
         # takes effect on the next turn and carries across --resume. `default`
         # (and '') mean "let Claude Code pick" — omit the flag.
@@ -738,6 +750,18 @@ class ClaudeAdapter(Adapter):
             msg_model = (o.get('message', {}) or {}).get('model')
             if isinstance(msg_model, str) and msg_model.strip():
                 ctx['_turn_model'] = msg_model.strip()
+            # Context gauge (#946): each main-thread assistant event carries
+            # its API call's usage; the LAST one is how full the window is now
+            # (the result event sums every call in the turn, which overstates
+            # it). Subagent events (parent_tool_use_id set) run in their own
+            # context and are skipped.
+            if not o.get('parent_tool_use_id'):
+                call = tu.classes_from_api_usage(
+                    (o.get('message', {}) or {}).get('usage'))
+                if call['input'] or call['cache_read'] or call['cache_write']:
+                    call['model'] = (msg_model.strip()
+                                     if isinstance(msg_model, str) else '')
+                    ctx['_turn_last_call'] = call
             # Shared with the session-log parser so the live stream and the
             # durable log normalize to byte-identical canonical events.
             events = _claude_assistant_events(
@@ -1804,6 +1828,17 @@ _STOPPED_WATCHERS: Dict[str, List[Dict[str, Any]]] = {}
 _STOPPED_TURNS: Dict[str, Set[int]] = {}
 
 
+def _thread_gauge(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The context/cache gauge (#946) for a thread's latest measured turn, or
+    None. Pure read of the turn records `_run_turn` keeps in `product`; never
+    raises, so a malformed record can't break the thread summary."""
+    try:
+        prod = meta.get('product') if isinstance(meta.get('product'), dict) else {}
+        return cg.gauge(prod.get('last_turn'), prod.get('prev_turn'), unit='turn')
+    except Exception:
+        return None
+
+
 def _disarmed_note(watchers: List[Dict[str, Any]]) -> str:
     """The tail naming watchers a stop disarmed (#669).
 
@@ -2265,6 +2300,10 @@ class HypervisorSession:
             # Present (unix seconds) only on soft-deleted threads — lets the UI
             # render/sort the "Recently deleted" section.
             'deleted_at': m.get('deleted_at'),
+            # Context-window + prompt-cache gauge for the latest turn (#946),
+            # derived from the turn records the runner keeps; None until a
+            # measured turn has finished.
+            'context_gauge': _thread_gauge(m),
         }
 
     # ── events ─────────────────────────────────────────────────────────────
@@ -2752,7 +2791,9 @@ class HypervisorSession:
             # fresh input (which would overstate cost by ~10x once priced). It
             # still counts toward the token TOTAL, so no figure jumps.
             usage = ctx.pop('_turn_usage', None)
-            ctx.pop('_turn_model', None)
+            turn_model = ctx.pop('_turn_model', None)
+            last_call = ctx.pop('_turn_last_call', None)
+            sys_notes = ctx.pop('_turn_sys_notes', None)
             if isinstance(usage, dict):
                 prod = m.setdefault('product', {})
                 tok = tu.migrate(prod.get('tokens'))
@@ -2760,6 +2801,12 @@ class HypervisorSession:
                 tok['coverage'] = tu.assistant_coverage(m.get('assistant'))
                 prod['tokens'] = tu.add_usage(tok, usage)
                 prod['turns'] = int(prod.get('turns', 0)) + 1
+                # Context/cache gauge (#946): keep this turn's own split (the
+                # ledger above only keeps the running sum) plus the previous
+                # turn's, which is all the gauge compares.
+                cg.shift(prod, cg.make_record(
+                    usage, last_call, model=turn_model or '',
+                    at=time.time(), notes=sys_notes))
             m['adapter'] = ctx  # persist any session id the adapter captured
             m['status'] = 'idle'
             self._write_meta(m)
