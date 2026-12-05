@@ -965,15 +965,83 @@ _STATUS_CACHE = {}
 _STATUS_CACHE_LOCK = threading.Lock()
 _STATUS_CACHE_MAX = 64
 
+_SIZE_CACHE = {}
+_SIZE_CACHE_LOCK = threading.Lock()
+_SIZE_CACHE_MAX = 256
+
 
 def _status_ttl():
     return _int_env('KC_WT_STATUS_TTL', 5, lo=0)
 
 
+def _size_ttl():
+    return _int_env('KC_WT_SIZE_TTL', 60, lo=0)
+
+
 def _forget_status(path):
+    real = _real(path)
     with _STATUS_CACHE_LOCK:
-        for k in [k for k in _STATUS_CACHE if k[0] == _real(path)]:
+        for k in [k for k in _STATUS_CACHE if k[0] == real]:
             _STATUS_CACHE.pop(k, None)
+    with _SIZE_CACHE_LOCK:
+        _SIZE_CACHE.pop(real, None)
+
+
+def _walk_size_bytes(path):
+    """Fallback recursive size in bytes without following symlinks."""
+    total = 0
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
+def dir_size_bytes(path, *, use_cache=True):
+    """Disk usage in bytes of directory `path`, or None if unavailable.
+
+    Uses `du -sk` with a short timeout and falls back to `os.scandir`. Cached
+    for KC_WT_SIZE_TTL (60s) so Settings polling does not repeatedly walk
+    large trees like `node_modules`.
+    """
+    real = _real(path)
+    if not os.path.isdir(real):
+        return None
+    ttl = _size_ttl()
+    now = time.monotonic()
+    if use_cache and ttl:
+        with _SIZE_CACHE_LOCK:
+            hit = _SIZE_CACHE.get(real)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    size = None
+    try:
+        proc = _RUN(['du', '-sk', real], capture_output=True, text=True,
+                    timeout=5, check=False)
+        if proc.returncode == 0 and proc.stdout:
+            first = proc.stdout.strip().split()[0]
+            size = int(first) * 1024
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        size = None
+    if size is None:
+        size = _walk_size_bytes(real)
+    if use_cache and ttl:
+        with _SIZE_CACHE_LOCK:
+            if len(_SIZE_CACHE) >= _SIZE_CACHE_MAX:
+                _SIZE_CACHE.pop(next(iter(_SIZE_CACHE)), None)
+            _SIZE_CACHE[real] = (now, size)
+    return size
 
 
 def _porcelain(path):
@@ -1558,15 +1626,75 @@ def _owners(m):
             'task_ids': [t for t in dict.fromkeys(ids) if t]}
 
 
+def _dirty_file_names(path, st):
+    names = [f['path'] for f in st.get('files') or [] if f.get('uncommitted')]
+    if not names and (st.get('dirty') or st.get('untracked')):
+        try:
+            names = sorted(_porcelain(path).keys())
+        except WorktreeError:
+            names = []
+    return names
+
+
+def is_branch_merged(root, branch, *, base_ref=''):
+    """Whether `branch` is already integrated into its target branch.
+
+    Checks `merge-base --is-ancestor`, `git cherry` (rebased/cherry-picked
+    patches), and `git merge-tree --write-tree` (squash merges). Fails closed.
+    """
+    empty = {'merged': False, 'target': '', 'method': ''}
+    if not root or not branch or not os.path.isdir(root):
+        return empty
+    candidates = []
+    if base_ref and _is_named_ref(base_ref):
+        candidates.append(base_ref)
+    candidates.extend(['origin/main', 'origin/master', 'main', 'master'])
+    target = ''
+    for ref in candidates:
+        if ref == branch:
+            continue
+        probe = _git(['rev-parse', '--verify', '-q', '--end-of-options',
+                      f'{ref}^{{commit}}'], root, check=False)
+        if probe.returncode == 0:
+            target = ref
+            break
+    if not target:
+        return empty
+    try:
+        anc = _git(['merge-base', '--is-ancestor', branch, target],
+                   root, check=False)
+        if anc.returncode == 0:
+            return {'merged': True, 'target': target, 'method': 'ancestor'}
+        cherry = _git(['cherry', target, branch], root, check=False)
+        if cherry.returncode == 0:
+            lines = [ln for ln in (cherry.stdout or '').splitlines() if ln.strip()]
+            if lines and all(ln.startswith('- ') for ln in lines):
+                return {'merged': True, 'target': target, 'method': 'cherry'}
+        mt = _git(['merge-tree', '--write-tree', target, branch],
+                  root, check=False)
+        if mt.returncode == 0 and mt.stdout:
+            merged_tree = mt.stdout.splitlines()[0].strip()
+            tgt_tree = _git(['rev-parse', '--verify', '-q', f'{target}^{{tree}}'],
+                            root, check=False)
+            if tgt_tree.returncode == 0 and merged_tree == (tgt_tree.stdout or '').strip():
+                return {'merged': True, 'target': target, 'method': 'merge-tree'}
+    except WorktreeError:
+        return empty
+    return {'merged': False, 'target': target, 'method': ''}
+
+
 def _sweep_locked(wt_root, *, is_owner_live, owner_meta, now, gc_days, grace_s,
                   dry_run=False, pristine_only=False,
                   delete_pristine_branches=True, occupied_by=None):
     removed, kept = [], []
     roots = set()
 
-    def keep(m, reason):
-        kept.append({'path': m['path'], 'slug': m.get('slug'),
-                     'repo_key': m.get('repo_key'), 'reason': reason})
+    def keep(m, reason, **extra):
+        entry = {'path': m['path'], 'slug': m.get('slug'),
+                 'repo_key': m.get('repo_key'), 'reason': reason}
+        if extra:
+            entry.update(extra)
+        kept.append(entry)
 
     for m in list_all(wt_root):
         if m.get('publication'):
@@ -1614,18 +1742,20 @@ def _sweep_locked(wt_root, *, is_owner_live, owner_meta, now, gc_days, grace_s,
         try:
             st = status(m['path'], base_sha=m.get('base_sha') or '',
                         use_cache=False)
-        except WorktreeError:
-            keep(m, 'error')
+        except WorktreeError as e:
+            keep(m, 'git_timeout' if e.code == 'git_timeout' else 'error')
             continue
         if st['dirty'] or st['untracked']:
-            keep(m, 'dirty')
+            dirty_files = _dirty_file_names(m['path'], st)
+            keep(m, 'dirty', dirty_files=dirty_files[:10],
+                 dirty_count=len(dirty_files))
             continue
         try:
             if env_style_ignored(m['path']):
                 keep(m, 'ignored_secrets')
                 continue
-        except WorktreeError:
-            keep(m, 'error')
+        except WorktreeError as e:
+            keep(m, 'git_timeout' if e.code == 'git_timeout' else 'error')
             continue
         branch = m.get('branch') or ''
         base = m.get('base_sha') or ''
@@ -1719,6 +1849,248 @@ def reclaimer(wt_root, *, is_owner_live, owner_meta, grace_s=600, gc_days=7,
                              gc_days=gc_days, grace_s=grace_s,
                              pristine_only=True, occupied_by=occupied_by)
     return _reclaim
+
+
+def _fmt_idle(seconds):
+    s = max(0, int(seconds or 0))
+    if s < 60:
+        return f'{s}s'
+    if s < 3600:
+        return f'{s // 60}m'
+    h, rem = divmod(s, 3600)
+    return f'{h}h {rem // 60}m' if rem >= 60 else f'{h}h'
+
+
+def suggest_cleanup(*, wt_root=None, is_owner_live, owner_meta, now=None,
+                    gc_days=7, grace_s=600, occupied_by=None, idle_since=None,
+                    is_session_attached=None, is_board_item=None):
+    """Non-blocking dry-run preview of worktrees and idle sessions that are
+    safe to clean up with explicit user approval (#853).
+
+    Never acquires the global worktree lock so it cannot stall behind a long
+    removal, and never suggests removing active Builds, Board items, attached
+    sessions, dirty/untracked trees, `.env`-style ignored files, or unpushed
+    commits (including detached HEAD).
+    """
+    wt_root = wt_root or default_root()
+    now = time.time() if now is None else now
+    candidates, kept = [], []
+    total_bytes = 0
+
+    def keep(m, reason, *, size_bytes=None, **extra):
+        entry = {'path': m['path'], 'slug': m.get('slug'),
+                 'repo': m.get('repo_key'), 'reason': reason,
+                 'size_bytes': size_bytes}
+        if extra:
+            entry.update(extra)
+        kept.append(entry)
+
+    for m in list_all(wt_root):
+        size_bytes = dir_size_bytes(m['path'])
+        if isinstance(size_bytes, int):
+            total_bytes += size_bytes
+        if m.get('publication'):
+            keep(m, 'publishing', size_bytes=size_bytes)
+            continue
+        owner = m.get('task_id') or ''
+        tenant = occupied_by(m['path']) if occupied_by is not None else ''
+        meta = owner_meta(owner) if owner else None
+        owner_live = bool(owner and is_owner_live(owner))
+
+        if m.get('removing_at'):
+            if owner_live or tenant:
+                keep(m, 'live', size_bytes=size_bytes)
+                continue
+            candidates.append({
+                'repo': m.get('repo_key') or '',
+                'slug': m.get('slug') or '',
+                'path': m['path'],
+                'branch': m.get('branch') or '',
+                'task_id': owner,
+                'owner_name': ((meta or {}).get('name')
+                               or ((meta or {}).get('prompt') or '')[:80]),
+                'state': 'incomplete',
+                'action': 'finish_removal',
+                'requires_stop': False,
+                'leftover': False,
+                'idle_seconds': None,
+                'waiting_reason': '',
+                'size_bytes': size_bytes,
+                'pristine': False,
+                'pushed': False,
+                'merged': False,
+                'merge_method': '',
+                'merge_target': '',
+                'reasons': ['interrupted removal ready to finish'],
+                'what': 'Finish deleting partially removed worktree folder (branch kept)',
+            })
+            continue
+
+        if tenant and tenant != owner:
+            keep(m, 'live', size_bytes=size_bytes)
+            continue
+
+        is_live = owner_live or bool(tenant)
+        idle_seconds = None
+        waiting_reason = ''
+        if is_live:
+            if meta is None or meta.get('status') != task_status.WAITING:
+                keep(m, 'live', size_bytes=size_bytes)
+                continue
+            if is_board_item is not None and is_board_item(meta):
+                keep(m, 'board_item', size_bytes=size_bytes)
+                continue
+            if is_session_attached is not None and is_session_attached(owner, meta):
+                keep(m, 'attached', size_bytes=size_bytes)
+                continue
+            waiting_reason = meta.get('waiting_reason') or ''
+            if idle_since is not None:
+                since = idle_since(meta)
+                if since:
+                    idle_seconds = max(0, int(now - since))
+        else:
+            if meta is not None and meta.get('status') not in TERMINAL_STATUSES:
+                if (is_board_item is not None and is_board_item(meta)
+                        and meta.get('status') == task_status.WAITING):
+                    keep(m, 'board_item', size_bytes=size_bytes)
+                else:
+                    keep(m, 'not_terminal', size_bytes=size_bytes)
+                continue
+
+        root = m.get('source_root') or ''
+        if not root or not os.path.isdir(root):
+            keep(m, 'repo_missing', size_bytes=size_bytes)
+            continue
+        try:
+            st = status(m['path'], base_sha=m.get('base_sha') or '',
+                        use_cache=True)
+        except WorktreeError as e:
+            keep(m, 'git_timeout' if e.code == 'git_timeout' else 'error',
+                 size_bytes=size_bytes)
+            continue
+        if st['dirty'] or st['untracked']:
+            dirty_files = _dirty_file_names(m['path'], st)
+            keep(m, 'dirty', size_bytes=size_bytes,
+                 dirty_files=dirty_files[:10], dirty_count=len(dirty_files))
+            continue
+        try:
+            if env_style_ignored(m['path']):
+                keep(m, 'ignored_secrets', size_bytes=size_bytes)
+                continue
+        except WorktreeError as e:
+            keep(m, 'git_timeout' if e.code == 'git_timeout' else 'error',
+                 size_bytes=size_bytes)
+            continue
+
+        branch = m.get('branch') or ''
+        base = m.get('base_sha') or ''
+        tip = _git(['rev-parse', '--verify', '-q', f'refs/heads/{branch}'],
+                   root, check=False)
+        tip_sha = (tip.stdout or '').strip() if tip.returncode == 0 else ''
+        pristine = bool(base) and st['head_sha'] == base and tip_sha in ('', base)
+        unpushed = (unique_unpushed(root, branch) > 0
+                    or head_unpushed(root, st['head_sha']) > 0)
+        merged_info = (
+            {'merged': False, 'target': '', 'method': ''}
+            if pristine else is_branch_merged(
+                root, branch, base_ref=m.get('base_ref') or ''))
+
+        if not pristine and unpushed and not merged_info['merged']:
+            keep(m, 'unpushed', size_bytes=size_bytes)
+            continue
+
+        reasons = []
+        if is_live:
+            reasons.append(
+                f'idle for {_fmt_idle(idle_seconds)}'
+                if idle_seconds is not None else 'idle (waiting for input)')
+        if pristine:
+            reasons.append('no changes from base')
+        else:
+            if merged_info['merged']:
+                reasons.append(
+                    f"merged into {merged_info['target']} ({merged_info['method']})")
+            if not unpushed:
+                reasons.append('clean & all commits pushed')
+
+        if is_live:
+            what = (f'Stop idle Build session {owner} and delete worktree folder '
+                    f'(branch {branch} kept)')
+        elif pristine:
+            what = f'Delete worktree folder (pristine; branch {branch} may be pruned)'
+        else:
+            what = f'Delete worktree folder (branch {branch} kept)'
+
+        state = ('idle' if is_live else
+                 ('manual' if not owner else
+                  ('orphaned' if meta is None else 'finished')))
+        candidates.append({
+            'repo': m.get('repo_key') or '',
+            'slug': m.get('slug') or '',
+            'path': m['path'],
+            'branch': branch,
+            'task_id': owner,
+            'owner_name': ((meta or {}).get('name')
+                           or ((meta or {}).get('prompt') or '')[:80]),
+            'state': state,
+            'action': 'stop_and_remove' if is_live else 'remove_worktree',
+            'requires_stop': is_live,
+            'leftover': False,
+            'idle_seconds': idle_seconds,
+            'waiting_reason': waiting_reason,
+            'size_bytes': size_bytes,
+            'pristine': pristine,
+            'pushed': not unpushed,
+            'merged': merged_info['merged'],
+            'merge_method': merged_info['method'],
+            'merge_target': merged_info['target'],
+            'reasons': reasons,
+            'what': what,
+        })
+
+    for o in list_leftovers(wt_root, min_age_s=grace_s):
+        size_bytes = dir_size_bytes(o['path'])
+        if isinstance(size_bytes, int):
+            total_bytes += size_bytes
+        if occupied_by is not None and occupied_by(o['path']):
+            keep({'path': o['path'], 'slug': o['slug'], 'repo_key': o['repo_key']},
+                 'live', size_bytes=size_bytes)
+            continue
+        candidates.append({
+            'repo': o['repo_key'],
+            'slug': o['slug'],
+            'path': o['path'],
+            'branch': '',
+            'task_id': '',
+            'owner_name': '',
+            'state': 'leftover',
+            'action': 'remove_leftover',
+            'requires_stop': False,
+            'leftover': True,
+            'idle_seconds': None,
+            'waiting_reason': '',
+            'size_bytes': size_bytes,
+            'pristine': False,
+            'pushed': False,
+            'merged': False,
+            'merge_method': '',
+            'merge_target': '',
+            'reasons': ['leftover folder with no manifest'],
+            'what': 'Delete leftover folder (force)',
+        })
+
+    candidates.sort(key=lambda c: (-(c.get('size_bytes') or 0),
+                                   -(c.get('idle_seconds') or 0),
+                                   c.get('slug') or ''))
+    reclaimable = sum(c['size_bytes'] for c in candidates
+                      if isinstance(c.get('size_bytes'), int))
+    return {
+        'candidates': candidates,
+        'kept': kept,
+        'reclaimable_bytes': reclaimable,
+        'total_bytes': total_bytes,
+        'at': now,
+    }
 
 
 # ── what a Build is told and records (shared by server + orchestrator) ────

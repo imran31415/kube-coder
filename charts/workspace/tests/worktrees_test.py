@@ -1327,5 +1327,144 @@ class CliTests(gf.GitTestCase):
         self.assertEqual(json.loads(proc.stdout)['code'], 'not_git')
 
 
+class Phase2VisibilityAndSuggestionsTests(gf.GitTestCase):
+    def setUp(self):
+        super().setUp()
+        self.repo_path = make_repo(self.home)
+        self.repo = wt.resolve_repo(self.repo_path, home_root=self.home,
+                                    wt_root=self.wt_root)
+
+    def test_dir_size_bytes_measures_and_caches(self):
+        info = wt.ensure(self.repo, 't-size', wt_root=self.wt_root, listening=set())
+        payload = os.path.join(info['path'], 'blob.bin')
+        with open(payload, 'wb') as f:
+            f.write(b'x' * 8192)
+        sz = wt.dir_size_bytes(info['path'], use_cache=False)
+        self.assertIsInstance(sz, int)
+        self.assertGreaterEqual(sz, 8192)
+        self.assertEqual(wt.dir_size_bytes(info['path'], use_cache=True), sz)
+        wt._forget_status(info['path'])
+        self.assertIsNone(wt.dir_size_bytes(os.path.join(self.tmp, 'missing')))
+
+    def test_is_branch_merged_ancestor_cherry_and_merge_tree(self):
+        # 1. Ancestor (fast-forward)
+        info = wt.ensure(self.repo, 't-anc', wt_root=self.wt_root, listening=set())
+        write(os.path.join(info['path'], 'a.txt'), 'a\n')
+        git(info['path'], 'add', 'a.txt')
+        git(info['path'], 'commit', '-m', 'add a')
+        main_branch = git(self.repo_path, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+        git(self.repo_path, 'merge', '--ff-only', info['branch'])
+        res = wt.is_branch_merged(self.repo_path, info['branch'], base_ref=main_branch)
+        self.assertTrue(res['merged'])
+        self.assertEqual(res['method'], 'ancestor')
+
+        # 2. Cherry-pick (same patch on different commit SHA)
+        info2 = wt.ensure(self.repo, 't-cherry', wt_root=self.wt_root, listening=set())
+        write(os.path.join(info2['path'], 'b.txt'), 'b\n')
+        git(info2['path'], 'add', 'b.txt')
+        git(info2['path'], 'commit', '-m', 'add b')
+        sha_b = git(info2['path'], 'rev-parse', 'HEAD').strip()
+        git(self.repo_path, 'cherry-pick', sha_b)
+        res2 = wt.is_branch_merged(self.repo_path, info2['branch'], base_ref=main_branch)
+        self.assertTrue(res2['merged'])
+        self.assertEqual(res2['method'], 'cherry')
+
+        # 3. Unmerged branch
+        info3 = wt.ensure(self.repo, 't-unmerged', wt_root=self.wt_root, listening=set())
+        write(os.path.join(info3['path'], 'c.txt'), 'c\n')
+        git(info3['path'], 'add', 'c.txt')
+        git(info3['path'], 'commit', '-m', 'add c')
+        res3 = wt.is_branch_merged(self.repo_path, info3['branch'], base_ref=main_branch)
+        self.assertFalse(res3['merged'])
+
+    def test_sweep_records_dirty_files_and_git_timeout_reason(self):
+        info = wt.ensure(self.repo, 't-dirty', wt_root=self.wt_root,
+                         listening=set(), task_id='owner-1')
+        write(os.path.join(info['path'], 'wip.py'), 'print(1)\n')
+        out = wt.sweep(wt_root=self.wt_root, is_owner_live=never_live,
+                       owner_meta=lambda _t: {'status': 'completed', 'finished_at': 0},
+                       grace_s=0, gc_days=0)
+        self.assertEqual(out['removed'], [])
+        self.assertEqual(len(out['kept']), 1)
+        self.assertEqual(out['kept'][0]['reason'], 'dirty')
+        self.assertIn('wip.py', out['kept'][0]['dirty_files'])
+
+        real_status = wt.status
+        with mock.patch.object(wt, 'status',
+                               side_effect=wt.WorktreeError('git_timeout', 'timed out')):
+            out2 = wt.sweep(wt_root=self.wt_root, is_owner_live=never_live,
+                            owner_meta=lambda _t: {'status': 'completed', 'finished_at': 0},
+                            grace_s=0, gc_days=0)
+        self.assertEqual(out2['kept'][0]['reason'], 'git_timeout')
+
+    def test_suggest_cleanup_guardrails_and_idle_sessions(self):
+        now = 10_000.0
+        # 1. Idle waiting-for-input Build (clean, pristine) -> candidate
+        idle_wt = wt.ensure(self.repo, 't-idle', wt_root=self.wt_root,
+                            listening=set(), task_id='task-idle')
+        # 2. Active working Build -> never suggested
+        active_wt = wt.ensure(self.repo, 't-active', wt_root=self.wt_root,
+                              listening=set(), task_id='task-active')
+        # 3. Board item waiting-for-input -> never suggested
+        board_wt = wt.ensure(self.repo, 't-board', wt_root=self.wt_root,
+                             listening=set(), task_id='task-board')
+        # 4. Dirty idle Build -> never suggested
+        dirty_wt = wt.ensure(self.repo, 't-dirty', wt_root=self.wt_root,
+                             listening=set(), task_id='task-dirty')
+        write(os.path.join(dirty_wt['path'], 'notes.txt'), 'unsaved\n')
+        # 5. Detached HEAD unpushed commit -> never suggested
+        detached_wt = wt.ensure(self.repo, 't-detached', wt_root=self.wt_root,
+                                listening=set(), task_id='task-done')
+        write(os.path.join(detached_wt['path'], 'd.txt'), 'd\n')
+        git(detached_wt['path'], 'add', 'd.txt')
+        git(detached_wt['path'], 'commit', '-m', 'detached commit')
+        git(detached_wt['path'], 'checkout', '--detach', 'HEAD')
+        # 6. Ignored .env secret -> never suggested
+        env_wt = wt.ensure(self.repo, 't-env', wt_root=self.wt_root,
+                           listening=set(), task_id='task-done')
+        write(os.path.join(env_wt['path'], '.gitignore'), '.env\n')
+        git(env_wt['path'], 'add', '.gitignore')
+        git(env_wt['path'], 'commit', '-m', 'ignore env')
+        write(os.path.join(env_wt['path'], '.env'), 'SECRET=1\n')
+
+        metas = {
+            'task-idle': {'status': 'waiting-for-input', 'waiting_reason': 'idle',
+                          'last_activity_at': now - 3600, 'name': 'idle build'},
+            'task-active': {'status': 'running', 'name': 'active build'},
+            'task-board': {'status': 'waiting-for-input', 'board_id': 'b-1',
+                           'last_activity_at': now - 3600},
+            'task-dirty': {'status': 'waiting-for-input', 'last_activity_at': now - 3600},
+            'task-done': {'status': 'completed', 'finished_at': now - 3600},
+        }
+        live_ids = {'task-idle', 'task-active', 'task-board', 'task-dirty'}
+
+        # Also verify suggest_cleanup is non-blocking even while global lock is held.
+        with wt.locked(self.wt_root):
+            sug = wt.suggest_cleanup(
+                wt_root=self.wt_root,
+                is_owner_live=lambda tid: tid in live_ids,
+                owner_meta=metas.get,
+                now=now,
+                idle_since=lambda m: m.get('last_activity_at') or 0,
+                is_session_attached=lambda _tid, _m: False,
+                is_board_item=lambda m: bool(m.get('board_id')),
+            )
+
+        self.assertEqual([c['slug'] for c in sug['candidates']], ['t-idle'])
+        cand = sug['candidates'][0]
+        self.assertEqual(cand['action'], 'stop_and_remove')
+        self.assertTrue(cand['requires_stop'])
+        self.assertEqual(cand['idle_seconds'], 3600)
+        self.assertGreater(sug['reclaimable_bytes'], 0)
+
+        kept_by_slug = {k['slug']: k for k in sug['kept']}
+        self.assertEqual(kept_by_slug['t-active']['reason'], 'live')
+        self.assertEqual(kept_by_slug['t-board']['reason'], 'board_item')
+        self.assertEqual(kept_by_slug['t-dirty']['reason'], 'dirty')
+        self.assertIn('notes.txt', kept_by_slug['t-dirty']['dirty_files'])
+        self.assertEqual(kept_by_slug['t-detached']['reason'], 'unpushed')
+        self.assertEqual(kept_by_slug['t-env']['reason'], 'ignored_secrets')
+
+
 if __name__ == '__main__':
     unittest.main()

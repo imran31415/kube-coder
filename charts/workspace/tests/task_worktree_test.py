@@ -617,6 +617,85 @@ class WorktreeRouteTests(_IsolatedBase):
             'GET', f'/api/claude/tasks/{tid}/worktree/diff?file=secret.txt')
         self.assertEqual(status, 401)
 
+    def test_cleanup_suggestions_and_approved_cleanup_api_and_mcp(self):
+        import time
+        import mcp_dashboard
+
+        _s, idle_task = self.post_task(isolate=True)
+        idle_id = idle_task['task_id']
+        idle_slug = idle_task['worktree']['slug']
+        idle_path = idle_task['worktree']['path']
+        self.live.add(idle_task['tmux_session'])
+        # Mark the task as waiting-for-input (idle) while its tmux session is live.
+        task_dir = os.path.join(server.ClaudeTaskManager.TASKS_DIR, idle_id)
+        old_ts = time.time() - 1200
+        server.ClaudeTaskManager._atomic_update_meta(
+            task_dir,
+            lambda m: m.update({
+                'status': 'waiting-for-input',
+                'waiting_reason': 'idle',
+                'created_at': old_ts,
+                'last_activity_at': old_ts,
+            }),
+        )
+
+        # Active working Build must never be suggested or removed.
+        _s, active_task = self.post_task(isolate=True)
+        active_slug = active_task['worktree']['slug']
+        active_path = active_task['worktree']['path']
+        self.live.add(active_task['tmux_session'])
+
+        # GET /api/worktrees reports size_bytes, total_bytes, disk, and idle_seconds.
+        status, listed = self.call('GET', '/api/worktrees')
+        self.assertEqual(status, 200)
+        self.assertGreater(listed['total_bytes'], 0)
+        self.assertIsNotNone(listed['disk'])
+        by_slug = {r['slug']: r for r in listed['worktrees']}
+        self.assertGreaterEqual(by_slug[idle_slug]['idle_seconds'], 1100)
+        self.assertIsNone(by_slug[active_slug]['idle_seconds'])
+
+        with mock.patch.object(server.ClaudeTaskManager, '_session_attached', return_value=False):
+            # GET /api/worktrees/cleanup-suggestions
+            status, sug = self.call('GET', '/api/worktrees/cleanup-suggestions')
+            self.assertEqual(status, 200)
+            self.assertEqual([c['slug'] for c in sug['candidates']], [idle_slug])
+            self.assertGreater(sug['reclaimable_bytes'], 0)
+
+            # POST /api/worktrees/cleanup without approved=True is refused.
+            status, err = self.call('POST', '/api/worktrees/cleanup', {
+                'targets': [{'repo': 'app', 'slug': idle_slug}],
+            })
+            self.assertEqual((status, err['code']), (400, 'approval_required'))
+            self.assertTrue(os.path.isdir(idle_path))
+
+            # MCP tool requires confirm=true before calling cleanup.
+            with mock.patch.object(mcp_dashboard, '_api',
+                                   side_effect=lambda m, p, body=None, query=None: self.call(m, p, body)):
+                res_list = mcp_dashboard._t_list_worktrees({})
+                self.assertFalse(res_list.get('isError', False))
+                res_unconfirmed = mcp_dashboard._t_cleanup_worktrees({
+                    'targets': [{'repo': 'app', 'slug': idle_slug}],
+                })
+                self.assertTrue(res_unconfirmed.get('isError'))
+                self.assertIn('CONFIRMATION_REQUIRED',
+                              res_unconfirmed['content'][0]['text'])
+                self.assertTrue(os.path.isdir(idle_path))
+
+                # Confirmed cleanup removes the idle Build & worktree, skips active Build.
+                res_confirmed = mcp_dashboard._t_cleanup_worktrees({
+                    'targets': [
+                        {'repo': 'app', 'slug': idle_slug},
+                        {'repo': 'app', 'slug': active_slug},
+                    ],
+                    'confirm': True,
+                })
+                self.assertFalse(res_confirmed.get('isError', False))
+                payload = json.loads(res_confirmed['content'][0]['text'])
+                self.assertEqual([r['slug'] for r in payload['removed']], [idle_slug])
+                self.assertEqual([s['slug'] for s in payload['skipped']], [active_slug])
+                self.assertFalse(os.path.exists(idle_path))
+                self.assertTrue(os.path.isdir(active_path))
+
 
 if __name__ == '__main__':
     unittest.main()

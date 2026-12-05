@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorktreesSection } from './WorktreesSection';
 import { ApiError } from '../../api/client';
 import {
+  cleanupWorktrees,
   listWorktrees,
   removeWorktree,
+  suggestWorktreeCleanup,
   sweepWorktrees,
   type WorktreeList,
   type WorktreeRow,
@@ -15,11 +17,15 @@ vi.mock('../../api/worktrees', () => ({
   listWorktrees: vi.fn(),
   removeWorktree: vi.fn(),
   sweepWorktrees: vi.fn(),
+  suggestWorktreeCleanup: vi.fn(),
+  cleanupWorktrees: vi.fn(),
 }));
 
 const listMock = vi.mocked(listWorktrees);
 const removeMock = vi.mocked(removeWorktree);
 const sweepMock = vi.mocked(sweepWorktrees);
+const suggestMock = vi.mocked(suggestWorktreeCleanup);
+const cleanupMock = vi.mocked(cleanupWorktrees);
 
 function row(over: Partial<WorktreeRow> = {}): WorktreeRow {
   return {
@@ -44,6 +50,8 @@ beforeEach(() => {
   listMock.mockReset();
   removeMock.mockReset();
   sweepMock.mockReset();
+  suggestMock.mockReset();
+  cleanupMock.mockReset();
 });
 
 describe('Settings → Worktrees leftovers (#853)', () => {
@@ -128,5 +136,60 @@ describe('Settings → Worktrees (#701)', () => {
     render(<WorktreesSection />);
     expect(await screen.findByText(/not available in this workspace/)).toBeInTheDocument();
     expect(screen.queryByText('Clean up now', { selector: 'button' })).not.toBeInTheDocument();
+  });
+
+  it('shows idle status, disk size, dirty file names, and requires approval for cleanup suggestions', async () => {
+    listMock.mockResolvedValue(list([
+      row({
+        slug: 't-idle', branch: 'kc/t-idle', live: true, owner_status: 'waiting-for-input',
+        idle_seconds: 3720, size_bytes: 5 * 1024 * 1024,
+      }),
+      row({
+        slug: 't-dirty', path: '/p/dirty', branch: 'kc/t-dirty', live: false,
+        keep_reason: 'dirty', dirty_files: ['app.py', 'README.md'], size_bytes: 2 * 1024 * 1024,
+      }),
+    ], { total_bytes: 7 * 1024 * 1024 }));
+    suggestMock.mockResolvedValue({
+      candidates: [{
+        repo: 'app', slug: 't-idle', path: '/home/dev/.worktrees/app/t-idle',
+        branch: 'kc/t-idle', task_id: 't1', owner_name: 'fix login',
+        state: 'idle', action: 'stop_and_remove', requires_stop: true,
+        leftover: false, idle_seconds: 3720, waiting_reason: 'idle',
+        size_bytes: 5 * 1024 * 1024, pristine: false, pushed: true,
+        merged: true, merge_method: 'cherry', merge_target: 'main',
+        reasons: ['idle for 1h 2m', 'merged into main (cherry)'],
+        what: 'Stop idle Build session t1 and delete worktree folder (branch kc/t-idle kept)',
+      }],
+      kept: [],
+      reclaimable_bytes: 5 * 1024 * 1024,
+      total_bytes: 7 * 1024 * 1024,
+      at: 100,
+    });
+    cleanupMock.mockResolvedValue({
+      removed: [{
+        repo: 'app', slug: 't-idle', path: '/home/dev/.worktrees/app/t-idle',
+        branch: 'kc/t-idle', task_id: 't1', action: 'stop_and_remove',
+        size_bytes: 5 * 1024 * 1024,
+      }],
+      skipped: [],
+      freed_bytes: 5 * 1024 * 1024,
+    });
+
+    render(<WorktreesSection />);
+    expect(await screen.findByText('idle')).toBeInTheDocument();
+    expect(screen.getByText('7.0 MB')).toBeInTheDocument();
+    expect(screen.getByText(/idle 1h 2m/)).toBeInTheDocument();
+    expect(screen.getByText(/has uncommitted changes \(app\.py, README\.md\)/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest cleanup' }));
+    expect(await screen.findByText(/merged into main \(cherry\)/)).toBeInTheDocument();
+    expect(cleanupMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Clean up 1 selected/ }));
+    expect(await screen.findByText('Clean up 1 worktree?')).toBeInTheDocument();
+    expect(cleanupMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and clean up' }));
+    await waitFor(() => expect(cleanupMock).toHaveBeenCalledWith([{ repo: 'app', slug: 't-idle' }], true));
   });
 });
