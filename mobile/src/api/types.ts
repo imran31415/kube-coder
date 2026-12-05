@@ -84,6 +84,8 @@ export interface WorktreeDiff {
 export interface TaskDetail extends TaskSummary {
   output?: string;
   tmux_session?: string;
+  /** The Build's token ledger (#574); only the gauge (#946) is read here. */
+  usage?: { context_gauge?: ContextGauge | null } | null;
 }
 
 /** A candidate working directory from /api/workspace/dirs — the top-level
@@ -530,6 +532,35 @@ export interface HypervisorThread {
   project_id?: string;
   // Present (unix seconds) only on soft-deleted threads in the trash view.
   deleted_at?: number | null;
+  /** Context-window + prompt-cache gauge for the latest turn (#946); null
+   *  until a measured turn has finished. Derived server-side. */
+  context_gauge?: ContextGauge | null;
+}
+
+/** Context-window + prompt-cache gauge (#946). Every number is derived by the
+ *  server (charts/workspace/context_gauge.py) so the web dashboard and this app
+ *  show the same thing; util/contextGauge.ts only formats it. */
+export interface ContextGauge {
+  model: string;
+  /** What one record is: a Hypervisor `turn`, or a Build's API `call`. */
+  unit: 'turn' | 'call';
+  at: number | null;
+  context: {
+    tokens: number;
+    /** null when the model is unknown — then there is no percentage either. */
+    window: number | null;
+    pct: number | null;
+    level: '' | 'ok' | 'high' | 'critical';
+    warning: string;
+  };
+  cache: {
+    pct: number | null;
+    prev_pct: number | null;
+    cold: boolean;
+    cause: '' | 'first_turn' | 'model_switch' | 'system_prompt_note' | 'idle';
+    cause_text: string;
+  };
+  split: { input: number; cache_read: number; cache_write: number; output: number };
 }
 
 // Where the rendered transcript came from — 'session_log' (Claude Code's own

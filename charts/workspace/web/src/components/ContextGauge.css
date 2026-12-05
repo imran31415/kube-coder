@@ -1,0 +1,75 @@
+/* Context-window + prompt-cache gauge (#946). */
+.ctx-gauge {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  --ctx-fill: var(--success);
+}
+.ctx-gauge--high { --ctx-fill: var(--warn); }
+.ctx-gauge--critical { --ctx-fill: var(--danger); }
+
+.ctx-gauge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+.ctx-gauge-btn:hover { border-color: var(--border-strong); background: var(--surface-3); }
+.ctx-gauge-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ctx-gauge--critical .ctx-gauge-btn { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
+
+.ctx-gauge-label { color: var(--text-subtle); }
+.ctx-gauge-val { color: var(--text); font-weight: var(--weight-semibold); }
+.ctx-gauge-sep { color: var(--text-subtle); }
+.ctx-gauge-cold { color: var(--warn); }
+
+.ctx-gauge-bar {
+  position: relative;
+  width: 44px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--text-subtle) 22%, transparent);
+  overflow: hidden;
+}
+.ctx-gauge-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: var(--ctx-fill);
+}
+.ctx-gauge--compact .ctx-gauge-bar { width: 28px; }
+
+.ctx-gauge-pop {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 230px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  white-space: normal;
+}
+.ctx-gauge-pop-title { font-weight: var(--weight-semibold); margin-bottom: 2px; overflow-wrap: anywhere; }
+.ctx-gauge-row { display: flex; justify-content: space-between; gap: 12px; color: var(--text-muted); }
+.ctx-gauge-row .mono { color: var(--text); }
+.ctx-gauge-warn { color: var(--warn); }
+.ctx-gauge--critical .ctx-gauge-pop .ctx-gauge-warn:first-of-type { color: var(--danger); }

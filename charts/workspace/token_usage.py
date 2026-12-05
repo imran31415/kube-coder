@@ -344,6 +344,12 @@ def classes_from_usage(u: Any, keymap: Dict[str, str]) -> Dict[str, int]:
     return {c: _int(u.get(k)) for c, k in keymap.items()}
 
 
+def classes_from_api_usage(u: Any) -> Dict[str, int]:
+    """One API call's `usage` object (snake_case Messages-API keys, as on a
+    stream assistant event or a transcript line) → our four classes."""
+    return classes_from_usage(u, _USAGE_KEYS)
+
+
 def usage_from_stream_result(obj: Any,
                              fallback_model: str = '') -> Optional[Dict[str, Any]]:
     """A turn's usage from the Claude stream's terminal `result` event, or None
@@ -404,6 +410,37 @@ def _record_key(obj: Dict[str, Any], msg: Dict[str, Any], offset: int) -> str:
     return f'@{offset}'
 
 
+#: Main-thread API calls retained per transcript for the context/cache gauge
+#: (#946): the latest and the one before it.
+RECENT_CALLS = 2
+
+
+def _iso_epoch(v: Any) -> Optional[int]:
+    """A transcript `timestamp` (ISO-8601, usually with a trailing Z) → unix
+    seconds, or None when absent or unparseable."""
+    if not isinstance(v, str) or not v.strip():
+        return None
+    try:
+        from datetime import datetime, timezone
+        dt = datetime.fromisoformat(v.strip().replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except (ValueError, OverflowError):
+        return None
+
+
+def recent_calls(ingest_state: Any, path: Optional[str]) -> List[Dict[str, Any]]:
+    """The last main-thread API calls `ingest` saw in `path` (oldest first) —
+    what a Build's context/cache gauge is computed from (#946)."""
+    if not path or not isinstance(ingest_state, dict):
+        return []
+    files = ingest_state.get('files')
+    fs = files.get(path) if isinstance(files, dict) else None
+    rec = fs.get('recent') if isinstance(fs, dict) else None
+    return [r for r in rec if isinstance(r, dict)] if isinstance(rec, list) else []
+
+
 def _scan_file(path: str, state: Dict[str, Any],
                bucket: Dict[str, Any]) -> Dict[str, Any]:
     """Recompute one transcript's cumulative usage, resuming where we left off.
@@ -442,11 +479,12 @@ def _scan_file(path: str, state: Dict[str, Any],
         usage.setdefault('source', SOURCE_TRANSCRIPT)
         offset = _int(prev.get('offset'))
         keys = [k for k in (prev.get('keys') or []) if isinstance(k, str)]
+        recent = [r for r in (prev.get('recent') or []) if isinstance(r, dict)]
     else:
         if prev:
             _warn(bucket, 'transcript_rewritten', os.path.basename(path))
         usage = empty_usage(source=SOURCE_TRANSCRIPT)
-        offset, keys = 0, []
+        offset, keys, recent = 0, [], []
 
     seen = set(keys)
     # Key of the message group being read. Carried over from the ring so the
@@ -458,7 +496,7 @@ def _scan_file(path: str, state: Dict[str, Any],
     except OSError as e:
         _warn(bucket, 'transcript_unreadable', f'{os.path.basename(path)}: {e}')
         return {'usage': usage, 'offset': offset, 'inode': inode, 'size': size,
-                'keys': keys}
+                'keys': keys, 'recent': recent}
     with f:
         try:
             f.seek(offset)
@@ -514,10 +552,16 @@ def _scan_file(path: str, state: Dict[str, Any],
             model = _model_name(msg.get('model'))
             add_usage(usage, {**cls, 'records': 1,
                               'by_model': {model: {**cls, 'records': 1}}})
+            if not obj.get('isSidechain'):
+                # The context/cache gauge (#946) compares the latest main-thread
+                # API call with the one before it; keep just those two.
+                recent.append({**cls, 'model': model,
+                               'at': _iso_epoch(obj.get('timestamp'))})
+                del recent[:-RECENT_CALLS]
     # Resume at the end of the last complete line; a trailing partial line stays
     # unconsumed so the next poll reads it whole.
     return {'usage': usage, 'offset': consumed,
-            'inode': inode, 'size': size, 'keys': keys}
+            'inode': inode, 'size': size, 'keys': keys, 'recent': recent}
 
 
 def subagent_transcripts(project_dir: str, session_id: str) -> List[str]:
