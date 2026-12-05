@@ -11,8 +11,10 @@
  *   3. every drawer destination renders, with no error banner, no refusal and
  *      no request leaving the page (demo mode is fully on-device);
  *   4. the core actions answer: a chat send gets a (simulated) reply, a new
- *      Build starts and opens;
- *   5. Settings → "Exit demo mode" returns to onboarding, and a reload stays
+ *      Build starts and opens, a Feed link opens its chat;
+ *   5. Settings' connect/sign-in flows (WhatsApp test + pairing, SSH key, MCP
+ *      toggle) answer with a labelled simulated result, never an error;
+ *   6. Settings → "Exit demo mode" returns to onboarding, and a reload stays
  *      there.
  *
  * Prereq:  node scripts/export-web.mjs --production   (writes dist-production/)
@@ -189,20 +191,64 @@ try {
   report.fail('a new Build starts and opens', e.message);
 }
 
-// ---- 6. nothing left the device --------------------------------------------
-report.check(external.size === 0, 'demo mode made no network request off the page',
-  [...external].slice(0, 5).join(' '));
-report.check(pageErrors.length === 0, 'no uncaught page errors', pageErrors.slice(0, 3).join(' | '));
-
-// ---- 7. exit demo mode -----------------------------------------------------
+// ---- 6. a Feed link opens its chat (the in-app deep-link path) -------------
 try {
-  // The new Build left us on its detail screen: back out to a drawer screen.
   if ((await visibleNth(page.getByLabel('Open menu'))) < 0) {
     await clickVisible(page.getByLabel(/back/i), 'back button');
     await sleep(600);
   }
+  await openDrawerAndGo(page, 'Feed');
+  await clickVisible(page.getByText('Open thread', { exact: true }), 'Feed: Open thread');
+  await sleep(1500);
+  report.check(/Three things, in order/.test(await visibleText()), 'a Feed link opens the chat it points at');
+} catch (e) {
+  report.fail('a Feed link opens the chat it points at', e.message);
+}
+
+// ---- 7. Settings: connect/sign-in flows answer with a simulated result -----
+/** Click a button by its label wherever it sits on the long Settings page. */
+async function tap(label) {
+  const loc = page.getByLabel(label, { exact: true });
+  const n = await loc.count();
+  for (let i = 0; i < n; i++) {
+    const el = loc.nth(i);
+    await el.scrollIntoViewIfNeeded().catch(() => {});
+    if (await el.evaluate((e) => e.getBoundingClientRect().width > 0).catch(() => false)) {
+      await el.click();
+      return;
+    }
+  }
+  throw new Error(`no visible "${label}"`);
+}
+const seen = async (re) => (await page.getByText(re).count()) > 0;
+try {
   await openDrawerAndGo(page, 'Settings');
-  await clickVisible(page.getByLabel('Exit demo mode'), 'Exit demo mode');
+  await tap('Test connection');
+  await sleep(900);
+  report.check(await seen(/Simulated in demo mode/), 'WhatsApp "Test connection" gives a simulated result');
+  await tap('Link WhatsApp');
+  await sleep(600);
+  report.check(await seen('482913'), 'WhatsApp "Link" shows a pairing code');
+  await tap('Replace SSH key');
+  await sleep(900);
+  report.check(await seen(/demo0001/), 'SSH "Replace key" generates a new (demo) key');
+  await tap('Enable postgres');
+  await sleep(600);
+  report.check((await page.getByLabel('Disable postgres').count()) > 0, 'an MCP server can be toggled');
+  await noErrors('Settings actions');
+  await shot('26-settings-actions');
+} catch (e) {
+  report.fail('Settings actions', e.message);
+}
+
+// ---- 8. nothing left the device --------------------------------------------
+report.check(external.size === 0, 'demo mode made no network request off the page',
+  [...external].slice(0, 5).join(' '));
+report.check(pageErrors.length === 0, 'no uncaught page errors', pageErrors.slice(0, 3).join(' | '));
+
+// ---- 9. exit demo mode -----------------------------------------------------
+try {
+  await tap('Exit demo mode');
   await waitVisible(page.getByLabel(DEMO_BUTTON), 'onboarding after exit');
   report.check(true, 'Exit demo mode returns to onboarding');
   await page.reload();

@@ -925,7 +925,22 @@ interface MockNode {
 }
 
 const MOCK_TREE: Record<string, MockNode> = {
-  'kube-coder': { entries: {}, mtime: NOW - 3600 },
+  'kube-coder': {
+    entries: {
+      charts: {
+        entries: {
+          'Chart.yaml': { content: 'apiVersion: v2\nname: workspace\nversion: 1.90.0\n', mtime: NOW - 900 },
+        },
+        mtime: NOW - 900,
+      },
+      'README.md': {
+        content: '# kube-coder\n\nSelf-hosted cloud dev workspaces with AI coding agents.\n',
+        mtime: NOW - 86400,
+      },
+      'Makefile': { content: 'test:\n\tnpm test\n', mtime: NOW - 86400 * 2 },
+    },
+    mtime: NOW - 900,
+  },
   screenshots: {
     entries: {
       'dashboard.png': { image: true, size: 184320, mtime: NOW - 1800 },
