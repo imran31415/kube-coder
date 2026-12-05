@@ -9,7 +9,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import {
   Image,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -105,6 +104,7 @@ import { colors, font, radius, shadow, space } from '../theme';
 import { ContextGaugeChip } from '../components/ContextGaugeChip';
 import { gaugeKey } from '../util/contextGauge';
 import type { ContextGauge } from '../api/types';
+import { openLink } from '../util/openLink';
 
 // Checked once: the desktop shell injects its bridge before the bundle runs.
 const DESKTOP = isDesktop();
@@ -1949,7 +1949,7 @@ function FileBlock({ block }: { block: Extract<HvBlock, { kind: 'file' }> }) {
   // any WebView load error) rather than showing an empty box.
   const androidPdf = isPdf && Platform.OS === 'android';
 
-  const openExternally = () => void Linking.openURL(fileDownloadBrowserUrl(path)).catch(() => {});
+  const openExternally = () => void openLink(fileDownloadBrowserUrl(path)).catch(() => {});
 
   let body: ReactNode;
   if (error) {

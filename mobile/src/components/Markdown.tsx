@@ -7,10 +7,11 @@
  * and backtick characters.
  */
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { colors, font, radius, space } from '../theme';
 import { parseBlocks, tableColumnWidths, type MdBlock } from '../util/markdownBlocks';
+import { openLink } from '../util/openLink';
 
 // Inline token patterns, in priority order. Code is first so formatting markers
 // inside `code` stay literal.
@@ -26,7 +27,7 @@ const INLINE: { re: RegExp; kind: 'code' | 'bold' | 'italic' | 'strike' | 'link'
 ];
 
 function opener(url: string) {
-  return () => void Linking.openURL(url).catch(() => {});
+  return () => void openLink(url).catch(() => {});
 }
 
 /** A caption, not the picture: the docs' images are repo-relative paths nothing

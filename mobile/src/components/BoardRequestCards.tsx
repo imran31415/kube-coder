@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { dashboardUrl, listBoardRequests } from '../api/client';
 import type { BoardHandoffRequest } from '../api/types';
 import { colors } from '../theme';
 import { usePolling } from '../util/usePolling';
+import { openLink } from '../util/openLink';
 
 /** Same requests in the same states: nothing on screen would change. */
 function sameRequests(a: BoardHandoffRequest[], b: BoardHandoffRequest[]): boolean {
@@ -72,7 +73,7 @@ export function BoardRequestCards({ threadId, onChange }: { threadId: string; on
       <Text style={styles.message}>{record.scope.board_name} · {record.scope.repository.replace('https://', '')}</Text>
       {record.error?.error ? <Text style={styles.message}>{record.error.error}</Text> : null}
       <Pressable accessibilityRole="link" style={styles.link} onPress={() => {
-        void Linking.openURL(dashboardUrl(`/hypervisor/${encodeURIComponent(threadId)}`))
+        void openLink(dashboardUrl(`/hypervisor/${encodeURIComponent(threadId)}`))
           .catch(() => showError('Could not open the browser. Open your workspace dashboard manually.'));
       }}><Text style={styles.title}>{record.state === 'pending' ? 'Open dashboard to approve' : 'Open dashboard for progress'}</Text></Pressable>
     </View>)}

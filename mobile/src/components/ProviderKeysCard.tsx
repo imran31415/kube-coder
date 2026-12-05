@@ -6,7 +6,6 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -27,6 +26,7 @@ import {
 import { colors, font, radius, space } from '../theme';
 import { Button, Card, Label } from './ui';
 import type { HypervisorConfig } from '../api/types';
+import { openLink } from '../util/openLink';
 
 const PROVIDERS: { var: ProviderVar; label: string; hint: string }[] = [
   { var: 'OPENCODE_API_KEY', label: 'OpenCode Zen', hint: 'OpenCode Zen gateway' },
@@ -64,7 +64,7 @@ export function ProviderKeysCard({ readOnly }: { readOnly?: boolean }) {
       <Label>Provider API keys</Label>
       <Button title="Workspace sign-in options" onPress={() => {
         setLinkError(null);
-        void Linking.openURL(dashboardUrl('/settings/providers#providers'))
+        void openLink(dashboardUrl('/settings/providers#providers'))
           .catch(() => setLinkError('Could not open the browser. Open your workspace dashboard and go to Settings → Providers.'));
       }} />
       {linkError && <Text accessibilityRole="alert" style={styles.help}>{linkError}</Text>}

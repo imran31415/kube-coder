@@ -5,7 +5,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { WebView } from './PlatformWebView';
-import { appEmbedSource, appProxyUrl } from '../api/client';
+import { appEmbedSource } from '../api/client';
+import { demoAppHtml } from '../mock/demoApp';
 import { getConfig } from '../store/config';
 import { colors, font, radius, space } from '../theme';
 import { Button } from './ui';
@@ -38,9 +39,9 @@ export function AppEmbed({
 
   // The session bootstrap: Bearer on the first request only (all a WebView
   // can do); the server 302s into the app proxy and sets a scoped cookie the
-  // embedded app's sub-resources authenticate with. In demo mode the proxy
-  // is open, so point straight at it.
-  const source = getConfig().mock ? { uri: appProxyUrl(port) } : appEmbedSource(port);
+  // embedded app's sub-resources authenticate with. Demo mode has no
+  // workspace to proxy, so it renders a self-contained stand-in page.
+  const source = getConfig().mock ? { html: demoAppHtml(port, name) } : appEmbedSource(port);
 
   if (error) {
     return (

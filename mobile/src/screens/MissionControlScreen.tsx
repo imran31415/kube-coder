@@ -10,7 +10,7 @@
  */
 import { useNavigation } from '@react-navigation/native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getMissionQueue, killTask, sendMessage } from '../api/client';
 import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StatusPill } from '../components/ui';
@@ -19,6 +19,7 @@ import { colors, font, isLiveStatus, radius, shadow, space, statusColor } from '
 import { confirmAction } from '../util/confirm';
 import { relativeTime } from '../util/format';
 import { usePolling } from '../util/usePolling';
+import { openLink } from '../util/openLink';
 
 // Cross-tab jumps (the DesktopScreen pattern): typed loosely because the tab
 // navigator has no shared param list — each target validates its own params.
@@ -134,7 +135,7 @@ const MissionCardRow = React.memo(function MissionCardRow({
             ev.link ? (
               <Pressable
                 key={ev.label}
-                onPress={() => void Linking.openURL(ev.link as string)}
+                onPress={() => void openLink(ev.link as string)}
                 accessibilityRole="link"
                 accessibilityLabel={ev.label}
                 style={styles.chip}

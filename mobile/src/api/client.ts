@@ -105,6 +105,7 @@ import {
   demoTestGateway,
   demoWorkspaceVersion,
 } from '../mock/demoSettings';
+import { DEMO_IMAGE_URI } from '../mock/demoImage';
 import type {
   AppEntry,
   DesktopItem,
@@ -1272,6 +1273,8 @@ export async function previewControl(
  *  authHeaders() on an <Image>/<VideoView> so the Bearer token authenticates
  *  the request (RN Image/expo-video support request headers). */
 export function fileRawUrl(path: string): string {
+  // Demo mode has no workspace to serve the bytes: show a bundled picture.
+  if (getConfig().mock) return DEMO_IMAGE_URI;
   const { host } = getConfig();
   return `${(host || '').replace(/\/+$/, '')}/api/files/raw?path=${encodeURIComponent(path)}`;
 }

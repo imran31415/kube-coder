@@ -31,7 +31,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FlatList,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -87,6 +86,7 @@ import type {
   BoardStanding,
   BoardSummary,
 } from '../api/types';
+import { openLink } from '../util/openLink';
 
 const DISPOSITION_LABEL: Record<string, string> = {
   needs_review: 'Needs review',
@@ -931,7 +931,7 @@ function DoneRow({
                 style={styles.btn}
                 accessibilityRole="link"
                 accessibilityLabel="Open ticket"
-                onPress={() => void Linking.openURL(row.item_url)}
+                onPress={() => void openLink(row.item_url)}
               >
                 <Text style={styles.btnText}>Open ticket ↗</Text>
               </Pressable>
@@ -1035,7 +1035,7 @@ function ReviewCard({
           style={styles.linkHit}
           accessibilityRole="link"
           accessibilityLabel="Open ticket"
-          onPress={() => void Linking.openURL(item.item_url)}
+          onPress={() => void openLink(item.item_url)}
         >
           <Text style={styles.link}>Open ticket ↗</Text>
         </Pressable>
