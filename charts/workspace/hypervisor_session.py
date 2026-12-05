@@ -1319,8 +1319,17 @@ class DeepseekHarnessAdapter(_StructuredCliAdapter):
 # it an empty stdin, so a missing login is an immediate, recognisable error
 # rather than a minute-long hang.
 _AGY_AUTH_HINT = (
-    'Antigravity is not signed in. Save a Gemini API key or sign in with '
-    'Google in Settings → Provider API keys, then send your message again.')
+    'Antigravity could not authenticate ({reason}). Save a Gemini API key or '
+    'sign in with Google in Settings → Provider API keys, then send your '
+    'message again.')
+
+
+def _agy_auth_reason(raw: str) -> str:
+    if re.search(r'API_KEY_INVALID|API key not valid', raw, re.IGNORECASE):
+        return 'the Gemini API key was rejected'
+    if 'GEMINI_API_KEY' in raw:
+        return 'no Gemini API key is set'
+    return 'it is not signed in'
 # Errors that mean "no usable credential", beyond the generic _AUTH_FAILURE
 # vocabulary: a key the Gemini API rejects, and agy refusing to start because
 # settings.json asks for an API key the environment does not carry.
@@ -1446,7 +1455,7 @@ class AntigravityAdapter(_StructuredCliAdapter):
                           'message again to start a new one.')
         elif _AGY_AUTH_ERR_RE.search(raw) or is_auth_failure(raw):
             ev['auth_required'] = True
-            ev['text'] = _AGY_AUTH_HINT
+            ev['text'] = _AGY_AUTH_HINT.format(reason=_agy_auth_reason(raw))
             ev['detail'] = raw
         return ev
 
