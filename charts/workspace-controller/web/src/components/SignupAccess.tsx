@@ -461,7 +461,7 @@ function AccessList({ data, fresh, onRemoved, onUncertain }: {
     .some((v) => v?.toLowerCase().includes(q))) : entries;
   const { rows, cur, pages } = paged(shown, page);
   return (
-    <section aria-label="People who can sign up">
+    <section class="access-section" aria-label="People who can sign up">
       <div class="access-head">
         <span>{entries.length} {entries.length === 1 ? 'person' : 'people'}</span>
         {entries.length > SEARCH_FROM && (
