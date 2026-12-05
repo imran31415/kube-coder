@@ -20,3 +20,16 @@ tests:
       - matchRegex:
           path: data["start.sh"]
           pattern: "(?s)codex mcp add.*mcp_registry.py --sync"
+      # Antigravity (#958) is seeded last, so the sync must follow it too.
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "(?s)seed_agy_mcp.*mcp_registry.py --sync"
+  - it: seeds the three built-in MCP servers into agy's PVC config (#958)
+    template: templates/workspace-entrypoint-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "path = '/home/dev/.gemini/config/mcp_config.json'"
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "(?s)\\('agent-orchestrator', '/tmp/browser/mcp_agent_orchestrator.py'\\).*\\('memory', '/home/dev/.claude-memory/mcp_memory.py'\\).*\\('dashboard', '/tmp/browser/mcp_dashboard.py'\\)"

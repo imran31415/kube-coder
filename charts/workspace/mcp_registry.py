@@ -22,11 +22,14 @@ An entry with no `type` predates #815 and is stdio.
     Ante      ~/.ante/settings.json         → mcp_servers.<name>
     Codex     $CODEX_HOME/config.toml       → via `codex mcp add/remove`
               (the CLI merges TOML for us; best-effort, gated on the binary)
+    Antigravity /home/dev/.gemini/config/mcp_config.json → mcpServers.<name>
+              (#958; stdio + Streamable HTTP — agy has no legacy SSE client)
 
-Remote (http/sse) entries are Claude-only for now: OpenCode, Ante and Codex
+Remote entries reach the providers listed in _REMOTE_TRANSPORTS_BY_PROVIDER:
+Claude takes http and sse, Antigravity http only. OpenCode, Ante and Codex
 get only the stdio entries, and a name that turns remote is removed from them.
 Their remote equivalents (OpenCode `type: remote`, `codex mcp add --url`) are
-not verified here — widen _REMOTE_PROVIDERS once one is. A remote server's
+not verified here — widen _REMOTE_TRANSPORTS_BY_PROVIDER once one is. A remote server's
 OAuth login lives in ~/.claude/.credentials.json (`mcpOAuth`), which both
 homes share through the /home/ubuntu/.claude → /home/dev/.claude symlink, so
 the entry itself never holds a secret unless the user adds a header.
@@ -79,6 +82,9 @@ CLAUDE_CONFIGS = (os.path.expanduser('~/.claude.json'), '/home/dev/.claude.json'
 OPENCODE_CONFIG = os.path.expanduser('~/.config/opencode/opencode.json')
 ANTE_SETTINGS = os.path.expanduser('~/.ante/settings.json')
 CODEX_HOME = '/home/dev/.codex'
+# agy's global MCP config (#958). Spelled out on the PVC, like CODEX_HOME:
+# /home/ubuntu/.gemini is a symlink to /home/dev/.gemini.
+ANTIGRAVITY_MCP_CONFIG = '/home/dev/.gemini/config/mcp_config.json'
 
 # Boot-seeded defaults (seed_claude_config.DESIRED_MCPS + start.sh blocks).
 # Reserved so a registry entry can never shadow or delete them.
@@ -97,8 +103,14 @@ REMOTE_TRANSPORTS = frozenset({'http', 'sse'})
 # Plain http only to the pod itself — anything else must be https.
 LOOPBACK_HOSTS = frozenset({'localhost', '127.0.0.1', '::1'})
 URL_MAX = 2048
-# Providers whose sync understands remote entries; the rest get stdio only.
-_REMOTE_PROVIDERS = frozenset({'claude'})
+# Providers whose sync understands remote entries, and which remote
+# transports each one speaks; the rest get stdio only. agy implements only
+# Streamable HTTP ("The legacy HTTP+SSE transport is not supported").
+_REMOTE_TRANSPORTS_BY_PROVIDER = {
+    'claude': frozenset({'http', 'sse'}),
+    'antigravity': frozenset({'http'}),
+}
+_REMOTE_PROVIDERS = frozenset(_REMOTE_TRANSPORTS_BY_PROVIDER)
 
 CODEX_TIMEOUT = 30  # seconds per `codex mcp` invocation
 
@@ -304,8 +316,9 @@ def public_view():
             'env': {} if remote else _redact(entry.get('env')),
             'url': entry.get('url', '') if remote else '',
             'headers': _redact(entry.get('headers')) if remote else {},
-            # Which assistants this entry reaches (#815: remote = Claude-only).
-            'providers': sorted(_REMOTE_PROVIDERS) if remote
+            # Which assistants this entry reaches (#815, #958).
+            'providers': sorted(p for p, ts in _REMOTE_TRANSPORTS_BY_PROVIDER.items()
+                                if transport in ts) if remote
             else list(_PROVIDERS),
             'enabled': bool(entry.get('enabled', True)),
         })
@@ -450,6 +463,27 @@ def _sync_codex(upserts, removals):
         raise RuntimeError('codex mcp ' + ', '.join(failures) + ' failed')
 
 
+def _sync_antigravity(upserts, removals):
+    # agy's own `agy mcp add` writes this exact shape (checked against 1.5.15):
+    # stdio {command, args, env, disabled} and remote {serverUrl, headers,
+    # disabled}. Written directly rather than through the CLI so a sync never
+    # waits on agy starting up, and so a pod without agy still gets the file
+    # for when it arrives.
+    def translate(e):
+        if _transport(e) in REMOTE_TRANSPORTS:
+            out = {'serverUrl': e['url'], 'disabled': False}
+            if e.get('headers'):
+                out['headers'] = e['headers']
+            return out
+        out = {'command': e['command'], 'args': e['args'], 'disabled': False}
+        if e['env']:
+            out['env'] = e['env']
+        return out
+    cfg = _load_json_file(ANTIGRAVITY_MCP_CONFIG)
+    if _apply_map(cfg, 'mcpServers', upserts, removals, translate):
+        _atomic_json_write(ANTIGRAVITY_MCP_CONFIG, cfg)
+
+
 # Looked up via globals() at sync time (not captured here) so tests can patch
 # an individual _sync_* function on the module.
 # NB: the DeepSeek Harness (#639) is deliberately NOT here. Every provider
@@ -458,7 +492,7 @@ def _sync_codex(upserts, removals):
 # server list as a request field, so a file-based fan-out has nothing to write.
 # Its servers are supplied by the ACP bridge at session open. Adding a no-op
 # entry here would only make sync_all() report a provider it never syncs.
-_PROVIDERS = ('claude', 'opencode', 'ante', 'codex')
+_PROVIDERS = ('claude', 'opencode', 'ante', 'codex', 'antigravity')
 
 
 def sync_all():
@@ -483,10 +517,13 @@ def sync_all():
 
     results = {}
     for provider in _PROVIDERS:
-        if provider in _REMOTE_PROVIDERS:
-            ups, rems = upserts, removals
-        else:
+        speaks = _REMOTE_TRANSPORTS_BY_PROVIDER.get(provider)
+        if speaks is None:
             ups, rems = stdio, stdio_removals
+        else:
+            ups = {n: e for n, e in upserts.items()
+                   if _transport(e) == 'stdio' or _transport(e) in speaks}
+            rems = sorted(set(removals) | (set(upserts) - set(ups)))
         try:
             results[provider] = globals()[f'_sync_{provider}'](ups, rems) or 'ok'
         except Exception as e:  # one provider must never block the others

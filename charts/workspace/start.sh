@@ -1174,6 +1174,46 @@ if command -v codex >/dev/null 2>&1; then
   done
 fi
 
+# Seed Antigravity's MCP servers (#958) — the same three stdio servers Claude,
+# Ante and Codex get (agent-orchestrator, memory, dashboard), so an Antigravity
+# chat, Build or board worker has the workspace tools. agy reads its global MCP
+# servers from ~/.gemini/config/mcp_config.json (`mcpServers`, the shape
+# `agy mcp add` writes); spelled out on the PVC because /home/ubuntu/.gemini is
+# a symlink to /home/dev/.gemini (above). Idempotent merge: only these three
+# names are written, so user-added servers (mcp_registry, below) and the
+# user's own `agy mcp add` entries are kept. Written even where agy is absent:
+# it costs nothing and an image that gains agy finds it ready.
+log_stage "seeding Antigravity MCP config (/home/dev/.gemini/config/mcp_config.json)"
+python3 - <<'PY' || log_stage "WARNING: Antigravity MCP seed failed (agy MCP not registered)"
+import json, os
+path = '/home/dev/.gemini/config/mcp_config.json'
+os.makedirs(os.path.dirname(path), exist_ok=True)
+try:
+    with open(path) as f:
+        cfg = json.load(f)
+    if not isinstance(cfg, dict):
+        raise ValueError('not an object')
+except FileNotFoundError:
+    cfg = {}
+except (OSError, ValueError) as e:
+    # Never overwrite a file we cannot read: the user may have hand-edited it.
+    raise SystemExit(f'[seed_agy_mcp] {path} unreadable ({e}); left unchanged')
+servers = cfg.get('mcpServers')
+if not isinstance(servers, dict):
+    servers = {}
+for name, script in (
+        ('agent-orchestrator', '/tmp/browser/mcp_agent_orchestrator.py'),
+        ('memory', '/home/dev/.claude-memory/mcp_memory.py'),
+        ('dashboard', '/tmp/browser/mcp_dashboard.py')):
+    servers[name] = dict(command='python3', args=[script], disabled=False)
+cfg['mcpServers'] = servers
+tmp = path + '.tmp'
+with open(tmp, 'w') as f:
+    json.dump(cfg, f, indent=2)
+os.replace(tmp, path)
+print('[seed_agy_mcp] wrote', path)
+PY
+
 # Re-apply USER-added MCP servers (Settings → MCP servers, issue #353) on top
 # of the defaults seeded above. The registry lives on the PVC
 # (/home/dev/.claude-tasks/mcp-servers.json) but most provider configs are
