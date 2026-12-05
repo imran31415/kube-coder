@@ -604,6 +604,105 @@ class ReconcilerTests(Base):
         self.assertEqual(self._read()['status'], RUNNING)
         self.assertEqual(self.counts(), {})
 
+    def test_session_gone_with_zero_exit_code_completes(self):
+        task_dir = self._task(status=RUNNING)
+        with open(task_status.exit_code_path(task_dir), 'w') as f:
+            f.write('0\n')
+        meta = self._read()
+        with mock.patch.object(server.subprocess, 'run', side_effect=SESSION_GONE):
+            CTM._reconcile_status(meta, task_dir)
+        self.assertEqual(meta['status'], 'completed')
+        self.assertEqual(meta['exit_code'], 0)
+        self.assertNotIn('exit_code_missing', meta)
+        self.assertEqual(self._read()['exit_code'], 0)
+
+    def test_session_gone_with_nonzero_exit_code_errors(self):
+        task_dir = self._task(status=RUNNING)
+        with open(task_status.exit_code_path(task_dir), 'w') as f:
+            f.write('137\n')
+        meta = self._read()
+        with mock.patch.object(server.subprocess, 'run', side_effect=SESSION_GONE):
+            CTM._reconcile_status(meta, task_dir)
+        self.assertEqual(meta['status'], 'error')
+        self.assertEqual(meta['exit_code'], 137)
+        self.assertEqual(meta['error'], 'agent exited with code 137')
+        self.assertNotIn('exit_code_missing', meta)
+        persisted = self._read()
+        self.assertEqual(persisted['status'], 'error')
+        self.assertEqual(persisted['exit_code'], 137)
+
+    def test_session_gone_without_exit_code_same_boot_flags_missing(self):
+        task_dir = self._task(status=RUNNING, boot_id='same')
+        meta = self._read()
+        with mock.patch.object(CTM, 'boot_id', return_value='same'), \
+             mock.patch.object(server.subprocess, 'run', side_effect=SESSION_GONE):
+            CTM._reconcile_status(meta, task_dir)
+        self.assertEqual(meta['status'], 'completed')
+        self.assertIs(meta['exit_code_missing'], True)
+        self.assertNotIn('exit_code', meta)
+        self.assertIs(self._read()['exit_code_missing'], True)
+
+    def test_exit_code_beats_boot_mismatch(self):
+        task_dir = self._task(status=RUNNING, boot_id='old')
+        with open(task_status.exit_code_path(task_dir), 'w') as f:
+            f.write('2\n')
+        meta = self._read()
+        with mock.patch.object(CTM, 'boot_id', return_value='new'), \
+             mock.patch.object(server.subprocess, 'run', side_effect=SESSION_GONE):
+            CTM._reconcile_status(meta, task_dir)
+        self.assertEqual(meta['status'], 'error')
+        self.assertEqual(meta['exit_code'], 2)
+        self.assertEqual(meta['error'], 'agent exited with code 2')
+
+
+class LaunchWrapperTests(Base):
+    def test_launch_shell_command_quotes_workdir_and_exit_file(self):
+        cmd = task_status.launch_shell_command(
+            '/tmp/my workdir', 'claude --hi', '/tmp/tasks/t 1')
+        self.assertEqual(
+            cmd,
+            "cd '/tmp/my workdir' && claude --hi; echo $? > '/tmp/tasks/t 1/exit_code'",
+        )
+
+    def test_create_and_resume_wrap_cli_exit_code(self):
+        captured_cmds = []
+
+        def fake_run(cmd, *args, **kwargs):
+            if cmd[:2] == ['tmux', 'new-session']:
+                captured_cmds.append(cmd[-1])
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        workdir = tempfile.mkdtemp(dir=self.tmp)
+        with mock.patch.object(server.subprocess, 'run', side_effect=fake_run), \
+             mock.patch.object(CTM, 'at_capacity', return_value=(False, 0, 0)), \
+             mock.patch.object(CTM, '_claude_supports_resume', return_value=True):
+            meta = CTM.create_task(
+                'do it', workdir=workdir, assistant='opencode-openrouter',
+                disable_memory_injection=True)
+            self.assertEqual(meta['status'], RUNNING)
+            tid = meta['task_id']
+            task_dir = os.path.join(self.tmp, tid)
+            self.assertEqual(len(captured_cmds), 1)
+            self.assertIn(f'; echo $? > {task_status.exit_code_path(task_dir)}',
+                          captured_cmds[0])
+
+            # Park the task with a stale exit_code file (e.g. from reaper kill)
+            # and verify resume_task clears it and wraps the relaunched CLI too.
+            with open(task_status.exit_code_path(task_dir), 'w') as f:
+                f.write('143\n')
+            CTM._atomic_update_meta(task_dir, lambda m: m.update({
+                'assistant': 'claude',
+                'status': PARKED,
+                'claude_session_id': '0b9f6f53-5d0e-4b8c-9a39-2a8f3c1d7e11',
+            }))
+            resumed, rerr = CTM.resume_task(tid)
+            self.assertIsNone(rerr)
+            self.assertEqual(resumed['status'], RUNNING)
+            self.assertFalse(os.path.exists(task_status.exit_code_path(task_dir)))
+            self.assertEqual(len(captured_cmds), 2)
+            self.assertIn(f'; echo $? > {task_status.exit_code_path(task_dir)}',
+                          captured_cmds[1])
+
 
 class LaunchFailureTests(Base):
     FAILED = staticmethod(tmux('new-session', stderr='no server'))

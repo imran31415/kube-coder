@@ -309,16 +309,12 @@ def _read_output(task_dir: str, tail: Optional[int] = None) -> str:
 
 
 def _exit_code_path(task_dir: str) -> str:
-    return os.path.join(task_dir, 'exit_code')
+    return task_status.exit_code_path(task_dir)
 
 
 def _read_exit_code(task_dir: str) -> Optional[int]:
     """Read the wrapped CLI's exit status, if it has been written yet."""
-    try:
-        with open(_exit_code_path(task_dir), 'r') as f:
-            return int(f.read().strip())
-    except (OSError, ValueError):
-        return None
+    return task_status.read_exit_code(task_dir)
 
 
 def _current_depth() -> int:
@@ -562,9 +558,7 @@ def _tool_spawn_agent(args: Dict[str, Any]) -> Dict[str, Any]:
     # exit status is persisted when the session ends — lets _reconcile_status
     # tell a crash (non-zero) apart from a clean finish.
     cli_cmd = _assistant_command(assistant, prompt, headless=use_headless)
-    exit_file = _exit_code_path(task_dir)
-    shell_cmd = (f'cd {_shell_quote(workdir)} && {cli_cmd}; '
-                 f'echo $? > {_shell_quote(exit_file)}')
+    shell_cmd = task_status.launch_shell_command(workdir, cli_cmd, task_dir)
 
     # Spawn tmux session. KC_AGENT_DEPTH is bumped so the spawned agent's
     # own orchestrator MCP enforces the depth cap one level deeper.

@@ -3712,7 +3712,7 @@ class ClaudeTaskManager:
         cli_cmd = ClaudeTaskManager.assistant_command(
             assistant, auto_approve=auto_approve, model=model, effort=effort,
             session_id=session_id, resume_session_id=resume_session_id)
-        shell_cmd = f'cd {_shell_quote(workdir)} && {cli_cmd}'
+        shell_cmd = task_status.launch_shell_command(workdir, cli_cmd, task_dir)
         provider_env = ClaudeTaskManager._session_env_args(
             assistant, effort, source_workdir, worktree,
             board_id=board_id, board_item_id=board_item_id,
@@ -4434,11 +4434,17 @@ class ClaudeTaskManager:
             'claude', effort, source_workdir, wt,
             board_id=meta.get('board_id') or '',
             board_item_id=meta.get('board_item_id') or '')
+        # Clear any exit_code left by an earlier run/park so a crash or pod
+        # restart on the resumed session cannot inherit a stale exit status.
+        try:
+            os.remove(task_status.exit_code_path(task_dir))
+        except FileNotFoundError:
+            pass
         tmux_cmd = [
             'tmux', 'new-session', '-d', '-s', session_name,
             '-x', '220', '-y', '50',
             '-e', f'KC_TASK_ID={task_id}', *env,
-            'bash', '-lc', f'cd {_shell_quote(workdir)} && {cli_cmd}',
+            'bash', '-lc', task_status.launch_shell_command(workdir, cli_cmd, task_dir),
         ]
         result = worktrees.launch_writer(
             workdir, tmux_cmd, runner=subprocess.run,
@@ -6730,26 +6736,37 @@ class ClaudeTaskManager:
             capture_output=True, text=True,
         )
 
-        # If tmux session is gone, the task is over — but HOW it ended is only
-        # knowable from the boot stamp (#792). Same boot ⇒ this process watched
-        # the session go away, so the CLI exited: `completed`. Different boot ⇒
-        # the pod restarted and took every tmux session with it, so no result
-        # was ever emitted and nothing here saw the agent finish: `terminated`.
-        # An unknown boot on either side resolves to `completed`, the old
-        # behaviour — a false `terminated` would have an orchestrator redo work
-        # that had actually been done.
+        # If tmux session is gone, the task is over. Check the persisted
+        # exit_code first: a wrapper that wrote one did finish (non-zero ->
+        # error, 0 -> completed), even across a pod restart. Only when no
+        # exit_code was written do we fall back to boot_id (#792) to tell a
+        # pod restart (`terminated`) from a normal disappearance (`completed`,
+        # flagged `exit_code_missing` so callers can tell).
         if check.returncode != 0:
+            exit_code = task_status.read_exit_code(task_dir)
             boot = ClaudeTaskManager.boot_id()
             task_boot = meta.get('boot_id') or ''
             wiped = bool(boot) and bool(task_boot) and task_boot != boot
-            # `termination_reason` is why it ended, for an orchestrator
-            # deciding whether to recover. Its `terminated_at` is separate from
-            # `finished_at` in meaning because a terminated task did not finish
-            # -- this is when we NOTICED, which is boot time, not the moment
-            # the work stopped.
+            fields = {}
+            if exit_code is not None and exit_code != 0:
+                to = 'error'
+                fields['error'] = f'agent exited with code {exit_code}'
+            elif exit_code is None and wiped:
+                to = 'terminated'
+                # `termination_reason` is why it ended, for an orchestrator
+                # deciding whether to recover. Its `terminated_at` is separate from
+                # `finished_at` in meaning because a terminated task did not finish
+                # -- this is when we NOTICED, which is boot time, not the moment
+                # the work stopped.
+                fields['termination_reason'] = 'pod_restart'
+            else:
+                to = 'completed'
+                if exit_code is None:
+                    fields['exit_code_missing'] = True
+            if exit_code is not None:
+                fields['exit_code'] = exit_code
             updated, _ = ClaudeTaskManager._transition(
-                task_dir, 'terminated' if wiped else 'completed',
-                fields={'termination_reason': 'pod_restart'} if wiped else None)
+                task_dir, to, fields=fields or None)
             ClaudeTaskManager._adopt_meta(meta, updated)
             return
 

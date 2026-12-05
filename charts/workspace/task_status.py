@@ -14,6 +14,7 @@ import it, however that process was launched.
 
 import json
 import os
+import shlex
 
 RUNNING = 'running'
 WAITING = 'waiting-for-input'
@@ -111,3 +112,23 @@ def atomic_update_meta(task_dir, mutate_fn):
             return meta
         finally:
             fcntl.flock(lockf, fcntl.LOCK_UN)
+
+
+def exit_code_path(task_dir):
+    """Path to the file where the launch wrapper records the CLI's exit status."""
+    return os.path.join(task_dir, 'exit_code')
+
+
+def read_exit_code(task_dir):
+    """Read the wrapped CLI's exit status, if it has been written yet."""
+    try:
+        with open(exit_code_path(task_dir), 'r') as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def launch_shell_command(workdir, cli_cmd, task_dir):
+    """Wrap `cli_cmd` to run in `workdir` and persist its exit status."""
+    return (f'cd {shlex.quote(workdir)} && {cli_cmd}; '
+            f'echo $? > {shlex.quote(exit_code_path(task_dir))}')
