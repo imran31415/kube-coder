@@ -118,6 +118,24 @@ describe('demo mode — actions change state', () => {
     expect(done.output).toMatch(/> yes, go ahead/);
   });
 
+  it('Mission Control: answering a waiting card and Kill move the cards', async () => {
+    const card = (q: Awaited<ReturnType<typeof api.getMissionQueue>>, id: string) =>
+      q.cards.find((c) => c.id === id)!;
+    let q = await api.getMissionQueue();
+    expect(card(q, 'build:d4e5f6').state).toBe('waiting');
+    await api.sendMessage('d4e5f6', '1');
+    q = await api.getMissionQueue();
+    expect(card(q, 'build:d4e5f6').state).toBe('running');
+    await api.killTask('a1b2c3');
+    q = await api.getMissionQueue();
+    expect(card(q, 'build:a1b2c3').state).toBe('done');
+    // Every card opens something that exists.
+    for (const c of q.cards) {
+      if (c.kind === 'chat') await expect(api.getThreadDetail(c.ref_id)).resolves.toBeTruthy();
+      else await expect(api.getTask(c.ref_id)).resolves.toBeTruthy();
+    }
+  });
+
   it('Feed dismiss removes the row and the unread count follows', async () => {
     const items = await api.listFeed();
     const unread = await api.feedUnreadCount();

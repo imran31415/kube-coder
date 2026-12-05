@@ -111,6 +111,24 @@ function seed(): Map<string, DemoThread> {
       ], 1, t0 - 40000),
       pending: null,
     },
+    {
+      // The chat card on Mission Control opens this thread.
+      thread: {
+        id: 'th-landing-copy', title: 'Landing page copy refresh', assistant: 'claude', model: 'opus',
+        workdir: '/home/dev/hosted', status: 'idle', created_at: t0 - 7440, updated_at: t0 - 90,
+        persona: '', project_id: '', context_gauge: null,
+      },
+      events: seqd([
+        { role: 'user', type: 'message', text: 'Tighten the pricing section copy. Keep it under 40 words per tier.' },
+        { role: 'assistant', type: 'tool_call', tool: { name: 'Read', input: { file_path: 'src/pages/pricing.tsx' } }, tool_id: 'l1' },
+        { role: 'assistant', type: 'tool_result', tool_use_id: 'l1', text: '3 tiers · 61 / 48 / 72 words' },
+        {
+          role: 'assistant', type: 'message',
+          text: 'Trimmed all three tiers (now 34 / 31 / 38 words) and kept the feature order. The Vite build is running so you can check the page in **Apps → storefront**.',
+        },
+      ], 1, t0 - 7440),
+      pending: null,
+    },
   ];
   return new Map(threads.map((t) => [t.thread.id, t]));
 }

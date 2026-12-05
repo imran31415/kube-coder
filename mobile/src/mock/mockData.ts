@@ -106,6 +106,17 @@ export const mockTasks: TaskSummary[] = [
     updated_at: NOW - 12,
   },
   {
+    // The sub-agent Mission Control shows under build a1b2c3: sub-agents are
+    // tasks too, so its card opens a populated detail screen.
+    id: 'sa-test-writer',
+    prompt: 'Add vitest coverage for webhook signature verification',
+    status: 'running',
+    assistant: 'codex',
+    workdir: '/home/dev/kube-coder',
+    created_at: NOW - 540,
+    updated_at: NOW - 12,
+  },
+  {
     id: 'g7h8i9',
     prompt: 'Write integration tests for the webhook receiver',
     status: 'done',
@@ -135,6 +146,17 @@ export const mockTasks: TaskSummary[] = [
 ];
 
 const mockOutputs: Record<string, string> = {
+  'sa-test-writer': `● Writing specs for verifySignature()
+
+  Write src/webhooks/verify.test.ts
+    + it('accepts a valid HMAC', …)
+    + it('rejects a replayed delivery', …)
+    + it('rejects a body over 1 MiB', …)
+
+  $ npx vitest run src/webhooks
+   ✓ 3 passed
+
+  Adding the clock-skew case…`,
   a1b2c3: `● I'll add a /healthz endpoint and a test.
 
   Read server.py (3694-3710)
@@ -841,8 +863,27 @@ const mockMissionCards: MissionCard[] = [
 ];
 
 /** Fresh copies each call so screen-side mutation can't bleed into the seed. */
+/** A task's status as a Mission Control card state, so Kill and answering a
+ *  waiting card visibly move the card (the queue reads the task list). */
+function cardState(status: string): MissionCard['state'] {
+  if (status === 'waiting') return 'waiting';
+  return isActiveStatus(status) ? 'running' : 'done';
+}
+
 export function mockMissionQueue(): MissionQueue {
-  const cards = mockMissionCards.map((c) => ({ ...c }));
+  const cards = mockMissionCards.map((c) => {
+    const t = c.kind === 'chat' ? null : mockTasks.find((x) => x.id === c.ref_id);
+    if (!t || cardState(t.status) === c.state) return { ...c };
+    const state = cardState(t.status);
+    return {
+      ...c,
+      state,
+      waiting_since: state === 'waiting' ? c.waiting_since : null,
+      waiting_prompt: state === 'waiting' ? c.waiting_prompt : null,
+      finished_at: state === 'done' ? t.updated_at ?? NOW : null,
+      headline: t.status === 'killed' ? 'Killed from Mission Control.' : c.headline,
+    };
+  });
   const oldestWait = cards
     .filter((c) => c.state === 'waiting' && c.waiting_since)
     .reduce((min, c) => Math.min(min, c.waiting_since ?? NOW), NOW);

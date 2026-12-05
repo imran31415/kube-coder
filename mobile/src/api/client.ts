@@ -483,7 +483,10 @@ export async function sendMessage(id: string, prompt: string): Promise<void> {
   if (getConfig().mock) {
     await delay(120);
     const t = mockTasks.find((x) => x.id === id);
-    if (t) t.status = 'running';
+    if (t) {
+      t.status = 'running';
+      t.waiting_for_input = false;
+    }
     mockReplyToBuild(id, prompt);
     return;
   }
@@ -619,7 +622,11 @@ export async function killTask(id: string): Promise<void> {
   if (getConfig().mock) {
     await delay(100);
     const t = mockTasks.find((x) => x.id === id);
-    if (t) t.status = 'killed';
+    if (t) {
+      t.status = 'killed';
+      t.waiting_for_input = false;
+      t.updated_at = Math.floor(Date.now() / 1000);
+    }
     return;
   }
   await request(`/api/claude/tasks/${id}`, { method: 'DELETE' });

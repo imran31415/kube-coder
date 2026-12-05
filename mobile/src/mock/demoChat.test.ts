@@ -30,9 +30,10 @@ beforeEach(() => {
 afterEach(() => setDemoClock(() => Date.now()));
 
 describe('demoChat', () => {
-  it('seeds three threads, one per chat mode, each with a transcript', () => {
+  it('seeds a thread per chat mode (and the one Mission Control links), each with a transcript', () => {
     const list = demoListThreads();
-    expect(list.map((t) => t.persona).sort()).toEqual(['', 'board', 'cto']);
+    expect([...new Set(list.map((t) => t.persona))].sort()).toEqual(['', 'board', 'cto']);
+    expect(list.map((t) => t.id)).toContain('th-landing-copy');
     for (const t of list) expect(demoThreadDetail(t.id).events.length).toBeGreaterThan(2);
   });
 
