@@ -62,6 +62,7 @@ import time
 import urllib.parse
 
 import handlers
+import mobile_pairing
 import task_status
 from handlers.routing import RouteTable
 
@@ -290,7 +291,38 @@ class TaskRoutes:
         # Fire-and-forget: a keeper that is down must not fail the rotation the
         # user just asked for — the boot push repairs it.
         handlers.server.keeper_push.KeeperPush.push_token_hash(token)
+        # A link minted before the rotation must not hand out the new token.
+        mobile_pairing.PAIRING.clear()
         self.send_json({'token': token})
+
+    def handle_claude_pair_create(self):
+        """A one-time code for the phone app's "Open in app" link (#963).
+        Browser session only, like the token itself; JSON only, so a form on
+        another site can't replace the owner's pending code."""
+        if not self.check_oauth_only():
+            self.send_json({'error': 'This endpoint requires OAuth2 authentication (browser session)'}, 401)
+            return
+        if not (self.headers.get('Content-Type') or '').startswith('application/json'):
+            self.send_json({'error': 'Send a JSON request.', 'code': 'invalid_request'}, 400)
+            return
+        self.send_json({'code': mobile_pairing.PAIRING.create(), 'expiresIn': mobile_pairing.TTL_SECONDS})
+
+    def handle_claude_pair_claim(self):
+        """Trades a pairing code for the API token, once. Public by design:
+        the phone has no token yet, and the code is the credential."""
+        try:
+            body = self.read_json_body(max_bytes=1024)
+        except ValueError:   # oversized, or not JSON (JSONDecodeError is one)
+            body = None
+        code = body.get('code') if isinstance(body, dict) else None
+        if not isinstance(code, str):
+            self.send_json({'error': 'This isn’t a valid link.', 'code': 'invalid_request'}, 400)
+            return
+        if not mobile_pairing.PAIRING.claim(code):
+            self.send_json({'error': 'This link has expired. Open it again from Settings.',
+                            'code': 'pairing_expired'}, 410)
+            return
+        self.send_json({'token': handlers.server.ClaudeTaskManager.get_or_create_token()})
 
     def _query_params(self):
         if '?' not in self.path:
@@ -914,6 +946,9 @@ ROUTES.add('POST', '/api/claude/tasks/terminal',
 ROUTES.add('POST', '/api/worktrees/sweep', 'handle_worktrees_sweep')
 ROUTES.add('POST', '/api/claude/auth/token/regenerate',
            'handle_claude_regenerate_token')
+# The phone app's one-time link (#963): mint (browser session), claim (public).
+ROUTES.add('POST', '/api/claude/auth/pair', 'handle_claude_pair_create')
+ROUTES.add('POST', '/api/claude/auth/pair/claim', 'handle_claude_pair_claim')
 
 # --- per-task actions ----------------------------------------------------
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/message$'),
