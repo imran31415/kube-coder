@@ -171,7 +171,12 @@ class HelmSignupTest(unittest.TestCase):
         # tenant namespace, and Kubernetes refuses a binding that grants more
         # than its creator holds. A rule added to the controller role but not
         # to the provisioner's fails every workspace deploy at runtime.
-        import yaml
+        # CI's Helm Lint job installs PyYAML and runs this file; other jobs
+        # that have Helm but not PyYAML skip it.
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest('PyYAML not installed')
         text = self.render('charts/workspace-controller', *self.SIGNUP)
         roles = {d['metadata']['name']: d['rules'] for d in yaml.safe_load_all(text)
                  if d and d.get('kind') == 'ClusterRole'}
