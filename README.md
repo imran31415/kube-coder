@@ -80,7 +80,7 @@ Each **kube-coder workspace** is an isolated pod with a persistent home director
 - a **persistent tmux terminal** that keeps running when you close the tab
 - an **in-pod Chrome** you can watch over VNC (for previewing web apps, or letting an agent drive a browser)
 - a **dashboard** that ties it together — plus **Chat** that operates the pod *for* you, with an **AI CTO** mode that keeps track of your projects
-- **pluggable coding agents** — Claude Code, Codex, Gemini, Ante, OpenCode — that you can spawn, message, and fan out in parallel
+- **pluggable coding agents** — Claude Code, Codex, Antigravity (Gemini), Ante, OpenCode — that you can spawn, message, and fan out in parallel
 
 Because it's just Kubernetes underneath, a single chart deploys as many of these as your cluster can hold — each with its own namespace, ingress, TLS certificate, persistent volume, and OAuth allowlist. Onboarding a new teammate is a form in the admin console; their workspace resolves and issues its own TLS on first request.
 
@@ -251,7 +251,7 @@ Every workspace exposes the same set of surfaces, all behind a single GitHub OAu
 | **VS Code** | `code-server` rooted at `/home/dev` | `/oauth/vscode/?folder=/home/dev` |
 | **In-pod browser** | Chrome on a virtual X display, viewed via noVNC | `/oauth/vnc-direct/vnc.html` |
 | **Metrics + health** | Live CPU / Mem / Disk + service health | `/oauth/metrics`, `/oauth/health` |
-| **Assistants** | Claude Code, Codex, Gemini, Ante, OpenCode (LibreFang opt-in) | per-session |
+| **Assistants** | Claude Code, Codex, Antigravity (Gemini 4 Neon), Ante, OpenCode (LibreFang opt-in); each user picks their default in Settings | per-session |
 
 ### The dashboard
 
@@ -321,7 +321,7 @@ Assistant, model and **reasoning effort** (`low → max`, translated to each CLI
 |---|---|---|
 | **Claude Code** (default) | Anthropic API key or subscription login | `claude.apiKey`, or `make shell USER=<name>` → `claude` to log in once |
 | **Codex** | OpenAI's terminal agent; ChatGPT OAuth (no API key) | `codex login` once in the pod |
-| **Google Gemini** | Google's `gemini` CLI (default `gemini-2.5-pro`) | `assistant.gemini.apiKey` |
+| **Antigravity** | Google's `agy` CLI; Gemini 4 Neon by default, with an effort choice | **Settings → Provider API keys**: a Gemini API key or **Sign in with Google** |
 | **Ante** | Antigma's terminal agent; defaults to **DeepSeek v3.2 via OpenRouter** | `assistant.openrouter.apiKey` (CLI pre-installed) |
 | **OpenCode → OpenRouter** | any OpenRouter model | `assistant.openrouter.apiKey` + `model` |
 | **OpenCode → DeepSeek** | DeepSeek native API | `assistant.deepseek.apiKey` |

@@ -14,14 +14,15 @@ backs it.
 | Id                     | Label             | Backed by                              | Use it for                                          |
 | ---------------------- | ----------------- | -------------------------------------- | --------------------------------------------------- |
 | `claude`               | Claude Code       | Anthropic API (`claude` CLI in pod)    | Default. Full agentic work.                         |
-| `gemini`               | Google Gemini     | Gemini API (`gemini` CLI in pod)       | Native Google models; generous free tier.           |
+| `antigravity`          | Antigravity       | Google's `agy` CLI → Gemini 4 Neon     | Google's agent loop on Gemini models.               |
 | `opencode-openrouter`  | OpenRouter        | `opencode` CLI → OpenRouter            | Claude-class behaviour without Anthropic billing.   |
 | `opencode-deepseek`    | DeepSeek          | `opencode` CLI → DeepSeek API          | OpenCode's agent loop, answered by a DeepSeek model. |
 | `deepseek-harness`     | DeepSeek Harness  | `dsh` CLI over ACP → DeepSeek API      | DeepSeek's OWN agent loop. See below.               |
 | `kc-harness`           | Opensource GPU    | In-pod Python loop → Ollama (or any OpenAI-compatible endpoint) | Self-hosted open models on a GPU droplet.           |
 
-Claude Code is always available. The other two only appear in the
-dropdown when their config is present (see *Enabling* below).
+Claude Code is always available. The others appear in the dropdown when
+their CLI or config is present (see each section below). Each user can choose
+their own default agent in **Settings**; a new workspace starts on Claude.
 
 ## Architecture
 
@@ -241,32 +242,78 @@ and canonical `medium` rounds **up** to it rather than down to `low`.
 Nothing clamps at the top: `max` is real. `off` is never selected — if
 you pick a level, you want reasoning.
 
-## Google Gemini
+## Antigravity (`antigravity`)
 
-Runs Google's open-source `gemini` CLI inside the pane against the native
-Gemini API. The dashboard surfaces it as the `Google Gemini` option only
-when a Gemini API key is configured.
+Runs Google's Antigravity CLI (`agy`), which is pre-installed in the image
+(pinned by version and SHA-512, see `docs/SUPPLY_CHAIN.md`). It is listed
+whenever the binary is present. The old `gemini` assistant, which ran
+Google's `gemini` CLI, was removed; Gemini models run through Antigravity.
 
-```yaml
-# secrets/<user>/assistant.yaml (gitignored)
-assistant:
-  gemini:
-    apiKey: "AIza…"          # https://aistudio.google.com/apikey
-    model: "gemini-2.5-pro"  # or gemini-2.5-flash
+### Signing in
+
+Both ways are in **Settings → Provider API keys**, and both persist on the
+PVC:
+
+- **Gemini API key.** Saved as `GEMINI_API_KEY` with the other provider keys
+  and added to every agent process's environment. agy only uses a key when its
+  `~/.gemini/antigravity-cli/settings.json` also says
+  `"modelProvider": "gemini"` — and refuses to start when it says so without
+  a key — so the server writes that setting when a key is saved, removes it
+  when the key is deleted, and squares the two up at every start.
+- **Sign in with Google.** Settings runs `agy acp --login` in the background,
+  shows its Google link, and passes the code you paste back to it. agy keeps
+  the token under `/home/dev/.gemini`. agy has no command to sign out without
+  its terminal UI, so to disconnect: open the terminal, run `agy`, type
+  `/logout`.
+
+A saved API key takes precedence over the Google sign-in. A turn without a
+working credential fails at once with **Authentication required**.
+
+### Chat
+
+The Hypervisor adapter runs one headless turn per message:
+
+```
+agy -p <message> --output-format stream-json --dangerously-skip-permissions \
+    --model <model> --effort <level> [--conversation <id>]
 ```
 
-Wiring:
+It reads agy's `init` / `step_update` / `result` events: text arrives as
+`text_delta` fragments and is shown per reply, each `tool` step becomes a tool
+card, and the `result` event's `usage` is recorded as the turn's tokens (fresh
+input is `input_tokens - cache_read_tokens`, since Gemini counts the cached
+prefix inside the input). The conversation id from the first turn is passed
+back with `--conversation`, so later messages remember earlier ones. stdin is
+an empty, closed pipe: signed out, agy then fails immediately instead of
+waiting a minute for a pasted code.
 
-- Helm renders `GEMINI_API_KEY` (from the assistant secret) and
-  `KC_GEMINI_MODEL` env vars on the pod (see
-  `charts/workspace/templates/deployment.yaml`).
-- The `gemini` CLI is npm-installed in the image (`@google/gemini-cli`),
-  so there's no on-disk config to write — it auto-discovers the key from
-  `GEMINI_API_KEY`.
-- `assistant_command('gemini')` returns `gemini -m <model>` (interactive
-  dashboard REPL). The agent-orchestrator's headless path runs
-  `gemini --yolo -m <model> -p <prompt>` so spawned sub-agents complete
-  unattended and report an exit code.
+### Models and effort
+
+The model picker offers `gemini-4-neon` (Gemini 4 Neon, the default),
+`gemini-4-hydrogen`, `gemini-4-carbon` and `gemini-3.8-flash`
+(`assistant.antigravity.model` / `KC_ANTIGRAVITY_MODELS` change this). Which
+ones work depends on the account's plan or API key. Effort defaults to
+`medium`, Neon's own default. agy rejects an effort its model does not offer,
+so the level is clamped per model: Neon and Hydrogen go up to `xhigh`, Carbon
+and Flash up to `high`, and `max` becomes the model's ceiling.
+
+### Tools, MCP servers and skills
+
+- `start.sh` seeds the `dashboard`, `memory` and `agent-orchestrator` MCP
+  servers into `/home/dev/.gemini/config/mcp_config.json`, agy's global MCP
+  config, so chats, Builds and board workers all get them.
+- Servers added in **Settings → MCP servers** are synced there too. agy speaks
+  stdio and Streamable HTTP only; an `sse` server is not synced to it.
+- Skills are read from and installed into `/home/dev/.gemini/config/skills`
+  (and `.agents/skills` in a project), agy's own skill folders.
+
+### Builds and board runs
+
+Builds run the interactive CLI: `agy --model <model> --effort <level>`
+(plus `--dangerously-skip-permissions` for unattended runs). Spawned
+sub-agents use `agy --dangerously-skip-permissions --model <model> -p <prompt>`.
+Token usage is recorded for chats only; a Build's interactive session writes
+nothing this workspace reads.
 
 ## Opensource GPU (`kc-harness`)
 

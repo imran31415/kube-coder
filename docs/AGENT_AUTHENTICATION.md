@@ -12,7 +12,7 @@ itself, sign in the agent running inside the workspace.
 | --- | --- |
 | Claude Code | Use **Connect Claude account** in Provider settings and follow the sign-in flow, or save an **Anthropic API key** there. |
 | Codex | Select **Open workspace terminal** and run `codex login` for ChatGPT sign-in. For API-key authentication, use `codex login --with-api-key`, which reads the key from standard input. The OpenAI field in Provider settings is for voice transcription, not Codex sign-in. |
-| Antigravity | Open the workspace terminal, run `agy`, and follow its sign-in prompts. |
+| Antigravity | Save a **Gemini API key** in Provider settings, or use **Sign in with Google** there: open the link, sign in, and paste the code (or the address of the page you land on) back into Settings. A saved API key takes precedence over the Google sign-in. To disconnect Google, open the workspace terminal, run `agy` and type `/logout` — agy has no way to sign out from Settings. To stop using the key, remove it in Provider settings. |
 | Ante CLI | Run `ante` in the workspace terminal to configure its provider. Save that provider's supported key in Provider settings, or follow the provider's sign-in options in Ante. Available options depend on the installed Ante version. |
 | DeepSeek Harness | Save a **DeepSeek API key** in Provider settings. |
 | OpenRouter | Save an **OpenRouter API key** in Provider settings. This agent uses OpenCode with OpenRouter. |
@@ -23,6 +23,9 @@ itself, sign in the agent running inside the workspace.
 
 After setup, return to Chat, select **Use prompt again**, and send the message.
 Claude's connection status refreshes when you return to the chat window.
+Settings also lets you choose your **default agent**: the agent new chats,
+Builds and first-time setup use. It is saved in the workspace and survives
+reloads and restarts; a new workspace starts on Claude.
 Ante can also show **Agent setup required** if its configured provider is
 unavailable and its local fallback fails; check its provider configuration as
 well as credentials.
