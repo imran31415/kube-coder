@@ -321,7 +321,7 @@ Assistant, model and **reasoning effort** (`low → max`, translated to each CLI
 |---|---|---|
 | **Claude Code** (default) | Anthropic API key or subscription login | `claude.apiKey`, or `make shell USER=<name>` → `claude` to log in once |
 | **Codex** | OpenAI's terminal agent; ChatGPT OAuth (no API key) | `codex login` once in the pod |
-| **Antigravity** | Google's `agy` CLI; Gemini 4 Neon by default, with an effort choice | **Settings → Provider API keys**: a Gemini API key or **Sign in with Google** |
+| **Antigravity** | Google's `agy` CLI; defaults to the first Gemini model your account offers (Neon when available), with an effort choice | **Settings → Provider API keys**: a Gemini API key or **Sign in with Google** |
 | **Ante** | Antigma's terminal agent; defaults to **DeepSeek v3.2 via OpenRouter** | `assistant.openrouter.apiKey` (CLI pre-installed) |
 | **OpenCode → OpenRouter** | any OpenRouter model | `assistant.openrouter.apiKey` + `model` |
 | **OpenCode → DeepSeek** | DeepSeek native API | `assistant.deepseek.apiKey` |

@@ -851,9 +851,10 @@ assistant:
   # (`agy`), pre-installed in the image. It appears as a dashboard assistant
   # automatically; each user signs in from Settings → Provider API keys, with
   # a Gemini API key (GEMINI_API_KEY) or "Sign in with Google" (#958). Both
-  # persist on the PVC. Chat and Builds offer Gemini 4 Neon first.
+  # persist on the PVC. Chat and Builds offer the models `agy models` lists
+  # for the signed-in account (Gemini 4 Neon first when it is offered).
   antigravity:
-    model: ""                             # KC_ANTIGRAVITY_MODEL (blank = gemini-4-neon)
+    model: ""                             # KC_ANTIGRAVITY_MODEL (blank = account's first model)
     effort: ""                            # KC_ANTIGRAVITY_EFFORT (blank = medium)
   # LibreFang (https://librefang.ai) — open-source agent OS. OPT-IN, and OFF
   # by default (#754). The CLI is pre-installed in the image (like Ante) and

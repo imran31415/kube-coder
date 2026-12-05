@@ -60,9 +60,9 @@ these need to be set.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `GEMINI_API_KEY` | - | Gemini API key for Antigravity (https://aistudio.google.com/apikey). Usually saved in Settings, which stores it with the other provider keys; one in the pod env works too. While a key exists, the server keeps `"modelProvider": "gemini"` in `/home/dev/.gemini/antigravity-cli/settings.json` (agy ignores the key without it, and refuses to start with it but no key), so the key takes precedence over a Google sign-in. |
-| `KC_ANTIGRAVITY_MODEL` | `gemini-4-neon` | Default model for chats and Builds (`assistant.antigravity.model`). |
-| `KC_ANTIGRAVITY_MODELS` | `gemini-4-neon,gemini-4-hydrogen,gemini-4-carbon,gemini-3.8-flash` | Comma-separated list that replaces the chat model picker's choices. |
-| `KC_ANTIGRAVITY_EFFORT` | `medium` | Default effort (`assistant.antigravity.effort`). Clamped per model: Neon/Hydrogen take up to `xhigh`, Carbon/Flash up to `high`. |
+| `KC_ANTIGRAVITY_MODEL` | first model `agy models` lists, else `gemini-4-neon` | Default model for chats and Builds (`assistant.antigravity.model`). |
+| `KC_ANTIGRAVITY_MODELS` | the account's `agy models` listing, else `gemini-4-neon,gemini-4-hydrogen,gemini-4-carbon,gemini-3.8-flash` | Comma-separated list that replaces the chat model picker's choices. |
+| `KC_ANTIGRAVITY_EFFORT` | `medium` | Default effort (`assistant.antigravity.effort`). Clamped to the highest effort `agy models` lists for the model, else Neon/Hydrogen up to `xhigh` and Carbon/Flash up to `high`. |
 | `KC_GEMINI_DIR` | `/home/dev/.gemini` | Where agy's config lives (settings.json, `config/mcp_config.json`, `config/skills`). For tests only. |
 
 #### LibreFang Integration

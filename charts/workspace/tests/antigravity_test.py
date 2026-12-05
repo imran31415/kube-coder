@@ -28,6 +28,22 @@ import token_usage as tu  # noqa: E402
 CTM = server.ClaudeTaskManager
 CID = '17e1a838-e7ab-4b4e-b7b5-1ab26afa1149'
 
+# The suite pins "agy cannot say" so it never runs the pod's real `agy models`
+# (which would make results depend on whoever is signed in). AccountModelsTests
+# drives the real discovery through a mocked subprocess.
+_REAL_ACCOUNT_MODELS = runtimes.agy_account_models
+_NO_DISCOVERY = mock.patch.object(runtimes, 'agy_account_models', return_value=None)
+
+
+def setUpModule():
+    runtimes.reset_agy_account_models()
+    _NO_DISCOVERY.start()
+
+
+def tearDownModule():
+    _NO_DISCOVERY.stop()
+    runtimes.reset_agy_account_models()
+
 # ── real agy 1.5.15 output ───────────────────────────────────────────────────
 
 #: A Gemini API key the API rejects.
@@ -534,6 +550,113 @@ class ModelsAndEffortTests(unittest.TestCase):
         self.assertEqual(entry['models'][0], 'gemini-4-neon')
         self.assertEqual(entry['effort'], 'medium')
         self.assertTrue(entry['ready'])
+
+
+# `agy models` from agy 1.5.24 on a Google sign-in whose plan lists Hydrogen
+# only — the account that hit "--effort is not supported for model
+# \"gemini-4-neon\"" when Neon was the hard-coded default.
+HYDROGEN_ONLY_LISTING = (
+    'Fetching available models...\n'
+    'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n'
+    'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\n'
+    'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\n'
+    'gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n'
+)
+
+
+class AccountModelsTests(unittest.TestCase):
+    """The account's own `agy models` listing drives pickers, defaults and
+    effort ceilings; the static catalog is only the fallback."""
+
+    def setUp(self):
+        runtimes.reset_agy_account_models()
+        self.addCleanup(runtimes.reset_agy_account_models)
+        p = mock.patch.object(runtimes, 'agy_account_models', _REAL_ACCOUNT_MODELS)
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {}, clear=False)
+        p.start()
+        self.addCleanup(p.stop)
+        for k in ('KC_ANTIGRAVITY_MODELS', 'KC_ANTIGRAVITY_MODEL'):
+            os.environ.pop(k, None)
+        p = mock.patch.object(runtimes.shutil, 'which',
+                              side_effect=lambda c: '/usr/local/bin/agy' if c == 'agy' else None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def listing(self, stdout=HYDROGEN_ONLY_LISTING, rc=0):
+        proc = mock.Mock(returncode=rc, stdout=stdout, stderr='')
+        p = mock.patch.object(runtimes.subprocess, 'run', return_value=proc)
+        run = p.start()
+        self.addCleanup(p.stop)
+        return run
+
+    def test_parse(self):
+        self.assertEqual(runtimes.parse_agy_models(HYDROGEN_ONLY_LISTING),
+                         {'gemini-4-hydrogen': 'xhigh'})
+        self.assertEqual(runtimes.parse_agy_models(
+            'gemini-4-carbon-low\tC\ngemini-4-carbon-high\tC\n'
+            'gemini-3.8-flash\tFlash\n'),
+            {'gemini-4-carbon': 'high', 'gemini-3.8-flash': ''})
+        self.assertEqual(runtimes.parse_agy_models('Not signed in\n'), {})
+
+    def test_hydrogen_only_account_defaults_to_hydrogen(self):
+        run = self.listing()
+        self.assertEqual(CTM.available_models('antigravity'), ['gemini-4-hydrogen'])
+        self.assertEqual(CTM.resolve_model('antigravity', 'gemini-4-neon'),
+                         'gemini-4-hydrogen')
+        self.assertEqual(CTM.assistant_command(
+            'antigravity', model=CTM.resolve_model('antigravity', ''), effort='medium'),
+            'agy --model gemini-4-hydrogen --effort medium')
+        # Cached: one `agy models` run serves every caller.
+        self.assertEqual(run.call_count, 1)
+
+    def test_saved_neon_thread_is_moved_to_an_offered_model(self):
+        self.listing()
+        argv = hs.AntigravityAdapter().build(
+            {'model': 'gemini-4-neon', 'effort': 'medium'}, 'x', False)['argv']
+        self.assertEqual(argv[argv.index('--model') + 1], 'gemini-4-hydrogen')
+        self.assertEqual(argv[argv.index('--effort') + 1], 'medium')
+
+    def test_operator_model_list_disables_the_swap(self):
+        self.listing()
+        os.environ['KC_ANTIGRAVITY_MODELS'] = 'my-custom-gemini'
+        self.assertEqual(runtimes.agy_usable_model('my-custom-gemini'), 'my-custom-gemini')
+
+    def test_known_models_keep_catalog_order_then_new_ones(self):
+        self.listing('gemini-5-x-low\tX\ngemini-4-carbon-high\tC\n'
+                     'gemini-4-neon-xhigh\tN\n')
+        self.assertEqual(CTM.available_models('antigravity'),
+                         ['gemini-4-neon', 'gemini-4-carbon', 'gemini-5-x'])
+        os.environ['KC_ANTIGRAVITY_MODEL'] = 'gemini-4-carbon'
+        self.assertEqual(CTM.available_models('antigravity')[0], 'gemini-4-carbon')
+
+    def test_listed_ceiling_and_effortless_models(self):
+        self.listing('gemini-4-neon-low\tN\ngemini-4-neon-medium\tN\n'
+                     'gemini-3.8-flash\tFlash\n')
+        runtimes.agy_account_models()
+        self.assertEqual(runtimes.antigravity_effort('gemini-4-neon', 'xhigh'), 'medium')
+        self.assertEqual(runtimes.antigravity_effort('gemini-3.8-flash', 'low'), '')
+        # Unlisted model: the static table still applies.
+        self.assertEqual(runtimes.antigravity_effort('gemini-4-carbon', 'max'), 'high')
+
+    def test_failed_listing_falls_back_to_catalog(self):
+        self.listing(stdout='', rc=1)
+        self.assertEqual(CTM.available_models('antigravity')[0], 'gemini-4-neon')
+        self.assertEqual(runtimes.agy_usable_model('gemini-4-neon'), 'gemini-4-neon')
+
+    def test_timeout_falls_back_to_catalog(self):
+        p = mock.patch.object(runtimes.subprocess, 'run',
+                              side_effect=runtimes.subprocess.TimeoutExpired('agy', 20))
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertEqual(CTM.available_models('antigravity')[0], 'gemini-4-neon')
+
+    def test_no_binary_never_runs_agy(self):
+        run = self.listing()
+        with mock.patch.object(runtimes.shutil, 'which', return_value=None):
+            self.assertIsNone(runtimes.agy_account_models())
+        run.assert_not_called()
 
 
 class ProviderKeyTests(unittest.TestCase):
