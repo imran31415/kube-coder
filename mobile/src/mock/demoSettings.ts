@@ -20,6 +20,7 @@ import type {
   GatewayPairingCode,
   GatewayProviderSpec,
 } from '../api/types';
+import type { ProviderVar } from '../api/client';
 
 const NOW = () => Math.floor(Date.now() / 1000);
 
@@ -28,12 +29,9 @@ export const SIMULATED = 'Simulated in demo mode';
 
 // ---- Provider keys -----------------------------------------------------------
 
-export type DemoProviderVar =
-  | 'OPENCODE_API_KEY'
-  | 'OPENROUTER_API_KEY'
-  | 'DEEPSEEK_API_KEY'
-  | 'ANTHROPIC_API_KEY'
-  | 'OPENAI_API_KEY';
+// Derived from the real ProviderVar so a provider added to the client can't be
+// missing here: the Record below then fails to typecheck until it is seeded.
+export type DemoProviderVar = ProviderVar;
 
 function seedKeys(): Record<DemoProviderVar, { set: boolean; hint: string }> {
   return {
@@ -42,6 +40,7 @@ function seedKeys(): Record<DemoProviderVar, { set: boolean; hint: string }> {
     DEEPSEEK_API_KEY: { set: false, hint: '' },
     ANTHROPIC_API_KEY: { set: true, hint: '…a1b2' },
     OPENAI_API_KEY: { set: false, hint: '' },
+    GEMINI_API_KEY: { set: false, hint: '' },
   };
 }
 let keys = seedKeys();
