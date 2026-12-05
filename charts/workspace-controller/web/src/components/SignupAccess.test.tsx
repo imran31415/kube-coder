@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { ApiError } from '../api/client';
-import type { AccessEntry, AccessOverview, GithubAccount } from '../api/allowlist';
+import type { AccessEntry, AccessOverview, AccessPolicy, BlockedEntry, GithubAccount, WaitlistEntry } from '../api/allowlist';
 
 // Plain-function module mock (not vi.fn spies), as in ProvisionForm.test: the
 // respond* hooks steer each call and `calls` records what the page asked for.
@@ -9,7 +9,10 @@ let respondList: () => Promise<AccessOverview>;
 let respondLookup: (login: string) => Promise<GithubAccount>;
 let respondAllow: () => Promise<{ entry: AccessEntry; created: boolean }>;
 let respondRemove: () => Promise<{ removed: boolean }>;
-const calls = { list: 0, lookup: [] as string[], allow: [] as unknown[], remove: [] as string[] };
+let respondAdmit: () => Promise<{ entry: AccessEntry; created: boolean }>;
+let respondBlock: () => Promise<{ entry: BlockedEntry; created: boolean }>;
+const calls = { list: 0, lookup: [] as string[], allow: [] as unknown[], remove: [] as string[],
+  admit: [] as string[], unwait: [] as string[], block: [] as unknown[], unblock: [] as string[] };
 vi.mock('../api/allowlist', async (orig) => ({
   ...(await orig<typeof import('../api/allowlist')>()),
   getAccessList: () => { calls.list += 1; return respondList(); },
@@ -19,6 +22,13 @@ vi.mock('../api/allowlist', async (orig) => ({
     return respondAllow();
   },
   removeAccount: (githubId: string) => { calls.remove.push(githubId); return respondRemove(); },
+  admitWaitlisted: (githubId: string) => { calls.admit.push(githubId); return respondAdmit(); },
+  removeWaitlisted: (githubId: string) => { calls.unwait.push(githubId); return Promise.resolve({ removed: true }); },
+  blockAccount: (login: string, githubId: string, note: string) => {
+    calls.block.push({ login, githubId, note });
+    return respondBlock();
+  },
+  unblockAccount: (githubId: string) => { calls.unblock.push(githubId); return Promise.resolve({ removed: true }); },
 }));
 
 import { SignupAccess } from './SignupAccess';
@@ -28,11 +38,15 @@ const mona: AccessEntry = {
   githubId: '456', login: 'Mona', source: 'console', addedBy: 'alice', addedAt: Date.now() / 1000 - 2 * 86400,
   note: 'Spring intern', workspace: { slug: 'mona', stage: 'ready' },
 };
-const overview = (entries: AccessEntry[]): AccessOverview =>
-  ({ entries, limit: 1000, noteMax: 200, signupUrl: 'https://signup.example.test/' });
+const policy: AccessPolicy = { autoApprove: false, minAccountAgeDays: 30, seats: { used: 1, limit: null }, waitlist: false, waitlistLimit: 2000 };
+const overview = (entries: AccessEntry[], extra: Partial<AccessOverview> = {}): AccessOverview =>
+  ({ entries, limit: 1000, noteMax: 200, signupUrl: 'https://signup.example.test/', policy, waitlist: [], blocked: [], ...extra });
 const account = (over: Partial<GithubAccount> = {}): GithubAccount => ({
-  githubId: '789', login: 'Hubot', name: 'Hu Bot', avatarUrl: '', allowed: false, source: null, workspace: null, ...over,
+  githubId: '789', login: 'Hubot', name: 'Hu Bot', avatarUrl: '', allowed: false, source: null, blocked: false, workspace: null, ...over,
 });
+const octo: WaitlistEntry = { githubId: '321', login: 'octo', position: 1, joinedAt: Date.now() / 1000 - 7200, seatHeld: true };
+const zed: WaitlistEntry = { githubId: '654', login: 'zed', position: 2, joinedAt: Date.now() / 1000 - 60, seatHeld: false };
+const spammer: BlockedEntry = { githubId: '999', login: 'spammer', addedBy: 'alice', addedAt: Date.now() / 1000 - 3600, note: 'spam' };
 const failure = (status: number, code: string, error: string, retryable = false) =>
   Promise.reject(new ApiError(error, status, { error, code, retryable, error_id: 'ref123' }));
 
@@ -50,10 +64,12 @@ describe('SignupAccess', () => {
       entry: { githubId: '789', login: 'Hubot', source: 'console', addedBy: 'alice', addedAt: Date.now() / 1000, note: '', workspace: null },
       created: true });
     respondRemove = () => Promise.resolve({ removed: true });
+    respondAdmit = () => Promise.resolve({
+      entry: { githubId: '321', login: 'octo', source: 'console', addedBy: 'alice', addedAt: Date.now() / 1000, note: 'From the waitlist', workspace: null },
+      created: true });
+    respondBlock = () => Promise.resolve({ entry: { githubId: '789', login: 'Hubot', addedBy: 'alice', addedAt: Date.now() / 1000, note: '' }, created: true });
     calls.list = 0;
-    calls.lookup.length = 0;
-    calls.allow.length = 0;
-    calls.remove.length = 0;
+    for (const list of [calls.lookup, calls.allow, calls.remove, calls.admit, calls.unwait, calls.block, calls.unblock]) list.length = 0;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -255,5 +271,115 @@ describe('SignupAccess', () => {
     expect(screen.getByText('@user7')).toBeInTheDocument();
     fireEvent.input(screen.getByRole('searchbox', { name: 'Search people' }), { target: { value: 'nobody' } });
     expect(screen.getByText('No one matches “nobody”.')).toBeInTheDocument();
+  });
+
+  it('states the approval rules in one line, read-only', async () => {
+    const { unmount } = render(<SignupAccess />);
+    await waitFor(() => expect(screen.getByText(/Automatic approval off · only people on the list can sign up/)).toBeInTheDocument());
+    expect(screen.getByText('Set in the Helm values')).toBeInTheDocument();
+    unmount();
+    respondList = () => Promise.resolve(overview([mona], {
+      policy: { ...policy, autoApprove: true, seats: { used: 12, limit: 50 }, waitlist: true } }));
+    render(<SignupAccess />);
+    await waitFor(() => expect(screen.getByText(/Automatic approval on · accounts 30\+ days old · 12 of 50 seats used · waitlist on/))
+      .toBeInTheDocument());
+  });
+
+  it('hides the waitlist while it is off and empty, and says when no one is waiting', async () => {
+    const { unmount } = render(<SignupAccess />);
+    await waitFor(() => screen.getByText('@Mona'));
+    expect(screen.queryByRole('heading', { name: /Waitlist/ })).toBeNull();
+    unmount();
+    respondList = () => Promise.resolve(overview([mona], { policy: { ...policy, waitlist: true } }));
+    render(<SignupAccess />);
+    await waitFor(() => expect(screen.getByText('No one is waiting.')).toBeInTheDocument());
+  });
+
+  it('lists the waitlist in order, marks a held seat, and lets the first person in', async () => {
+    respondList = () => Promise.resolve(overview([mona], { policy: { ...policy, waitlist: true }, waitlist: [octo, zed] }));
+    render(<SignupAccess />);
+    const waitlist = await screen.findByRole('list', { name: 'Waitlist' });
+    const rows = within(waitlist).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('#1@octoSeat held');
+    expect(rows[0]).toHaveTextContent('joined 2 h ago');
+    expect(within(rows[1]).queryByText('Seat held')).toBeNull();
+    const admitted = { githubId: '321', login: 'octo', source: 'console' as const, addedBy: 'alice', note: 'From the waitlist', workspace: null };
+    respondList = () => Promise.resolve(overview([admitted, mona], { policy: { ...policy, waitlist: true }, waitlist: [{ ...zed, position: 1 }] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Let @octo in' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('@octo can now sign up.'));
+    expect(calls.admit).toEqual(['321']);
+    // Shown at once, then the positions come back from the server.
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Waitlist' })).getAllByRole('listitem')[0])
+      .toHaveTextContent('#1@zed'));
+    expect(within(screen.getByRole('list', { name: 'People who can sign up' })).getAllByRole('listitem')[0]).toHaveTextContent('@octo');
+    expect(calls.list).toBe(2);
+  });
+
+  it('confirms a waitlist removal inline and says they can rejoin', async () => {
+    respondList = () => Promise.resolve(overview([mona], { policy: { ...policy, waitlist: true }, waitlist: [octo] }));
+    render(<SignupAccess />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove @octo from the waitlist' }));
+    const confirm = screen.getByRole('group', { name: 'Confirm removing @octo from the waitlist' });
+    expect(confirm).toHaveTextContent('They can rejoin at the back of the line.');
+    respondList = () => Promise.resolve(overview([mona], { policy: { ...policy, waitlist: true } }));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('@octo removed from the waitlist.'));
+    expect(calls.unwait).toEqual(['321']);
+    expect(screen.queryByText('@octo')).toBeNull();
+  });
+
+  it('a stale waitlist row says so instead of failing silently', async () => {
+    respondList = () => Promise.resolve(overview([mona], { policy: { ...policy, waitlist: true }, waitlist: [octo] }));
+    respondAdmit = () => failure(404, 'waitlist_entry_missing', 'That person is no longer on the waitlist. Refresh.');
+    render(<SignupAccess />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Let @octo in' }));
+    const row = within(screen.getByRole('list', { name: 'Waitlist' })).getAllByRole('listitem')[0];
+    await waitFor(() => expect(within(row).getByRole('alert')).toHaveTextContent('no longer on the waitlist'));
+    expect(within(row).queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('blocks from a lookup, with the note, and lists them as blocked', async () => {
+    render(<SignupAccess />);
+    await waitFor(() => screen.getByText('@Mona'));
+    lookUp('hubot');
+    await waitFor(() => screen.getByRole('button', { name: 'Block' }));
+    fireEvent.input(screen.getByPlaceholderText('e.g. Spring intern'), { target: { value: 'spam' } });
+    respondList = () => Promise.resolve(overview([mona], { blocked: [{ githubId: '789', login: 'Hubot', addedBy: 'alice', addedAt: Date.now() / 1000, note: 'spam' }] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Block' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('@Hubot is blocked.'));
+    expect(calls.block).toEqual([{ login: 'Hubot', githubId: '789', note: 'spam' }]);
+    expect(calls.allow).toEqual([]);
+    expect(within(screen.getByRole('list', { name: 'Blocked' })).getByText('@Hubot')).toBeInTheDocument();
+  });
+
+  it('says a blocked account keeps its workspace', async () => {
+    respondLookup = () => Promise.resolve(account({ workspace: { slug: 'hubot', stage: 'ready' } }));
+    render(<SignupAccess />);
+    lookUp('hubot');
+    fireEvent.click(await screen.findByRole('button', { name: 'Block' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('@Hubot is blocked. Their existing workspace keeps working.'));
+  });
+
+  it('a looked-up blocked account offers Unblock instead of Allow', async () => {
+    respondLookup = () => Promise.resolve(account({ blocked: true }));
+    render(<SignupAccess />);
+    lookUp('hubot');
+    fireEvent.click(await screen.findByRole('button', { name: 'Unblock @Hubot' }));
+    expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('@Hubot is unblocked.'));
+    expect(calls.unblock).toEqual(['789']);
+  });
+
+  it('unblocks from the blocked list', async () => {
+    respondList = () => Promise.resolve(overview([mona], { blocked: [spammer] }));
+    render(<SignupAccess />);
+    const blocked = await screen.findByRole('list', { name: 'Blocked' });
+    expect(within(blocked).getByText('ID 999 · blocked by alice · 1 h ago')).toBeInTheDocument();
+    expect(within(blocked).getByText('spam')).toBeInTheDocument();
+    respondList = () => Promise.resolve(overview([mona]));
+    fireEvent.click(within(blocked).getByRole('button', { name: 'Unblock @spammer' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('@spammer is unblocked.'));
+    expect(calls.unblock).toEqual(['999']);
+    expect(screen.queryByRole('list', { name: 'Blocked' })).toBeNull();
   });
 });

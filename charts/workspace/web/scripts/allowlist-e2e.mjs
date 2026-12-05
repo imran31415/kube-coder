@@ -10,8 +10,8 @@ const ADMIN = { 'X-Forwarded-Preferred-Username': 'alice' };
 const browser = await chromium.launch();
 const pageErrors = [];
 
-async function reset() {
-  const result = await fetch(signup + '/__fixture/reset', { method: 'POST', body: JSON.stringify({ mode: 'ready' }) });
+async function reset(mode = 'ready') {
+  const result = await fetch(signup + '/__fixture/reset', { method: 'POST', body: JSON.stringify({ mode }) });
   assert.equal(result.status, 200);
 }
 
@@ -36,7 +36,7 @@ try {
 
   // Not on the list: the signup page says so and offers no Create button.
   const mona = await signupAs('456', 'Mona');
-  await mona.page.getByText(/isn’t approved yet/).waitFor();
+  await mona.page.getByRole('heading', { name: 'Signup is invite-only right now' }).waitFor();
   assert.equal(await mona.page.getByRole('button', { name: 'Create workspace', exact: true }).count(), 0);
 
   // The admin console lists the Helm seed read-only.
@@ -119,6 +119,41 @@ try {
   assert.equal((await post(signup, ADMIN)).status, 404, 'signup listener POST');
   assert.notEqual((await fetch(signup + '/api/allowlist/456', { method: 'DELETE', headers: ADMIN })).status, 200);
 
+  // #963, the waitlist and the block list, on a phone-sized console: Mona
+  // joins, gets blocked (and leaves the line), is unblocked (and is back in
+  // line), is let in, and creates her workspace.
+  await reset('waitlist');
+  const waiter = await signupAs('456', 'Mona');
+  await waiter.page.getByRole('button', { name: 'Join the waitlist' }).click();
+  await waiter.page.getByRole('heading', { name: 'You’re #1 in line' }).waitFor();
+  const queue = await open(admin + '/#/signup-access', ADMIN, null, { width: 390, height: 844 });
+  const q = queue.page;
+  await q.getByText(/Automatic approval off · only people on the list can sign up · waitlist on/).waitFor();
+  const waitlist = q.getByRole('list', { name: 'Waitlist' });
+  await waitlist.getByText('@Mona').waitFor();
+  await lookUp(q, 'mona');
+  await q.getByPlaceholder('e.g. Spring intern').fill('e2e');
+  await q.getByRole('button', { name: 'Block' }).click();
+  await q.getByText('@Mona is blocked.').waitFor();
+  await q.getByRole('list', { name: 'Blocked' }).getByText('e2e').waitFor();
+  await q.getByText('No one is waiting.').waitFor();
+  assert.ok(await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile layout must not overflow');
+  await waiter.page.reload();
+  await waiter.page.getByRole('heading', { name: 'Signup isn’t available for this account' }).waitFor();
+  await q.getByRole('button', { name: 'Unblock @Mona' }).click();
+  await q.getByText('@Mona is unblocked.').waitFor();
+  await waitlist.getByText('@Mona').waitFor();
+  assert.ok(await q.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile layout must not overflow');
+  if (process.env.WAITLIST_ADMIN_SCREENSHOT) await q.screenshot({ path: process.env.WAITLIST_ADMIN_SCREENSHOT, fullPage: true });
+  await q.getByRole('button', { name: 'Let @Mona in' }).click();
+  await q.getByText('@Mona can now sign up.').waitFor();
+  await q.getByText('No one is waiting.').waitFor();
+  await waiter.page.reload();
+  await waiter.page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+  await waiter.page.getByRole('link', { name: 'Open workspace' }).waitFor({ timeout: 20000 });
+  await waiter.context.close();
+  await queue.context.close();
+
   // Phone layout: no sideways scroll, actions stay reachable.
   const phone = await open(admin + '/#/signup-access', ADMIN, null, { width: 390, height: 844 });
   await phone.page.getByText('GitHub ID 123').waitFor();
@@ -127,5 +162,5 @@ try {
   await phone.context.close();
 
   assert.deepEqual(pageErrors, []);
-  console.log('PASS: Helm seed read-only, lookup + confirm + add, signup within seconds without restart, workspace link, already-allowed, remove blocks new creation but keeps the workspace, org refused, GitHub outage + Retry, list outage + Retry, cross-site and anonymous writes refused, no route on the signup listener, mobile layout');
+  console.log('PASS: Helm seed read-only, lookup + confirm + add, signup within seconds without restart, workspace link, already-allowed, remove blocks new creation but keeps the workspace, org refused, GitHub outage + Retry, list outage + Retry, cross-site and anonymous writes refused, no route on the signup listener, waitlist → block → unblock → let in → create, mobile layout');
 } finally { await browser.close(); }

@@ -6,9 +6,24 @@ export interface SignupOperation {
   stage: 'identity' | 'configuration' | 'deployment' | 'readiness' | 'ready' | 'failed' | 'deleted';
   updatedAt: number; startedAt?: number; url: string | null; error: SignupProblem | null;
 }
+/** Whether this account may create a workspace now, and if not, why. */
+export interface AccessState {
+  state: 'allowed' | 'waitlisted' | 'joinable' | 'full' | 'too_new' | 'blocked' | 'closed';
+  /** Place in the waitlist; on `allowed`, the seat came from the waitlist. */
+  position?: number;
+  /** `too_new`: the first UTC day signup opens for this account (YYYY-MM-DD). */
+  availableOn?: string;
+}
 export interface SignupMe {
   login: string; eligible: boolean; csrfToken: string; operation: SignupOperation | null;
+  access: AccessState;
+  /** Median setup time of recent workspaces, or null without enough data. */
+  typicalSeconds: number | null;
+  /** https link for "Contact support", or empty. */
+  supportUrl: string;
 }
+/** Create/retry refusals the page explains with an access screen, not an error. */
+export const ACCESS_DENIALS = new Set(['signup_blocked', 'account_too_new', 'signup_waitlisted', 'signup_full', 'waitlist_full', 'not_eligible']);
 export class SignupFailure extends Error {
   constructor(public problem: SignupProblem, public status = 0) { super(problem.error); }
 }

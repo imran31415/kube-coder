@@ -8,9 +8,10 @@ async function reset(mode = 'ready') {
   const result = await fetch(origin + '/__fixture/reset', { method: 'POST', body: JSON.stringify({ mode }) });
   assert.equal(result.status, 200);
 }
-async function ownerSession() {
-  const context = await browser.newContext({ extraHTTPHeaders: { 'X-Forwarded-Groups': '123', 'X-Forwarded-Preferred-Username': 'octocat' } });
-  await context.addCookies([{ name: 'fixture_session', value: '123', url: origin }]);
+async function sessionAs(id, login, viewport) {
+  const context = await browser.newContext({ ...(viewport ? { viewport } : {}),
+    extraHTTPHeaders: { 'X-Forwarded-Groups': id, 'X-Forwarded-Preferred-Username': login } });
+  await context.addCookies([{ name: 'fixture_session', value: id, url: origin }]);
   const page = await context.newPage();
   page.on('pageerror', error => pageErrors.push(error.message));
   page.on('request', request => {
@@ -18,6 +19,9 @@ async function ownerSession() {
   });
   return { context, page };
 }
+const ownerSession = () => sessionAs('123', 'octocat');
+const heading = (page, name) => page.getByRole('heading', { level: 1, name }).waitFor();
+const noOverflow = async page => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile layout must not overflow');
 async function ready(page) {
   await page.getByRole('link', { name: 'Open workspace' }).waitFor({ timeout: 20000 });
 }
@@ -35,14 +39,14 @@ try {
     const page = await context.newPage();
     await page.goto(origin);
     if (id === '999') {
-      await page.getByText(/isn’t approved yet/).waitFor();
+      await heading(page, 'Signup is invite-only right now');
       assert.equal(await page.getByRole('button', { name: 'Create workspace', exact: true }).count(), 0);
     } else {
       await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
       await page.getByRole('link', { name: 'Open workspace' }).waitFor({ timeout: 20000 });
       await page.reload();
       assert.equal(await page.getByRole('link', { name: 'Open workspace' }).getAttribute('href'), 'https://octocat.example.test/');
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile layout must not overflow');
+      await noOverflow(page);
       if (process.env.SIGNUP_SCREENSHOT) await page.screenshot({ path: process.env.SIGNUP_SCREENSHOT, fullPage: true });
     }
     await context.close();
@@ -99,12 +103,55 @@ try {
   await unavailable.page.goto(origin);
   await unavailable.page.getByRole('alert').waitFor();
   await unavailable.page.unroute('**/api/signup/me');
-  await unavailable.page.getByRole('button', { name: 'Check again' }).click();
+  await unavailable.page.getByRole('button', { name: 'Try again' }).click();
   await ready(unavailable.page);
   await unavailable.context.clearCookies();
   await unavailable.page.reload();
   await unavailable.page.getByRole('link', { name: 'Continue with GitHub' }).waitFor();
   await unavailable.context.close();
+
+  // #963, automatic approval: one seat, held by someone else. Mona waits in
+  // line, the seat frees up, and it is her turn without an admin.
+  await reset('auto');
+  const waiting = await sessionAs('456', 'Mona', { width: 390, height: 844 });
+  let joins = 0;
+  waiting.page.on('request', request => { if (request.url().endsWith('/api/signup/waitlist')) joins++; });
+  await waiting.page.goto(origin);
+  await heading(waiting.page, 'We’re at capacity');
+  await waiting.page.getByRole('button', { name: 'Join the waitlist' }).dblclick();
+  await heading(waiting.page, 'You’re #1 in line');
+  assert.equal(joins, 1, 'double click must not join twice');
+  await noOverflow(waiting.page);
+  if (process.env.WAITLIST_SCREENSHOT) await waiting.page.screenshot({ path: process.env.WAITLIST_SCREENSHOT, fullPage: true });
+  assert.equal((await fetch(origin + '/__fixture/free-seat', { method: 'POST' })).status, 200);
+  // Seat counts are cached for 5 s per replica (signup_access TTL), so a
+  // check inside that window may still say #1.
+  await new Promise(resolve => setTimeout(resolve, 5500));
+  await waiting.page.getByRole('button', { name: 'Check again' }).click();
+  await heading(waiting.page, 'It’s your turn');
+  await waiting.page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+  // Median of the seeded setups (300, 360, 360, 420 s).
+  await waiting.page.getByText(/Usually ready in about 6 min/).waitFor();
+  await ready(waiting.page);
+  await waiting.context.close();
+
+  // Too new: the day it opens, and nothing to click.
+  await reset('too_new');
+  const young = await sessionAs('456', 'Mona');
+  await young.page.goto(origin);
+  await heading(young.page, 'Your GitHub account is too new');
+  await young.page.getByText(/You can sign up from /).waitFor();
+  assert.equal(await young.page.getByRole('button').count(), 0);
+  await young.context.close();
+
+  // Blocked: one line and the operator's support link.
+  await reset('blocked');
+  const refused = await sessionAs('456', 'Mona');
+  await refused.page.goto(origin);
+  await heading(refused.page, 'Signup isn’t available for this account');
+  assert.equal(await refused.page.getByRole('link', { name: 'Contact support' }).getAttribute('href'), 'https://help.example.test');
+  assert.equal(await refused.page.getByRole('button', { name: /Create|Join/ }).count(), 0);
+  await refused.context.close();
   assert.deepEqual(pageErrors, []);
-  console.log('PASS: Helm-packaged UI, sign-in, eligibility, duplicate clicks, readiness, reload, deletion/recreation, failure/retry/cooldown, ownership conflict, lost response, outage recovery, session expiry, mobile layout, no admin API calls');
+  console.log('PASS: Helm-packaged UI, sign-in, eligibility, duplicate clicks, readiness, reload, deletion/recreation, failure/retry/cooldown, ownership conflict, lost response, outage recovery, session expiry, mobile layout, no admin API calls, waitlist join once, free seat → your turn, typical time, too new, blocked');
 } finally { await browser.close(); }

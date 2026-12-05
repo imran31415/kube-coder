@@ -5,19 +5,28 @@ import type { Problem } from '../api/problem';
 import {
   type AccessEntry,
   type AccessOverview,
+  type AccessPolicy,
   type AccessWorkspace,
+  type BlockedEntry,
   type GithubAccount,
+  type WaitlistEntry,
   accessProblem,
+  admitWaitlisted,
   allowAccount,
+  blockAccount,
   getAccessList,
   lookupAccount,
   removeAccount,
+  removeWaitlisted,
+  unblockAccount,
 } from '../api/allowlist';
 import { ResourceStatus } from './ResourceStatus';
 
 // Who may create a workspace at public signup. Adding someone takes
 // effect within seconds on both controller replicas; removing them stops new
 // signups only — an existing workspace keeps working until it is deleted.
+// The waitlist and the block list work the same way; the approval rules
+// themselves live in the Helm values and are only shown here.
 
 const LOGIN_RE = /^[a-zA-Z0-9](?:-?[a-zA-Z0-9]){0,38}$/;
 const PAGE_SIZE = 20;
@@ -69,12 +78,38 @@ export function SignupAccess() {
   function added(entry: AccessEntry) {
     setData((d) => d && { ...d, entries: [entry, ...d.entries.filter((e) => e.githubId !== entry.githubId)] });
     setFresh(entry.githubId);
-    setNotice(`@${entry.login} can now sign up.`);
+    setNotice(`${label(entry)} can now sign up.`);
   }
 
   function removed(entry: AccessEntry) {
     setData((d) => d && { ...d, entries: d.entries.filter((e) => e.githubId !== entry.githubId) });
     setNotice(`${label(entry)} removed. ${entry.workspace ? 'Their existing workspace keeps working.' : ''}`.trim());
+  }
+
+  // Positions and held seats are the server's to compute: after a change to
+  // the line or the block list, show the result at once, then re-read.
+  function letIn(entry: AccessEntry) {
+    setData((d) => d && { ...d, waitlist: d.waitlist.filter((w) => w.githubId !== entry.githubId) });
+    added(entry);
+    void load();
+  }
+
+  function unwaited(entry: WaitlistEntry) {
+    setData((d) => d && { ...d, waitlist: d.waitlist.filter((w) => w.githubId !== entry.githubId) });
+    setNotice(`${label(entry)} removed from the waitlist.`);
+    void load();
+  }
+
+  function blocked(entry: BlockedEntry, workspace: AccessWorkspace | null) {
+    setData((d) => d && { ...d, blocked: [entry, ...d.blocked.filter((b) => b.githubId !== entry.githubId)] });
+    setNotice(`${label(entry)} is blocked.${workspace ? ' Their existing workspace keeps working.' : ''}`);
+    void load();
+  }
+
+  function unblocked(githubId: string, name: string) {
+    setData((d) => d && { ...d, blocked: d.blocked.filter((b) => b.githubId !== githubId) });
+    setNotice(`${name} is unblocked.`);
+    void load();
   }
 
   const host = hostOf(data?.signupUrl);
@@ -88,6 +123,7 @@ export function SignupAccess() {
             People who can create their own workspace{host ? <> at <strong>{host}</strong></> : ''}. Changes
             apply within seconds — no redeploy.
           </p>
+          {data && <Rules policy={data.policy} />}
         </div>
         <div class="hdr-actions">
           <button class="btn ghost" disabled={loading} onClick={() => void load()}>
@@ -96,7 +132,14 @@ export function SignupAccess() {
         </div>
       </header>
 
-      <AddPerson noteMax={data?.noteMax} onAdded={added} onUncertain={() => void load()} onStart={() => setNotice(null)} />
+      <AddPerson
+        noteMax={data?.noteMax}
+        onAdded={added}
+        onBlocked={blocked}
+        onUnblocked={unblocked}
+        onUncertain={() => void load()}
+        onStart={() => setNotice(null)}
+      />
 
       {notice && (
         <div class="banner ok access-notice" role="status">
@@ -123,15 +166,36 @@ export function SignupAccess() {
         </div>
       )}
 
+      {data && <Waitlist data={data} onLetIn={letIn} onRemoved={unwaited} onUncertain={() => void load()} />}
       {data && <AccessList data={data} fresh={fresh} onRemoved={removed} onUncertain={() => void load()} />}
+      {data && <BlockedList entries={data.blocked} onUnblocked={unblocked} onUncertain={() => void load()} />}
     </div>
   );
 }
 
-function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
+/** The approval rules in one line. Read-only: they come from the Helm values. */
+function Rules({ policy }: { policy: AccessPolicy }) {
+  const parts = policy.autoApprove
+    ? ['Automatic approval on',
+      policy.minAccountAgeDays ? `accounts ${policy.minAccountAgeDays}+ days old` : 'any account age',
+      `${policy.seats.used} of ${policy.seats.limit} seats used`]
+    : ['Automatic approval off', 'only people on the list can sign up'];
+  if (policy.waitlist) parts.push('waitlist on');
+  return (
+    <p class="access-rules">
+      {parts.join(' · ')} <span class="access-muted">Set in the Helm values</span>
+    </p>
+  );
+}
+
+type Decision = 'allow' | 'block' | 'unblock';
+
+function AddPerson({ noteMax, onAdded, onBlocked, onUnblocked, onUncertain, onStart }: {
   /** From the server; unknown until the list loads (the server checks it anyway). */
   noteMax?: number;
   onAdded: (entry: AccessEntry) => void;
+  onBlocked: (entry: BlockedEntry, workspace: AccessWorkspace | null) => void;
+  onUnblocked: (githubId: string, name: string) => void;
   onUncertain: () => void;
   onStart: () => void;
 }) {
@@ -140,7 +204,8 @@ function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
   const [looking, setLooking] = useState(false);
   const [account, setAccount] = useState<GithubAccount | null>(null);
   const [note, setNote] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<Decision | null>(null);
+  const [last, setLast] = useState<Decision>('allow');
   const [problem, setProblem] = useState<Problem | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -167,13 +232,21 @@ function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
     }
   }
 
-  async function allow() {
-    if (!account || adding) return;
-    setAdding(true);
+  /** Allow, block or unblock the account in the preview. */
+  async function decide(kind: Decision) {
+    if (!account || busy) return;
+    setBusy(kind);
+    setLast(kind);
     setProblem(null);
     try {
-      const { entry } = await allowAccount(account.login, account.githubId, note.trim());
-      onAdded(entry);
+      if (kind === 'allow') {
+        onAdded((await allowAccount(account.login, account.githubId, note.trim())).entry);
+      } else if (kind === 'block') {
+        onBlocked((await blockAccount(account.login, account.githubId, note.trim())).entry, account.workspace);
+      } else {
+        await unblockAccount(account.githubId);
+        onUnblocked(account.githubId, `@${account.login}`);
+      }
       setAccount(null);
       setLogin('');
       setNote('');
@@ -188,7 +261,7 @@ function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
       if (p.code === 'github_user_changed') setAccount(null);
       setProblem(p);
     } finally {
-      setAdding(false);
+      setBusy(null);
     }
   }
 
@@ -227,7 +300,7 @@ function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
         {hint && <div class="access-hint" role="alert">{hint}</div>}
       </form>
 
-      {problem && <InlineProblem problem={problem} retry={account ? allow : lookUp} />}
+      {problem && <InlineProblem problem={problem} retry={account ? () => decide(last) : lookUp} />}
 
       {account && (
         <div class="prov-preview" onKeyDown={(e) => e.key === 'Escape' && cancel()}>
@@ -239,7 +312,15 @@ function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
             </div>
             <WorkspaceLink workspace={account.workspace} quiet />
           </div>
-          {account.allowed ? (
+          {account.blocked ? (
+            <div class="access-actions">
+              <span class="sub">Blocked — they can’t sign up or join the waitlist.</span>
+              <button class="btn ghost" disabled={!!busy} onClick={() => void decide('unblock')}>
+                {busy === 'unblock' ? 'Unblocking…' : `Unblock @${account.login}`}
+              </button>
+              <button class="btn ghost" disabled={!!busy} onClick={cancel}>Done</button>
+            </div>
+          ) : account.allowed ? (
             <div class="access-actions">
               <span class="sub">
                 {account.source === 'helm' ? 'Already allowed by the Helm values.' : 'Already on the list.'}
@@ -259,16 +340,102 @@ function AddPerson({ noteMax, onAdded, onUncertain, onStart }: {
                 />
               </label>
               <div class="access-actions">
-                <button class="btn start" disabled={adding} onClick={() => void allow()}>
-                  {adding ? 'Allowing…' : `Allow @${account.login}`}
+                <button class="btn start" disabled={!!busy} onClick={() => void decide('allow')}>
+                  {busy === 'allow' ? 'Allowing…' : `Allow @${account.login}`}
                 </button>
-                <button class="btn ghost" disabled={adding} onClick={cancel}>Cancel</button>
+                <button class="btn ghost" disabled={!!busy} onClick={() => void decide('block')}>
+                  {busy === 'block' ? 'Blocking…' : 'Block'}
+                </button>
+                <button class="btn ghost" disabled={!!busy} onClick={cancel}>Cancel</button>
               </div>
             </>
           )}
         </div>
       )}
     </section>
+  );
+}
+
+/** People in line, first in first served. Shown while the waitlist is on, or
+ *  while anyone is still in it. */
+function Waitlist({ data, onLetIn, onRemoved, onUncertain }: {
+  data: AccessOverview;
+  onLetIn: (entry: AccessEntry) => void;
+  onRemoved: (entry: WaitlistEntry) => void;
+  onUncertain: () => void;
+}) {
+  const [page, setPage] = useState(0);
+  const waiting = data.waitlist;
+  if (!data.policy.waitlist && waiting.length === 0) return null;
+  const { rows, cur, pages } = paged(waiting, page);
+  return (
+    <section class="access-section" aria-label="Waitlist">
+      <h2 class="access-title">Waitlist <span class="access-count">{waiting.length}</span></h2>
+      {waiting.length === 0 ? (
+        <div class="empty">No one is waiting.</div>
+      ) : (
+        <ul class="list" aria-label="Waitlist">
+          {rows.map((w) => (
+            <WaitRow key={w.githubId} entry={w} onLetIn={onLetIn} onRemoved={onRemoved} onUncertain={onUncertain} />
+          ))}
+        </ul>
+      )}
+      <Pager total={waiting.length} cur={cur} pages={pages} onPage={setPage} />
+    </section>
+  );
+}
+
+function WaitRow({ entry, onLetIn, onRemoved, onUncertain }: {
+  entry: WaitlistEntry;
+  onLetIn: (entry: AccessEntry) => void;
+  onRemoved: (entry: WaitlistEntry) => void;
+  onUncertain: () => void;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const write = useWrite(onUncertain);
+  const name = label(entry);
+  const letIn = () => write.run('admit', () => admitWaitlisted(entry.githubId), (r) => onLetIn(r.entry));
+  const remove = () => write.run('remove', () => removeWaitlisted(entry.githubId), () => onRemoved(entry));
+  return (
+    <li class="access-row">
+      <div class="access-main">
+        <Avatar id={entry.githubId} login={entry.login} />
+        <div class="access-text">
+          <div class="access-name">
+            <span class="access-position">#{entry.position}</span>
+            <ProfileLink login={entry.login} name={name} />
+            {entry.seatHeld && (
+              <span class="pill pill-running" title="A seat is free for them: they can create a workspace now">Seat held</span>
+            )}
+          </div>
+          <div class="row-meta">{['ID ' + entry.githubId, entry.joinedAt && `joined ${fmtAgo(entry.joinedAt)}`].filter(Boolean).join(' · ')}</div>
+        </div>
+        {!confirming && (
+          <div class="access-actions">
+            <button class="btn start" disabled={!!write.busy} aria-label={`Let ${name} in`} onClick={() => void letIn()}>
+              {write.busy === 'admit' ? 'Letting in…' : 'Let in'}
+            </button>
+            <button class="btn ghost" disabled={!!write.busy} aria-label={`Remove ${name} from the waitlist`} onClick={() => setConfirming(true)}>
+              Remove
+            </button>
+          </div>
+        )}
+      </div>
+      {confirming && (
+        <div class="access-confirm" role="group" aria-label={`Confirm removing ${name} from the waitlist`}>
+          <p>Remove {name} from the waitlist? They can rejoin at the back of the line.</p>
+          <div class="access-actions">
+            <button class="btn stop" disabled={!!write.busy} onClick={() => void remove()}>
+              {write.busy === 'remove' ? 'Removing…' : 'Remove'}
+            </button>
+            <button class="btn ghost" disabled={!!write.busy} onClick={() => { setConfirming(false); write.clear(); }}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {write.problem && <InlineProblem problem={write.problem} retry={write.retry} />}
+    </li>
   );
 }
 
@@ -292,9 +459,7 @@ function AccessList({ data, fresh, onRemoved, onUncertain }: {
   const q = query.trim().toLowerCase().replace(/^@/, '');
   const shown = q ? entries.filter((e) => [e.login, e.githubId, e.note, e.addedBy]
     .some((v) => v?.toLowerCase().includes(q))) : entries;
-  const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
-  const cur = Math.min(page, pages - 1);
-  const rows = shown.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE);
+  const { rows, cur, pages } = paged(shown, page);
   return (
     <section aria-label="People who can sign up">
       <div class="access-head">
@@ -322,16 +487,7 @@ function AccessList({ data, fresh, onRemoved, onUncertain }: {
           ))}
         </ul>
       )}
-      {pages > 1 && (
-        <div class="pager">
-          <span class="pager-info">{cur * PAGE_SIZE + 1}–{Math.min((cur + 1) * PAGE_SIZE, shown.length)} of {shown.length}</span>
-          <div class="pager-btns">
-            <button class="btn ghost" disabled={cur === 0} onClick={() => setPage(cur - 1)}>← Prev</button>
-            <span class="pager-pos">Page {cur + 1} / {pages}</span>
-            <button class="btn ghost" disabled={cur >= pages - 1} onClick={() => setPage(cur + 1)}>Next →</button>
-          </div>
-        </div>
-      )}
+      <Pager total={shown.length} cur={cur} pages={pages} onPage={setPage} />
     </section>
   );
 }
@@ -343,27 +499,9 @@ function AccessRow({ entry, fresh, onRemoved, onUncertain }: {
   onUncertain: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [removing, setRemoving] = useState(false);
-  const [problem, setProblem] = useState<Problem | null>(null);
+  const write = useWrite(onUncertain);
   const name = label(entry);
-
-  async function remove() {
-    if (removing) return;
-    setRemoving(true);
-    setProblem(null);
-    try {
-      await removeAccount(entry.githubId);
-      onRemoved(entry);
-    } catch (e) {
-      const p = accessProblem(e);
-      if (p.code === 'request_timeout') {
-        p.error += ' Refreshing the list to check.';
-        onUncertain();
-      }
-      setProblem(p);
-      setRemoving(false);
-    }
-  }
+  const remove = () => write.run('remove', () => removeAccount(entry.githubId), () => onRemoved(entry));
 
   const meta = entry.source === 'helm'
     ? `${entry.login ? `ID ${entry.githubId} · ` : ''}Set in the Helm values — change it there`
@@ -375,7 +513,7 @@ function AccessRow({ entry, fresh, onRemoved, onUncertain }: {
         <Avatar id={entry.githubId} login={entry.login} />
         <div class="access-text">
           <div class="access-name">
-            {entry.login ? <a href={`${GITHUB_WEB}/${entry.login}`} target="_blank" rel="noreferrer">{name}</a> : name}
+            <ProfileLink login={entry.login} name={name} />
             {entry.source === 'helm' && <span class="pill pill-helm" title="Set in the Helm values">Helm</span>}
           </div>
           <div class="row-meta" title={entry.addedAt ? new Date(entry.addedAt * 1000).toLocaleString() : undefined}>{meta}</div>
@@ -395,18 +533,123 @@ function AccessRow({ entry, fresh, onRemoved, onUncertain }: {
             {entry.workspace && ' Their existing workspace keeps working — delete it from its page if access must end.'}
           </p>
           <div class="access-actions">
-            <button class="btn stop" disabled={removing} onClick={() => void remove()}>
-              {removing ? 'Removing…' : 'Remove'}
+            <button class="btn stop" disabled={!!write.busy} onClick={() => void remove()}>
+              {write.busy ? 'Removing…' : 'Remove'}
             </button>
-            <button class="btn ghost" disabled={removing} onClick={() => { setConfirming(false); setProblem(null); }}>
+            <button class="btn ghost" disabled={!!write.busy} onClick={() => { setConfirming(false); write.clear(); }}>
               Cancel
             </button>
           </div>
-          {problem && <InlineProblem problem={problem} retry={remove} />}
+          {write.problem && <InlineProblem problem={write.problem} retry={write.retry} />}
         </div>
       )}
     </li>
   );
+}
+
+/** Accounts that can't sign up or join the waitlist. Hidden while empty:
+ *  blocking starts from a lookup. */
+function BlockedList({ entries, onUnblocked, onUncertain }: {
+  entries: BlockedEntry[];
+  onUnblocked: (githubId: string, name: string) => void;
+  onUncertain: () => void;
+}) {
+  const [page, setPage] = useState(0);
+  if (entries.length === 0) return null;
+  const { rows, cur, pages } = paged(entries, page);
+  return (
+    <section class="access-section" aria-label="Blocked">
+      <h2 class="access-title">Blocked <span class="access-count">{entries.length}</span></h2>
+      <ul class="list" aria-label="Blocked">
+        {rows.map((b) => <BlockedRow key={b.githubId} entry={b} onUnblocked={onUnblocked} onUncertain={onUncertain} />)}
+      </ul>
+      <Pager total={entries.length} cur={cur} pages={pages} onPage={setPage} />
+    </section>
+  );
+}
+
+function BlockedRow({ entry, onUnblocked, onUncertain }: {
+  entry: BlockedEntry;
+  onUnblocked: (githubId: string, name: string) => void;
+  onUncertain: () => void;
+}) {
+  const write = useWrite(onUncertain);
+  const name = label(entry);
+  const unblock = () => write.run('unblock', () => unblockAccount(entry.githubId), () => onUnblocked(entry.githubId, name));
+  return (
+    <li class="access-row">
+      <div class="access-main">
+        <Avatar id={entry.githubId} login={entry.login} />
+        <div class="access-text">
+          <div class="access-name"><ProfileLink login={entry.login} name={name} /></div>
+          <div class="row-meta">
+            {[`ID ${entry.githubId}`, entry.addedBy && `blocked by ${entry.addedBy}`, fmtAgo(entry.addedAt)].filter(Boolean).join(' · ')}
+          </div>
+          {entry.note && <div class="access-note">{entry.note}</div>}
+        </div>
+        <button class="btn ghost" disabled={!!write.busy} aria-label={`Unblock ${name}`} onClick={() => void unblock()}>
+          {write.busy ? 'Unblocking…' : 'Unblock'}
+        </button>
+      </div>
+      {write.problem && <InlineProblem problem={write.problem} retry={write.retry} />}
+    </li>
+  );
+}
+
+/** One write from a row: which action is running, and its failure as a short
+ *  problem with Retry. A timed-out write may still have landed, so the list
+ *  is re-read instead of guessing. */
+function useWrite(onUncertain: () => void) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const again = useRef<() => void>(() => {});
+
+  async function run<T>(action: string, call: () => Promise<T>, done: (result: T) => void) {
+    if (busy) return;
+    again.current = () => void run(action, call, done);
+    setBusy(action);
+    setProblem(null);
+    try {
+      const result = await call();
+      setBusy(null);
+      done(result);
+    } catch (e) {
+      const p = accessProblem(e);
+      if (p.code === 'request_timeout') {
+        p.error += ' Refreshing the list to check.';
+        onUncertain();
+      }
+      setProblem(p);
+      setBusy(null);
+    }
+  }
+
+  return { busy, problem, run, retry: () => again.current(), clear: () => setProblem(null) };
+}
+
+/** The rows of one page, clamped when the list shrinks under the pager. */
+function paged<T>(items: T[], page: number) {
+  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const cur = Math.min(page, pages - 1);
+  return { rows: items.slice(cur * PAGE_SIZE, (cur + 1) * PAGE_SIZE), cur, pages };
+}
+
+function Pager({ total, cur, pages, onPage }: { total: number; cur: number; pages: number; onPage: (page: number) => void }) {
+  if (pages <= 1) return null;
+  return (
+    <div class="pager">
+      <span class="pager-info">{cur * PAGE_SIZE + 1}–{Math.min((cur + 1) * PAGE_SIZE, total)} of {total}</span>
+      <div class="pager-btns">
+        <button class="btn ghost" disabled={cur === 0} onClick={() => onPage(cur - 1)}>← Prev</button>
+        <span class="pager-pos">Page {cur + 1} / {pages}</span>
+        <button class="btn ghost" disabled={cur >= pages - 1} onClick={() => onPage(cur + 1)}>Next →</button>
+      </div>
+    </div>
+  );
+}
+
+function ProfileLink({ login, name }: { login: string | null; name: string }) {
+  return login ? <a href={`${GITHUB_WEB}/${login}`} target="_blank" rel="noreferrer">{name}</a> : <>{name}</>;
 }
 
 function WorkspaceLink({ workspace, quiet }: { workspace: AccessWorkspace | null; quiet?: boolean }) {
@@ -468,7 +711,7 @@ function CopyLink({ url }: { url: string }) {
   return <button class="btn ghost" onClick={() => void copy()}>{state === 'copied' ? 'Copied' : 'Copy signup link'}</button>;
 }
 
-function label(entry: AccessEntry): string {
+function label(entry: { login: string | null; githubId: string }): string {
   return entry.login ? `@${entry.login}` : `GitHub ID ${entry.githubId}`;
 }
 

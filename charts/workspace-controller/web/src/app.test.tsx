@@ -33,7 +33,8 @@ vi.mock('./api/provision', async (orig) => ({
 }));
 vi.mock('./api/allowlist', async (orig) => ({
   ...(await orig<typeof import('./api/allowlist')>()),
-  getAccessList: () => Promise.resolve({ entries: [], limit: 1000, signupUrl: '' }),
+  getAccessList: () => Promise.resolve({ entries: [], limit: 1000, noteMax: 200, signupUrl: '', waitlist: [], blocked: [],
+    policy: { autoApprove: false, minAccountAgeDays: 30, seats: { used: 0, limit: null }, waitlist: false, waitlistLimit: 2000 } }),
 }));
 vi.mock('./api/capacity', async (orig) => ({
   ...(await orig<typeof import('./api/capacity')>()),
