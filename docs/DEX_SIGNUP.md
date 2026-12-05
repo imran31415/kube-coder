@@ -334,6 +334,8 @@ The controller decides on every visit, in this order:
 | `signup_waitlist_cleanup_failed` | WARNING. A let-in or create couldn't remove the waitlist entry. Harmless: the line skips them |
 | `signup_account_age_invalid` | WARNING. GitHub returned no usable `created_at`; the person is refused until it does |
 | `signup_blocked`, `account_too_new`, `signup_waitlisted`, `signup_full`, `waitlist_full` | A refused create or join, with `error_id` |
+| `signup_step_failed` | WARNING. One setup step failed unexpectedly (`operation_id`, `stage`, `exception_type`); the other setups in the same pass carry on |
+| `signup_job_apply_failed` | WARNING. Kubernetes refused the deploy Job; `reason` is the API's answer (an admission policy denial, say), with the GitOps token removed |
 
 ## Workspace settings for signup
 
@@ -343,6 +345,13 @@ signup:
     buildMode: kaniko       # kaniko | buildkit (buildkit needs runtimeClassName)
     runtimeClassName: ""    # an existing RuntimeClass, e.g. kata
     keeperImage: ""         # ghcr.io/imran31415/kube-coder/keeper:<version>
+    pvcSize: 20Gi           # each workspace's home volume
+    resources:              # requests may not exceed limits
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+provision:
+  workspaceImageRepository: registry.digitalocean.com/resourceloop/coder
+  clusterIssuer: letsencrypt-production   # unused with a shared certificate
 ```
 
 These apply to every workspace created through the Dex pipeline: public signup
@@ -357,6 +366,13 @@ exactly as before.
   next visit. Empty leaves them always on.
 - Images are pulled `IfNotPresent` (release tags are never re-pushed), so a
   restart or wake doesn't depend on the registry.
+- `pvcSize` and `resources` size every signup workspace. They are what a seat
+  costs (see "Capacity" below).
+- `provision.workspaceImageRepository` is where workspace images come from
+  (tag `devlaptop-<release>`) and the default push destination for builds
+  inside a workspace; `provision.clusterIssuer` issues each workspace's own
+  certificate. Both apply to every provisioned workspace, console-created ones
+  included, and default to the values used before they existed.
 
 Readiness also waits for the workspace's cert-manager Certificate unless the
 certificate is shared; the controller's ClusterRole includes `get` on
@@ -367,6 +383,24 @@ most once a minute while it waits.
 
 The controller refuses to start, and Helm refuses to render, on an invalid
 value, each with a message naming the setting.
+
+## Capacity
+
+- **Workspaces per node** is the limit that matters: about the node's
+  allocatable memory divided by `signup.workspace.resources.requests.memory`
+  (1Gi by default), minus what system pods use. Size `signup.autoApprove.seats`
+  to what the nodes can hold, or let the cluster autoscaler add nodes.
+- **Setup throughput.** One controller replica at a time (a Lease) runs the
+  setup worker. Every 3 seconds it advances up to 10 setups one step each,
+  oldest first, and re-checks up to 10 ready workspaces, within a 30-second
+  budget. A spike of 25 signups finishes its controller steps in about 10
+  passes; the deploy Jobs then run in parallel.
+- **Requests.** Every controller replica serves the signup page; scale with
+  `controller.replicas` (2–20) and the sign-in proxy with
+  `signup.proxy.replicas` (2–50) and `signup.proxy.resources`. An open waiting
+  page asks once a minute, only while it is visible.
+- **GitHub API.** The account-age rule asks GitHub once per account and
+  replica (cached), using the GitOps token's 5,000 requests an hour.
 
 ## Troubleshooting
 

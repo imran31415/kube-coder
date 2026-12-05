@@ -10,6 +10,41 @@ from observability_logging import event
 BUILD_MODES = ('kaniko', 'buildkit')
 CERTIFICATE_LOG_SECONDS = 60
 _DNS_LABEL = re.compile(r'[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?')
+_QUANTITY = re.compile(r'([0-9]+(?:\.[0-9]+)?)(m|k|M|G|T|Ki|Mi|Gi|Ti)?')
+_SCALE = {None: 1, 'm': 1e-3, 'k': 1e3, 'M': 1e6, 'G': 1e9, 'T': 1e12,
+          'Ki': 2 ** 10, 'Mi': 2 ** 20, 'Gi': 2 ** 30, 'Ti': 2 ** 40}
+# Helm signup.workspace sizing: env name -> (path in the workspace values).
+SIZING = (('SIGNUP_WORKSPACE_CPU_REQUEST', 'requests', 'cpu'),
+          ('SIGNUP_WORKSPACE_MEMORY_REQUEST', 'requests', 'memory'),
+          ('SIGNUP_WORKSPACE_CPU_LIMIT', 'limits', 'cpu'),
+          ('SIGNUP_WORKSPACE_MEMORY_LIMIT', 'limits', 'memory'))
+
+
+def _quantity(name, value):
+    """A Kubernetes quantity as a number, for comparing requests with limits."""
+    match = _QUANTITY.fullmatch(value)
+    if not match:
+        raise ValueError(f'{name} must be a Kubernetes quantity, e.g. 1Gi or 500m')
+    return float(match[1]) * _SCALE[match[2]]
+
+
+def _sizing(env):
+    """The workspace's pvcSize and resources from Helm, or {} to keep the
+    renderer's defaults (when the chart predates these settings)."""
+    pvc = (env.get('SIGNUP_WORKSPACE_PVC_SIZE') or '').strip()
+    values = {name: (env.get(name) or '').strip() for name, _, _ in SIZING}
+    if not pvc and not any(values.values()):
+        return {}
+    for name, value in (('SIGNUP_WORKSPACE_PVC_SIZE', pvc), *values.items()):
+        _quantity(name, value)
+    for kind in ('cpu', 'memory'):
+        request, limit = (next(n for n, part, k in SIZING if part == p and k == kind) for p in ('requests', 'limits'))
+        if _quantity(request, values[request]) > _quantity(limit, values[limit]):
+            raise ValueError(f'{request} may not exceed {limit}')
+    resources = {'requests': {}, 'limits': {}}
+    for name, part, kind in SIZING:
+        resources[part][kind] = values[name]
+    return {'pvcSize': pvc, 'resources': resources}
 
 
 def workspace_options(env):
@@ -26,7 +61,7 @@ def workspace_options(env):
         raise ValueError('SIGNUP_WORKSPACE_BUILD_MODE=buildkit needs SIGNUP_WORKSPACE_RUNTIME_CLASS')
     if any(ch.isspace() or ch in '"\\' for ch in keeper):
         raise ValueError('SIGNUP_WORKSPACE_KEEPER_IMAGE must be an image reference')
-    return {'buildMode': mode, 'runtimeClassName': runtime, 'keeperImage': keeper}
+    return {'buildMode': mode, 'runtimeClassName': runtime, 'keeperImage': keeper, **_sizing(env)}
 
 
 class Backend:
@@ -96,6 +131,8 @@ class Backend:
                 'sharedTls': self.shared_tls, 'migrate': record.get('migrate', False)}
         if self.workspace:
             opts['workspace'] = self.workspace
+            # Size from Helm (signup.workspace); absent keeps the defaults.
+            opts.update({k: self.workspace[k] for k in ('pvcSize', 'resources') if k in self.workspace})
         # Each retry re-clones the branch, incorporating unrelated remote commits.
         for attempt in range(3):
             try:

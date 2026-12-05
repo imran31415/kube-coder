@@ -463,8 +463,50 @@ class WorkerTest(unittest.TestCase):
         for _ in range(4):
             self.service.tick()
         self.assertEqual(self.service.get('123')['stage'], 'ready')
-        # ... and every tick still re-checked one ready workspace.
-        self.assertEqual(self.service.backend.deleted.call_count, 4)
+        # ... and all 30 were re-checked along the way, ten per tick.
+        self.assertEqual(sorted({c.args[0] for c in self.service.backend.deleted.call_args_list}),
+                         sorted(f'r{i}' for i in range(30)))
+
+    def test_a_signup_spike_moves_together_instead_of_one_at_a_time(self):
+        service = auto_fixture(seats=100)
+        service.backend.deleted.return_value = False
+        for owner in range(1, 26):
+            service.create(str(owner), f'u{owner}')
+        ticks = 0
+        while any(r['stage'] != 'ready' for _, r in service.store.operations()) and ticks < 30:
+            service.tick()
+            ticks += 1
+        # 25 setups x 4 steps at 10 a tick: 10 ticks (one a tick took 100).
+        self.assertLessEqual(ticks, 12)
+        self.assertTrue(all(r['stage'] == 'ready' for _, r in service.store.operations()))
+
+    def test_one_failing_setup_does_not_hold_up_the_others(self):
+        self.service.create('123', 'octocat')
+        other = auto_fixture(seats=5)
+        self.service.access = other.access
+        self.service.backend.lookup.side_effect = other.backend.lookup.side_effect
+        self.service.create('5', 'u5')
+        real_advance = self.service.advance
+
+        def advance(name, record):
+            if record['owner'] == '123':
+                raise RuntimeError('boom')
+            real_advance(name, record)
+
+        with patch.object(self.service, 'advance', side_effect=advance),                 patch('provisioning.event') as logged, self.assertRaises(RuntimeError):
+            self.service.tick()
+        self.assertEqual(self.service.get('5')['stage'], 'configuration')
+        failed = [c.kwargs for c in logged.call_args_list if c.args[1] == 'signup_step_failed']
+        self.assertEqual([f['exception_type'] for f in failed], ['RuntimeError'])
+
+    def test_past_the_budget_only_the_oldest_setup_and_one_recheck_run(self):
+        self.add_ready(3)
+        for owner, login in (('123', 'octocat'),):
+            self.service.create(owner, login)
+        with patch('provisioning.TICK_BUDGET_SECONDS', -1):
+            self.service.tick()
+        self.assertEqual(self.service.get('123')['stage'], 'configuration')
+        self.assertEqual(self.service.backend.deleted.call_count, 1)
 
     def test_the_recheck_runs_even_when_advancing_fails(self):
         self.add_ready(1)

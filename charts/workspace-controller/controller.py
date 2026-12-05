@@ -1935,6 +1935,21 @@ PROVISIONER_SA = os.environ.get('PROVISIONER_SERVICE_ACCOUNT', 'workspace-provis
 PROVISIONER_PULL_SECRET = os.environ.get('PROVISIONER_PULL_SECRET', '').strip()
 # Tag the new workspace runs; the chart prefixes it with `devlaptop-`.
 WORKSPACE_IMAGE_TAG = os.environ.get('WORKSPACE_IMAGE_TAG', '').strip()
+# cert-manager ClusterIssuer for a workspace's own certificate (Helm
+# provision.clusterIssuer); the image repository is DEFAULT_IMAGE_REPO above.
+WORKSPACE_CLUSTER_ISSUER = os.environ.get('WORKSPACE_CLUSTER_ISSUER', 'letsencrypt-production').strip()
+_IMAGE_REPO_RE = re.compile(r'[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+')
+_DNS_NAME_RE = re.compile(r'[a-z0-9](?:[-a-z0-9.]{0,251}[a-z0-9])?')
+
+
+def validate_workspace_settings():
+    """Startup check for what every provisioned workspace is rendered with.
+    Raises ValueError naming the setting, so a typo stops the controller
+    instead of producing workspaces that can't pull or get a certificate."""
+    if not _IMAGE_REPO_RE.fullmatch(DEFAULT_IMAGE_REPO):
+        raise ValueError('WORKSPACE_IMAGE_REPO must be a registry repository without a tag, e.g. ghcr.io/org/coder')
+    if not _DNS_NAME_RE.fullmatch(WORKSPACE_CLUSTER_ISSUER):
+        raise ValueError('WORKSPACE_CLUSTER_ISSUER must be a ClusterIssuer name')
 # Shared cluster Secret names projected into each provisioned workspace so the
 # console path matches a hand-scaffolded one (scripts/user-template): the
 # self-serve-update token (update.selfServeSecretName) and the shared OpenRouter
@@ -2170,7 +2185,7 @@ user:
       value: {json.dumps(git_email)}
 
 image:
-  repository: registry.digitalocean.com/resourceloop/coder
+  repository: {DEFAULT_IMAGE_REPO}
   tag: devlaptop-{tag}
   pullPolicy: {pull_policy}
   pullSecretName: regcred
@@ -2183,7 +2198,7 @@ ingress:
   tls:
     enabled: true
     secretName: {workspace_tls_secret(slug)}
-    clusterIssuer: {"''" if opts.get('sharedTls') else 'letsencrypt-production'}
+    clusterIssuer: {"''" if opts.get('sharedTls') else WORKSPACE_CLUSTER_ISSUER}
     sharedCertificate: {str(bool(opts.get('sharedTls'))).lower()}
 
 oauth2:
@@ -2205,7 +2220,7 @@ build:
   mode: {build_mode}
   kanikoImage: gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
   pushSecretName: regcred
-  defaultDestinationRepo: registry.digitalocean.com/resourceloop/coder
+  defaultDestinationRepo: {DEFAULT_IMAGE_REPO}
 
 ssh:
   enabled: false
@@ -3203,6 +3218,8 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
 
 def main():
     global SIGNUP_SERVICE
+    if provisioning_enabled():
+        validate_workspace_settings()
     if DEX_ENABLED:
         from dex_client import DexClient
         from provision_store import KubeStore

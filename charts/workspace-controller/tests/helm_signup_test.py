@@ -127,6 +127,40 @@ class HelmSignupTest(unittest.TestCase):
         self.render('charts/workspace-controller', *self.SIGNUP, '--set',
                     'signup.workspace.buildMode=buildkit,signup.workspace.runtimeClassName=kata')
 
+    def test_production_settings_reach_the_controller_with_todays_defaults(self):
+        text = self.render('charts/workspace-controller', *self.SIGNUP)
+        env = 'name: {}\n          value: "{}"'
+        for name, value in (('WORKSPACE_IMAGE_REPO', 'registry.digitalocean.com/resourceloop/coder'),
+                            ('WORKSPACE_CLUSTER_ISSUER', 'letsencrypt-production'),
+                            ('SIGNUP_WORKSPACE_PVC_SIZE', '20Gi'), ('SIGNUP_WORKSPACE_CPU_REQUEST', '250m'),
+                            ('SIGNUP_WORKSPACE_MEMORY_REQUEST', '1Gi'), ('SIGNUP_WORKSPACE_CPU_LIMIT', '2'),
+                            ('SIGNUP_WORKSPACE_MEMORY_LIMIT', '4Gi')):
+            with self.subTest(name=name):
+                self.assertIn(env.format(name, value), text)
+        self.assertEqual(text.count('  replicas: 2\n'), 3)   # controller, signup proxy, admin proxy
+        scaled = self.render('charts/workspace-controller', *self.SIGNUP, '--set',
+                             'controller.replicas=4,signup.proxy.replicas=6,signup.proxy.resources.limits.cpu=1')
+        self.assertIn('  replicas: 4\n', scaled)
+        self.assertIn('  replicas: 6\n', scaled)
+        self.assertIn('cpu: 1\n', scaled)
+
+    def test_bad_capacity_settings_fail_with_their_reason(self):
+        for setting, message in (('controller.replicas=1', 'controller.replicas must be'),
+                                 ('signup.proxy.replicas=1', 'signup.proxy.replicas must be'),
+                                 ('signup.workspace.pvcSize=20GB', 'signup.workspace.pvcSize must be a Kubernetes quantity'),
+                                 ('signup.workspace.resources.requests.memory=lots',
+                                  'signup.workspace.resources.requests.memory must be')):
+            with self.subTest(setting=setting):
+                self.assertIn(message, self.render('charts/workspace-controller', *self.SIGNUP,
+                                                   '--set', setting, success=False))
+
+    def test_parallel_sign_ins_keep_their_own_verifier(self):
+        signup = self.render('charts/workspace-controller', *self.SIGNUP)
+        self.assertIn('--cookie-csrf-per-request=true', signup)
+        oidc = self.workspace('--set', 'oauth2.provider=oidc,oauth2.ownerGithubId=123,oauth2.oidcIssuerUrl=https://auth.example.test')
+        self.assertIn('--cookie-csrf-per-request=true', oidc)
+        self.assertNotIn('--cookie-csrf-per-request', self.workspace('--set', 'oauth2.githubUsers=octocat'))
+
     def test_controller_reads_certificates_and_ships_the_access_module(self):
         text = self.render('charts/workspace-controller', *self.SIGNUP)
         self.assertIn('- apiGroups: ["cert-manager.io"]\n  resources: ["certificates"]\n  verbs: ["get"]', text)

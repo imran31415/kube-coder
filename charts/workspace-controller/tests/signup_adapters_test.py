@@ -159,6 +159,12 @@ class BackendTest(unittest.TestCase):
         record = {'login': 'Octo', 'slug': 'octo', 'owner': '5', 'operationId': 'op'}
         Backend(controller, 'https://auth.test', True, options).publish(record, 'c', {'client-secret': 's', 'cookie-secret': 'k'})
         self.assertEqual(controller.gitops_publish.call_args.args[0]['workspace'], options)
+        self.assertNotIn('pvcSize', controller.gitops_publish.call_args.args[0])
+        sized = dict(options, pvcSize='10Gi', resources={'requests': {'cpu': '1', 'memory': '1Gi'},
+                                                        'limits': {'cpu': '1', 'memory': '1Gi'}})
+        Backend(controller, 'https://auth.test', True, sized).publish(record, 'c', {'client-secret': 's', 'cookie-secret': 'k'})
+        published = controller.gitops_publish.call_args.args[0]
+        self.assertEqual((published['pvcSize'], published['resources']), ('10Gi', sized['resources']))
         Backend(controller, 'https://auth.test', True).publish(record, 'c', {'client-secret': 's', 'cookie-secret': 'k'})
         self.assertNotIn('workspace', controller.gitops_publish.call_args.args[0])
 
@@ -242,6 +248,26 @@ class WorkspaceOptionsTest(unittest.TestCase):
                     {'SIGNUP_WORKSPACE_KEEPER_IMAGE': 'ghcr.io/x/keeper:1 "evil"'}):
             with self.subTest(env=env), self.assertRaises(ValueError):
                 workspace_options(env)
+
+    SIZE = {'SIGNUP_WORKSPACE_PVC_SIZE': '10Gi', 'SIGNUP_WORKSPACE_CPU_REQUEST': '100m',
+            'SIGNUP_WORKSPACE_MEMORY_REQUEST': '512Mi', 'SIGNUP_WORKSPACE_CPU_LIMIT': '1',
+            'SIGNUP_WORKSPACE_MEMORY_LIMIT': '2Gi'}
+
+    def test_workspace_size_comes_from_settings(self):
+        from provision_backend import workspace_options
+        options = workspace_options(self.SIZE)
+        self.assertEqual((options['pvcSize'], options['resources']),
+                         ('10Gi', {'requests': {'cpu': '100m', 'memory': '512Mi'},
+                                   'limits': {'cpu': '1', 'memory': '2Gi'}}))
+
+    def test_a_size_that_could_never_schedule_stops_the_controller(self):
+        from provision_backend import workspace_options
+        for name, value, message in (('SIGNUP_WORKSPACE_PVC_SIZE', '10GB', 'Kubernetes quantity'),
+                                     ('SIGNUP_WORKSPACE_MEMORY_LIMIT', '', 'Kubernetes quantity'),
+                                     ('SIGNUP_WORKSPACE_CPU_REQUEST', '1500m', 'may not exceed'),
+                                     ('SIGNUP_WORKSPACE_MEMORY_REQUEST', '3Gi', 'may not exceed')):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, message):
+                workspace_options(dict(self.SIZE, **{name: value}))
 
 
 class MigrationFilesTest(unittest.TestCase):

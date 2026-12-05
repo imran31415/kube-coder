@@ -27,6 +27,12 @@ controller:
   # ws-<user> convention used by the workspace chart.
   workspacePrefix: "ws-"
 
+  # Controller pods. Every one serves the console and the public signup page;
+  # one at a time runs the signup worker (a Lease). At least 2: the
+  # PodDisruptionBudget keeps one up while a node drains. Raise it for signup
+  # traffic.
+  replicas: 2
+
   # Defense-in-depth on top of the oauth2-proxy gate: if set (comma-separated
   # GitHub usernames), controller.py also checks X-Auth-Request-User against
   # this list. Leave empty to trust the oauth2-proxy --github-user gate alone.
@@ -351,6 +357,13 @@ provision:
   # empty unless you need a specific offline fallback.
   workspaceImageTag: ""
 
+  # Registry repository of the workspace image (tag devlaptop-<release>), and
+  # the default push destination for image builds inside a workspace.
+  workspaceImageRepository: registry.digitalocean.com/resourceloop/coder
+  # cert-manager ClusterIssuer for each workspace's own certificate. Unused
+  # when the certificate is shared (signup.sharedCertificate).
+  clusterIssuer: letsencrypt-production
+
   # Shared cluster Secret names projected into every provisioned workspace so the
   # console path matches a hand-scaffolded one. Blank => that feature stays off.
   workspaceSelfServeSecret: ""     # self-serve update token (== update.selfServeSecretName)
@@ -406,6 +419,20 @@ signup:
     buildMode: kaniko       # kaniko | buildkit
     runtimeClassName: ""
     keeperImage: ""
+    # What each signup workspace asks of the cluster. With automatic approval
+    # this is the cost of a seat: a node fits about (allocatable memory /
+    # requests.memory) of them. Requests may not exceed limits.
+    pvcSize: 20Gi
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+  # The signup page's GitHub sign-in proxy. At least 2 replicas (its
+  # PodDisruptionBudget keeps one up while a node drains); raise for traffic.
+  proxy:
+    replicas: 2
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}
   # client-id, client-secret, cookie-secret, csrf-secret (>=32 chars)
   existingSecretName: ""
   sharedCertificate: false

@@ -21,6 +21,13 @@ from signup_errors import SignupError
 
 STAGES = ('identity', 'configuration', 'deployment', 'readiness')
 READY_RECHECK_SECONDS = 60
+# Per tick (every 3 s, under the Lease): how many setups advance one step and
+# how many ready workspaces are re-checked. A launch spike of 50 signups used
+# to advance one setup per tick, ~2.5 minutes per step each. New work stops
+# starting once the budget is spent; the Lease (600 s) outlasts any step.
+SETUPS_PER_TICK = 10
+RECHECKS_PER_TICK = 10
+TICK_BUDGET_SECONDS = 30
 READINESS_LIMIT_SECONDS = 1200
 TYPICAL_SAMPLES, TYPICAL_MIN_SAMPLES, TYPICAL_CACHE_SECONDS = 20, 3, 60.0
 
@@ -154,24 +161,35 @@ class Provisioning:
             return self.get(owner)
 
     def tick(self):
-        """One iteration: advance the oldest setup AND re-check the oldest
-        ready workspace. Two separate steps so a crowd of ready workspaces can
-        never starve a new signup (each used to wait one tick per ready
-        workspace). The re-check runs even if advancing failed; a failure still
-        propagates to reconcile_forever, which logs it (both, chained)."""
+        """One iteration under the Lease: advance up to SETUPS_PER_TICK setups
+        one step each, oldest first, then re-check up to RECHECKS_PER_TICK
+        ready workspaces, starting nothing new past TICK_BUDGET_SECONDS. The
+        oldest setup and one re-check always run, so setups keep moving and
+        deletions are still noticed under load. A failing record is logged and the others go on; the first
+        failure is re-raised at the end for reconcile_forever to log."""
         with self.store.leader() as acquired:
             if not acquired:
                 return
+            started, now = time.monotonic(), time.time()
             records = sorted(self.store.operations(), key=lambda item: item[1]['updatedAt'])
-            setup = next(((n, r) for n, r in records if r['stage'] in STAGES), None)
-            stale = next(((n, r) for n, r in records if r['stage'] == 'ready'
-                          and time.time() - r['updatedAt'] > READY_RECHECK_SECONDS), None)
-            try:
-                if setup:
-                    self.advance(*setup)
-            finally:
-                if stale:
-                    self._recheck(*stale)
+            setups = [(n, r) for n, r in records if r['stage'] in STAGES][:SETUPS_PER_TICK]
+            stale = [(n, r) for n, r in records if r['stage'] == 'ready'
+                     and now - r['updatedAt'] > READY_RECHECK_SECONDS][:RECHECKS_PER_TICK]
+            steps = [(self.advance, item) for item in setups] + [(self._recheck, item) for item in stale]
+            always = {0, len(setups)}   # the oldest setup and the first re-check
+            failure = None
+            for index, (step, (name, record)) in enumerate(steps):
+                if time.monotonic() - started > TICK_BUDGET_SECONDS and index not in always:
+                    continue
+                try:
+                    step(name, record)
+                except Exception as exc:   # one record must not hold up the rest
+                    event('controller', 'signup_step_failed', logging.WARNING,
+                          operation_id=record.get('operationId'), stage=record.get('stage'),
+                          exception_type=type(exc).__name__)
+                    failure = failure or exc
+            if failure:
+                raise failure
 
     def _recheck(self, name, record):
         # Observe namespace deletion twice. API failures propagate, never

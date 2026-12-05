@@ -24,6 +24,11 @@
 {{- if and $work.runtimeClassName (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $work.runtimeClassName)) }}{{ fail "signup.workspace.runtimeClassName must be a RuntimeClass name" }}{{ end }}
 {{- if and (eq $work.buildMode "buildkit") (not $work.runtimeClassName) }}{{ fail "signup.workspace.buildMode buildkit needs signup.workspace.runtimeClassName" }}{{ end }}
 {{- if regexMatch `[\s"\\]` $work.keeperImage }}{{ fail "signup.workspace.keeperImage must be an image reference" }}{{ end }}
+{{- $quantity := `^[0-9]+(\.[0-9]+)?(m|k|M|G|T|Ki|Mi|Gi|Ti)?$` }}
+{{- range $name, $value := dict "pvcSize" $work.pvcSize "resources.requests.cpu" $work.resources.requests.cpu "resources.requests.memory" $work.resources.requests.memory "resources.limits.cpu" $work.resources.limits.cpu "resources.limits.memory" $work.resources.limits.memory }}
+{{- if not (regexMatch $quantity (toString $value)) }}{{ fail (printf "signup.workspace.%s must be a Kubernetes quantity, e.g. 1Gi or 500m" $name) }}{{ end }}
+{{- end }}
+{{- if not (regexMatch "^([2-9]|[1-4][0-9]|50)$" (toString .Values.signup.proxy.replicas)) }}{{ fail "signup.proxy.replicas must be a whole number from 2 to 50 (its PodDisruptionBudget keeps one up)" }}{{ end }}
 {{- if eq .Values.dex.stateNamespace .Values.namespace }}{{ fail "dex.stateNamespace must be separate from the controller namespace" }}{{ end }}
 apiVersion: v1
 kind: Namespace
@@ -67,7 +72,7 @@ metadata:
   name: workspace-signup-oauth2
   namespace: {{ .Values.namespace }}
 spec:
-  replicas: 2
+  replicas: {{ .Values.signup.proxy.replicas }}
   selector:
     matchLabels: {app: workspace-signup-oauth2}
   template:
@@ -95,6 +100,10 @@ spec:
         - --email-domain=*
         - --insecure-oidc-skip-nonce=false
         - --code-challenge-method=S256
+        # One sign-in cookie per attempt, so two tabs signing in at once don't
+        # overwrite each other's PKCE verifier (a 500 "Invalid code_verifier").
+        - --cookie-csrf-per-request=true
+        - --cookie-csrf-per-request-limit=10
         - --upstream=http://workspace-controller:8082/
         - --http-address=0.0.0.0:4180
         - --reverse-proxy=true
@@ -128,8 +137,7 @@ spec:
         livenessProbe:
           httpGet: {path: /ping, port: http}
         resources:
-          requests: {cpu: 50m, memory: 64Mi}
-          limits: {cpu: 200m, memory: 128Mi}
+          {{- toYaml .Values.signup.proxy.resources | nindent 10 }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
