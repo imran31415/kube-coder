@@ -63,6 +63,7 @@
     "screenshots": "npm run export:web && node scripts/screenshots.mjs",
     "check:nav": "npm run export:web && node scripts/check-nav.mjs",
     "check:board": "npm run export:web && node scripts/check-board.mjs",
+    "check:demo": "node scripts/export-web.mjs --production && node scripts/check-demo.mjs",
     "build:production": "eas build --profile production --platform all",
     "build:ios": "eas build --profile production --platform ios",
     "build:android": "eas build --profile production --platform android",

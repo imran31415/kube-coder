@@ -1335,6 +1335,8 @@ export default function HypervisorScreen() {
             <Pressable
               onPress={() => void stop()}
               disabled={stopping}
+              accessibilityRole="button"
+              accessibilityLabel="Stop the agent"
               style={[styles.sendBtn, styles.stopBtn, stopping && styles.sendBtnOff]}
             >
               <Ionicons name="stop" size={18} color={colors.accentText} />
@@ -1343,6 +1345,8 @@ export default function HypervisorScreen() {
             <Pressable
               onPress={() => void send()}
               disabled={blocked || !canSend}
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
               style={[styles.sendBtn, (blocked || !canSend) && styles.sendBtnOff]}
             >
               <Ionicons name="arrow-up" size={20} color={colors.accentText} />

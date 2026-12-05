@@ -125,7 +125,9 @@ export default function ControllerScreen() {
     }
   }
 
-  const host = getConfig().controllerHost.replace(/^https?:\/\//, '');
+  const host = getConfig().mock
+    ? 'Demo controller'
+    : getConfig().controllerHost.replace(/^https?:\/\//, '');
   const count = items?.length ?? 0;
 
   return (

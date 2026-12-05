@@ -33,9 +33,10 @@ export const PHONE = {
   hasTouch: true,
 };
 
-/** Serve the Expo web export. Returns { port, close }. */
-export async function serveDist(scriptUrl) {
-  const distDir = path.resolve(path.dirname(fileURLToPath(scriptUrl)), '..', 'dist');
+/** Serve the Expo web export (`dist/` unless another folder is named).
+ *  Returns { port, close }. */
+export async function serveDist(scriptUrl, folder = 'dist') {
+  const distDir = path.resolve(path.dirname(fileURLToPath(scriptUrl)), '..', folder);
   const server = http.createServer((req, res) =>
     handler(req, res, {
       public: distDir,
