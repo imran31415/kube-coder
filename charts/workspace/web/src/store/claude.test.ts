@@ -1,12 +1,12 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 
-let subsResult: () => Promise<{ subscriptions: unknown; claude_ready: boolean }>;
+let subsResult: () => Promise<{ subscriptions: unknown; claude_ready: boolean; antigravity_ready?: boolean }>;
 
 vi.mock('../api/subscriptions', () => ({
   getSubscriptions: () => subsResult(),
 }));
 
-import { claudeReady, refreshClaudeReady } from './claude';
+import { antigravityReady, claudeReady, refreshAntigravityReady, refreshClaudeReady } from './claude';
 
 describe('store/claude', () => {
   beforeEach(() => {
@@ -29,5 +29,19 @@ describe('store/claude', () => {
     subsResult = () => Promise.reject(new Error('network'));
     await refreshClaudeReady();
     expect(claudeReady.value).toBe(true);
+  });
+
+  it('sets antigravityReady from the same probe, and leaves it unknown on older servers (#958)', async () => {
+    antigravityReady.value = null;
+    subsResult = () => Promise.resolve({ subscriptions: {}, claude_ready: true });
+    expect(await refreshAntigravityReady()).toBeNull();
+
+    subsResult = () => Promise.resolve({ subscriptions: {}, claude_ready: true, antigravity_ready: false });
+    expect(await refreshAntigravityReady()).toBe(false);
+    expect(claudeReady.value).toBe(true);
+
+    subsResult = () => Promise.resolve({ subscriptions: {}, claude_ready: false, antigravity_ready: true });
+    await refreshClaudeReady();
+    expect(antigravityReady.value).toBe(true);
   });
 });
