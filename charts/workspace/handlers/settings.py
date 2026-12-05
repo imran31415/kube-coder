@@ -127,6 +127,10 @@ class SettingsRoutes:
             # the first-win gate (#494) reads this rather than re-deriving the
             # oauth/api-key precedence in the SPA.
             'claude_ready': handlers.server.SubscriptionStatusManager.claude_credential_present(),
+            # Same question for Antigravity (#958): a Gemini key or a Google
+            # sign-in. First-time setup reads it when Antigravity is the
+            # default agent.
+            'antigravity_ready': handlers.server.SubscriptionStatusManager.antigravity_credential_present(),
         })
 
     def handle_subscriptions_logout(self, provider):
@@ -189,6 +193,74 @@ class SettingsRoutes:
         handlers.server.ClaudeWebLoginManager.cancel()
         self.send_json({'ok': True})
 
+    # --- Browser-less "Sign in with Google" for Antigravity (#958) ---
+    # The Claude flow's four steps, against `agy acp --login`. Same gate.
+
+    def handle_agy_login_start(self):
+        if not self._claude_login_gate():
+            return
+        try:
+            self.send_json(handlers.server.AntigravityWebLoginManager.start(), 200)
+        except RuntimeError as e:
+            self.send_json({'error': str(e)}, 502)
+
+    def handle_agy_login_code(self):
+        """The pasted code (or landing-page URL) is a one-time secret —
+        never logged or echoed."""
+        if not self._claude_login_gate():
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        ok, err = handlers.server.AntigravityWebLoginManager.submit_code(data.get('code'))
+        if not ok:
+            self.send_json({'error': err}, 400)
+            return
+        self.send_json({'ok': True})
+
+    def handle_agy_login_poll(self):
+        if not self._claude_login_gate():
+            return
+        self.send_json(handlers.server.AntigravityWebLoginManager.poll(), 200)
+
+    def handle_agy_login_cancel(self):
+        if not self._claude_login_gate():
+            return
+        handlers.server.AntigravityWebLoginManager.cancel()
+        self.send_json({'ok': True})
+
+    # --- The user's default agent (#958) ---
+    # Not a secret, but it changes what every new chat and Build runs on, so
+    # it is gated like the rest of Settings.
+
+    def handle_default_assistant_get(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        self.send_json(handlers.server.UserPreferencesManager.public_view())
+
+    def handle_default_assistant_set(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        value = data.get('assistant')
+        if value is not None and not isinstance(value, str):
+            self.send_json({'error': 'assistant must be a string'}, 400)
+            return
+        ok, err = handlers.server.UserPreferencesManager.set_default_assistant(value or '')
+        if not ok:
+            self.send_json({'error': err}, 400)
+            return
+        self.send_json({'ok': True,
+                        **handlers.server.UserPreferencesManager.public_view()})
+
 
 ROUTES = RouteTable()
 
@@ -201,6 +273,7 @@ _PROVIDER = r'([a-z]+)'
 ROUTES.add('GET', '/api/provider-keys', 'handle_provider_keys_list')
 ROUTES.add('GET', '/api/mcp-servers', 'handle_mcp_servers_list')
 ROUTES.add('GET', '/api/subscriptions', 'handle_subscriptions_list')
+ROUTES.add('GET', '/api/settings/default-assistant', 'handle_default_assistant_get')
 
 ROUTES.add('POST', '/api/provider-keys', 'handle_provider_keys_set')
 ROUTES.add('POST', '/api/mcp-servers', 'handle_mcp_servers_set')
@@ -215,11 +288,23 @@ ROUTES.add('POST', '/api/subscriptions/claude/login/poll',
            'handle_claude_login_poll')
 ROUTES.add('POST', '/api/subscriptions/claude/login/cancel',
            'handle_claude_login_cancel')
+# "Sign in with Google" for Antigravity — the same four steps (#958).
+ROUTES.add('POST', '/api/subscriptions/antigravity/login/start',
+           'handle_agy_login_start')
+ROUTES.add('POST', '/api/subscriptions/antigravity/login/code',
+           'handle_agy_login_code')
+ROUTES.add('POST', '/api/subscriptions/antigravity/login/poll',
+           'handle_agy_login_poll')
+ROUTES.add('POST', '/api/subscriptions/antigravity/login/cancel',
+           'handle_agy_login_cancel')
+ROUTES.add('POST', '/api/settings/default-assistant',
+           'handle_default_assistant_set')
 
 ROUTES.add('DELETE', re.compile(rf'^/api/provider-keys/{_ENV}$'),
            'handle_provider_keys_delete')
 ROUTES.add('DELETE', re.compile(rf'^/api/mcp-servers/{_MCP}$'),
            'handle_mcp_servers_delete')
-# Log out of a subscription CLI (claude|codex).
+# Log out of a subscription CLI (claude|codex). `antigravity` answers 400
+# with how to sign out in agy's own UI: agy has no headless sign-out.
 ROUTES.add('DELETE', re.compile(rf'^/api/subscriptions/{_PROVIDER}$'),
            'handle_subscriptions_logout')

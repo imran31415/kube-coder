@@ -11,7 +11,13 @@ import { Input } from './primitives/Input';
 import { Icon } from './Icon';
 import { GithubConnect } from './GithubConnect';
 import { ClaudeCredentialSetup } from './ClaudeCredentialSetup';
-import { claudeReady, refreshClaudeReady } from '../store/claude';
+import { AntigravityCredentialSetup } from './AntigravityCredentialSetup';
+import {
+  antigravityReady,
+  claudeReady,
+  refreshAntigravityReady,
+  refreshClaudeReady,
+} from '../store/claude';
 import './Onboarding.css';
 
 const DONE_KEY = 'kc.onboardingDone';
@@ -35,6 +41,7 @@ export function Onboarding() {
   // workspace, #395). isClaude drives the free-provider upgrade-path note.
   const [assistantLabel, setAssistantLabel] = useState('Claude Code');
   const [assistantIsClaude, setAssistantIsClaude] = useState(true);
+  const [defaultId, setDefaultId] = useState('claude');
   const ref = useRef<HTMLDivElement | null>(null);
   useFocusTrap(show, ref);
 
@@ -48,7 +55,9 @@ export function Onboarding() {
     done: false,
     status: null,
   });
-  const claudeGap = useRef(false);
+  // The default agent needs a login it doesn't have yet (Claude or
+  // Antigravity, #958).
+  const agentGap = useRef(false);
 
   function openAtFirstGap() {
     if (opened.current) return;
@@ -58,12 +67,12 @@ export function Onboarding() {
     if (s === null) {
       // Workspace unreachable: we can't tell what's configured, so only a known
       // Claude gap opens the wizard — and it opens at the top, as before.
-      if (!claudeGap.current) return;
+      if (!agentGap.current) return;
       target = STEP_WELCOME;
     } else {
       const identityOk = !!(s.git_user_name && s.git_user_email);
       const sshOk = !!s.ssh_key_exists;
-      if (identityOk && sshOk && !claudeGap.current) return; // nothing to do
+      if (identityOk && sshOk && !agentGap.current) return; // nothing to do
       if (!identityOk && !sshOk) target = STEP_WELCOME; // fresh workspace: introduce it
       else if (!identityOk) target = STEP_IDENTITY;
       else if (!sshOk) target = STEP_SSH;
@@ -98,13 +107,23 @@ export function Onboarding() {
     getHypervisorConfig()
       .then((cfg) => {
         const def = (cfg.assistants ?? []).find((a) => a.id === cfg.defaultAssistant);
-        const isClaude = (cfg.defaultAssistant || 'claude') === 'claude';
-        setAssistantLabel(def?.label || 'Claude Code');
+        const id = cfg.defaultAssistant || 'claude';
+        const isClaude = id === 'claude';
+        setAssistantLabel(def?.label || (isClaude ? 'Claude Code' : id));
         setAssistantIsClaude(isClaude);
-        if (isClaude) {
+        setDefaultId(id);
+        if (id === 'antigravity') {
+          // Antigravity-default workspace (#958): same gate, its own login.
+          void refreshAntigravityReady().then((r) => {
+            if (r === false) {
+              agentGap.current = true;
+              openAtFirstGap();
+            }
+          });
+        } else if (isClaude) {
           void refreshClaudeReady().then((r) => {
             if (r === false) {
-              claudeGap.current = true;
+              agentGap.current = true;
               openAtFirstGap();
             }
           });
@@ -114,7 +133,7 @@ export function Onboarding() {
         // Config unreachable — assume the Claude default and keep #494 behaviour.
         void refreshClaudeReady().then((r) => {
           if (r === false) {
-            claudeGap.current = true;
+            agentGap.current = true;
             openAtFirstGap();
           }
         });
@@ -123,6 +142,17 @@ export function Onboarding() {
 
   // Short verb-phrase name ("Claude" reads better than "Claude Code" mid-sentence).
   const assistantName = assistantIsClaude ? 'Claude' : assistantLabel;
+
+  // The agent whose login gates the first build (#494, #958): Claude or
+  // Antigravity when it is the default; null for agents with nothing to connect.
+  const gate: 'claude' | 'antigravity' | null = assistantIsClaude
+    ? 'claude'
+    : defaultId === 'antigravity'
+      ? 'antigravity'
+      : null;
+  const gateReady =
+    gate === 'claude' ? claudeReady.value : gate === 'antigravity' ? antigravityReady.value : true;
+  const gateName = gate === 'antigravity' ? 'Antigravity' : 'Claude';
 
   function dismiss() {
     localStorage.setItem(DONE_KEY, 'true');
@@ -161,8 +191,9 @@ export function Onboarding() {
 
   // Connected via either path (OAuth or API key) — re-probe readiness so the
   // panel flips to "connected", then advance to the AI CTO front-door step (#494).
-  function onClaudeConnected() {
-    void refreshClaudeReady().then(() => setStep(5));
+  function onAgentConnected() {
+    const probe = gate === 'antigravity' ? refreshAntigravityReady : refreshClaudeReady;
+    void probe().then(() => setStep(5));
   }
 
   // Land the newly-onboarded user in the AI CTO front door (#487) instead of
@@ -174,7 +205,7 @@ export function Onboarding() {
     // Backstop: never route a keyless user into the CTO with no way to build —
     // send them to the connect step instead (#494). Only applies to Claude-
     // default workspaces; a free-assistant trial (#395) can build without a key.
-    if (assistantIsClaude && claudeReady.value === false) {
+    if (gate && gateReady === false) {
       setStep(4);
       return;
     }
@@ -192,7 +223,7 @@ export function Onboarding() {
       body: (
         <>
           <p>This workspace runs {assistantLabel} in tmux sessions and tracks memory, triggers, and files in one place.</p>
-          {!assistantIsClaude && (
+          {!gate && (
             <p class="muted">
               It's set up on a free assistant so you can try everything right away —
               no login needed. Want Claude or another provider? Add your own key
@@ -267,17 +298,26 @@ export function Onboarding() {
       ),
     },
     {
-      title: assistantIsClaude ? 'Connect Claude' : `You're all set on ${assistantLabel}`,
+      title: gate ? `Connect ${gateName}` : `You're all set on ${assistantLabel}`,
       body: (
         <>
-          {assistantIsClaude ? (
+          {gate === 'antigravity' ? (
+            <>
+              <p class="muted">
+                kube-coder builds with Antigravity, so it needs your account before it
+                can do anything. Sign in with Google (recommended) or paste a Gemini
+                API key.
+              </p>
+              <AntigravityCredentialSetup ready={antigravityReady.value} onConnected={onAgentConnected} />
+            </>
+          ) : assistantIsClaude ? (
             <>
               <p class="muted">
                 kube-coder builds with Claude, so it needs your account before it can
                 do anything. Sign in with your Claude subscription (recommended — no
                 key to hunt for) or paste an API key.
               </p>
-              <ClaudeCredentialSetup ready={claudeReady.value} onConnected={onClaudeConnected} />
+              <ClaudeCredentialSetup ready={claudeReady.value} onConnected={onAgentConnected} />
             </>
           ) : (
             <p class="muted">
@@ -294,7 +334,7 @@ export function Onboarding() {
       // entirely while the panel owns the action ("Skip tour" in the header is
       // still the way out), then show one primary Continue once connected.
       action:
-        assistantIsClaude && !claudeReady.value ? null : (
+        gate && !gateReady ? null : (
           <Button variant="primary" onClick={() => setStep(5)}>Continue</Button>
         ),
     },
@@ -307,19 +347,19 @@ export function Onboarding() {
             one sentence what you'd like to build and it starts right away, with a
             live preview surfacing in the chat as it goes.
           </p>
-          {assistantIsClaude && claudeReady.value === false && (
+          {gate && gateReady === false && (
             <p class="ob-warn">
-              Claude isn't connected yet — connect it first so your first build doesn't fail.
+              {gateName} isn't connected yet — connect it first so your first build doesn't fail.
             </p>
           )}
         </>
       ),
       action:
-        assistantIsClaude && claudeReady.value === false ? (
+        gate && gateReady === false ? (
           <>
             <Button variant="ghost" onClick={dismiss}>Finish later</Button>
             <Button variant="primary" onClick={() => setStep(4)}>
-              <Icon name="link" size={14} /> Connect Claude to start
+              <Icon name="link" size={14} /> Connect {gateName} to start
             </Button>
           </>
         ) : (

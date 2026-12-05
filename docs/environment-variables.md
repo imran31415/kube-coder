@@ -29,7 +29,7 @@ This document describes all environment variables used by kube-coder components.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ANTHROPIC_API_KEY` | - | **Required for Claude.** Anthropic API key for Claude Code access. |
-| `KC_DEFAULT_ASSISTANT` | `claude` | **Workspace-wide default assistant.** Governs both the Hypervisor chat and the New Build / task-create picker, and sub-agent spawning. Empty/unset → `claude` (vanilla behaviour). Set to an enabled assistant id (e.g. `opencode-zen`) to provision a trial/demo workspace on a free assistant. If the chosen default isn't enabled the server logs a warning and falls back to claude. `hypervisor.defaultAssistant` (`HYPERVISOR_DEFAULT_ASSISTANT`) remains a back-compat override for the Hypervisor chat only. |
+| `KC_DEFAULT_ASSISTANT` | `claude` | **Workspace-wide default assistant.** Governs both the Hypervisor chat and the New Build / task-create picker, and sub-agent spawning. Empty/unset → `claude` (vanilla behaviour). Set to an enabled assistant id (e.g. `opencode-zen`) to provision a trial/demo workspace on a free assistant. If the chosen default isn't enabled the server logs a warning and falls back to claude. A user can override it for their own workspace in **Settings → Default agent** (stored on the PVC); clearing that choice returns to this value. `hypervisor.defaultAssistant` (`HYPERVISOR_DEFAULT_ASSISTANT`) remains a back-compat override for the Hypervisor chat only. |
 
 #### OpenCode Zen Integration (free)
 | Variable | Default | Description |
@@ -51,11 +51,19 @@ This document describes all environment variables used by kube-coder components.
 | `DEEPSEEK_API_KEY` | - | DeepSeek API key. |
 | `KC_DEEPSEEK_MODEL` | `deepseek-chat` | DeepSeek model identifier. |
 
-#### Gemini Integration
+#### Antigravity (Gemini) Integration
+The old `gemini` assistant (Google's `gemini` CLI) was removed; Gemini models run
+through **Antigravity** (`agy`). Users normally sign in from **Settings →
+Provider API keys** (a Gemini API key or **Sign in with Google**), so none of
+these need to be set.
+
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `GEMINI_API_KEY` | - | Google Gemini API key. Lights up the **Google Gemini** assistant in the dashboard. Get one at https://aistudio.google.com/apikey. |
-| `KC_GEMINI_MODEL` | `gemini-2.5-pro` | Gemini model the `gemini` CLI runs against (e.g. `gemini-2.5-flash`). |
+| `GEMINI_API_KEY` | - | Gemini API key for Antigravity (https://aistudio.google.com/apikey). Usually saved in Settings, which stores it with the other provider keys; one in the pod env works too. While a key exists, the server keeps `"modelProvider": "gemini"` in `/home/dev/.gemini/antigravity-cli/settings.json` (agy ignores the key without it, and refuses to start with it but no key), so the key takes precedence over a Google sign-in. |
+| `KC_ANTIGRAVITY_MODEL` | `gemini-4-neon` | Default model for chats and Builds (`assistant.antigravity.model`). |
+| `KC_ANTIGRAVITY_MODELS` | `gemini-4-neon,gemini-4-hydrogen,gemini-4-carbon,gemini-3.8-flash` | Comma-separated list that replaces the chat model picker's choices. |
+| `KC_ANTIGRAVITY_EFFORT` | `medium` | Default effort (`assistant.antigravity.effort`). Clamped per model: Neon/Hydrogen take up to `xhigh`, Carbon/Flash up to `high`. |
+| `KC_GEMINI_DIR` | `/home/dev/.gemini` | Where agy's config lives (settings.json, `config/mcp_config.json`, `config/skills`). For tests only. |
 
 #### LibreFang Integration
 LibreFang is **opt-in and off by default** (#754). Set
@@ -106,6 +114,7 @@ otherwise, boot does no LibreFang setup, and no assistant picker lists it.
 | `EXPO_ACCESS_TOKEN` | - | Only needed when the Expo project has enhanced push security on. Set from `push.expoAccessToken`. |
 | `KC_FEED_DIR` | `/home/dev/.claude-feed` | Where the Feed log and read/dismiss state live. Read once at import. For tests and throwaway runs only — `make python-tests` points it at a temp dir so a test cannot write the live Feed. Leave it unset in every deployment, or that workspace starts with an empty Feed. |
 | `KC_PUSH_DIR` | `/home/dev/.claude-push` | Where registered phone tokens and the sent-alert ledger live. Read once at import. For tests and throwaway runs only — `make python-tests` points it at a temp dir so a test cannot page a real phone. Leave it unset in every deployment, or that workspace forgets every registered phone. |
+| `KC_USER_SETTINGS_FILE` | `user-settings.json` next to the provider key store | Where the user's own settings are kept (today: the **default agent** chosen in Settings). Derived from `KC_PROVIDER_KEYS_FILE` so test runs that redirect that file redirect this one too. Leave it unset in deployments. |
 | `KC_PROVIDER_KEYS_FILE` | `/home/dev/.claude-tasks/provider-keys.json` | Where the keys a user sets in **Settings → Provider keys** are stored (and read from by `hypervisor_session` too). Read once at import. For tests and throwaway runs only — `make python-tests` points it at a temp dir, so a test can neither read the owner's real API keys (the assistant list is gated on them, which made two tests fail on a keyed workspace and pass in CI) nor overwrite them. Leave it unset in every deployment, or that workspace forgets every self-service key. |
 | `KC_TRIGGER_RUNS_DIR` | `/home/dev/.claude-triggers/runs` | Where the per-trigger run ledger lives — one append-only, byte-capped JSONL log per webhook / cron / page-watch, read by the **Runs** panel on each trigger row. Read once at import. For tests and throwaway runs only — `make python-tests` points it at a temp dir so a test that fires a trigger cannot append to the owner's real history. Leave it unset in every deployment, or that workspace starts with no trigger history. |
 | `KC_CLAUDE_CONFIG_PATH` | `~/.claude.json` | The Claude Code config a Build launch pre-answers first-run dialogs in: folder trust, the API-key prompt, and the auto-mode setup nudge (#762). Read once at import. For tests and throwaway runs only — `make python-tests` points it at a temp file, because every test that launches a Build would otherwise write the developer's real config, and the auto-mode answer there applies to every session. Leave it unset in every deployment, or that workspace's Builds stop on those dialogs again. |

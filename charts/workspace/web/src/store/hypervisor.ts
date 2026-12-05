@@ -233,7 +233,17 @@ export async function initHypervisor(): Promise<void> {
   configError.value = null;
   try {
     const cfg = await getHypervisorConfig();
+    const prevDefault = config.value ? config.value.defaultAssistant || 'claude' : null;
+    const nextDefault = cfg.defaultAssistant || 'claude';
     config.value = cfg;
+    // The default agent changed since the last load (Settings → Default agent,
+    // #958) and the new-chat picker still sits on the OLD default: follow the
+    // new one. A different agent the user picked by hand is left alone.
+    if (prevDefault && prevDefault !== nextDefault && selectedAssistant.value === prevDefault) {
+      selectedAssistant.value = '';
+      selectedModel.value = '';
+      selectedEffort.value = '';
+    }
     if (!selectedAssistant.value) {
       selectedAssistant.value = cfg.defaultAssistant || 'claude';
     }

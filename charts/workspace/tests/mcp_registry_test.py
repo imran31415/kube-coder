@@ -33,6 +33,9 @@ class RegistryTestCase(unittest.TestCase):
             'OPENCODE_CONFIG': os.path.join(self.tmp, 'opencode', 'opencode.json'),
             'ANTE_SETTINGS': os.path.join(self.tmp, '.ante', 'settings.json'),
             'CODEX_HOME': os.path.join(self.tmp, '.codex'),
+            # Antigravity (#958) — never the workspace's real agy config.
+            'ANTIGRAVITY_MCP_CONFIG': os.path.join(self.tmp, '.gemini', 'config',
+                                                   'mcp_config.json'),
         }
         for attr, value in patches.items():
             p = mock.patch.object(mr, attr, value)
@@ -270,7 +273,8 @@ class RemoteServerTests(RegistryTestCase):
         view = mr.public_view()[0]
         self.assertEqual(view['type'], 'http')
         self.assertEqual(view['url'], self.CANVA)
-        self.assertEqual(view['providers'], ['claude'])
+        # Streamable HTTP reaches Claude and Antigravity (#958).
+        self.assertEqual(view['providers'], ['antigravity', 'claude'])
         # stdio fields stay present (empty) for clients that predate #815.
         self.assertEqual((view['command'], view['args'], view['env']),
                          ('', [], {}))
@@ -382,6 +386,62 @@ class RemoteServerTests(RegistryTestCase):
              mock.patch.object(mr.subprocess, 'run', side_effect=fake_run):
             self.assertEqual(mr.sync_all()['codex'], 'ok')
         self.assertFalse([c for c in calls if c[:3] == ['codex', 'mcp', 'add']])
+
+
+class AntigravitySyncTests(RegistryTestCase):
+    """#958: agy reads ~/.gemini/config/mcp_config.json, in the shape its own
+    `agy mcp add` writes (checked against agy 1.5.15)."""
+
+    def test_stdio_entry_in_agy_shape(self):
+        mr.set_server('svc', 'npx', args=['-y', 'pkg'], env={'K': 'v'})
+        self.assertEqual(mr.sync_all()['antigravity'], 'ok')
+        self.assertEqual(self.read(mr.ANTIGRAVITY_MCP_CONFIG)['mcpServers']['svc'],
+                         {'command': 'npx', 'args': ['-y', 'pkg'],
+                          'env': {'K': 'v'}, 'disabled': False})
+
+    def test_http_reaches_agy_but_sse_does_not(self):
+        mr.set_server('canva', transport='http', url='https://mcp.canva.com/mcp',
+                      headers={'Authorization': 'Bearer t'})
+        mr.set_server('stream', transport='sse', url='https://x.example/sse')
+        mr.sync_all()
+        servers = self.read(mr.ANTIGRAVITY_MCP_CONFIG)['mcpServers']
+        self.assertEqual(servers['canva'],
+                         {'serverUrl': 'https://mcp.canva.com/mcp',
+                          'headers': {'Authorization': 'Bearer t'},
+                          'disabled': False})
+        self.assertNotIn('stream', servers)
+        view = {v['name']: v['providers'] for v in mr.public_view()}
+        self.assertEqual(view['stream'], ['claude'])
+
+    def test_boot_seeded_and_hand_added_entries_survive(self):
+        self.write(mr.ANTIGRAVITY_MCP_CONFIG, {'mcpServers': {
+            'dashboard': {'command': 'python3', 'args': ['/tmp/browser/mcp_dashboard.py']},
+            'mine': {'command': 'x'}}, 'other': 1})
+        mr.set_server('svc', 'run')
+        mr.sync_all()
+        mr.delete_server('svc')
+        mr.sync_all()
+        cfg = self.read(mr.ANTIGRAVITY_MCP_CONFIG)
+        self.assertEqual(set(cfg['mcpServers']), {'dashboard', 'mine'})
+        self.assertEqual(cfg['other'], 1)
+
+    def test_switching_to_sse_removes_it_from_agy(self):
+        mr.set_server('svc', transport='http', url='https://x.example/mcp')
+        mr.sync_all()
+        self.assertIn('svc', self.read(mr.ANTIGRAVITY_MCP_CONFIG)['mcpServers'])
+        mr.set_server('svc', transport='sse', url='https://x.example/sse')
+        mr.sync_all()
+        self.assertNotIn('svc', self.read(mr.ANTIGRAVITY_MCP_CONFIG)['mcpServers'])
+        self.assertEqual(self.read(self.claude_cfg)['mcpServers']['svc']['type'], 'sse')
+
+    def test_corrupt_agy_config_is_reported_and_left_alone(self):
+        os.makedirs(os.path.dirname(mr.ANTIGRAVITY_MCP_CONFIG), exist_ok=True)
+        with open(mr.ANTIGRAVITY_MCP_CONFIG, 'w') as f:
+            f.write('{not json')
+        mr.set_server('svc', 'run')
+        self.assertTrue(mr.sync_all()['antigravity'].startswith('error'))
+        with open(mr.ANTIGRAVITY_MCP_CONFIG) as f:
+            self.assertEqual(f.read(), '{not json')
 
 
 class SetHandlerTests(RegistryTestCase):

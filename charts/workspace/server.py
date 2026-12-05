@@ -74,6 +74,9 @@ import page_watch
 # imported unguarded because a server that cannot name its runtimes cannot
 # launch a task at all.
 import runtimes
+# Antigravity's settings file, Google sign-in probe and config paths (#958).
+# Pure stdlib and side-effect free at import, like runtimes.
+import agy_cli
 # The Build status vocabulary and the task.json lock, shared with every other
 # process that reads or writes a task. A sibling module like runtimes.
 import task_status
@@ -381,6 +384,15 @@ HYPERVISOR_ENABLED = os.environ.get('HYPERVISOR_ENABLED', 'true').lower() == 'tr
 WORKSPACE_DEFAULT_ASSISTANT = os.environ.get('KC_DEFAULT_ASSISTANT') or 'claude'
 HYPERVISOR_DEFAULT_ASSISTANT = (
     os.environ.get('HYPERVISOR_DEFAULT_ASSISTANT') or WORKSPACE_DEFAULT_ASSISTANT)
+
+
+def hypervisor_default_assistant():
+    """The agent a new chat starts on: the user's own default (#958, set in
+    Settings) when they picked one, else the operator's HYPERVISOR /
+    workspace default. resolve_assistant still validates the result, so a
+    pick that is no longer launchable degrades instead of breaking chats."""
+    return (UserPreferencesManager.default_assistant()
+            or HYPERVISOR_DEFAULT_ASSISTANT)
 HYPERVISOR_WORKDIR = os.environ.get('HYPERVISOR_WORKDIR', '/home/dev')
 # Confinement root for the instruction-file scanner (#559). Every ?root= is
 # resolved and required to sit beneath this, so the endpoint can't become an
@@ -434,6 +446,8 @@ _OPENCODE_ZEN_FREE_MODELS = runtimes.OPENCODE_ZEN_FREE_MODELS
 _OPENCODE_ZEN_DEFAULT_MODEL = runtimes.OPENCODE_ZEN_DEFAULT_MODEL
 _DSH_MODELS = runtimes.DSH_MODELS
 _DSH_DEFAULT_MODEL = runtimes.DSH_DEFAULT_MODEL
+_AGY_MODELS = runtimes.AGY_MODELS
+_AGY_DEFAULT_MODEL = runtimes.AGY_DEFAULT_MODEL
 # Short context note pasted as the first message of a new chat, so the agent
 # knows its role + that it has the dashboard tools. Kept terse on purpose —
 # a big preamble front-loads noise and some CLIs handle it poorly.
@@ -823,7 +837,7 @@ def _gateway_client_factory(binding):
     per workspace, so every binding targets THIS pod's HypervisorSession — the
     same operations the /api/hypervisor/* facade performs (issue D5). A shared
     number router (Phase 2) would swap this to target a remote pod."""
-    assistant = ClaudeTaskManager.resolve_assistant(HYPERVISOR_DEFAULT_ASSISTANT)
+    assistant = ClaudeTaskManager.resolve_assistant(hypervisor_default_assistant())
     cli_cmd = ClaudeTaskManager.assistant_command(assistant, auto_approve=True)
     return LocalHypervisorClient(
         HypervisorSession, assistant=assistant, workdir=HYPERVISOR_WORKDIR,
@@ -2558,12 +2572,14 @@ class ClaudeTaskManager:
 
         # Antigravity — listed only when its `agy` CLI is actually resolvable
         # (older images predate it; /usr/local/bin/agy is a symlink to a PVC path
-        # start.sh seeds). Auth is OAuth (`agy` login once in the pod), so there's
-        # no key to gate on — binary presence is the right signal.
+        # start.sh seeds). It signs in two ways (#958): a Gemini API key or a
+        # Google sign-in, both from Settings. The second is invisible to a key
+        # check, so binary presence stays the listing signal and a missing
+        # login surfaces as the chat's "Authentication required" notice.
         if shutil.which('agy'):
             out.append(dict(
                 ClaudeTaskManager.ASSISTANTS['antigravity'],
-                model=os.environ.get('KC_ANTIGRAVITY_MODEL', ''),
+                model=os.environ.get('KC_ANTIGRAVITY_MODEL') or _AGY_DEFAULT_MODEL,
             ))
         # Codex — listed only when its CLI is resolvable (older images predate
         # it). Auth is ChatGPT OAuth (`codex login` once in the pod), so binary
@@ -2661,7 +2677,11 @@ class ClaudeTaskManager:
         # — and every client that trusts `default` — with an agent that cannot
         # run a turn.
         ids = {a['id'] for a in assistants if a.get('ready', True)}
-        target = WORKSPACE_DEFAULT_ASSISTANT
+        # The user's own pick (#958) wins over the operator's starting point;
+        # a pick that is not launchable right now falls back to it.
+        target = UserPreferencesManager.default_assistant()
+        if target not in ids:
+            target = WORKSPACE_DEFAULT_ASSISTANT
         if target not in ids:
             if target != 'claude':
                 legacy_log('workspace',
@@ -2741,6 +2761,12 @@ class ClaudeTaskManager:
             # who wants it sets KC_DSH_MODELS.
             default = os.environ.get('KC_DSH_MODEL', _DSH_DEFAULT_MODEL)
             return _dedup_keep_order([default, *_DSH_MODELS])
+        if assistant_id == 'antigravity':
+            # agy's own ids without the effort suffix (#958): effort is its own
+            # selector, sent as `--effort`. Gemini 4 Neon first, unless the
+            # operator pinned a different default with KC_ANTIGRAVITY_MODEL.
+            default = os.environ.get('KC_ANTIGRAVITY_MODEL') or _AGY_DEFAULT_MODEL
+            return _dedup_keep_order([default, *_AGY_MODELS])
         return []
 
     @staticmethod
@@ -2799,6 +2825,11 @@ class ClaudeTaskManager:
         # don't line up 1:1 with the canonical five — _DSH_EFFORT_VOCAB below
         # owns that translation.
         'deepseek-harness': 'max',
+        # Antigravity (#958): agy's `--effort` takes low..xhigh on Gemini 4
+        # Neon/Hydrogen and low..high on Carbon/Flash, and REJECTS a level the
+        # model lacks. The assistant ceiling is xhigh; the per-model clamp is
+        # runtimes.antigravity_effort, applied wherever the flag is built.
+        'antigravity': 'xhigh',
     }
 
     # Canonical level → the DeepSeek Harness's own word for it. `high` is the
@@ -2819,7 +2850,12 @@ class ClaudeTaskManager:
         'codex': 'KC_CODEX_EFFORT',
         'kc-harness': 'KC_HARNESS_EFFORT',
         'deepseek-harness': 'KC_DSH_EFFORT',
+        'antigravity': 'KC_ANTIGRAVITY_EFFORT',
     }
+
+    # A runtime whose own default effort is not `high`. Gemini 4 Neon's default
+    # is Medium (agy docs), so a fresh Antigravity thread starts there.
+    _EFFORT_DEFAULT_BUILTIN = {'antigravity': 'medium'}
 
     @staticmethod
     def _effort_supported(assistant):
@@ -2851,7 +2887,8 @@ class ClaudeTaskManager:
         override = (os.environ.get(env_key) or '').strip().lower() if env_key else ''
         if override in ClaudeTaskManager._EFFORT_LEVELS:
             return override
-        return ClaudeTaskManager._DEFAULT_EFFORT
+        return ClaudeTaskManager._EFFORT_DEFAULT_BUILTIN.get(
+            assistant, ClaudeTaskManager._DEFAULT_EFFORT)
 
     @staticmethod
     def resolve_effort(assistant, requested):
@@ -2898,6 +2935,10 @@ class ClaudeTaskManager:
         # translates the canonical level into the CLI's own word first, for a
         # CLI whose stops don't match the canonical five.
         'deepseek-harness': {'flag': '--effort', 'vocab': _DSH_EFFORT_VOCAB},
+        # `--effort <level>`, clamped to the launch's MODEL (`per_model`):
+        # agy rejects a level its model lacks, and with no model there is no
+        # known range, so nothing is sent (runtimes.antigravity_effort).
+        'antigravity': {'flag': '--effort', 'per_model': True},
     }
 
     @staticmethod
@@ -2911,12 +2952,16 @@ class ClaudeTaskManager:
         return {spec['env']: native}
 
     @staticmethod
-    def effort_cli_args(assistant, effort):
+    def effort_cli_args(assistant, effort, model=''):
         """argv fragment delivering `effort` to a tmux-launched CLI ([] when it
         takes an env var instead, or has no knob). Shell-quoted: the result is
-        spliced into the `bash -lc` command line built by assistant_command."""
+        spliced into the `bash -lc` command line built by assistant_command.
+        `model` is the launch's resolved model, which a `per_model` runtime
+        (Antigravity) clamps the level to."""
         spec = ClaudeTaskManager._EFFORT_DELIVERY.get(assistant) or {}
         native = ClaudeTaskManager.resolve_native_effort(assistant, effort)
+        if spec.get('per_model'):
+            native = runtimes.antigravity_effort(model, native)
         if not native:
             return []
         if spec.get('config'):
@@ -2977,6 +3022,9 @@ class ClaudeTaskManager:
                 f'(available: {sorted(enabled)}); falling back to the workspace '
                 'default.',
                 file=sys.stderr)
+        user_default = UserPreferencesManager.default_assistant()
+        if user_default in enabled:
+            return user_default
         default = WORKSPACE_DEFAULT_ASSISTANT
         if default in enabled:
             return default
@@ -3170,7 +3218,9 @@ class ClaudeTaskManager:
             model=runtimes.resolve_model(assistant, model),
             arg=runtimes.resolve_arg(assistant),
             skip=[skip_flag] if (auto_approve and skip_flag) else [],
-            effort=ClaudeTaskManager.effort_cli_args(assistant, effort),
+            effort=ClaudeTaskManager.effort_cli_args(
+                assistant, effort,
+                model=runtimes.resolve_model(assistant, model)),
         )
         if entry.get('launch_hook') == 'claude_session_args':
             extra, _final = ClaudeTaskManager._claude_session_args(
@@ -12442,8 +12492,11 @@ class ProviderKeysManager:
     # Keep in sync with hypervisor_session._PROVIDER_KEY_VARS.
     # OPENAI_API_KEY (issue #396) also powers the voice interface's server-side
     # transcription (SpeechTranscriber) besides riding CLI spawns like the rest.
+    # GEMINI_API_KEY (#958) is Antigravity's; saving or deleting it also
+    # flips agy's settings.json (see _after_change), without which agy ignores
+    # the key.
     ALLOWED = ('OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY',
-               'OPENAI_API_KEY', 'OPENCODE_API_KEY')
+               'OPENAI_API_KEY', 'OPENCODE_API_KEY', 'GEMINI_API_KEY')
 
     @classmethod
     def _read(cls):
@@ -12473,6 +12526,7 @@ class ProviderKeysManager:
         data = cls._read()
         data[provider] = key
         cls._write(data)
+        cls._after_change(provider)
         return True, None
 
     @classmethod
@@ -12483,8 +12537,32 @@ class ProviderKeysManager:
         if provider in data:
             del data[provider]
             cls._write(data)
+            cls._after_change(provider)
             return True
         return False
+
+    @classmethod
+    def _after_change(cls, provider):
+        """Side effects a key's arrival or removal needs beyond the store."""
+        if provider == agy_cli.API_KEY_VAR:
+            cls.sync_antigravity_mode()
+
+    @classmethod
+    def gemini_key_present(cls):
+        return bool(cls.env_overlay().get(agy_cli.API_KEY_VAR)
+                    or (os.environ.get(agy_cli.API_KEY_VAR) or '').strip())
+
+    @classmethod
+    def sync_antigravity_mode(cls):
+        """Point agy at the Gemini API exactly when a Gemini key exists
+        (#958) — a stored key or one in the pod env. Run on every key change
+        and once at server start. Best-effort: a failure is logged, never
+        raised, so it cannot fail the key save that triggered it."""
+        result = agy_cli.reconcile_api_key_mode(cls.gemini_key_present())
+        if result.startswith('error'):
+            legacy_log('workspace', f'[antigravity] settings.json: {result}',
+                       file=sys.stderr)
+        return result
 
     @classmethod
     def public_view(cls):
@@ -12507,6 +12585,90 @@ class ProviderKeysManager:
         data = cls._read()
         return {p: data[p] for p in cls.ALLOWED
                 if isinstance(data.get(p), str) and data[p].strip()}
+
+
+def _resolve_user_settings_file(env=None):
+    """`$KC_USER_SETTINGS_FILE`, else `user-settings.json` beside the provider
+    key store. Deriving it from the key store's directory means every test run
+    that already redirects $KC_PROVIDER_KEYS_FILE (the Makefile does) also
+    redirects this file, so no test can read or overwrite the user's choice."""
+    src = os.environ if env is None else env
+    explicit = (src.get('KC_USER_SETTINGS_FILE') or '').strip()
+    if explicit:
+        return explicit
+    return os.path.join(os.path.dirname(_resolve_provider_keys_file(src)),
+                        'user-settings.json')
+
+
+class UserPreferencesManager:
+    """The workspace owner's own settings that are not secrets (#958).
+
+    Today one value: the DEFAULT AGENT. A workspace has one owner, so "per
+    user" is per workspace, stored on the PVC so it survives reloads and pod
+    restarts. It only ever narrows the operator's choice: the chart's
+    `assistant.default` (KC_DEFAULT_ASSISTANT) is the starting point, and
+    clearing the preference returns to it. New workspaces have no preference
+    file, so they still start on Claude.
+    """
+
+    FILE = _resolve_user_settings_file()
+
+    @classmethod
+    def _read(cls):
+        try:
+            with open(cls.FILE) as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    @classmethod
+    def _write(cls, data):
+        os.makedirs(os.path.dirname(cls.FILE), mode=0o700, exist_ok=True)
+        tmp = cls.FILE + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(data, f, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, cls.FILE)
+
+    @classmethod
+    def default_assistant(cls):
+        """The stored default agent id, or '' when the user has not chosen."""
+        v = cls._read().get('default_assistant')
+        return v if isinstance(v, str) and v in runtimes.RUNTIMES else ''
+
+    @classmethod
+    def set_default_assistant(cls, assistant):
+        """Store (or, with '', clear) the default agent. Returns (ok, error).
+        Only an agent this workspace lists may be chosen; one that is listed
+        but not ready (#702) is refused with what it needs, because a default
+        that cannot run would silently fall back on every launch."""
+        assistant = (assistant or '').strip()
+        data = cls._read()
+        if not assistant:
+            data.pop('default_assistant', None)
+            cls._write(data)
+            return True, None
+        listed = {a['id']: a for a in ClaudeTaskManager.available_assistants()}
+        entry = listed.get(assistant)
+        if entry is None:
+            return False, f'{assistant!r} is not available in this workspace'
+        if not entry.get('ready', True):
+            return False, ClaudeTaskManager.assistant_not_ready_error(assistant) \
+                or f'{assistant!r} is not ready'
+        data['default_assistant'] = assistant
+        cls._write(data)
+        return True, None
+
+    @classmethod
+    def public_view(cls):
+        """What Settings shows: the user's pick, the agent that is actually
+        the default right now, and the operator's starting point."""
+        listed = ClaudeTaskManager.available_assistants()
+        effective = next((a['id'] for a in listed if a.get('default')), 'claude')
+        return {'default_assistant': cls.default_assistant(),
+                'effective': effective,
+                'workspace_default': WORKSPACE_DEFAULT_ASSISTANT}
 
 
 class SpeechTranscriber:
@@ -12819,12 +12981,42 @@ class SubscriptionStatusManager:
         return {'logged_in': False}
 
     @classmethod
+    def _antigravity_status(cls):
+        """Antigravity's two logins (#958). `logged_in` is the Google sign-in,
+        read by asking agy (agy_cli.google_status — cached, since it is a
+        subprocess); `api_key` says whether a Gemini key is configured, which
+        takes precedence over the sign-in at run time, exactly as a pasted
+        ANTHROPIC_API_KEY does over a Claude subscription."""
+        if not shutil.which('agy'):
+            return {'logged_in': False, 'available': False}
+        st = agy_cli.google_status()
+        key = ProviderKeysManager.gemini_key_present()
+        out = {'logged_in': bool(st.get('logged_in')), 'available': True,
+               'kind': 'google', 'api_key': key,
+               'overridden_by_key': key and bool(st.get('logged_in')),
+               # agy cannot sign out headlessly (`/logout` is refused in
+               # print mode), so the UI offers instructions, not a button.
+               'can_logout': False}
+        if st.get('unknown'):
+            out['unknown'] = True
+        return out
+
+    @classmethod
     def public_view(cls):
         """Masked status for the UI — never includes any token material."""
         return {
             'claude': cls._claude_status(),
             'codex': cls._codex_status(),
+            'antigravity': cls._antigravity_status(),
         }
+
+    @classmethod
+    def antigravity_credential_present(cls):
+        """True when an agy turn started now has a credential to use: a Gemini
+        API key, or a Google sign-in."""
+        if ProviderKeysManager.gemini_key_present():
+            return True
+        return bool(cls._antigravity_status().get('logged_in'))
 
     @classmethod
     def claude_credential_present(cls):
@@ -12841,8 +13033,17 @@ class SubscriptionStatusManager:
             return True
         return bool(os.environ.get('ANTHROPIC_API_KEY'))
 
+    #: agy refuses `/logout` in print mode and has no logout subcommand
+    #: (agy 1.5.15), so this is the only honest answer the API can give.
+    ANTIGRAVITY_LOGOUT_HELP = (
+        'Antigravity cannot sign out from Settings: agy only signs out from '
+        'its own terminal UI. Open the workspace terminal, run agy, type '
+        '/logout and press Enter.')
+
     @classmethod
     def logout(cls, provider):
+        if provider == 'antigravity':
+            return False, cls.ANTIGRAVITY_LOGOUT_HELP
         argv = cls.LOGOUT_CMDS.get(provider)
         if not argv:
             return False, 'unknown provider'
@@ -12998,6 +13199,117 @@ class ClaudeWebLoginManager:
             cls.cancel()
             return {'connected': False, 'in_progress': False,
                     'error': err or 'Claude sign-in did not complete. Please try again.'}
+        return {'connected': False, 'in_progress': True, 'state': state}
+
+
+class AntigravityWebLoginManager(ClaudeWebLoginManager):
+    """Browser-less "Sign in with Google" for Antigravity (#958).
+
+    Same four-step state machine as the Claude flow it extends, driven
+    through `agy acp --login` — agy's "log in with Google, then exit" mode.
+    Verified against agy 1.5.15: it prints
+
+        Open this link in a browser to log in with Google:
+          https://accounts.google.com/o/oauth2/auth?...
+        Then paste the authorization code, or the full URL of the page you
+        land on, and press Enter:
+
+    waits for the paste with no time limit, and either exits 0 or prints
+    "couldn't log in: <reason>" and exits 1. The redirect page
+    (antigravity.google/oauth-callback) shows the code, so no localhost
+    callback is needed inside the pod. agy stays the only writer of its token.
+
+    GEMINI_API_KEY is stripped for this run only, and `HOME` is the PVC home
+    agy's state lives under, whatever this server's own $HOME is.
+    """
+
+    SESSION = 'kc-agy-web-login'
+    _URL_RE = re.compile(r'(https://accounts\.google\.com/o/oauth2/[^\s\'"<>]*)')
+    _PROMPT_RE = re.compile(r'paste the authorization code', re.IGNORECASE)
+    _FAILED_RE = re.compile(r"couldn't log in:?\s*(.*)", re.IGNORECASE)
+    _EXIT_RE = re.compile(r'__KC_AGY_EXIT__:(\d+)')
+    # A Google authorization code ("4/0Ab…") or the full landing-page URL agy
+    # also accepts. Printable, no whitespace — the gate before send-keys -l.
+    _CODE_RE = re.compile(r'^[A-Za-z0-9/_.~:?&=%#+-]{8,2048}$')
+    PROVIDER_LABEL = 'Google'
+
+    @classmethod
+    def start(cls, timeout=25):
+        cls.cancel()
+        if not shutil.which('agy'):
+            raise RuntimeError('Antigravity (agy) is not installed in this workspace')
+        inner = (
+            f'env -u {agy_cli.API_KEY_VAR} HOME={_shell_quote(agy_cli.agy_home())} '
+            'agy acp --login; '
+            "printf '__KC_AGY_EXIT__:%s\\n' \"$?\"; sleep 600"
+        )
+        started = cls._tmux('new-session', '-d', '-x', '400', '-y', '50',
+                            '-s', cls.SESSION, 'bash', '-lc', inner)
+        if started.returncode != 0:
+            raise RuntimeError(
+                (started.stderr or 'could not start sign-in session').strip())
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            pane = cls._capture_pane()
+            url = cls.parse_login_url(pane)
+            if url:
+                return {'url': url, 'in_progress': True}
+            state, err = cls.classify(pane)
+            if state == 'failed':
+                cls.cancel()
+                raise RuntimeError(err or 'Google sign-in could not start.')
+            time.sleep(0.5)
+        cls.cancel()
+        raise RuntimeError(
+            'Timed out waiting for the Google sign-in link. Check the '
+            "workspace's network access and try again.")
+
+    @classmethod
+    def classify(cls, pane):
+        state, err = super().classify(pane)
+        if state == 'failed' and err == 'Claude sign-in did not complete.':
+            err = 'Google sign-in did not complete.'
+        return state, err
+
+    @classmethod
+    def submit_code(cls, code):
+        code = (code or '').strip()
+        if not cls._CODE_RE.match(code):
+            return False, ('That does not look like a Google authorization code '
+                           'or sign-in page address.')
+        if not cls.running():
+            return False, 'No Google sign-in in progress. Start over.'
+        state, _ = cls.classify(cls._capture_pane())
+        if state != 'awaiting_code':
+            return False, 'The sign-in is not waiting for a code. Start over.'
+        sent = cls._tmux('send-keys', '-t', cls.SESSION, '-l', code)
+        if sent.returncode != 0:
+            return False, 'Could not reach the sign-in session. Start over.'
+        cls._tmux('send-keys', '-t', cls.SESSION, 'Enter')
+        return True, None
+
+    @classmethod
+    def poll(cls):
+        running = cls.running()
+        pane = cls._capture_pane() if running else ''
+        state, err = cls.classify(pane)
+        if state == 'success':
+            cls.cancel()
+            # agy is the authority on whether the sign-in took: re-probe now
+            # rather than serve the cached "signed out".
+            agy_cli.forget_status()
+            view = SubscriptionStatusManager.public_view()
+            if not view.get('antigravity', {}).get('logged_in'):
+                return {'connected': False, 'in_progress': False,
+                        'subscriptions': view,
+                        'error': 'agy finished signing in, but still reports '
+                                 'no Google sign-in. Please try again.'}
+            return {'connected': True, 'in_progress': False,
+                    'subscriptions': view}
+        if state == 'failed' or not running:
+            cls.cancel()
+            return {'connected': False, 'in_progress': False,
+                    'error': err or 'Google sign-in did not complete. Please try again.'}
         return {'connected': False, 'in_progress': True, 'state': state}
 
 
@@ -18671,6 +18983,15 @@ if __name__ == "__main__":
                 legacy_log('workspace', '[gateway] turn-complete observer installed')
         except Exception as e:
             legacy_log('workspace', f'[gateway] startup init failed: {e}', file=sys.stderr)
+
+    # Antigravity's settings.json must name the Gemini API exactly when a
+    # Gemini key exists (#958); a key that arrived through the pod env, or a
+    # store edited by hand, is squared up here before any agy runs.
+    try:
+        ProviderKeysManager.sync_antigravity_mode()
+    except Exception as e:  # never block boot on agy config
+        legacy_log('workspace', f'[antigravity] settings sync failed: {e}',
+                   file=sys.stderr)
 
     # Stale-running repair (issue #462): a server death mid-turn kills the
     # turn's CLI process (and any background Workflow run it was waiting on)

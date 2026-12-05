@@ -12,6 +12,7 @@ import {
   getSubscriptions,
   logoutSubscription,
   type SubscriptionProvider,
+  type SubscriptionStatus,
   type SubscriptionsView,
 } from '../../api/subscriptions';
 import { Button } from '../../components/primitives/Button';
@@ -20,6 +21,7 @@ import { Pill } from '../../components/primitives/Pill';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ClaudeConnect } from '../../components/ClaudeConnect';
+import { AntigravityConnect } from '../../components/AntigravityConnect';
 import { pushToast } from '../../store/ui';
 
 const PROVIDERS: { var: ProviderVar; label: string; hint: string }[] = [
@@ -28,12 +30,79 @@ const PROVIDERS: { var: ProviderVar; label: string; hint: string }[] = [
   { var: 'DEEPSEEK_API_KEY', label: 'DeepSeek', hint: 'DeepSeek API key.' },
   { var: 'ANTHROPIC_API_KEY', label: 'Anthropic', hint: 'Overrides the Claude subscription/oauth default when set.' },
   { var: 'OPENAI_API_KEY', label: 'OpenAI', hint: 'Whisper transcription for the voice interface (mobile mic), plus any OpenAI-backed tools.' },
+  { var: 'GEMINI_API_KEY', label: 'Gemini (Antigravity)', hint: 'Antigravity uses the Gemini API with this key instead of your Google sign-in.' },
 ];
 
 const SUBSCRIPTIONS: { id: SubscriptionProvider; label: string }[] = [
   { id: 'claude', label: 'Claude' },
   { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity' },
 ];
+
+/**
+ * Antigravity's row (#958). Google sign-in has no headless sign-out in `agy`,
+ * so instead of a Log out button the row explains how to sign out from the
+ * terminal. A Gemini key, when set, wins over the sign-in and CAN be removed
+ * here.
+ */
+function AntigravityRow({
+  st,
+  busy,
+  onRemoveKey,
+  onConnected,
+}: {
+  st: SubscriptionStatus;
+  busy: boolean;
+  onRemoveKey: () => void;
+  onConnected: () => void;
+}) {
+  let tone: 'success' | 'warn' | 'neutral' = 'neutral';
+  let text = 'not signed in';
+  if (st.logged_in) {
+    tone = 'success';
+    text = 'Google · signed in';
+  } else if (st.unknown) {
+    text = 'status unknown';
+  }
+  return (
+    <div class="settings-sub-row">
+      <div class="settings-sub-label">
+        <span class="settings-sub-name">Antigravity</span>
+        <Pill tone={tone} mono>{text}</Pill>
+        {st.api_key && <Pill tone="success" mono>API key in use</Pill>}
+      </div>
+      {st.api_key && (
+        <div class="settings-sub-control">
+          <Button variant="secondary" type="button" disabled={busy} onClick={onRemoveKey}>
+            Remove Gemini key
+          </Button>
+        </div>
+      )}
+      {st.api_key && (
+        <div class="settings-sub-note settings-radio-hint muted">
+          {st.logged_in
+            ? 'A saved Gemini API key is overriding the Google sign-in.'
+            : 'Antigravity uses the saved Gemini API key.'}
+        </div>
+      )}
+      {st.logged_in && (
+        <details class="settings-sub-note settings-row-hint">
+          <summary>How to sign out of Google</summary>
+          <p>
+            Antigravity can't sign out from Settings. Open the
+            {' '}<a href={terminalUrl()} target="_blank" rel="noopener noreferrer">workspace terminal</a>,
+            run <code>agy</code>, then type <code>/logout</code>.
+          </p>
+        </details>
+      )}
+      {!st.logged_in && !st.unknown && (
+        <div class="settings-sub-note">
+          <AntigravityConnect onConnected={onConnected} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function formatExpiry(ms: number | null | undefined): string {
   if (!ms) return '';
@@ -148,6 +217,19 @@ export function ProviderKeysSection() {
             // Codex isn't in older images — hide the row entirely when the CLI
             // is absent and there's nothing to report.
             if (s.id === 'codex' && st?.available === false && !st?.logged_in) return null;
+            if (s.id === 'antigravity') {
+              // Hidden on older servers and when `agy` isn't in this image.
+              if (!st || st.available === false) return null;
+              return (
+                <AntigravityRow
+                  key={s.id}
+                  st={st}
+                  busy={busy === 'GEMINI_API_KEY'}
+                  onRemoveKey={() => void onClear('GEMINI_API_KEY')}
+                  onConnected={() => void refreshSubs()}
+                />
+              );
+            }
             const busyThis = busy === `sub:${s.id}`;
             let tone: 'success' | 'warn' | 'neutral' = 'neutral';
             let text = 'not signed in';

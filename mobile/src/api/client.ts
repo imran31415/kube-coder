@@ -1267,7 +1267,8 @@ export type ProviderVar =
   | 'OPENROUTER_API_KEY'
   | 'DEEPSEEK_API_KEY'
   | 'ANTHROPIC_API_KEY'
-  | 'OPENAI_API_KEY';
+  | 'OPENAI_API_KEY'
+  | 'GEMINI_API_KEY';
 
 export interface ProviderKeyStatus {
   set: boolean;
@@ -1282,6 +1283,7 @@ const EMPTY_PROVIDER_VIEW: ProviderKeysView = {
   DEEPSEEK_API_KEY: { set: false, hint: '' },
   ANTHROPIC_API_KEY: { set: false, hint: '' },
   OPENAI_API_KEY: { set: false, hint: '' },
+  GEMINI_API_KEY: { set: false, hint: '' },
 };
 
 export async function listProviderKeys(): Promise<ProviderKeysView> {
@@ -1298,6 +1300,94 @@ export async function setProviderKey(provider: ProviderVar, key: string): Promis
 export async function deleteProviderKey(provider: ProviderVar): Promise<void> {
   if (getConfig().mock) return;
   await request(`/api/provider-keys/${provider}`, { method: 'DELETE' });
+}
+
+// ---- Agent sign-ins --------------------------------------------------------
+// Subscription / account logins per agent (GET /api/subscriptions). Status
+// only — the server never returns token material. Antigravity (#958) signs in
+// with Google, or uses GEMINI_API_KEY when one is saved.
+
+export interface SubscriptionStatus {
+  logged_in: boolean;
+  kind?: 'subscription' | 'api_key' | 'google';
+  plan?: string;
+  expires_at?: number | null;
+  expired?: boolean;
+  overridden_by_key?: boolean;
+  /** False when the agent's CLI isn't in this image. */
+  available?: boolean;
+  /** Antigravity: a GEMINI_API_KEY is configured. */
+  api_key?: boolean;
+  /** Antigravity: false — `agy` has no headless sign-out. */
+  can_logout?: boolean;
+  /** Antigravity: sign-in state could not be determined. */
+  unknown?: boolean;
+}
+
+export interface SubscriptionsResponse {
+  subscriptions: {
+    claude?: SubscriptionStatus;
+    codex?: SubscriptionStatus;
+    antigravity?: SubscriptionStatus;
+  };
+  claude_ready: boolean;
+  /** Gemini key OR Google sign-in; absent on older servers. */
+  antigravity_ready?: boolean;
+}
+
+export async function getSubscriptions(): Promise<SubscriptionsResponse> {
+  if (getConfig().mock) return { subscriptions: {}, claude_ready: true };
+  return request<SubscriptionsResponse>('/api/subscriptions');
+}
+
+/** Paste-code Google sign-in for Antigravity, same four steps as the web. */
+export interface AgentConnectPoll {
+  connected: boolean;
+  in_progress: boolean;
+  state?: string;
+  error?: string;
+  subscriptions?: SubscriptionsResponse['subscriptions'];
+}
+
+export async function startAntigravityConnect(): Promise<{ url: string; in_progress: boolean }> {
+  return request('/api/subscriptions/antigravity/login/start', { method: 'POST' });
+}
+
+/** `code` may be the authorization code or the full URL of the page it was on. */
+export async function submitAntigravityConnectCode(code: string): Promise<void> {
+  await request('/api/subscriptions/antigravity/login/code', { method: 'POST', body: { code } });
+}
+
+export async function pollAntigravityConnect(): Promise<AgentConnectPoll> {
+  return request<AgentConnectPoll>('/api/subscriptions/antigravity/login/poll', { method: 'POST' });
+}
+
+export async function cancelAntigravityConnect(): Promise<void> {
+  await request('/api/subscriptions/antigravity/login/cancel', { method: 'POST' });
+}
+
+// ---- Default agent ---------------------------------------------------------
+// What new chats and Builds start on (#958). '' = the workspace default.
+
+export interface DefaultAssistantView {
+  default_assistant: string;
+  effective: string;
+  workspace_default: string;
+}
+
+export async function getDefaultAssistant(): Promise<DefaultAssistantView> {
+  if (getConfig().mock) {
+    return { default_assistant: '', effective: 'claude', workspace_default: 'claude' };
+  }
+  return request<DefaultAssistantView>('/api/settings/default-assistant');
+}
+
+/** Pass '' to go back to the workspace default. Rejects when the agent isn't ready. */
+export async function setDefaultAssistant(assistant: string): Promise<DefaultAssistantView> {
+  return request<DefaultAssistantView>('/api/settings/default-assistant', {
+    method: 'POST',
+    body: { assistant },
+  });
 }
 
 // ---- MCP servers -----------------------------------------------------------

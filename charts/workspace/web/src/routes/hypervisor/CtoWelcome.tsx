@@ -1,5 +1,11 @@
 import { ClaudeCredentialSetup } from '../../components/ClaudeCredentialSetup';
-import { claudeProbed, claudeReady, refreshClaudeReady } from '../../store/claude';
+import { AntigravityCredentialSetup } from '../../components/AntigravityCredentialSetup';
+import {
+  antigravityReady,
+  claudeProbed,
+  claudeReady,
+  refreshClaudeReady,
+} from '../../store/claude';
 import { sending, sendMessage, selectedAssistant, config } from '../../store/hypervisor';
 import './ctoWelcome.css';
 
@@ -55,8 +61,11 @@ export function CtoWelcome({
   // *settles*; `claudeProbed` (not `claudeReady !== null`) is the condition, so
   // a failed probe — which deliberately leaves the value unknown — releases them
   // rather than disabling them forever.
-  const usesClaude = (selectedAssistant.value || config.value?.defaultAssistant || 'claude') === 'claude';
-  const chipsPending = usesClaude && !claudeProbed.value;
+  const agent = selectedAssistant.value || config.value?.defaultAssistant || 'claude';
+  const usesClaude = agent === 'claude';
+  // Antigravity has a login of its own (#958); the same probe reports it.
+  const usesAntigravity = agent === 'antigravity';
+  const chipsPending = (usesClaude || usesAntigravity) && !claudeProbed.value;
 
   if (usesClaude && claudeReady.value === false) {
     return (
@@ -68,6 +77,23 @@ export function CtoWelcome({
         <div class="cto-connect">
           <ClaudeCredentialSetup
             ready={claudeReady.value}
+            onConnected={() => void refreshClaudeReady()}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (usesAntigravity && antigravityReady.value === false) {
+    return (
+      <div class="cto-welcome">
+        <p class="cto-welcome-lead">
+          Connect Antigravity and I'll start building. Sign in with Google, or
+          paste a Gemini API key.
+        </p>
+        <div class="cto-connect">
+          <AntigravityCredentialSetup
+            ready={antigravityReady.value}
             onConnected={() => void refreshClaudeReady()}
           />
         </div>

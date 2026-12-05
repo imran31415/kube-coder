@@ -848,12 +848,13 @@ assistant:
     # and name it here. A per-user apiKey above still wins. Empty by default.
     sharedSecretName: ""
   # Antigravity (https://antigravity.google) — Google's terminal coding agent
-  # (`agy`), pre-installed in the image. Auth is OAuth Google Sign-In, NOT an
-  # API key: it appears as a dashboard assistant automatically, and each user
-  # runs `agy` once in the pod (prints a URL + one-time code) to log in — the
-  # login persists on the PVC. Only an optional model override lives here.
+  # (`agy`), pre-installed in the image. It appears as a dashboard assistant
+  # automatically; each user signs in from Settings → Provider API keys, with
+  # a Gemini API key (GEMINI_API_KEY) or "Sign in with Google" (#958). Both
+  # persist on the PVC. Chat and Builds offer Gemini 4 Neon first.
   antigravity:
-    model: ""                             # KC_ANTIGRAVITY_MODEL (blank = agy's default)
+    model: ""                             # KC_ANTIGRAVITY_MODEL (blank = gemini-4-neon)
+    effort: ""                            # KC_ANTIGRAVITY_EFFORT (blank = medium)
   # LibreFang (https://librefang.ai) — open-source agent OS. OPT-IN, and OFF
   # by default (#754). The CLI is pre-installed in the image (like Ante) and
   # reuses whatever provider keys are configured elsewhere
