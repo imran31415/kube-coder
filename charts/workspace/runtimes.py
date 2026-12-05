@@ -95,6 +95,48 @@ OPENCODE_ZEN_DEFAULT_MODEL = OPENCODE_ZEN_FREE_MODELS[0]
 DSH_MODELS = ('deepseek-v4-flash', 'deepseek-v4-pro')
 DSH_DEFAULT_MODEL = DSH_MODELS[0]
 
+# Antigravity (#958) model ids, as `agy models` lists them without their
+# effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`; agy 1.5.15 accepts
+# the bare id with a separate `--effort`). Gemini 4 Neon is first, so it is the
+# default the chat and Build pickers offer. Which of these an account may use
+# depends on its plan; agy itself reports a model the account cannot use.
+AGY_MODELS = ('gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon',
+              'gemini-3.8-flash')
+AGY_DEFAULT_MODEL = AGY_MODELS[0]
+
+# The highest effort each model accepts. Verified against agy 1.5.15: Neon and
+# Hydrogen take low..xhigh, Carbon and 3.8 Flash low..high, and a level above
+# the model's own ceiling is a hard "invalid model selection" error rather than
+# a silent clamp. A model missing here (an operator's KC_ANTIGRAVITY_MODELS
+# pick) is capped at `high`, the level every adjustable Gemini model offers.
+AGY_MODEL_EFFORT_CAP = {
+    'gemini-4-neon': 'xhigh',
+    'gemini-4-hydrogen': 'xhigh',
+    'gemini-4-carbon': 'high',
+    'gemini-3.8-flash': 'high',
+}
+AGY_FALLBACK_EFFORT_CAP = 'high'
+_EFFORT_AXIS = ('low', 'medium', 'high', 'xhigh', 'max')
+
+
+def antigravity_effort(model, level):
+    """The `--effort` value to hand agy for `model` at canonical `level`.
+
+    '' when there is nothing safe to send: no model (agy picks its own, and
+    its effort range is unknown here) or no valid level. Otherwise the level
+    clamped DOWN to the model's ceiling — so a thread switched from Neon at
+    xhigh to Carbon keeps working, at high.
+    """
+    model = (model or '').strip()
+    level = (level or '').strip().lower()
+    if not model or level not in _EFFORT_AXIS:
+        return ''
+    cap = AGY_MODEL_EFFORT_CAP.get(model, AGY_FALLBACK_EFFORT_CAP)
+    if _EFFORT_AXIS.index(level) > _EFFORT_AXIS.index(cap):
+        return cap
+    return level
+
+
 # The ACP bridge flags both DeepSeek Harness modes share. `--mcp default` is the
 # curated dashboard+memory pair rather than the full boot-seeded set: ACP
 # connects every declared server before publishing the session, so one slow npx
@@ -130,15 +172,22 @@ RUNTIMES = {
         'launch_args': ['ante', SKIP],
         'headless_args': ['ante', '--yolo', '-p', PROMPT],
     },
-    # Antigravity — Google's `agy` CLI. OAuth login (no API key), so it is
-    # listed whenever its binary is resolvable.
+    # Antigravity — Google's `agy` CLI (#958). Two ways in: a Gemini API key
+    # (GEMINI_API_KEY plus `modelProvider: "gemini"` in agy's settings.json,
+    # both written by Settings) or a Google sign-in (`agy acp --login`, also
+    # driven from Settings). Listed whenever its binary is resolvable.
+    #
+    # EFFORT renders only next to an explicit model: agy rejects an effort its
+    # model does not offer ("invalid model selection") instead of clamping, so
+    # the level is clamped per model (antigravity_effort) and nothing is sent
+    # when the model is left to the CLI.
     'antigravity': {
         'label': 'Antigravity',
-        'auth_help': 'Antigravity uses its own sign-in. Open the workspace terminal, run agy, and complete its login flow.',
+        'auth_help': 'Save a Gemini API key below, or sign in with Google in Settings.',
         'model_env': 'KC_ANTIGRAVITY_MODEL',
         'model_default': None,
         'skip_permissions_flag': '--dangerously-skip-permissions',
-        'launch_args': ['agy', SKIP, ['--model', MODEL]],
+        'launch_args': ['agy', SKIP, ['--model', MODEL], EFFORT],
         'headless_args': ['agy', '--dangerously-skip-permissions',
                           ['--model', MODEL], '-p', PROMPT],
     },

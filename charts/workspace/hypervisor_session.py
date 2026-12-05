@@ -75,6 +75,9 @@ import context_gauge as cg
 # guard and the after-the-fact notice cannot drift apart.
 import wait_guard
 import task_status
+# Runtime catalog (#604): Antigravity's per-model effort ceiling (#958) lives
+# there so the chat adapter and the Build launch clamp it identically.
+import runtimes
 
 # Explicit provider failures only. A generic exit, timeout, or failing tool
 # does not establish that this agent needs credentials. Do not probe files:
@@ -140,7 +143,8 @@ _PROVIDER_KEYS_FILE = (
     (os.environ.get('KC_PROVIDER_KEYS_FILE') or '').strip()
     or os.path.join(WORKSPACE_HOME, '.claude-tasks', 'provider-keys.json'))
 _PROVIDER_KEY_VARS = ('OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY',
-                      'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENCODE_API_KEY')
+                      'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'OPENCODE_API_KEY',
+                      'GEMINI_API_KEY')
 
 
 def _provider_key_overlay() -> Dict[str, str]:
@@ -305,7 +309,7 @@ def _expand_choices(partial: Dict[str, Any]) -> List[Dict[str, Any]]:
 # server imports this one, not vice-versa).
 EFFORT_LEVELS = ('low', 'medium', 'high', 'xhigh', 'max')
 EFFORT_CAP = {'claude': 'xhigh', 'codex': 'xhigh', 'kc-harness': 'high',
-              'deepseek-harness': 'max'}
+              'deepseek-harness': 'max', 'antigravity': 'xhigh'}
 
 
 def native_effort(assistant: str, canonical: str) -> str:
@@ -1296,12 +1300,236 @@ class DeepseekHarnessAdapter(_StructuredCliAdapter):
         return []
 
 
+# Antigravity — Google's `agy` CLI (#958). Its print mode is a real structured
+# transport, verified against agy 1.5.15 in-pod:
+#
+#   agy -p <prompt> --output-format stream-json [--conversation <id>]
+#
+#   {"event":"init","conversation_id":"<uuid>","init":{"model":..,"cwd":..}}
+#   {"event":"step_update","step_update":{"conversation_id":..,"step_index":N,
+#       "state":"ACTIVE"|"DONE","step_type":"agent_response"|"tool"|...,
+#       "text_delta":"..","tool_info":{"name","parameters","output","error"},
+#       "usage":{..}}}
+#   {"event":"result","result":{"conversation_id":..,"status":"SUCCESS"|"ERROR",
+#       "response":"..","error":"..","usage":{"input_tokens",..}}}
+#
+# Signed out, agy prints a Google sign-in URL on stderr and waits a minute for a
+# pasted code when its stdin is a terminal or /dev/null; with a closed pipe it
+# fails at once ("authentication required"). The adapter therefore always hands
+# it an empty stdin, so a missing login is an immediate, recognisable error
+# rather than a minute-long hang.
+_AGY_AUTH_HINT = (
+    'Antigravity is not signed in. Save a Gemini API key or sign in with '
+    'Google in Settings → Provider API keys, then send your message again.')
+# Errors that mean "no usable credential", beyond the generic _AUTH_FAILURE
+# vocabulary: a key the Gemini API rejects, and agy refusing to start because
+# settings.json asks for an API key the environment does not carry.
+_AGY_AUTH_ERR_RE = re.compile(
+    r'API_KEY_INVALID|API key not valid|GEMINI_API_KEY environment variable is not set'
+    r'|authentication (?:failed|required)|Please sign in', re.IGNORECASE)
+_AGY_MISSING_CONVERSATION_RE = re.compile(r'conversation "[^"]*" not found')
+
+
+def _agy_classes(u: Any) -> Dict[str, int]:
+    """One agy `usage` block → the four token classes (see
+    token_usage.usage_from_agy_result for why input minus cache_read)."""
+    got = tu.usage_from_agy_result({'usage': u}) if isinstance(u, dict) else None
+    if not got:
+        return tu.zero_classes()
+    return {c: int(got.get(c) or 0) for c in tu.CLASSES}
+
+
+class AntigravityAdapter(_StructuredCliAdapter):
+    """`agy -p --output-format stream-json` (headless); multi-turn via
+    `--conversation <id>` (the id arrives on the first `init` event).
+
+    Text streams as `text_delta` fragments of an `agent_response` step; they
+    are joined per step and emitted once the step settles, the same
+    granularity Claude's adapter emits whole assistant messages at. A `tool`
+    step becomes a tool_call + tool_result pair keyed by its step index.
+    """
+
+    kind = 'antigravity'
+
+    def build(self, ctx, text, first):
+        self._reset_turn(ctx)
+        ctx['_agy_steps'] = {}
+        ctx.pop('_agy_final_error', None)
+        ctx.pop('_agy_text', None)
+        ctx.pop('_turn_model', None)
+        ctx.pop('_turn_last_call', None)
+        workdir = ctx.get('workdir') or WORKSPACE_HOME
+        sid = ctx.get('agy_conversation_id')
+        # agy has no append-system-prompt; the preamble rides the opening
+        # prompt of a NEW conversation only, as for codex and dsh.
+        prompt = text if (sid or not (first and ctx.get('preamble'))) \
+            else ctx['preamble'] + '\n\n' + text
+        argv = ['agy', '-p', prompt, '--output-format', 'stream-json',
+                # The pod is the sandbox; a headless turn has nobody to answer
+                # agy's request-review permission prompts.
+                '--dangerously-skip-permissions']
+        # A per-thread model (#308) wins over the pod default; read fresh each
+        # turn so a mid-session switch takes effect on the next turn.
+        model = (ctx.get('model') or os.environ.get('KC_ANTIGRAVITY_MODEL', '')).strip()
+        if model:
+            argv += ['--model', model]
+        # Reasoning effort (#362), clamped first to the assistant ceiling and
+        # then to the model's own range — agy errors rather than clamping.
+        eff = runtimes.antigravity_effort(
+            model, native_effort('antigravity', ctx.get('effort')))
+        if eff:
+            argv += ['--effort', eff]
+        if sid:
+            argv += ['--conversation', sid]
+        env = dict(os.environ)
+        env.update({'TERM': 'dumb', 'NO_COLOR': '1'})
+        return {'argv': argv, 'cwd': workdir, 'env': env, 'stdin': ''}
+
+    def _remember_conversation(self, ctx, cid):
+        if isinstance(cid, str) and cid.strip():
+            ctx['agy_conversation_id'] = cid.strip()
+
+    def _flush_text(self, ctx, idx, final_delta=''):
+        """Emit the joined text of one agent_response step (once)."""
+        steps = ctx.setdefault('_agy_steps', {})
+        st = steps.setdefault(str(idx), {'text': '', 'done': False})
+        if st['done']:
+            return []
+        acc = st['text']
+        if final_delta:
+            # Tolerate a DONE event that repeats the whole text rather than
+            # carrying only the last fragment.
+            acc = final_delta if final_delta.startswith(acc) else acc + final_delta
+        st['done'] = True
+        st['text'] = ''
+        if not acc.strip():
+            return []
+        ctx['_emitted'] = True
+        ctx['_agy_text'] = True
+        return [{'role': 'assistant', 'type': 'message', 'text': acc}]
+
+    def _tool_events(self, ctx, su, idx):
+        info = su.get('tool_info') if isinstance(su.get('tool_info'), dict) else {}
+        name = info.get('name') or su.get('tool_name') or ''
+        steps = ctx.setdefault('_agy_steps', {})
+        st = steps.setdefault(str(idx), {'text': '', 'done': False})
+        tool_id = f'agy-{idx}'
+        params = info.get('parameters')
+        out: List[Dict[str, Any]] = []
+        done = su.get('state') == 'DONE'
+        # The call is shown as soon as its name and parameters are known, so a
+        # long-running command reads as "running" rather than invisible.
+        if name and not st.get('called') and (params is not None or done):
+            st['called'] = True
+            out.append({'role': 'assistant', 'type': 'tool_call', 'tool_id': tool_id,
+                        'tool': {'name': name,
+                                 'input': params if isinstance(params, dict) else {}}})
+        if done and st.get('called') and not st.get('done'):
+            st['done'] = True
+            err = info.get('error') if isinstance(info.get('error'), dict) else None
+            text = (err.get('message') or _stringify(err)) if err else _stringify(info.get('output'))
+            out.append({'role': 'system', 'type': 'tool_result', 'tool_use_id': tool_id,
+                        'is_error': bool(err), 'text': text})
+        if out:
+            ctx['_emitted'] = True
+        return out
+
+    def _error_event(self, ctx, raw):
+        raw = _stringify(raw) or 'antigravity turn failed'
+        ev = {'role': 'system', 'type': 'error', 'text': raw}
+        if _AGY_MISSING_CONVERSATION_RE.search(raw):
+            # agy no longer has this conversation (its store was cleared).
+            # Forget it so the next message starts a fresh one.
+            ctx.pop('agy_conversation_id', None)
+            ev['text'] = ('Antigravity could not find this chat\'s earlier '
+                          'conversation, so it has no memory of it. Send your '
+                          'message again to start a new one.')
+        elif _AGY_AUTH_ERR_RE.search(raw) or is_auth_failure(raw):
+            ev['auth_required'] = True
+            ev['text'] = _AGY_AUTH_HINT
+            ev['detail'] = raw
+        return ev
+
+    def _parse_obj(self, ctx, o):
+        event = o.get('event')
+        if event == 'init':
+            self._remember_conversation(ctx, o.get('conversation_id'))
+            init = o.get('init') if isinstance(o.get('init'), dict) else {}
+            if isinstance(init.get('model'), str) and init['model'].strip():
+                ctx['_turn_model'] = init['model'].strip()
+            return []
+        if event == 'step_update':
+            su = o.get('step_update') if isinstance(o.get('step_update'), dict) else {}
+            self._remember_conversation(ctx, su.get('conversation_id'))
+            idx = su.get('step_index', 0)
+            kind = su.get('step_type')
+            if isinstance(su.get('usage'), dict):
+                call = _agy_classes(su['usage'])
+                if call['input'] or call['cache_read']:
+                    call['model'] = ctx.get('_turn_model') or ''
+                    ctx['_turn_last_call'] = call
+            if kind == 'agent_response':
+                delta = su.get('text_delta') if isinstance(su.get('text_delta'), str) else ''
+                if su.get('state') == 'DONE':
+                    return self._flush_text(ctx, idx, delta)
+                st = ctx.setdefault('_agy_steps', {}).setdefault(
+                    str(idx), {'text': '', 'done': False})
+                if not st['done']:
+                    st['text'] += delta
+                return []
+            if kind == 'tool':
+                return self._tool_events(ctx, su, idx)
+            return []  # user_input / checkpoint / error_message (result has it)
+        if event == 'result':
+            r = o.get('result') if isinstance(o.get('result'), dict) else {}
+            self._remember_conversation(ctx, r.get('conversation_id'))
+            usage = tu.usage_from_agy_result(r, ctx.get('_turn_model') or '')
+            if usage is not None:
+                ctx['_turn_usage'] = usage
+            out: List[Dict[str, Any]] = []
+            # Any step whose DONE never arrived still owns its streamed text.
+            for idx in list((ctx.get('_agy_steps') or {}).keys()):
+                st = ctx['_agy_steps'][idx]
+                if st.get('text') and not st.get('done'):
+                    out += self._flush_text(ctx, idx)
+            status = str(r.get('status') or '')
+            if status and status != 'SUCCESS':
+                # Returned from finalize rather than here: the runner's
+                # auth_failure_events then finds this error in the final batch
+                # and marks it, instead of appending a second, generic notice
+                # because agy's stderr also said "authentication required".
+                ctx['_agy_final_error'] = self._error_event(ctx, r.get('error') or status)
+            elif not ctx.get('_agy_text'):
+                resp = r.get('response')
+                if isinstance(resp, str) and resp.strip():
+                    out.append({'role': 'assistant', 'type': 'message', 'text': resp})
+            ctx['_emitted'] = True
+            return out
+        return []
+
+    def finalize(self, ctx, rc):
+        ctx.pop('_agy_steps', None)
+        ctx.pop('_agy_text', None)
+        final_error = ctx.pop('_agy_final_error', None)
+        if final_error:
+            return [final_error]
+        if ctx.get('_emitted'):
+            return []
+        # No result event at all: agy died before reporting (bad flag, crash).
+        # Surface its raw output, and read an auth failure out of it.
+        raw = strip_ansi('\n'.join(ctx.get('_raw', []) or [])).strip()
+        if raw and (_AGY_AUTH_ERR_RE.search(raw) or is_auth_failure(raw)):
+            return [self._error_event(ctx, raw)]
+        return super().finalize(ctx, rc)
+
+
 _ADAPTERS: Dict[str, Adapter] = {
     'claude': ClaudeAdapter(),
     'ante': AnteAdapter(),
     'opencode': OpencodeAdapter(),
     'codex': CodexAdapter(),
     'deepseek-harness': DeepseekHarnessAdapter(),
+    'antigravity': AntigravityAdapter(),
     'fallback': FallbackAdapter(),
 }
 
@@ -1315,6 +1543,8 @@ def _adapter_for(assistant: str) -> Adapter:
         return _ADAPTERS['codex']
     if assistant == 'deepseek-harness':
         return _ADAPTERS['deepseek-harness']
+    if assistant == 'antigravity':
+        return _ADAPTERS['antigravity']
     if assistant.startswith('opencode'):
         return _ADAPTERS['opencode']
     return _ADAPTERS['fallback']
@@ -2047,7 +2277,7 @@ class HypervisorSession:
                 total += 1
                 if cls.is_turn_live(tid):
                     active += 1
-                if tu.is_instrumented(m.get('assistant')):
+                if tu.is_thread_instrumented(m.get('assistant')):
                     measured += 1
                 else:
                     not_instrumented += 1
@@ -2798,7 +3028,7 @@ class HypervisorSession:
                 prod = m.setdefault('product', {})
                 tok = tu.migrate(prod.get('tokens'))
                 tok.setdefault('source', tu.SOURCE_STREAM)
-                tok['coverage'] = tu.assistant_coverage(m.get('assistant'))
+                tok['coverage'] = tu.thread_coverage(m.get('assistant'))
                 prod['tokens'] = tu.add_usage(tok, usage)
                 prod['turns'] = int(prod.get('turns', 0)) + 1
                 # Context/cache gauge (#946): keep this turn's own split (the
