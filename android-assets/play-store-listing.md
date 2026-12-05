@@ -31,8 +31,8 @@ Point the app at your workspace host and paste the API token from your
 dashboard (Settings → Mobile app). No account, no sign-up — the app talks
 directly to your own server, and the token is stored securely on your device.
 
-Just looking? Tap "Explore the public demo" on the first screen to browse a
-read-only demo workspace — no token needed.
+Just looking? Tap "Try the demo" on the first screen to explore every
+feature with sample data — no account, token or server needed.
 
 WHAT YOU CAN DO
 • Tasks — start a coding task for your AI assistant, follow the live session,
