@@ -2,11 +2,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import React, { useLayoutEffect, useRef } from 'react';
-import { Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { appBrowserUrl } from '../api/client';
 import { AppEmbed, type AppEmbedHandle } from '../components/AppEmbed';
 import type { AppsStackParams } from '../navigation';
 import { colors, space } from '../theme';
+import { openLink } from '../util/openLink';
 
 export default function AppViewScreen() {
   const route = useRoute<RouteProp<AppsStackParams, 'AppView'>>();
@@ -29,7 +30,7 @@ export default function AppViewScreen() {
             <Ionicons name="refresh" size={20} color={colors.text} />
           </Pressable>
           <Pressable
-            onPress={() => void Linking.openURL(appBrowserUrl(port))}
+            onPress={() => void openLink(appBrowserUrl(port))}
             hitSlop={8}
             accessibilityRole="button"
             accessibilityLabel="Open in browser"

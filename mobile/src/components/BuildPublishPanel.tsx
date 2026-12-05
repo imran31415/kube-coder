@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { ApiError, buildPublishAction, getBuildPublish, getBuildPublishDiff } from '../api/client';
 import type { PublishStatus } from '../api/publishTypes';
 import { colors } from '../theme';
 import { Button } from './ui';
+import { openLink } from '../util/openLink';
 
 export type PublishAction = { title: string; disabled: boolean; onPress: () => void };
 type Props = { taskId: string; onAction?: (action: PublishAction | null) => void };
@@ -58,7 +59,7 @@ function Review({ taskId, onAction }: Props) {
   const completed = !!p && !!status?.pr && status.operation?.stage === 'published' && status.operation.preparation_id === p.id;
   const action: PublishAction | null = completed ? {
     title: 'View PR', disabled: false,
-    onPress: () => { void Linking.openURL(status!.pr!.url).catch(() => setError('Could not open GitHub')); },
+    onPress: () => { void openLink(status!.pr!.url).catch(() => setError('Could not open GitHub')); },
   } : p && status ? {
     title: active ? 'Publishing…' : status.pr ? 'Push updates' : 'Push & Open PR',
     disabled: active || !title.trim() || !status.eligibility.can_publish || status.operation?.stage === 'published' && status.operation.preparation_id === p.id,
@@ -81,7 +82,7 @@ function Review({ taskId, onAction }: Props) {
     <Text style={styles.text}>Review changes, then commit this snapshot and open a GitHub PR.</Text>
     {!!status.eligibility.reason && <Text style={styles.text}>{status.eligibility.reason.message}</Text>}
     {!!(error || status.preparation_error) && <Text accessibilityRole="alert" style={styles.error}>{error || status.preparation_error?.message}</Text>}
-    {!!status.pr && <Button title={`Open PR #${status.pr.number} · ${status.pr.state}`} onPress={() => { void Linking.openURL(status.pr!.url).catch(() => setError('Could not open GitHub')); }} />}
+    {!!status.pr && <Button title={`Open PR #${status.pr.number} · ${status.pr.state}`} onPress={() => { void openLink(status.pr!.url).catch(() => setError('Could not open GitHub')); }} />}
     {!!status.operation && <Text accessibilityLiveRegion="polite" style={styles.text}>Publishing: {status.operation.stage.replaceAll('_', ' ')}</Text>}
     {!!status.operation?.error && <Text style={styles.error}>{status.operation.error.message}</Text>}
     {status.operation?.stage === 'failed' && <Button title="Retry saved publish" disabled={active} onPress={() => void act(() => buildPublishAction(taskId, `${status.operation!.id}/retry`))} />}

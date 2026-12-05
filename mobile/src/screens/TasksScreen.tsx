@@ -17,6 +17,7 @@ import { isActiveStatus } from '../util/taskStatus';
 import { usePolling } from '../util/usePolling';
 
 function hostLabel(): string {
+  if (getConfig().mock) return 'Demo workspace';
   const h = getConfig().host;
   if (!h) return 'workspace';
   try {

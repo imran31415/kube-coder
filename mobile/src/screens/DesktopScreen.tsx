@@ -12,7 +12,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -41,6 +40,7 @@ import type { DesktopItem, DesktopItemDraft, MissionCard, MissionPulse } from '.
 import { colors, font, gradients, radius, shadow, space } from '../theme';
 import { relativeTime } from '../util/format';
 import { usePolling } from '../util/usePolling';
+import { openLink } from '../util/openLink';
 
 // The server stores "icon:NAME" for the web SPA's line-icon set; map the
 // common names onto Ionicons equivalents so both clients render the same
@@ -409,7 +409,7 @@ export default function DesktopScreen() {
         nav.navigate(target.tab, target.params);
         return;
       }
-      void Linking.openURL(u.startsWith('/') ? dashboardUrl(u) : u);
+      void openLink(u.startsWith('/') ? dashboardUrl(u) : u);
       return;
     }
     setLaunching(item.id);

@@ -80,8 +80,30 @@ Token: kubectl -n <ns> exec deploy/ws-<name> -c ide -- cat /home/dev/.claude-tas
 
 ### Demo / mock mode
 
-`EXPO_PUBLIC_MOCK=1` skips onboarding and serves fake tasks/memory/metrics so
-the UI is fully populated with no backend — used for screenshots and previews.
+Demo mode serves every API call from `src/mock/` — pre-populated tasks, chats,
+boards, memory, files, settings and more — with **no network**. Actions work
+against that on-device state (a chat send gets a simulated reply, a new Build
+progresses, a scan runs and reports, Settings cards save). Anything that needs
+a real third party (a WhatsApp provider test, an SSH key GitHub accepts, a
+link into the workspace's web dashboard) answers with a result labelled
+"simulated in demo mode".
+
+It is reachable two ways:
+
+- **At runtime, in every build** (including the App Store build): onboarding's
+  **Try the demo — no account needed** button. The choice is persisted, so the
+  app reopens in the demo; **Settings → Exit demo mode** returns to host/token
+  entry (restoring any real connection saved before). This is what App Review
+  uses (guideline 2.1(a)). It replaced "Explore the public demo", which
+  connected to the live read-only workspace, where every write was refused.
+- **At build time**: `EXPO_PUBLIC_MOCK=1` skips onboarding straight into the
+  demo — used for screenshots and previews.
+
+`npm run check:demo` guards the runtime path: it exports a production build
+(no `EXPO_PUBLIC_MOCK`, into `dist-production/`), enters the demo from
+onboarding, walks every screen asserting no error banner and no off-page
+network request, exercises the main actions, then exits the demo
+(`SHOTS_DIR=… npm run check:demo` also saves a screenshot per screen).
 
 ### Pre-seeding a connection (CI / e2e / kiosk)
 

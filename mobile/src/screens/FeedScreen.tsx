@@ -6,7 +6,7 @@
  */
 import { useNavigation } from '@react-navigation/native';
 import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, Linking, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { listFeed, markFeedRead, dismissFeedItem } from '../api/client';
 import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StaleNote } from '../components/ui';
@@ -19,6 +19,7 @@ import { usePolling } from '../util/usePolling';
 import { groupByDay, resolveFeedRef, feedSourceLabel, discussPrefix } from '../util/feed';
 import { requestBoardFocus } from '../store/boardFocus';
 import { useOnAwake, useWorkspaceState } from '../store/useWorkspaceState';
+import { openLink as openExternal } from '../util/openLink';
 
 type Nav = { navigate: (tab: string, opts?: object) => void };
 
@@ -110,7 +111,7 @@ export default function FeedScreen() {
           initial: false,
         });
       }
-      else if (target.kind === 'external') void Linking.openURL(target.url).catch(() => {});
+      else if (target.kind === 'external') void openExternal(target.url).catch(() => {});
       else if (target.kind === 'none') {
         // Nothing to open — an unparseable ref. Explicit so the check below
         // stays meaningful.

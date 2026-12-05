@@ -20,12 +20,31 @@
  */
 import { spawnSync } from 'node:child_process';
 
+// `--production` exports what the App Store build runs: NO build-time demo
+// flag and no seeded connection, so it boots to onboarding, and the only way
+// into demo mode is the runtime "Try the demo" button (check-demo.mjs). It
+// writes dist-production/ so it never clobbers the demo export in dist/.
+const production = process.argv.includes('--production');
+const passThrough = process.argv.slice(2).filter((a) => a !== '--production');
+const env = { ...process.env };
+if (production) {
+  delete env.EXPO_PUBLIC_MOCK;
+  delete env.EXPO_PUBLIC_HOST;
+  delete env.EXPO_PUBLIC_TOKEN;
+} else {
+  env.EXPO_PUBLIC_MOCK = '1';
+}
+
 const result = spawnSync(
   'npx',
-  ['expo', 'export', '--platform', 'web', '--clear', ...process.argv.slice(2)],
+  [
+    'expo', 'export', '--platform', 'web', '--clear',
+    ...(production ? ['--output-dir', 'dist-production'] : []),
+    ...passThrough,
+  ],
   {
     stdio: 'inherit',
-    env: { ...process.env, EXPO_PUBLIC_MOCK: '1' },
+    env,
     // npx is a shell script on Windows; without this the spawn fails outright.
     shell: process.platform === 'win32',
   },

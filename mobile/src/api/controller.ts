@@ -10,7 +10,7 @@
  * the admin API.
  */
 import { getConfig } from '../store/config';
-import { mockCapacity, mockWorkspaces } from '../mock/mockData';
+import { mockCapacity, mockSetWorkspaceRunning, mockWorkspaces } from '../mock/mockData';
 import { validateHost } from '../util/urlPolicy';
 import { ApiError } from './client';
 import type {
@@ -92,7 +92,7 @@ export async function pingController(): Promise<boolean> {
 export async function listControllerWorkspaces(): Promise<ControllerWorkspace[]> {
   if (getConfig().mock) {
     await delay(150);
-    return [...mockWorkspaces];
+    return mockWorkspaces.map((w) => ({ ...w }));
   }
   const r = await requestController<ControllerWorkspacesResponse>('/api/workspaces');
   return r.workspaces ?? [];
@@ -109,6 +109,7 @@ export async function getControllerCapacity(): Promise<ControllerCapacity> {
 export async function startWorkspace(user: string): Promise<void> {
   if (getConfig().mock) {
     await delay(200);
+    mockSetWorkspaceRunning(user, true);
     return;
   }
   await requestController(`/api/workspaces/${encodeURIComponent(user)}/start`, { method: 'POST' });
@@ -117,6 +118,7 @@ export async function startWorkspace(user: string): Promise<void> {
 export async function stopWorkspace(user: string): Promise<void> {
   if (getConfig().mock) {
     await delay(200);
+    mockSetWorkspaceRunning(user, false);
     return;
   }
   await requestController(`/api/workspaces/${encodeURIComponent(user)}/stop`, { method: 'POST' });

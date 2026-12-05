@@ -8,7 +8,6 @@ import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -39,6 +38,7 @@ import { useConfig } from '../store/useConfig';
 import { colors, font, radius, space } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { Button, Card, Label } from './ui';
+import { openLink } from '../util/openLink';
 
 function dialableSender(view: GatewayCredentialsView | null): string | null {
   if (!view || !view.sender_field) return null;
@@ -197,7 +197,7 @@ export function MessagingCard({ readOnly }: { readOnly?: boolean }) {
         stored securely on your workspace disk.
       </Text>
       {docsUrl ? (
-        <Pressable onPress={() => void Linking.openURL(docsUrl).catch(() => {})} hitSlop={6}>
+        <Pressable onPress={() => void openLink(docsUrl).catch(() => {})} hitSlop={6}>
           <Text style={styles.guideLink}>Provider setup guide ↗</Text>
         </Pressable>
       ) : null}
@@ -302,7 +302,7 @@ export function MessagingCard({ readOnly }: { readOnly?: boolean }) {
               title="Open in WhatsApp"
               variant="secondary"
               icon="logo-whatsapp"
-              onPress={() => void Linking.openURL(`https://wa.me/${sender}?text=${encodeURIComponent(code.code)}`).catch(() => {})}
+              onPress={() => void openLink(`https://wa.me/${sender}?text=${encodeURIComponent(code.code)}`).catch(() => {})}
               style={{ marginTop: space.sm }}
             />
           ) : (

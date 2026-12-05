@@ -9,7 +9,7 @@ import { DesktopEmbed } from '../desktop/DesktopEmbed';
 import { colors } from '../theme';
 
 export interface WebViewProps {
-  source?: { uri: string; headers?: Record<string, string> };
+  source?: { uri?: string; html?: string; headers?: Record<string, string> };
   style?: ViewStyle | ViewStyle[];
   onLoadEnd?: () => void;
   onError?: (e: { nativeEvent: { description: string } }) => void;
@@ -55,7 +55,18 @@ export const WebView = React.forwardRef<{ reload: () => void }, WebViewProps>(
 
     return (
       <View style={[styles.wrap, style as ViewStyle]}>
-        {source?.uri ? (
+        {source?.html !== undefined ? (
+          // Inline HTML (the demo's app preview). Sandboxed: its scripts run
+          // in an opaque origin with no access to the app around it.
+          // eslint-disable-next-line react/no-unknown-property
+          <iframe
+            ref={frameRef}
+            srcDoc={source.html}
+            sandbox="allow-scripts"
+            style={{ border: 0, width: '100%', height: '100%', background: colors.bg }}
+            onLoad={() => onLoadEnd?.()}
+          />
+        ) : source?.uri ? (
           // eslint-disable-next-line react/no-unknown-property
           <iframe
             ref={frameRef}
