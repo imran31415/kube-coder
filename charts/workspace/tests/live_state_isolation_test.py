@@ -180,9 +180,19 @@ class LeakedThreadTests(unittest.TestCase):
         out = io.StringIO()
         result = unittest.TextTestRunner(stream=out, verbosity=0).run(suite)
         self.assertTrue(result.wasSuccessful(), out.getvalue())
-        time.sleep(0.2)
-        leaked = [t.name for t in self._prompt_threads() - before]
-        self.assertEqual(leaked, [], 'a prompt-delivery thread outlived its test')
+        # A delivery thread a slow runner schedules late can reach the real
+        # pane wait after the suite's patches are gone. That wait is bounded
+        # (floor + PANE_GONE_STRIKES polls once the session reads as gone,
+        # a few seconds), and the bound is what this guards: a thread still
+        # alive well past it is the unbounded 45-second leak. A fixed 0.2 s
+        # sleep failed on CI whenever such a thread was merely late.
+        deadline = time.monotonic() + 10
+        leaked = self._prompt_threads() - before
+        while leaked and time.monotonic() < deadline:
+            time.sleep(0.1)
+            leaked = self._prompt_threads() - before
+        self.assertEqual([t.name for t in leaked], [],
+                         'a prompt-delivery thread outlived its test')
 
     def test_the_wait_gives_up_once_the_session_reads_as_gone(self):
         # The bound that makes any future leak survivable: a failed capture is
