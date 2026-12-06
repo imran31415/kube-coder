@@ -373,16 +373,16 @@ export default function HypervisorScreen() {
   // often what was open when the workspace slept. Loaded once only, a wake left
   // it with no threads, no agent picker and a red "Your workspace is asleep."
   // until the app was restarted — which read as the wake not working.
+  const prevDefaultRef = useRef<string | undefined>(undefined);
   const loadBasics = useCallback(() => {
     void getHypervisorConfig()
       .then((c) => {
+        const prevDef = prevDefaultRef.current;
+        prevDefaultRef.current = c.defaultAssistant;
         setConfig(c);
-        // Seed the new-chat assistant picker with the workspace default.
-        setSelectedAssistant((prev) => prev ?? c.defaultAssistant);
-        // Seed the new-chat model to that assistant's default (first of its
-        // `models`) now that the per-assistant lists are loaded (#308).
-        setSelectedModel((prev) => prev || modelsFor(c, c.defaultAssistant)[0] || '');
-        // Seed the folder picker with the server default (HYPERVISOR_WORKDIR).
+        const switched = Boolean(prevDef && prevDef !== c.defaultAssistant);
+        setSelectedAssistant((prev) => (!prev || (switched && prev === prevDef) ? c.defaultAssistant : prev));
+        setSelectedModel((prev) => (!prev || switched ? modelsFor(c, c.defaultAssistant)[0] || '' : prev));
         setSelectedWorkdir((prev) => prev || c.workdir || '');
       })
       .catch((e) => {

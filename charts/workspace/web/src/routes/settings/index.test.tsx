@@ -58,16 +58,17 @@ describe('SettingsRoute shell (#439)', () => {
     currentPath.value = '/settings';
   });
 
-  it('renders General at /settings: appearance, category cards, diagnostics — no sections', () => {
+  it('renders General at /settings: appearance, default agent, category cards, diagnostics', () => {
     renderAt('/settings');
     expect(screen.getByText('Appearance')).toBeInTheDocument();
+    expect(screen.getByTestId('sec-default-agent')).toBeInTheDocument();
     expect(screen.getByText('Diagnostics')).toBeInTheDocument();
     // Category cards link to every sub-page.
     const cardTitles = Array.from(document.querySelectorAll('.settings-cat-title')).map(
       (el) => el.textContent,
     );
     expect(cardTitles).toEqual(['Account', 'Providers', 'Integrations', 'Workspace']);
-    for (const id of ALL_SECTIONS) {
+    for (const id of ALL_SECTIONS.filter((s) => s !== 'sec-default-agent')) {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
     expect(activePill()).toBe('General');
@@ -126,7 +127,8 @@ describe('SettingsRoute shell (#439)', () => {
   it('falls back to General for an unknown sub-route', () => {
     renderAt('/settings/nope');
     expect(screen.getByText('Appearance')).toBeInTheDocument();
-    for (const id of ALL_SECTIONS) {
+    expect(screen.getByTestId('sec-default-agent')).toBeInTheDocument();
+    for (const id of ALL_SECTIONS.filter((s) => s !== 'sec-default-agent')) {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
   });

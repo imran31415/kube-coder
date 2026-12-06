@@ -227,11 +227,13 @@ function GeneralPage({ isMobile }: { isMobile: boolean }) {
     <>
       <CategoryList />
       <AppearanceSection />
+      <DefaultAgentSection />
       <DiagnosticsSection />
     </>
   ) : (
     <>
       <AppearanceSection />
+      <DefaultAgentSection />
       <CategoryList />
       <DiagnosticsSection />
     </>

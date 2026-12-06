@@ -29,6 +29,7 @@ import {
   assistantNeedsDisclosure,
   assistantMissingKey,
   setSelectedAssistant,
+  applyDefaultAssistant,
   setActiveThreadModel,
   setActiveThreadEffort,
   setActiveThreadProject,
@@ -58,7 +59,8 @@ import {
   stopProjectsPolling,
 } from '../../store/projects';
 import { serverMode } from '../../store/server-mode';
-import { railCollapsed } from '../../store/ui';
+import { setDefaultAssistant } from '../../api/defaultAssistant';
+import { pushToast, railCollapsed } from '../../store/ui';
 import { ctoHandoff } from '../../store/feed';
 import { justOnboarded } from '../../store/onboarding';
 import { refreshClaudeReady } from '../../store/claude';
@@ -892,6 +894,35 @@ export function HypervisorRoute() {
               hint: [a.free ? 'free' : '', a.model || ''].filter(Boolean).join(' · '),
             }))}
           />
+          {!activeThreadId.value &&
+            !cfg?.readOnly &&
+            !agentMissingKey &&
+            selectedAssistant.value &&
+            selectedAssistant.value !== (cfg?.defaultAssistant || 'claude') && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  const chosen = selectedAssistant.value;
+                  void setDefaultAssistant(chosen)
+                    .then((r) => {
+                      applyDefaultAssistant(r.effective);
+                      const lbl =
+                        (cfg?.assistants ?? []).find((a) => a.id === r.effective)?.label ||
+                        r.effective;
+                      pushToast(`Default harness set to ${lbl}`, { kind: 'success' });
+                    })
+                    .catch((err) => {
+                      pushToast(
+                        err instanceof Error ? err.message : 'Could not update default harness',
+                        { kind: 'danger' },
+                      );
+                    });
+                }}
+              >
+                Set as default
+              </Button>
+            )}
           {activeThreadId.value && <span class="muted">Start a new chat to change agents.</span>}
           {/* Installed but unauthenticated (#702) — the entry is offered so the
               user can find it, and says what it wants instead of opening a chat

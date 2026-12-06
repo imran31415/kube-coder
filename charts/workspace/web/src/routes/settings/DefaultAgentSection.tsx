@@ -4,6 +4,7 @@ import { listAssistants, type AssistantOption } from '../../api/tasks';
 import { assistantMarker, isAssistantReady } from '../../util/assistantReady';
 import { Pill } from '../../components/primitives/Pill';
 import { pushToast } from '../../store/ui';
+import { applyDefaultAssistant } from '../../store/hypervisor';
 import '../../components/AssistantPicker.css';
 
 /**
@@ -42,6 +43,7 @@ export function DefaultAgentSection() {
         effective: r.effective,
         workspace_default: r.workspace_default,
       });
+      applyDefaultAssistant(r.effective);
       pushToast(`New chats now start on ${labelOf(r.effective)}`, { kind: 'success' });
       // Readiness / default flags may have changed with it.
       void listAssistants().then(setAssistants).catch(() => {});
