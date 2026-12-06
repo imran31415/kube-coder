@@ -15,6 +15,7 @@ vi.mock('../../api/defaultAssistant', () => ({
 vi.mock('../../api/tasks', () => ({ listAssistants: api.list }));
 
 import { DefaultAgentSection } from './DefaultAgentSection';
+import { config, selectedAssistant } from '../../store/hypervisor';
 
 const ASSISTANTS = [
   { id: 'claude', label: 'Claude Code', ready: true, default: true },
@@ -81,6 +82,28 @@ describe('DefaultAgentSection', () => {
     await waitFor(() => expect(api.set).toHaveBeenCalled());
     await waitFor(() => expect(select().disabled).toBe(false));
     expect(select().value).toBe('');
+  });
+
+  it('syncs the live Hypervisor store immediately on save (#994)', async () => {
+    config.value = {
+      enabled: true,
+      defaultAssistant: 'claude',
+      workdir: '/home/dev',
+      readOnly: false,
+      assistants: [],
+    };
+    selectedAssistant.value = 'claude';
+    api.set.mockResolvedValue({
+      ok: true,
+      default_assistant: 'antigravity',
+      effective: 'antigravity',
+      workspace_default: 'claude',
+    });
+    render(<DefaultAgentSection />);
+    await screen.findByText('Default agent');
+    fireEvent.change(select(), { target: { value: 'antigravity' } });
+    await waitFor(() => expect(config.value?.defaultAssistant).toBe('antigravity'));
+    expect(selectedAssistant.value).toBe('antigravity');
   });
 
   it('renders nothing when the endpoint is unavailable', async () => {

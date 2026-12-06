@@ -157,6 +157,19 @@ export function setSelectedAssistant(assistantId: string): void {
   selectedEffort.value = assistantEffortDefault(assistantId);
 }
 
+/** Sync an updated default assistant from Settings or the inline "Set as default"
+ *  button into the live Hypervisor store so new chats pick it up immediately (#994). */
+export function applyDefaultAssistant(nextDefault: string): void {
+  const next = nextDefault || 'claude';
+  const prevDefault = config.value ? config.value.defaultAssistant || 'claude' : null;
+  if (config.value) {
+    config.value = { ...config.value, defaultAssistant: next };
+  }
+  if (!selectedAssistant.value || (prevDefault && selectedAssistant.value === prevDefault)) {
+    setSelectedAssistant(next);
+  }
+}
+
 /** A project's stored assistant configuration (#483/#362) — the three fields on
  *  the project record, absent/'' meaning "inherit the workspace default". */
 export interface ProjectDefaults {
