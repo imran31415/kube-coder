@@ -32,6 +32,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.lightbox-size {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
 .lightbox-count {
   flex: none;
   font-family: var(--font-mono);
@@ -79,6 +84,130 @@
 .lightbox-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .lightbox-nav.is-prev { left: var(--size-3); }
 .lightbox-nav.is-next { right: var(--size-3); }
+
+/* ── Document slides ─────────────────────────────────────────────────────
+   Text and PDF slides get a large fixed box so stepping between them doesn't
+   resize the dialog; the info card stays compact. The on-screen arrows sit in
+   side gutters instead of over the text. */
+.modal-dialog.lightbox.is-text,
+.modal-dialog.lightbox.is-pdf { width: min(1100px, calc(100vw - 32px)); }
+.lightbox-stage.is-doc { padding: var(--size-3) 64px; align-items: stretch; }
+.modal-dialog.lightbox.is-none .lightbox-stage.is-doc { align-items: center; padding-block: var(--size-5); }
+.lightbox-doc {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.lightbox-text,
+.lightbox-pdf {
+  height: min(900px, calc(100dvh - 32px - 49px - 2 * var(--size-3)));
+}
+@supports not (height: 100dvh) {
+  .lightbox-text,
+  .lightbox-pdf { height: min(900px, calc(100vh - 32px - 49px - 2 * var(--size-3))); }
+}
+.lightbox-text {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+.lightbox-doc-note {
+  flex: none;
+  padding: 6px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.lightbox-text-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--size-3) var(--size-4);
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--text);
+  /* Wrap long lines: no sideways scroll, and ←/→ stay free for paging. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.lightbox-text-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lightbox-pdf {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.lightbox-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--size-2);
+  max-width: 420px;
+  margin: 0 auto;
+  padding: var(--size-5) var(--size-4);
+  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.lightbox-pdf .lightbox-info { margin-top: var(--size-6); }
+.lightbox-info-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-lg);
+  color: var(--text-muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.lightbox-info-name {
+  max-width: 100%;
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.lightbox-info-meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.lightbox-info-note {
+  margin: var(--size-1) 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.lightbox-info-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--size-1);
+  font-size: var(--text-sm);
+  color: var(--accent);
+}
+
+/* Phones: no room for side gutters, so the doc fills the width and the arrows
+   drop to the bottom corners; the text pane pads its end so the last lines
+   can scroll clear of them. */
+@media (max-width: 600px) {
+  .lightbox-stage.is-doc { padding: var(--size-2); }
+  .lightbox-stage.is-doc .lightbox-nav {
+    top: auto;
+    bottom: calc(var(--size-2) + 8px);
+    transform: none;
+  }
+  .lightbox-stage.is-doc .lightbox-nav.is-prev { left: calc(var(--size-2) + 8px); }
+  .lightbox-stage.is-doc .lightbox-nav.is-next { right: calc(var(--size-2) + 8px); }
+  .lightbox-text-body { padding: var(--size-3) var(--size-3) 64px; }
+  .modal-dialog.lightbox.is-none .lightbox-stage.is-doc { padding: var(--size-4) var(--size-3) 72px; }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .modal-dialog.lightbox { animation: lightbox-in var(--motion-fast); }

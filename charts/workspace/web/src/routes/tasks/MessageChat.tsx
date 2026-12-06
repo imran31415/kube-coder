@@ -202,7 +202,7 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
     });
   }
 
-  const imageItems: PreviewItem[] = attachments.map((a) => ({ id: a.id, name: a.name, src: a.previewUrl }));
+  const imageItems: PreviewItem[] = attachments.map((a) => ({ id: a.id, name: a.name, src: a.previewUrl, size: a.file?.size }));
   const preview = useAttachmentPreview(imageItems, {
     onRemove: removeAttachment,
     fallbackFocus: () => inputRef.current,

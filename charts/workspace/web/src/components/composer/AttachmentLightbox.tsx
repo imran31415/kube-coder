@@ -2,15 +2,15 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import { Modal } from '../Modal';
 import { Button } from '../primitives/Button';
 import { Icon } from '../Icon';
+import { formatBytes } from '../../util/formatBytes';
+import { DocPreview, type DocSlide } from './DocPreview';
 import './AttachmentLightbox.css';
 
-/** One previewable image: a composer attachment's object URL, or a transcript
- *  image's served URL. */
-export interface PreviewItem {
-  id: string;
-  name: string;
-  src: string;
-}
+/** One slide: an image (a composer attachment's object URL, or a transcript
+ *  image's served URL) or a non-image attachment shown by <DocPreview>. */
+export type PreviewItem =
+  | { id: string; kind?: 'image'; name: string; src: string; size?: number }
+  | ({ id: string; kind: 'doc' } & DocSlide);
 
 export interface AttachmentLightboxProps {
   items: PreviewItem[];
@@ -23,12 +23,12 @@ export interface AttachmentLightboxProps {
 }
 
 /**
- * Full-size preview of an attached (or sent) image. Built on the shared
+ * Full-size preview of an attached (or sent) image or document. Built on the shared
  * <Modal>, so it inherits the focus trap, Esc-to-close, scroll lock, inert
  * background and focus return to the trigger every other dialog has. Adds
- * ←/→ (and on-screen arrows) between images, a "2 of 4" counter, and an
- * optional Remove so a wrong or doubled screenshot can be dropped from the
- * same place it was spotted.
+ * ←/→ (and on-screen arrows) through every attachment in order, images and
+ * docs together, a "2 of 4" counter, and an optional Remove so a wrong or
+ * doubled file can be dropped from the same place it was spotted.
  */
 export function AttachmentLightbox({ items, openId, onNavigate, onClose, onRemove }: AttachmentLightboxProps) {
   const headingId = useId();
@@ -36,6 +36,11 @@ export function AttachmentLightbox({ items, openId, onNavigate, onClose, onRemov
   const item = index >= 0 ? items[index] : null;
   const open = !!item;
   const many = items.length > 1;
+  const doc = item?.kind === 'doc' ? item : null;
+  // Sizes the dialog per slide type: a text pane or PDF wants a big fixed box,
+  // the info card a small one, an image its own size.
+  const docClass = doc ? ` is-doc is-${doc.file ? doc.preview : 'none'}` : '';
+  const size = item ? (item.kind === 'doc' ? (item.size ?? item.file?.size) : item.size) : undefined;
 
   function step(delta: number) {
     if (!many || index < 0) return;
@@ -60,13 +65,14 @@ export function AttachmentLightbox({ items, openId, onNavigate, onClose, onRemov
   }, [open]);
 
   return (
-    <Modal open={open} onClose={onClose} labelledBy={headingId} width={1600} class="lightbox">
+    <Modal open={open} onClose={onClose} labelledBy={headingId} width={1600} class={`lightbox${docClass}`}>
       {item && (
         <>
           <div class="lightbox-head">
             <h2 id={headingId} class="lightbox-name" title={item.name}>
               {item.name}
             </h2>
+            {size != null && <span class="lightbox-size">{formatBytes(size)}</span>}
             {many && (
               <span class="lightbox-count" aria-live="polite">
                 {index + 1} of {items.length}
@@ -85,19 +91,23 @@ export function AttachmentLightbox({ items, openId, onNavigate, onClose, onRemov
           </div>
           {/* Clicking the empty stage around the picture closes, like the scrim. */}
           <div
-            class="lightbox-stage"
+            class={`lightbox-stage${doc ? ' is-doc' : ''}`}
             onClick={(e) => {
               if (e.target === e.currentTarget) onClose();
             }}
           >
             {many && (
-              <button type="button" class="lightbox-nav is-prev" onClick={() => step(-1)} aria-label="Previous image" title="Previous (←)">
+              <button type="button" class="lightbox-nav is-prev" onClick={() => step(-1)} aria-label="Previous attachment" title="Previous (←)">
                 <Icon name="chevron-left" size={20} />
               </button>
             )}
-            <img class="lightbox-img" src={item.src} alt={item.name} />
+            {item.kind === 'doc' ? (
+              <DocPreview key={item.id} slide={item} />
+            ) : (
+              <img class="lightbox-img" src={item.src} alt={item.name} />
+            )}
             {many && (
-              <button type="button" class="lightbox-nav is-next" onClick={() => step(1)} aria-label="Next image" title="Next (→)">
+              <button type="button" class="lightbox-nav is-next" onClick={() => step(1)} aria-label="Next attachment" title="Next (→)">
                 <Icon name="chevron-right" size={20} />
               </button>
             )}

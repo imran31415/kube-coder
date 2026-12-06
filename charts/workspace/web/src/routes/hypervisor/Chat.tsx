@@ -54,6 +54,7 @@ import {
   filesFromClipboard,
   uploadTaskFile,
   screenDuplicates,
+  docPreviewKind,
   ATTACH_ACCEPT,
 } from '../tasks/imageAttach';
 import { pushToast } from '../../store/ui';
@@ -75,14 +76,16 @@ import {
  *  it — same mechanism as the Build tab: upload, then the file's absolute path
  *  is appended to the outgoing message and Claude reads it by path. Images get
  *  an object-URL thumbnail; other allowed types (pdf/md/txt/csv/code/…) render
- *  as an icon + filename chip. */
+ *  as an icon + filename pill. Both open the attachment lightbox. */
 interface Attachment {
   id: string;
   name: string;
   kind: 'image' | 'file';
   /** Object URL for the thumbnail — images only. */
   previewUrl?: string;
-  /** The picked/pasted file, kept for the byte-identical duplicate check. */
+  /** The picked/pasted file: the byte-identical duplicate check hashes it and
+   *  the lightbox reads doc previews from it. Optional — without it a doc
+   *  previews as an info card. */
   file?: File;
   path?: string;
   status: 'uploading' | 'ready' | 'error';
@@ -845,11 +848,22 @@ export function Chat({
   // ResizeObserver below.
   const sizer = useComposerSize({ textareaRef: taRef, paneRef, composerRef: formRef, value: draft });
 
-  // Click a thumbnail → full-size preview with prev/next and Remove.
-  const imageItems: PreviewItem[] = attachments
-    .filter((a) => a.kind === 'image' && a.previewUrl)
-    .map((a) => ({ id: a.id, name: a.name, src: a.previewUrl as string }));
-  const preview = useAttachmentPreview(imageItems, {
+  // Click a thumbnail or a doc pill → the lightbox, which steps through every
+  // attachment in order: images full size, docs as text / PDF / an info card.
+  const previewItems: PreviewItem[] = attachments.map((a) =>
+    a.kind === 'image' && a.previewUrl
+      ? { id: a.id, name: a.name, src: a.previewUrl, size: a.file?.size }
+      : {
+          id: a.id,
+          kind: 'doc',
+          name: a.name,
+          file: a.file,
+          size: a.file?.size,
+          type: a.file?.type,
+          preview: docPreviewKind({ name: a.name, type: a.file?.type }),
+        },
+  );
+  const preview = useAttachmentPreview(previewItems, {
     onRemove: removeAttachment,
     fallbackFocus: () => taRef.current,
   });
@@ -1501,10 +1515,15 @@ export function Chat({
                     <img src={a.previewUrl} alt="" />
                   </button>
                 ) : (
-                  <span class="hv-attachment-doc">
+                  <button
+                    type="button"
+                    class="hv-attachment-doc"
+                    aria-label={`Preview ${a.name}`}
+                    onClick={(e) => preview.open(a.id, e.currentTarget as HTMLElement)}
+                  >
                     <Icon name="files" size={16} />
                     <span class="hv-attachment-name">{a.name}</span>
-                  </span>
+                  </button>
                 )}
                 <button
                   type="button"

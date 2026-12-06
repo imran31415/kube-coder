@@ -97,6 +97,30 @@ export function isAllowedFile(f: File | null | undefined): f is File {
   return type === 'application/json' || type === 'application/pdf';
 }
 
+const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif', 'tiff']);
+/** Everything the attach flow accepts that is text on disk: the docs and
+ *  source-code extensions above (svg is XML), i.e. all but raster images,
+ *  pdf and zip. */
+const TEXT_EXTS = new Set([...ALLOWED_EXTS].filter((e) => !IMAGE_EXTS.has(e) && e !== 'pdf' && e !== 'zip'));
+const TEXT_MIMES = new Set([
+  'application/json', 'application/x-ndjson', 'application/xml', 'application/javascript',
+  'application/x-yaml', 'application/yaml', 'application/toml', 'application/x-sh', 'application/sql',
+]);
+
+/**
+ * How the composer lightbox can show a non-image attachment: its text read
+ * client-side, a PDF rendered from a blob URL, or neither (zip, an image the
+ * browser didn't type as one, anything unknown) — which gets an info card.
+ */
+export function docPreviewKind(f: { name?: string; type?: string }): 'text' | 'pdf' | 'none' {
+  const ext = extOf(f.name || '');
+  const type = (f.type || '').toLowerCase();
+  if (ext === 'pdf' || type === 'application/pdf') return 'pdf';
+  if (ext) return TEXT_EXTS.has(ext) ? 'text' : 'none';
+  if (type.startsWith('text/') || TEXT_MIMES.has(type)) return 'text';
+  return 'none';
+}
+
 /**
  * Resolve the on-disk extension for an uploaded file. PREFERS the original
  * filename's extension (a .pdf must stay .pdf or Claude reads it wrong), and
