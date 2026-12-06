@@ -169,7 +169,7 @@ export function warningsFor(data: WorktreeList | null, s: WorktreeSummary): Work
   if (s.heldBytes >= HELD_WARN_BYTES) {
     out.push({
       id: 'held', tone: 'warn',
-      text: `~${formatBytes(s.heldBytes)} sits in ${s.heldCount} worktree${s.heldCount === 1 ? '' : 's'} nobody is using — review what can go.`,
+      text: `~${formatBytes(s.heldBytes)} sits in ${s.heldCount} worktree${s.heldCount === 1 ? '' : 's'} nobody is using.`,
     });
   } else if (s.idleLeftovers > 0) {
     out.push({
@@ -211,6 +211,9 @@ export interface WorktreeGroup {
   items: WorktreeItem[];
 }
 
+/** More leftover folders than this and their group starts folded. */
+export const LEFTOVER_FOLD_AT = 10;
+
 const GROUPS: Omit<WorktreeGroup, 'items'>[] = [
   { id: 'review', title: 'Finished and no Build', collapsedByDefault: false },
   {
@@ -241,6 +244,10 @@ function groupOf(state: ItemState): WorktreeGroup['id'] {
  * Empty groups are dropped.
  */
 export function groupItems(items: WorktreeItem[]): WorktreeGroup[] {
-  return GROUPS.map((g) => ({ ...g, items: items.filter((it) => groupOf(it.state) === g.id) }))
-    .filter((g) => g.items.length > 0);
+  return GROUPS.map((g) => {
+    const mine = items.filter((it) => groupOf(it.state) === g.id);
+    // A pile of leftovers would bury everything below it; fold it.
+    const folded = g.collapsedByDefault || (g.id === 'leftover' && mine.length > LEFTOVER_FOLD_AT);
+    return { ...g, collapsedByDefault: folded, items: mine };
+  }).filter((g) => g.items.length > 0);
 }

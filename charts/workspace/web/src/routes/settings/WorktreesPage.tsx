@@ -48,7 +48,7 @@ function ItemDetails({ it }: { it: WorktreeItem }) {
   if (it.kind === 'leftover') {
     const { item } = it;
     return (
-      <dl class="wt-details">
+      <dl class="wtm-details">
         <dt>Path</dt><dd class="mono">{item.path}</dd>
         <dt>Contents</dt>
         <dd>{item.has_git ? 'Still a git checkout — may hold uncommitted work.' : 'Not a git checkout.'}</dd>
@@ -62,7 +62,7 @@ function ItemDetails({ it }: { it: WorktreeItem }) {
   const idle = formatDuration(row.idle_seconds);
   const kept = row.keep_reason && KEEP_REASON_LABEL[row.keep_reason];
   return (
-    <dl class="wt-details">
+    <dl class="wtm-details">
       <dt>Path</dt><dd class="mono">{row.path}</dd>
       {row.port ? <><dt>Port</dt><dd class="mono">{row.port}</dd></> : null}
       {it.state === 'idle' && idle ? <><dt>Idle</dt><dd>{idle}</dd></> : null}
@@ -99,12 +99,12 @@ function ItemRow({ it, wt, expanded, onToggle, checked, onCheck }: ItemRowProps)
     ? STATE_PILL[it.state as keyof typeof STATE_PILL]
     : { tone: 'warn' as const, label: it.item.live ? 'in use' : 'leftover' };
   const idle = it.state === 'idle' ? formatDuration(itemIdle(it)) : '';
-  const detailsId = `wt-details-${it.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  const detailsId = `wtm-details-${it.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
   return (
-    <li class={`wt-row ${expanded ? 'wt-row-open' : ''}`} data-state={it.state}>
-      <div class="wt-row-main">
+    <li class={`wtm-row ${expanded ? 'wtm-row-open' : ''}`} data-state={it.state}>
+      <div class="wtm-row-main">
         <MutatorOnly>
-          <span class="wt-row-check">
+          <span class="wtm-row-check">
             {onCheck && (
               <input
                 type="checkbox"
@@ -117,7 +117,7 @@ function ItemRow({ it, wt, expanded, onToggle, checked, onCheck }: ItemRowProps)
         </MutatorOnly>
         <button
           type="button"
-          class="wt-row-toggle"
+          class="wtm-row-toggle"
           aria-expanded={expanded}
           aria-controls={detailsId}
           aria-label={`${expanded ? 'Hide' : 'Show'} details for ${name}`}
@@ -125,12 +125,12 @@ function ItemRow({ it, wt, expanded, onToggle, checked, onCheck }: ItemRowProps)
         >
           <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
         </button>
-        <div class="wt-row-text">
-          <div class="wt-row-line">
-            <span class="wt-row-name mono">{name}</span>
+        <div class="wtm-row-text">
+          <div class="wtm-row-line">
+            <span class="wtm-row-name mono">{name}</span>
             <Pill tone={pill.tone} mono>{pill.label}</Pill>
           </div>
-          <div class="wt-row-meta muted">
+          <div class="wtm-row-meta muted">
             {size && <span class="mono">{size}</span>}
             {it.kind === 'worktree' && it.row.stat && it.row.stat.files_changed > 0 && (
               <span>{diffStatLabel(it.row.stat)}</span>
@@ -139,17 +139,17 @@ function ItemRow({ it, wt, expanded, onToggle, checked, onCheck }: ItemRowProps)
             {it.kind === 'worktree' && it.row.task_id && (
               <span><OwnerLink row={it.row} /></span>
             )}
-            {it.kind === 'worktree' && it.row.keep_reason === 'dirty' && <span class="wt-row-flag">uncommitted changes</span>}
+            {it.kind === 'worktree' && it.row.keep_reason === 'dirty' && <span class="wtm-row-flag">uncommitted changes</span>}
           </div>
         </div>
-        <div class="wt-row-actions">
+        <div class="wtm-row-actions">
           {it.kind === 'worktree'
             ? <RemoveButton row={it.row} wt={wt} />
             : <RemoveLeftoverButton item={it.item} wt={wt} />}
         </div>
       </div>
       {expanded && (
-        <div class="wt-row-details" id={detailsId}>
+        <div class="wtm-row-details" id={detailsId}>
           <ItemDetails it={it} />
         </div>
       )}
@@ -200,7 +200,7 @@ export function WorktreesPage() {
     })));
   }
   const renderRows = (list: WorktreeItem[]) => (
-    <ul class="wt-list">
+    <ul class="wtm-list">
       {list.map((it) => (
         <ItemRow
           key={it.key}
@@ -226,9 +226,9 @@ export function WorktreesPage() {
 
   const settingsHref = '/settings/workspace';
   return (
-    <div class="wt-page">
+    <div class="wtm-page">
       <a
-        class="wt-back"
+        class="wtm-back"
         href={routeHref(`${settingsHref}#worktrees`)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
@@ -239,16 +239,16 @@ export function WorktreesPage() {
         <Icon name="chevron-left" size={14} /> Workspace settings
       </a>
 
-      <section class="settings-section wt-head">
+      <section class="settings-section wtm-head">
         <h2 class="settings-section-title">
           Worktrees
           <WorktreeStatPills wt={wt} />
         </h2>
-        {data?.available && items.length > 0 && <p class="wt-counts">{countsLine(summary)}</p>}
+        {data?.available && items.length > 0 && <p class="wtm-counts">{countsLine(summary)}</p>}
         {warnings.length > 0 && (
-          <ul class="wt-warnings">
+          <ul class="wtm-warnings">
             {warnings.map((w) => (
-              <li key={w.id} class={`wt-warning wt-warning-${w.tone}`}>
+              <li key={w.id} class={`wtm-warning wtm-warning-${w.tone}`}>
                 <Icon name="info" size={14} /> {w.text}
               </li>
             ))}
@@ -268,26 +268,26 @@ export function WorktreesPage() {
       </section>
 
       {data?.available && (
-        <section class="settings-section wt-body">
-          <div class="wt-toolbar" role="toolbar" aria-label="Worktree filters and actions">
-            <div class="wt-chips" role="group" aria-label="Filter by state">
+        <section class="settings-section wtm-body">
+          <div class="wtm-toolbar" role="toolbar" aria-label="Worktree filters and actions">
+            <div class="wtm-chips" role="group" aria-label="Filter by state">
               {FILTERS.map((f) => {
                 const n = f.id === 'all' ? items.length : summary.counts[f.id];
                 return (
                   <button
                     key={f.id}
                     type="button"
-                    class={`wt-chip ${filter === f.id ? 'wt-chip-active' : ''}`}
+                    class={`wtm-chip ${filter === f.id ? 'wtm-chip-active' : ''}`}
                     aria-pressed={filter === f.id}
                     onClick={() => setFilter(f.id)}
                   >
-                    {f.label} <span class="wt-chip-n">{n}</span>
+                    {f.label} <span class="wtm-chip-n">{n}</span>
                   </button>
                 );
               })}
             </div>
-            <div class="wt-toolbar-end">
-              <label class="wt-sort">
+            <div class="wtm-toolbar-end">
+              <label class="wtm-sort">
                 <span class="muted">Sort</span>
                 <select
                   value={sort}
@@ -312,8 +312,8 @@ export function WorktreesPage() {
 
           {selectable.length > 0 && (
             <MutatorOnly>
-              <div class="wt-bulk">
-                <label class="wt-bulk-label">
+              <div class="wtm-bulk">
+                <label class="wtm-bulk-label">
                   <input
                     type="checkbox"
                     checked={allChosen}
@@ -338,26 +338,26 @@ export function WorktreesPage() {
           )}
 
           {items.length === 0 ? (
-            <p class="settings-row-hint muted wt-empty">No worktrees yet.</p>
+            <p class="settings-row-hint muted wtm-empty">No worktrees yet.</p>
           ) : visible.length === 0 ? (
-            <p class="settings-row-hint muted wt-empty">Nothing in this state.</p>
+            <p class="settings-row-hint muted wtm-empty">Nothing in this state.</p>
           ) : filter === 'all' ? (
             groupItems(visible).map((g) => {
               const isOpen = groupOpen[g.id] ?? !g.collapsedByDefault;
               const bytes = formatBytes(g.items.reduce((a, it) => a + itemSize(it), 0) || null);
               return (
-                <div class="wt-group" key={g.id} data-group={g.id}>
+                <div class="wtm-group" key={g.id} data-group={g.id}>
                   <button
                     type="button"
-                    class="wt-group-head"
+                    class="wtm-group-head"
                     aria-expanded={isOpen}
                     onClick={() => setGroupOpen((p) => ({ ...p, [g.id]: !isOpen }))}
                   >
                     <Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={14} />
-                    <span class="wt-group-title">{g.title}</span>
+                    <span class="wtm-group-title">{g.title}</span>
                     <span class="muted">{g.items.length}{bytes ? ` · ${bytes}` : ''}</span>
                   </button>
-                  {isOpen && g.hint && <p class="settings-row-hint muted wt-group-hint">{g.hint}</p>}
+                  {isOpen && g.hint && <p class="settings-row-hint muted wtm-group-hint">{g.hint}</p>}
                   {isOpen && renderRows(g.items)}
                 </div>
               );

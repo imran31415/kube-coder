@@ -48,7 +48,7 @@ const leftover = (i: number): WorktreeLeftover => ({
   repo: 'app', slug: `gone-${i}`, path: `/w/app/gone-${i}`, has_git: false, modified_at: 1, live: false, size_bytes: MB,
 });
 
-const status = () => document.querySelector('.wt-card-status')!;
+const status = () => document.querySelector('.wtm-card-status')!;
 
 beforeEach(() => {
   serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
@@ -76,9 +76,9 @@ describe('Worktrees summary card (#977)', () => {
   });
 
   it('keeps the same shape with 0 or 50 worktrees — it never lists them', async () => {
-    const shape = () => Array.from(document.querySelector('.wt-card')!.children)
+    const shape = () => Array.from(document.querySelector('.wtm-card')!.children)
       // Same elements in the same order; only the status line's tone may differ.
-      .map((el) => `${el.tagName}.${el.className.replace(/ wt-card-status-\w+/, '')}`);
+      .map((el) => `${el.tagName}.${el.className.replace(/ wtm-card-status-\w+/, '')}`);
 
     listMock.mockResolvedValueOnce(list([]));
     const empty = render(<WorktreesSummaryCard />);
@@ -91,7 +91,7 @@ describe('Worktrees summary card (#977)', () => {
     render(<WorktreesSummaryCard />);
     await screen.findByText('50 finished · 2 leftovers');
     expect(shape()).toEqual(emptyShape);
-    expect(document.querySelectorAll('.wt-row, .settings-sub-row')).toHaveLength(0);
+    expect(document.querySelectorAll('.wtm-row, .settings-sub-row')).toHaveLength(0);
     expect(screen.queryByText('kc/t-1')).not.toBeInTheDocument();
   });
 
@@ -100,7 +100,7 @@ describe('Worktrees summary card (#977)', () => {
     listMock.mockResolvedValue(list(rows, { leftovers: [leftover(1)] }));
     render(<WorktreesSummaryCard />);
     await waitFor(() => expect(status()).toHaveTextContent(/At the worktree limit \(20 \/ 20\)/));
-    expect(status()).toHaveClass('wt-card-status-danger');
+    expect(status()).toHaveClass('wtm-card-status-danger');
     // ~2 GB in finished worktrees is also worth saying — in the tooltip.
     expect(status()).toHaveTextContent('(+1 more)');
     expect(status().getAttribute('title')).toMatch(/~2\.0 GB sits in 21 worktrees nobody is using/);

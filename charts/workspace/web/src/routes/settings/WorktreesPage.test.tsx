@@ -79,7 +79,7 @@ function cand(slug: string, over: Partial<CleanupCandidate> = {}): CleanupCandid
 }
 
 /** Branch names of the visible rows, top to bottom. */
-const rowNames = () => Array.from(document.querySelectorAll('.wt-row-name')).map((el) => el.textContent);
+const rowNames = () => Array.from(document.querySelectorAll('.wtm-row-name')).map((el) => el.textContent);
 
 beforeEach(() => {
   serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
@@ -92,7 +92,7 @@ describe('Worktrees page (#977)', () => {
     render(<WorktreesPage />);
     await screen.findByText('kc/big');
     expect(screen.getByText('1 running · 1 idle · 2 finished · 1 no Build · 1 made by hand · 1 leftover')).toBeInTheDocument();
-    const groups = Array.from(document.querySelectorAll('.wt-group')).map((g) => g.getAttribute('data-group'));
+    const groups = Array.from(document.querySelectorAll('.wtm-group')).map((g) => g.getAttribute('data-group'));
     expect(groups).toEqual(['review', 'leftover', 'manual', 'running']);
     // Finished and no-Build, biggest first; running ones hidden until opened.
     expect(rowNames()).toEqual(['kc/big', 'kc/orph', 'kc/small', 't-gone', 'kc/hand']);
@@ -288,7 +288,7 @@ describe('Worktrees page (#977)', () => {
   it('links back to Settings → Workspace', async () => {
     listMock.mockResolvedValue(list([]));
     render(<WorktreesPage />);
-    expect(await screen.findByText('No worktrees yet.', { selector: '.wt-empty' })).toBeInTheDocument();
+    expect(await screen.findByText('No worktrees yet.', { selector: '.wtm-empty' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('link', { name: /Workspace settings/ }));
     expect(currentPath.value).toBe('/settings/workspace');
   });

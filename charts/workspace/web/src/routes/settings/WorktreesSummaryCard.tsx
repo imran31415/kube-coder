@@ -36,25 +36,25 @@ export function WorktreesSummaryCard() {
     : available ? 'Nothing needs your attention.' : '';
 
   return (
-    <section class="settings-section wt-card">
+    <section class="settings-section wtm-card">
       <h2 class="settings-section-title">
         Worktrees
         <WorktreeStatPills wt={wt} />
       </h2>
-      <p class="wt-card-line wt-card-counts" title={counts}>{counts}</p>
+      <p class="wtm-card-line wtm-card-counts" title={counts}>{counts}</p>
       <p
-        class={`wt-card-line wt-card-status wt-card-status-${statusTone}`}
+        class={`wtm-card-line wtm-card-status wtm-card-status-${statusTone}`}
         role={top ? 'status' : undefined}
         title={warnings.map((w) => w.text).join('\n') || undefined}
       >
         {statusText && <Icon name={top ? 'info' : 'check'} size={14} />}
-        <span class="wt-card-status-text">{statusText}</span>
+        <span class="wtm-card-status-text">{statusText}</span>
       </p>
-      <p class="wt-card-line muted">
+      <p class="wtm-card-line muted">
         {available && (last ? `Last automatic cleanup ${last}. ` : 'Automatic cleanup has not run yet. ')}
         <IsolationDocsLink />
       </p>
-      <div class="wt-card-actions">
+      <div class="wtm-card-actions">
         <a
           class="btn btn-primary btn-md"
           href={routeHref(WORKTREES_PAGE_PATH)}

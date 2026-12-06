@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorktreeList, WorktreeRow } from '../../api/worktrees';
 import {
   HELD_WARN_BYTES,
+  LEFTOVER_FOLD_AT,
   LOW_DISK_BYTES,
   countsLine,
   groupItems,
@@ -70,5 +71,15 @@ describe('worktreesView thresholds (#977)', () => {
     expect(groupItems(items).map((g) => [g.id, g.items.length])).toEqual([
       ['review', 2], ['leftover', 1], ['manual', 1], ['running', 1],
     ]);
+    expect(groupItems(items).map((g) => g.collapsedByDefault)).toEqual([false, false, false, true]);
+  });
+
+  it('folds the leftovers group once it holds more than a handful', () => {
+    const many = Array.from({ length: LEFTOVER_FOLD_AT + 1 }, (_, i) => ({
+      repo: 'app', slug: `x${i}`, path: `/x${i}`, has_git: false, modified_at: 1, live: false,
+    }));
+    const groups = groupItems(toItems(list([row(1)], { leftovers: many })));
+    expect(groups.find((g) => g.id === 'leftover')?.collapsedByDefault).toBe(true);
+    expect(groups.find((g) => g.id === 'review')?.collapsedByDefault).toBe(false);
   });
 });
