@@ -3,6 +3,7 @@ from observability_logging import legacy_log
 from observability_http import ObservedHTTP
 from observability_metrics import ProcessCounters, REGISTRY
 from observability_logging import problem
+import app_probe
 import metrics_listener
 import poll_cache
 import http.server
@@ -11080,10 +11081,8 @@ class AppsManager:
 
     @classmethod
     def list_apps(cls):
-        """Merged list shown on the Applications page.
-
-        Order: pinned entries first (sorted by name), then discovered
-        entries that aren't pinned (sorted by port).
+        """Merged list shown on the Applications page: pinned entries first
+        (by name), then discovered ones (by port). `kind`/`owner`: app_probe.
         """
         listeners = {entry['port']: entry for entry in cls.parse_listen_ports()}
         pins = cls._load_pins()
@@ -11129,7 +11128,7 @@ class AppsManager:
                 'strip_prefix': False,
                 'addr': listeners[port].get('addr', ''),
             })
-        return rows
+        return app_probe.annotate(rows, listeners, cls.socket_owner_pids)
 
     @classmethod
     def is_proxyable(cls, port):

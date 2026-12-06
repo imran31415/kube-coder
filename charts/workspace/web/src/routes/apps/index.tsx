@@ -12,6 +12,8 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Modal } from '../../components/Modal';
 import {
   type AppEntry,
+  appSection,
+  kindReason,
   listApps,
   pinApp,
   unpinApp,
@@ -74,6 +76,11 @@ function AppsList() {
   const [confirmUnpin, setConfirmUnpin] = useState<AppEntry | null>(null);
 
   const rows = apps.value;
+  const webRows = rows.filter((a) => appSection(a) === 'web');
+  const otherRows = rows.filter((a) => appSection(a) === 'other');
+  const internalRows = rows.filter((a) => appSection(a) === 'internal');
+  const pinFromRow = (a: AppEntry) =>
+    setPinDraft({ port: String(a.port), name: a.name, strip_prefix: false });
   return (
     <div class="route route-apps">
       <header class="route-header route-header-with-action">
@@ -108,16 +115,56 @@ function AppsList() {
           description="Start a local server on this workspace (e.g. python3 -m http.server 8000, npm run dev) and it'll appear here. Pin a port to keep it listed even when stopped."
         />
       ) : (
-        <ul class="apps-list" aria-label="Applications">
-          {rows.map((a) => (
-            <AppRow
-              key={a.port}
-              app={a}
-              canEmbed={!unavailable.value}
-              onUnpin={() => setConfirmUnpin(a)}
-            />
-          ))}
-        </ul>
+        <>
+          <section class="apps-section" aria-labelledby="apps-web-title">
+            <h2 class="apps-section-title" id="apps-web-title">Web apps</h2>
+            {loaded.value && webRows.length === 0 ? (
+              <EmptyState
+                icon={<Icon name="link" size={24} />}
+                title="No web apps running"
+                description="Start a dev server or pin a port."
+              />
+            ) : (
+              <ul class="apps-list" aria-label="Web apps">
+                {webRows.map((a) => (
+                  <AppRow
+                    key={a.port}
+                    app={a}
+                    canEmbed={!unavailable.value}
+                    onUnpin={() => setConfirmUnpin(a)}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {otherRows.length > 0 && (
+            <section class="apps-section" aria-labelledby="apps-other-title">
+              <h2 class="apps-section-title" id="apps-other-title">Other services</h2>
+              <p class="apps-section-hint muted">
+                Listening, but nothing here serves a web page. Pin one to
+                treat it as a web app anyway.
+              </p>
+              <ServiceTable rows={otherRows} label="Other services" onPin={pinFromRow} />
+            </section>
+          )}
+
+          {internalRows.length > 0 && (
+            <details class="apps-section apps-internals">
+              <summary class="apps-internals-summary">
+                Agent &amp; tool internals{' '}
+                <span class="muted">
+                  · {internalRows.length} agent {internalRows.length === 1 ? 'port' : 'ports'}
+                </span>
+              </summary>
+              <p class="apps-section-hint muted">
+                Ports the agent CLIs running in this workspace hold for
+                themselves. Nothing to open here.
+              </p>
+              <ServiceTable rows={internalRows} label="Agent and tool internals" onPin={pinFromRow} />
+            </details>
+          )}
+        </>
       )}
 
       {pinDraft && (
@@ -173,6 +220,13 @@ function AppRow({
           {app.name || <span class="muted">port {app.port}</span>}
           {app.pinned && <Pill tone="info">pinned</Pill>}
           <StatusPill status={app.status} />
+          {/* A pin wins over the probe, but the probe's answer is still a
+              useful hint when it disagrees (#988). */}
+          {app.pinned && app.kind && app.kind !== 'web' && (
+            <Pill tone="neutral" title={`Detected: ${kindReason(app.kind)}`}>
+              {app.kind}
+            </Pill>
+          )}
         </div>
         <div class="apps-row-meta muted">
           :{app.port}
@@ -248,6 +302,79 @@ function AppRow({
         )}
       </div>
     </li>
+  );
+}
+
+/** Compact rows for listeners that are not web apps (#988): no Open
+ *  buttons, and the row says why. */
+function ServiceTable({
+  rows,
+  label,
+  onPin,
+}: {
+  rows: AppEntry[];
+  label: string;
+  onPin: (app: AppEntry) => void;
+}) {
+  return (
+    <table class="apps-svc" aria-label={label}>
+      <thead>
+        <tr>
+          <th scope="col">Port</th>
+          <th scope="col">Process</th>
+          <th scope="col" class="apps-svc-bind">Bind</th>
+          <th scope="col">Kind</th>
+          <th scope="col"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((a) => (
+          <tr key={a.port} data-port={a.port}>
+            <td class="apps-svc-port">:{a.port}</td>
+            <td class="apps-svc-proc">
+              {a.owner ? (
+                <span class="apps-svc-comm" title={`pid ${a.owner.pid}`}>{a.owner.comm}</span>
+              ) : (
+                <span class="muted">unknown</span>
+              )}
+              {a.name && <span class="muted apps-svc-name"> · {a.name}</span>}
+            </td>
+            <td class="apps-svc-bind">{a.addr || '—'}</td>
+            <td>
+              <div class="apps-svc-kind">
+                {a.kind && <Pill tone="neutral">{a.kind}</Pill>}
+                <span class="apps-svc-reason muted">{kindReason(a.kind)}</span>
+              </div>
+            </td>
+            <td class="apps-svc-actions">
+              {a.kind === 'http' && serverMode.value.scansEnabled ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    requestedPort.value = a.port;
+                    navigate('/security');
+                  }}
+                  title="Check this service for security holes"
+                >
+                  Scan
+                </Button>
+              ) : null}
+              <MutatorOnly>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onPin(a)}
+                  title="Pin this port to treat it as a web app"
+                >
+                  Pin
+                </Button>
+              </MutatorOnly>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

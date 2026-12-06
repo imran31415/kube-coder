@@ -34,6 +34,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
+import app_probe  # noqa: E402
 
 _ps_patch = None
 
@@ -372,6 +373,228 @@ class AppNamingTests(unittest.TestCase):
         self.assertEqual(by_port[3000]['name'], 'juice-shop')
         self.assertFalse(by_port[3000]['pinned'])
         self.assertEqual(by_port[5000]['name'], 'My API')
+
+
+
+class _ProbeTarget(http.server.BaseHTTPRequestHandler):
+    """`/` answers with whatever the server's class says — a page, a 404
+    in plain text, or a redirect — so one handler covers every HTTP kind."""
+
+    status = 200
+    content_type = 'text/html; charset=utf-8'
+    location = None
+
+    def do_GET(self):
+        body = b'<!doctype html><title>x</title>' \
+            if 'html' in (self.content_type or '') else b'Not Found'
+        self.send_response(self.status)
+        if self.content_type:
+            self.send_header('Content-Type', self.content_type)
+        if self.location:
+            self.send_header('Location', self.location)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class AppProbeTests(unittest.TestCase):
+    """Each listener is classified as a web page, other HTTP, raw TCP, or an
+    agent's own port (#988) — by an HTTP probe and /proc, nothing else."""
+
+    def setUp(self):
+        app_probe.reset_cache()
+        self.addCleanup(app_probe.reset_cache)
+        self.tmpdir = tempfile.mkdtemp(prefix='kc-probe-')
+        self.proc = os.path.join(self.tmpdir, 'proc')
+        os.makedirs(self.proc)
+        import shutil
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+
+    def _serve(self, **attrs):
+        handler = type('Handler', (_ProbeTarget,), attrs)
+        httpd = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        return httpd.server_address[1]
+
+    def _silent_socket(self):
+        """Accepts connections and never says a word."""
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        s.listen(8)
+        self.addCleanup(s.close)
+        return s.getsockname()[1]
+
+    def _process(self, pid, comm, argv=None):
+        base = os.path.join(self.proc, str(pid))
+        os.makedirs(base)
+        with open(os.path.join(base, 'comm'), 'w') as f:
+            f.write(comm + '\n')
+        with open(os.path.join(base, 'cmdline'), 'wb') as f:
+            f.write(b'\0'.join(a.encode() for a in (argv or [comm])) + b'\0')
+
+    def test_an_html_page_is_a_web_app(self):
+        self.assertEqual(app_probe.probe(self._serve()), 'web')
+
+    def test_an_html_404_is_still_a_web_app(self):
+        self.assertEqual(app_probe.probe(self._serve(status=404)), 'web')
+
+    def test_a_plain_text_404_speaks_http_but_is_no_page(self):
+        port = self._serve(status=404, content_type='text/plain')
+        self.assertEqual(app_probe.probe(port), 'http')
+
+    def test_json_speaks_http_but_is_no_page(self):
+        port = self._serve(content_type='application/json')
+        self.assertEqual(app_probe.probe(port), 'http')
+
+    def test_a_redirect_counts_as_a_page_and_is_not_followed(self):
+        port = self._serve(status=302, content_type=None, location='/login')
+        self.assertEqual(app_probe.probe(port), 'web')
+
+    def test_a_silent_socket_is_tcp_inside_the_timeout(self):
+        port = self._silent_socket()
+        started = time.monotonic()
+        self.assertEqual(app_probe.probe(port, timeout=0.3), 'tcp')
+        self.assertLess(time.monotonic() - started, 0.9)
+
+    def test_nothing_listening_is_tcp_not_an_error(self):
+        self.assertEqual(app_probe.probe(_free_port()), 'tcp')
+
+    def test_response_head_parsing(self):
+        parse = app_probe.parse_response_head
+        self.assertEqual(parse(b'HTTP/1.1 200 OK\r\nContent-Type: TEXT/HTML\r\n\r\n'), 'web')
+        self.assertEqual(parse(b'HTTP/1.0 301 Moved\r\nLocation: /x\r\n\r\n'), 'web')
+        self.assertEqual(parse(b'HTTP/1.1 404 Not Found\r\ncontent-type: text/plain\r\n\r\n'), 'http')
+        self.assertEqual(parse(b'HTTP/1.1 200 OK\r\n\r\n'), 'http')
+        self.assertEqual(parse(b'-ERR unknown command\r\n'), 'tcp')
+        self.assertEqual(parse(b'HTTP/1.1 garbage'), 'tcp')
+
+    def test_an_agent_cli_port_is_agent_and_never_probed(self):
+        self._process(4100, 'claude')
+        prober = mock.Mock(return_value='http')
+        out = app_probe.classify(
+            [{'port': 34143, 'addr': '127.0.0.1', 'inode': 77}],
+            lambda inodes: {77: 4100}, proc_root=self.proc, prober=prober)
+        self.assertEqual(out[34143], {'kind': 'agent',
+                                      'owner': {'pid': 4100, 'comm': 'claude'}})
+        prober.assert_not_called()
+
+    def test_an_agent_run_by_node_is_recognised_by_its_script(self):
+        self._process(4101, 'node', ['node', '/usr/lib/node_modules/.bin/gemini'])
+        out = app_probe.classify(
+            [{'port': 4000, 'addr': '127.0.0.1', 'inode': 78}],
+            lambda inodes: {78: 4101}, proc_root=self.proc,
+            prober=lambda *a: 'http')
+        self.assertEqual(out[4000]['kind'], 'agent')
+
+    def test_a_dev_server_keeps_its_owner_and_probed_kind(self):
+        self._process(4102, 'node', ['node', '/w/node_modules/.bin/vite'])
+        out = app_probe.classify(
+            [{'port': 5173, 'addr': '127.0.0.1', 'inode': 79}],
+            lambda inodes: {79: 4102}, proc_root=self.proc,
+            prober=lambda *a: 'web')
+        self.assertEqual(out[5173], {'kind': 'web',
+                                     'owner': {'pid': 4102, 'comm': 'node'}})
+
+    def test_an_unchanged_socket_is_probed_once(self):
+        prober = mock.Mock(return_value='web')
+        owner_pids = mock.Mock(return_value={})
+        listener = [{'port': 3000, 'addr': '127.0.0.1', 'inode': 91}]
+        for _ in range(3):
+            out = app_probe.classify(listener, owner_pids, proc_root=self.proc,
+                                     prober=prober)
+            self.assertEqual(out[3000]['kind'], 'web')
+        self.assertEqual(prober.call_count, 1)
+        self.assertEqual(owner_pids.call_count, 1)
+        # A restarted server listens on a new socket: asked again.
+        app_probe.classify([{'port': 3000, 'addr': '127.0.0.1', 'inode': 92}],
+                           owner_pids, proc_root=self.proc, prober=prober)
+        self.assertEqual(prober.call_count, 2)
+
+    def test_a_silent_answer_is_rechecked_later(self):
+        """A Next.js dev server compiling its first page looks silent for a
+        few seconds; that must not pin it as `tcp` for its whole life."""
+        prober = mock.Mock(side_effect=['tcp', 'web'])
+        listener = [{'port': 3000, 'addr': '127.0.0.1', 'inode': 93}]
+        classify = lambda: app_probe.classify(  # noqa: E731
+            listener, lambda i: {}, proc_root=self.proc, prober=prober)
+        self.assertEqual(classify()[3000]['kind'], 'tcp')
+        self.assertEqual(classify()[3000]['kind'], 'tcp')  # cached
+        self.assertEqual(prober.call_count, 1)
+        later = time.monotonic() + app_probe.TCP_RECHECK_AFTER + 1
+        with mock.patch.object(app_probe.time, 'monotonic', return_value=later):
+            self.assertEqual(classify()[3000]['kind'], 'web')
+        self.assertEqual(prober.call_count, 2)
+
+    def test_the_overall_budget_bounds_a_refresh(self):
+        def slow(port, addr, timeout):
+            time.sleep(0.5)
+            return 'web'
+        listeners = [{'port': 4000 + i, 'addr': '127.0.0.1', 'inode': 200 + i}
+                     for i in range(40)]
+        started = time.monotonic()
+        out = app_probe.classify(listeners, lambda i: {}, proc_root=self.proc,
+                                 prober=slow, budget=0.1)
+        self.assertLess(time.monotonic() - started, 0.4)
+        self.assertEqual({v['kind'] for v in out.values()}, {'tcp'})
+        # Unfinished probes are not cached as an answer.
+        self.assertFalse(app_probe._kinds)
+
+    def test_real_listeners_end_to_end(self):
+        page, plain, silent = (self._serve(),
+                               self._serve(status=404, content_type='text/plain'),
+                               self._silent_socket())
+        listeners = [{'port': p, 'addr': '127.0.0.1', 'inode': 300 + i}
+                     for i, p in enumerate((page, plain, silent))]
+        started = time.monotonic()
+        out = app_probe.classify(listeners, lambda i: {}, proc_root=self.proc)
+        self.assertLess(time.monotonic() - started, app_probe.PROBE_BUDGET + 0.2)
+        self.assertEqual([out[p]['kind'] for p in (page, plain, silent)],
+                         ['web', 'http', 'tcp'])
+
+    def test_list_apps_adds_kind_and_owner_and_pins_keep_theirs(self):
+        listeners = staticmethod(lambda: [
+            {'port': 3000, 'addr': '0.0.0.0', 'inode': 11},
+            {'port': 5432, 'addr': '127.0.0.1', 'inode': 12},
+            {'port': 34143, 'addr': '127.0.0.1', 'inode': 13},
+        ])
+        kinds = {3000: 'web', 5432: 'tcp', 34143: 'http'}
+        real_info = app_probe.process_info
+        self._process(4200, 'claude')
+        with mock.patch.object(server.AppsManager, 'PINS_PATH',
+                               os.path.join(self.tmpdir, 'apps.json')), \
+                mock.patch.object(server.AppsManager, 'parse_listen_ports', listeners), \
+                mock.patch.object(server.AppsManager, 'detected_names',
+                                  classmethod(lambda cls, inodes: {})), \
+                mock.patch.object(server.AppsManager, 'socket_owner_pids',
+                                  staticmethod(lambda inodes: {13: 4200})), \
+                mock.patch.object(app_probe, 'probe',
+                                  lambda port, addr, timeout: kinds[port]), \
+                mock.patch.object(app_probe, 'process_info',
+                                  lambda pid, proc_root='/proc':
+                                  real_info(pid, self.proc)):
+            server.AppsManager.add_pin(port=5432, name='My DB')
+            server.AppsManager.add_pin(port=9999, name='Stopped')
+            by_port = {r['port']: r for r in server.AppsManager.list_apps()}
+        self.assertEqual(by_port[3000]['kind'], 'web')
+        self.assertIsNone(by_port[3000]['owner'])
+        # A pin keeps the detected kind as a hint; the row is still pinned.
+        self.assertEqual(by_port[5432]['kind'], 'tcp')
+        self.assertTrue(by_port[5432]['pinned'])
+        self.assertEqual(by_port[5432]['status'], 'running')
+        self.assertEqual(by_port[34143]['kind'], 'agent')
+        self.assertEqual(by_port[34143]['owner'], {'pid': 4200, 'comm': 'claude'})
+        # Not listening: nothing to classify. Existing fields untouched.
+        self.assertIsNone(by_port[9999]['kind'])
+        self.assertIsNone(by_port[9999]['owner'])
+        self.assertEqual(by_port[9999]['status'], 'stopped')
+        for row in by_port.values():
+            self.assertTrue({'port', 'name', 'pinned', 'status', 'strip_prefix',
+                             'addr', 'kind', 'owner'} <= set(row))
 
 
 #: `docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}'`, in the shapes
