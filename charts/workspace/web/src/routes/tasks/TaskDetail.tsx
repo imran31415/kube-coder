@@ -558,16 +558,21 @@ function TaskBar({
       {/* Always reachable: the list's own "New build" button is hidden while
           the list is collapsed, in fullscreen, and on mobile with a Build
           open, which left a finished Build's page with no way to start one. */}
+      {/* Labelled, and the accent button once this Build has finished --
+          starting another is then the obvious next step. Narrow screens
+          keep only the icon so the tabs still fit (detail.css). */}
       <MutatorOnly>
-        <button
-          type="button"
-          class="td-bar-icon-btn td-bar-new-build"
+        <Button
+          size="sm"
+          variant={isLive ? 'secondary' : 'primary'}
+          class="td-bar-new-build"
           onClick={() => (drawerOpen.value = 'new-task')}
           title="New build"
           aria-label="New build"
         >
-          <Icon name="plus" size={14} />
-        </button>
+          <Icon name="plus" size={12} />
+          <span class="td-bar-new-build-label">New build</span>
+        </Button>
       </MutatorOnly>
       <PopoverMenu
         align="right"
