@@ -163,10 +163,9 @@ class WorktreeSizeStaleWhileRevalidateTests(unittest.TestCase):
 
 class CpuDeltaTests(unittest.TestCase):
     def setUp(self):
-        MC._cpu_base = None
-        MC._cpu_last = None
-        self.addCleanup(setattr, MC, '_cpu_base', None)
-        self.addCleanup(setattr, MC, '_cpu_last', None)
+        self.cpu = MC._cpu
+        self.cpu.reset()
+        self.addCleanup(self.cpu.reset)
         self.clock = [1000.0]
         self.samples = []
         p1 = mock.patch.object(MC, '_read_cpu_times',
@@ -187,8 +186,10 @@ class CpuDeltaTests(unittest.TestCase):
         self.samples[:] = [(100, 1000), (110, 1040)]
         out = MC.get_cpu_usage()
         self.assertEqual(out['usage_percent'], 75.0)
-        self.sleep.assert_called_once_with(MC.CPU_FIRST_SAMPLE_S)
+        self.sleep.assert_called_once_with(self.cpu.first_sample)
+        self.assertLessEqual(self.cpu.first_sample, 0.1)
         self.assertGreaterEqual(out['cores'], 1)
+        self.assertEqual(set(out), {'usage_percent', 'cores'})
 
     def test_later_calls_use_delta_since_previous_without_sleeping(self):
         self.samples[:] = [(100, 1000), (110, 1040)]
@@ -207,11 +208,11 @@ class CpuDeltaTests(unittest.TestCase):
     def test_polls_inside_the_min_window_reuse_the_last_figure(self):
         self.samples[:] = [(100, 1000), (110, 1040)]
         MC.get_cpu_usage()
-        base = MC._cpu_base
+        base = self.cpu.base
         self.clock[0] += 0.05
         self.samples[:] = [(110, 1042)]       # 2 busy jiffies: pure noise
         self.assertEqual(MC.get_cpu_usage()['usage_percent'], 75.0)
-        self.assertEqual(MC._cpu_base, base)  # baseline not advanced
+        self.assertEqual(self.cpu.base, base)  # baseline not advanced
 
     def test_zero_jiffy_delta_keeps_last_figure(self):
         self.samples[:] = [(100, 1000), (110, 1040)]
@@ -224,11 +225,11 @@ class CpuDeltaTests(unittest.TestCase):
         self.samples[:] = [(100, 1000), (110, 1040)]
         MC.get_cpu_usage()
         self.sleep.reset_mock()
-        self.clock[0] += MC.CPU_MAX_WINDOW_S + 1
-        # A delta from the hour-old reading would be ~0 %; a fresh one is 50 %.
+        self.clock[0] += self.cpu.max_window + 1
+        # A delta from the old reading would be ~0 %; a fresh one is 50 %.
         self.samples[:] = [(9000, 90000), (9010, 90020)]
         self.assertEqual(MC.get_cpu_usage()['usage_percent'], 50.0)
-        self.sleep.assert_called_once_with(MC.CPU_FIRST_SAMPLE_S)
+        self.sleep.assert_called_once_with(self.cpu.first_sample)
 
     def test_read_error_returns_safe_default(self):
         with mock.patch.object(MC, '_read_cpu_times', side_effect=OSError('x')):
@@ -239,44 +240,45 @@ class CpuDeltaTests(unittest.TestCase):
 
 class ProductMetricsCacheTests(unittest.TestCase):
     def setUp(self):
-        PMC._product_cache = None
-        self.addCleanup(setattr, PMC, '_product_cache', None)
+        self.cache = PMC._poll_cache
+        self.cache.invalidate()
+        self.addCleanup(self.cache.invalidate)
         self.calls = 0
 
-        def fresh():
+        def fresh(task_metas=None):
             self.calls += 1
             return {'chats': {'total': self.calls}, 'tokens': {}, 'skills': {},
                     'memory': {}}
-        p = mock.patch.object(PMC, 'get_product_metrics', side_effect=fresh)
-        p.start()
-        self.addCleanup(p.stop)
+        cheap = {'usage_percent': 0.0, 'cores': 1}
+        for target, kw in ((PMC, {'get_product_metrics': mock.Mock(side_effect=fresh)}),
+                           (MC, {'get_cpu_usage': mock.Mock(return_value=cheap),
+                                 'get_upload_usage': mock.Mock(return_value={})})):
+            p = mock.patch.multiple(target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_reused_within_ttl_and_isolated_from_caller_mutation(self):
-        a = PMC.get_product_metrics_cached()
-        a['chats']['total'] = 999
-        b = PMC.get_product_metrics_cached()
+        a = MC.get_all_metrics()
+        a['product']['chats']['total'] = 999
+        b = MC.get_all_metrics()
         self.assertEqual(self.calls, 1)
-        self.assertEqual(b['chats']['total'], 1)
+        self.assertEqual(b['product']['chats']['total'], 1)
 
     def test_expires_after_ttl(self):
-        PMC.get_product_metrics_cached()
-        PMC._product_cache = (PMC._product_cache[0] - 60, PMC._product_cache[1])
-        self.assertEqual(PMC.get_product_metrics_cached()['chats']['total'], 2)
+        MC.get_all_metrics()
+        ts, fp, val = self.cache._entry
+        self.cache._entry = (ts - 60, fp, val)
+        self.assertEqual(MC.get_all_metrics()['product']['chats']['total'], 2)
 
     def test_ttl_zero_disables(self):
         with mock.patch.dict(os.environ, {'KC_PRODUCT_METRICS_TTL': '0'}):
-            PMC.get_product_metrics_cached()
-            PMC.get_product_metrics_cached()
+            MC.get_all_metrics()
+            MC.get_all_metrics()
         self.assertEqual(self.calls, 2)
 
-    def test_get_all_metrics_uses_the_cached_product_section(self):
-        cheap = {'usage_percent': 0.0, 'cores': 1}
-        with mock.patch.object(MC, 'get_cpu_usage', return_value=cheap), \
-             mock.patch.object(MC, 'get_upload_usage', return_value={}):
-            MC.get_all_metrics()
-            m = MC.get_all_metrics()
-        self.assertEqual(self.calls, 1)
-        self.assertEqual(m['product']['chats']['total'], 1)
+    def test_prometheus_style_call_with_metas_is_never_cached(self):
+        PMC.get_product_metrics(task_metas=[])
+        self.assertIsNone(self.cache._entry)
 
 
 # ───────────────────────── /api/github/status ─────────────────────────
@@ -296,8 +298,8 @@ class GhStatusCacheTests(unittest.TestCase):
             p = mock.patch.object(GH, name, value)
             p.start()
             self.addCleanup(p.stop)
-        GH.invalidate_gh_status()
-        self.addCleanup(GH.invalidate_gh_status)
+        GH._gh_cache.invalidate()
+        self.addCleanup(GH._gh_cache.invalidate)
         self.gh_answer = {'installed': True, 'authenticated': False}
         self.gh = mock.Mock(side_effect=lambda: dict(self.gh_answer))
         for target, kw in ((GH, {'_run_gh_cli_status': self.gh}),
@@ -322,8 +324,8 @@ class GhStatusCacheTests(unittest.TestCase):
 
     def test_ttl_expiry_and_ttl_zero(self):
         GH.get_full_status()
-        ts, fp, val = GH._gh_status_cache
-        GH._gh_status_cache = (ts - 3600, fp, val)
+        ts, fp, val = GH._gh_cache._entry
+        GH._gh_cache._entry = (ts - 3600, fp, val)
         GH.get_full_status()
         self.assertEqual(self.gh.call_count, 2)
         with mock.patch.dict(os.environ, {'KC_GH_STATUS_TTL': '0'}):
@@ -382,15 +384,15 @@ class GhStatusCacheTests(unittest.TestCase):
     def test_cancel_web_login_invalidates(self):
         GH.get_full_status()
         GH.cancel_web_login()
-        self.assertIsNone(GH._gh_status_cache)
+        self.assertIsNone(GH._gh_cache._entry)
 
     def test_invalidation_while_gh_runs_does_not_cache_the_old_answer(self):
         def racing():
-            GH.invalidate_gh_status()      # e.g. a mode switch lands mid-call
+            GH._gh_cache.invalidate()      # e.g. a mode switch lands mid-call
             return {'installed': True, 'authenticated': False}
         self.gh.side_effect = racing
         GH.get_full_status()
-        self.assertIsNone(GH._gh_status_cache)
+        self.assertIsNone(GH._gh_cache._entry)
 
     def test_cached_value_is_isolated_from_caller_mutation(self):
         GH.get_full_status()['gh_cli']['authenticated'] = 'mutated'

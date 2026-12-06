@@ -4,6 +4,7 @@ from observability_http import ObservedHTTP
 from observability_metrics import ProcessCounters, REGISTRY
 from observability_logging import problem
 import metrics_listener
+import poll_cache
 import http.server
 import html
 import subprocess
@@ -11,7 +12,6 @@ import os
 import posixpath
 import sys
 import json
-import copy
 import time
 import re
 import base64
@@ -1238,23 +1238,8 @@ except ValueError:
 class MetricsCollector:
     """Collects system metrics from /proc filesystem and os.statvfs"""
 
-    # CPU % is the change in /proc/stat since the previous reading, not a
-    # fresh 500 ms sleep per request: every /metrics poll used to park a server
-    # thread for half a second. `_cpu_base` is the reading the next delta is
-    # taken against; it only advances once at least CPU_MIN_WINDOW_S has
-    # passed, so two polls a few ms apart cannot produce a noisy 2-jiffy
-    # figure — the second one gets the last computed value instead. With no
-    # reading younger than CPU_MAX_WINDOW_S it takes one 0.1 s sample.
-    CPU_MIN_WINDOW_S = 0.5
-    CPU_FIRST_SAMPLE_S = 0.1
-    CPU_MAX_WINDOW_S = 60.0
-    _cpu_lock = threading.Lock()
-    _cpu_base = None        # (idle, total, monotonic ts)
-    _cpu_last = None        # last usage_percent, unrounded
-
     @staticmethod
     def _read_cpu_times():
-        """(idle, total) jiffies from the aggregate `cpu` line of /proc/stat."""
         with open('/proc/stat', 'r') as f:
             line = f.readline()
             parts = line.split()
@@ -1266,38 +1251,14 @@ class MetricsCollector:
                 return idle, total
         return 0, 0
 
-    @staticmethod
-    def _cpu_percent(base, cur):
-        idle_delta = cur[0] - base[0]
-        total_delta = cur[1] - base[1]
-        if total_delta <= 0:
-            return None
-        return ((total_delta - idle_delta) / total_delta) * 100
+    _cpu = poll_cache.CpuSampler(  # delta since last poll, no 500 ms sleep
+        lambda: MetricsCollector._read_cpu_times())
 
     @staticmethod
     def get_cpu_usage():
         """Get CPU usage percentage using /proc/stat"""
-        MC = MetricsCollector
         try:
-            with MC._cpu_lock:
-                base = MC._cpu_base
-                if base is None or time.monotonic() - base[2] > MC.CPU_MAX_WINDOW_S:
-                    # No usable previous reading (first call, or nobody polled
-                    # for a long while and the delta would be a stale
-                    # long-run average): take one short sample instead.
-                    idle, total = MC._read_cpu_times()
-                    MC._cpu_base = (idle, total, time.monotonic())
-                    MC._cpu_last = None
-                    time.sleep(MC.CPU_FIRST_SAMPLE_S)
-                idle, total = MC._read_cpu_times()
-                now = time.monotonic()
-                base = MC._cpu_base
-                if MC._cpu_last is None or now - base[2] >= MC.CPU_MIN_WINDOW_S:
-                    pct = MC._cpu_percent(base, (idle, total))
-                    if pct is not None:
-                        MC._cpu_last = pct
-                        MC._cpu_base = (idle, total, now)
-                usage_percent = MC._cpu_last if MC._cpu_last is not None else 0.0
+            usage_percent = MetricsCollector._cpu.percent()
 
             # Count CPU cores
             cores = 0
@@ -1438,7 +1399,8 @@ class MetricsCollector:
             # Product-usage metrics (#363) — a SEPARATE section from the system
             # cpu/memory/disk above. NB: this 'product.memory' is the knowledge
             # store's recall counts, NOT RAM (which is the top-level 'memory').
-            'product': ProductMetricsCollector.get_product_metrics_cached(),
+            'product': ProductMetricsCollector._poll_cache.get_or_compute(
+                lambda: ProductMetricsCollector.get_product_metrics()),
         }
 
 
@@ -1453,6 +1415,8 @@ class ProductMetricsCollector:
     section to zeros/empty rather than failing the whole /metrics response."""
 
     RECALL_TOP_N = 10
+    # The /metrics poll re-read ~600 task/thread files per call; reuse for 5 s.
+    _poll_cache = poll_cache.StampedCache('KC_PRODUCT_METRICS_TTL', 5)
 
     @staticmethod
     def _with_build_tokens(tokens, task_metas=None):
@@ -1492,35 +1456,6 @@ class ProductMetricsCollector:
                 'builds': build_cov,
             },
         }
-
-    # The JSON /metrics poll re-read every task.json and thread.json (~600 on
-    # a busy pod) on each call. These figures move at human speed, so a few
-    # seconds of reuse is invisible. Only the poll path is cached; the
-    # Prometheus exposition passes its own task scan and stays uncached.
-    _product_lock = threading.Lock()
-    _product_cache = None   # (monotonic ts, payload)
-
-    @staticmethod
-    def _product_ttl():
-        try:
-            return max(0.0, float(os.environ.get('KC_PRODUCT_METRICS_TTL', '5')))
-        except ValueError:
-            return 5.0
-
-    @staticmethod
-    def get_product_metrics_cached():
-        PMC = ProductMetricsCollector
-        ttl = PMC._product_ttl()
-        now = time.monotonic()
-        with PMC._product_lock:
-            hit = PMC._product_cache
-        if ttl and hit and now - hit[0] < ttl:
-            return copy.deepcopy(hit[1])
-        product = PMC.get_product_metrics()
-        if ttl:
-            with PMC._product_lock:
-                PMC._product_cache = (now, copy.deepcopy(product))
-        return product
 
     @staticmethod
     def get_product_metrics(task_metas=None):
@@ -1595,9 +1530,8 @@ class PrometheusMetricsCollector:
     hypervisor thread, and one indexed `COUNT(*)` on the embedding queue. That
     is the same work the JSON `/metrics` already does on every dashboard poll,
     as is the walk of the managed upload dirs, and the task scan is shared between the token and task sections rather than
-    run twice. Deliberately excluded: CPU utilisation (`get_cpu_usage` differences
-    /proc/stat against the dashboard's last poll, and may sleep 100 ms for a
-    fresh sample — neither belongs in a scrape) and RAM/disk
+    run twice. Deliberately excluded: CPU utilisation (`get_cpu_usage` diffs
+    /proc/stat against the last poll, or sleeps 100 ms for one) and RAM/disk
     (kubelet and cAdvisor already export both, per container and per PVC).
     Also excluded: memory recall counts and skill invocations, whose natural
     label is a key/skill name — unbounded.
@@ -2064,7 +1998,7 @@ class GitHubManager:
             f.write(mode + '\n')
         os.chmod(GitHubManager.AUTH_MODE_FILE, 0o600)
         GitHubManager._apply_auth_mode(mode)
-        GitHubManager.invalidate_gh_status()
+        GitHubManager._gh_cache.invalidate()
         return GitHubManager.get_full_status()
 
     # ── Browser-less "Connect GitHub" web login (issue #303) ──────────────
@@ -2096,11 +2030,9 @@ class GitHubManager:
 
     @staticmethod
     def cancel_web_login():
-        """Tear down the background login session (idempotent). Every end of
-        the Connect flow — success, failure, user cancel — passes through here,
-        so it also drops the cached `gh auth status`."""
+        """Tear down the login session (idempotent); drops the gh status cache."""
         GitHubManager._tmux('kill-session', '-t', GitHubManager.WEB_LOGIN_SESSION)
-        GitHubManager.invalidate_gh_status()
+        GitHubManager._gh_cache.invalidate()
 
     @staticmethod
     def _capture_web_login_pane():
@@ -2275,66 +2207,18 @@ Host github.com
 
         return GitHubManager.get_ssh_status()
 
-    # `gh auth status` costs ~0.4 s and GET /api/github/status polls it, so
-    # its result is reused for KC_GH_STATUS_TTL seconds. The cache key carries
-    # a fingerprint of everything gh's answer depends on — the auth-mode file,
-    # the App token file (rewritten by the out-of-process refresh daemon) and
-    # gh's own hosts.yml (written by `gh auth login`/`logout`, in a terminal or
-    # by the Connect flow) — so a change made anywhere misses the cache at
-    # once; the explicit invalidations below cover in-process switches too.
-    _gh_status_lock = threading.Lock()
-    _gh_status_cache = None     # (monotonic ts, fingerprint, status)
-    _gh_status_gen = 0
-
-    @staticmethod
-    def _gh_status_ttl():
-        try:
-            return max(0.0, float(os.environ.get('KC_GH_STATUS_TTL', '30')))
-        except ValueError:
-            return 30.0
-
-    @staticmethod
-    def _gh_status_fingerprint():
-        out = []
-        for path in (GitHubManager.AUTH_MODE_FILE, GitHubManager.TOKEN_FILE,
-                     os.path.join(GitHubManager.GH_CONFIG_DIR, 'hosts.yml')):
-            try:
-                st = os.stat(path)
-                out.append((st.st_mtime_ns, st.st_size, st.st_ino))
-            except OSError:
-                out.append(None)
-        return tuple(out)
-
-    @staticmethod
-    def invalidate_gh_status():
-        """Drop the cached `gh auth status` (auth mode or login changed)."""
-        with GitHubManager._gh_status_lock:
-            GitHubManager._gh_status_cache = None
-            GitHubManager._gh_status_gen += 1
+    # `gh auth status` (~0.4 s) is reused for KC_GH_STATUS_TTL s, keyed on the
+    # files its answer depends on: mode file, App token (rewritten by the
+    # refresh daemon) and gh's hosts.yml (any `gh auth login`/`logout`).
+    _gh_cache = poll_cache.StampedCache('KC_GH_STATUS_TTL', 30)
 
     @staticmethod
     def get_gh_cli_status(use_cache=False):
-        """Check gh CLI authentication status. `use_cache=True` (the polled
-        status read) may reuse a recent answer; the default always runs gh and
-        refreshes the cache with what it saw."""
+        """`gh auth status`; only the polled full status passes use_cache."""
         GM = GitHubManager
-        ttl = GM._gh_status_ttl()
-        fp = GM._gh_status_fingerprint() if ttl else None
-        with GM._gh_status_lock:
-            hit = GM._gh_status_cache
-            gen = GM._gh_status_gen
-        if (use_cache and ttl and hit and hit[1] == fp
-                and time.monotonic() - hit[0] < ttl):
-            return dict(hit[2])
-        started = time.monotonic()
-        status = GM._run_gh_cli_status()
-        if ttl:
-            with GM._gh_status_lock:
-                # An invalidation while gh ran means this answer may predate
-                # the change: drop it rather than cache it.
-                if GM._gh_status_gen == gen:
-                    GM._gh_status_cache = (started, fp, dict(status))
-        return status
+        fp = poll_cache.file_fingerprint((GM.AUTH_MODE_FILE, GM.TOKEN_FILE,
+                                          os.path.join(GM.GH_CONFIG_DIR, 'hosts.yml')))
+        return GM._gh_cache.get_or_compute(GM._run_gh_cli_status, fp, use_cache)
 
     @staticmethod
     def _run_gh_cli_status():
@@ -7693,8 +7577,6 @@ class WorktreeManager:
                 since = ClaudeTaskManager._idle_since(meta)
                 if since:
                     idle_seconds = max(0, int(now - since))
-            # stale_ok: never wait on `du` here — a missing/expired size is
-            # measured in the background and shows up on the next load.
             size_bytes = worktrees.dir_size_bytes(m['path'], stale_ok=True)
             if isinstance(size_bytes, int):
                 total_bytes += size_bytes

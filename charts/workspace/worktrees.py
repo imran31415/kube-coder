@@ -1059,8 +1059,9 @@ def _size_refresh_worker():
             size = _measure_size_bytes(real)
             if size is not None:
                 _store_size(real, time.monotonic(), size)
-        except Exception:  # pragma: no cover - never kill the worker
-            pass
+        except Exception as e:  # pragma: no cover - never kill the worker
+            print(f'[worktrees] size refresh failed for {real}: {e}',
+                  file=sys.stderr)
         finally:
             with _SIZE_CACHE_LOCK:
                 _SIZE_REFRESH_PENDING.discard(real)
