@@ -56,6 +56,7 @@ sys.path.insert(0, HERE)
 
 import safe_http  # noqa: E402
 import server  # noqa: E402
+import task_manager  # noqa: E402
 from live_state import (  # noqa: E402
     isolate_feed_and_push,
     isolate_provider_keys,
@@ -827,10 +828,10 @@ class TriggerLaunchCommandTests(_ApiBase):
             mock.patch.object(ctm, '_CLAUDE_SESSION_ID_SUPPORTED', False),
             # Pin the assistant: a workspace or project default must not
             # change which skip flag is expected.
-            mock.patch.object(server, 'WORKSPACE_DEFAULT_ASSISTANT', 'claude'),
+            mock.patch.object(task_manager, 'WORKSPACE_DEFAULT_ASSISTANT', 'claude'),
             mock.patch.object(server.ProjectsManager, 'project_for_workdir',
                               lambda workdir: ''),
-            mock.patch.object(server, '_DEVCONTAINER_AVAILABLE', False),
+            mock.patch.object(task_manager, '_DEVCONTAINER_AVAILABLE', False),
         ):
             p.start()
             self.addCleanup(p.stop)

@@ -24,6 +24,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
+import task_manager  # noqa: E402
 import token_usage as tu  # noqa: E402
 import tool_trace as tt  # noqa: E402
 
@@ -215,8 +216,8 @@ class BuildTraceIngestTest(unittest.TestCase):
         os.makedirs(self.claude_dir)
         self._patches = [
             mock.patch.object(CTM, 'TASKS_DIR', self.tasks_dir),
-            mock.patch.object(server, 'hv_claude_project_dir', self._proj_dir),
-            mock.patch.object(server, 'hv_locate_session_log', self._locate),
+            mock.patch.object(task_manager, 'hv_claude_project_dir', self._proj_dir),
+            mock.patch.object(task_manager, 'hv_locate_session_log', self._locate),
         ]
         for p in self._patches:
             p.start()

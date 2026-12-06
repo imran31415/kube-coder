@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import safe_http  # noqa: E402
 import server  # noqa: E402
+import task_manager  # noqa: E402
 
 CTM = server.ClaudeTaskManager
 
@@ -130,12 +131,12 @@ class SSRFTestBase(unittest.TestCase):
         _FakeConn.instances = []
         _FakeConn.response = None
         # Guard tests never run with the relaxation on unless they set it.
-        self._orig_allow = server.ALLOW_INTERNAL_HOOKS
-        server.ALLOW_INTERNAL_HOOKS = False
+        self._orig_allow = task_manager.ALLOW_INTERNAL_HOOKS
+        task_manager.ALLOW_INTERNAL_HOOKS = False
         self.addCleanup(self._restore_allow)
 
     def _restore_allow(self):
-        server.ALLOW_INTERNAL_HOOKS = self._orig_allow
+        task_manager.ALLOW_INTERNAL_HOOKS = self._orig_allow
 
     def _patch_gai(self, gai):
         p = mock.patch.object(server.socket, 'getaddrinfo', gai)
@@ -305,13 +306,13 @@ class NoRedirectHandlerTests(unittest.TestCase):
 
 class AllowInternalHooksTests(SSRFTestBase):
     def test_validator_bypassed(self):
-        server.ALLOW_INTERNAL_HOOKS = True
+        task_manager.ALLOW_INTERNAL_HOOKS = True
         # No DNS lookup at all — internal URL is accepted outright.
         self.assertTrue(CTM._is_safe_response_url('http://10.0.0.1/hook'))
         self.assertTrue(CTM._is_safe_response_url('http://127.0.0.1/hook'))
 
     def test_resolve_and_pin_allows_internal(self):
-        server.ALLOW_INTERNAL_HOOKS = True
+        task_manager.ALLOW_INTERNAL_HOOKS = True
         self._patch_gai(_gai('10.0.0.5'))
         # Still a single lookup + pin, but classification skipped.
         self.assertEqual(CTM._resolve_and_pin('internal.svc', 80), '10.0.0.5')

@@ -30,6 +30,7 @@ import hypervisor_session  # noqa: E402
 import mcp_agent_orchestrator as orch  # noqa: E402
 import mcp_dashboard  # noqa: E402
 import server  # noqa: E402
+import task_manager  # noqa: E402
 import task_status  # noqa: E402
 from task_state_machine_test import Base  # noqa: E402
 
@@ -137,7 +138,7 @@ class DerivationTests(unittest.TestCase):
         self.assertEqual(CTM._waiting_reason({}, PROSE), 'idle')
 
     def test_a_parser_failure_does_not_break_the_reconcile(self):
-        with mock.patch.object(server, 'parse_screen_prompt',
+        with mock.patch.object(task_manager, 'parse_screen_prompt',
                                side_effect=ValueError('boom')):
             self.assertEqual(CTM._waiting_reason({}, QUESTION), 'idle')
 

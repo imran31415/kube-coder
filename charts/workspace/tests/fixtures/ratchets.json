@@ -33,9 +33,10 @@
     "charts/workspace/push_notify.py": 1,
     "charts/workspace/scans.py": 1,
     "charts/workspace/seed_claude_config.py": 1,
-    "charts/workspace/server.py": 37,
+    "charts/workspace/server.py": 31,
     "charts/workspace/skills/providers/__init__.py": 1,
     "charts/workspace/strix_connection.py": 2,
+    "charts/workspace/task_manager.py": 6,
     "charts/workspace/tests/board_handoff_e2e_server.py": 1,
     "charts/workspace/tests/boards_api_test.py": 1,
     "charts/workspace/tests/boards_e2e_test.py": 1,
@@ -60,7 +61,7 @@
   "god_file_lines": {
     "charts/workspace-controller/controller.py": 3311,
     "charts/workspace/hypervisor_session.py": 3777,
-    "charts/workspace/server.py": 19480,
+    "charts/workspace/server.py": 14622,
     "mobile/src/screens/HypervisorScreen.tsx": 2499
   },
   "innerhtml": {

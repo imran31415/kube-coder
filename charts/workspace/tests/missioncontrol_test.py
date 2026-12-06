@@ -17,6 +17,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
+import task_manager  # noqa: E402
 
 
 def _fake_tmux(pane_text=''):
@@ -126,6 +127,7 @@ class MissionControlQueueTests(unittest.TestCase):
     def test_waiting_task_surfaces_quick_reply_prompt(self):
         self._write_task('t_wait', status='waiting-for-input')
         with mock.patch.object(server, '_HYPERVISOR_AVAILABLE', False), \
+             mock.patch.object(task_manager, '_HYPERVISOR_AVAILABLE', False), \
              mock.patch.object(server.subprocess, 'run',
                                _fake_tmux(PERMISSION_PANE)):
             result = server.missioncontrol_queue()
@@ -411,6 +413,7 @@ class MissionControlQueueTests(unittest.TestCase):
         self._write_task('t_run', status='running')
         h = self._handler()
         with mock.patch.object(server, '_HYPERVISOR_AVAILABLE', False), \
+             mock.patch.object(task_manager, '_HYPERVISOR_AVAILABLE', False), \
              mock.patch.object(server.subprocess, 'run', _fake_tmux()):
             server.BrowserHandler.handle_missioncontrol_queue(h)
         (body, status), = self.responses
@@ -430,6 +433,7 @@ class MissionControlCardDetailTests(MissionControlQueueTests):
 
     def _detail(self, card_id, pane_text=''):
         with mock.patch.object(server, '_HYPERVISOR_AVAILABLE', False), \
+             mock.patch.object(task_manager, '_HYPERVISOR_AVAILABLE', False), \
              mock.patch.object(server.subprocess, 'run',
                                _fake_tmux(pane_text)):
             return server.missioncontrol_card_detail(card_id)
@@ -519,6 +523,7 @@ class MissionControlCardDetailTests(MissionControlQueueTests):
     def test_card_handler_404_and_200(self):
         h = self._handler()
         with mock.patch.object(server, '_HYPERVISOR_AVAILABLE', False), \
+             mock.patch.object(task_manager, '_HYPERVISOR_AVAILABLE', False), \
              mock.patch.object(server.subprocess, 'run', _fake_tmux()):
             server.BrowserHandler.handle_missioncontrol_card(h, 'build:nope')
             self._write_task('t_live', status='running')

@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from tests import git_fixtures as gf  # noqa: E402  (installs the fcntl shim)
 from tests.git_fixtures import commit, git, make_repo, write  # noqa: E402
 import server  # noqa: E402
+import task_manager  # noqa: E402
 import worktrees  # noqa: E402
 
 CTM = server.ClaudeTaskManager
@@ -190,7 +191,7 @@ class IsolatedCreateTests(_IsolatedBase):
             return {'PORT': '9999', 'NODE_ENV': 'development'}
         with mock.patch.object(server.ProjectsManager, 'project_for_workdir',
                                side_effect=attribute), \
-                mock.patch.object(server, '_DEVCONTAINER_AVAILABLE', True), \
+                mock.patch.object(task_manager, '_DEVCONTAINER_AVAILABLE', True), \
                 mock.patch.object(server.DevcontainerManager, 'env_for_workdir',
                                   side_effect=dc_env):
             meta = self.create(isolate=True)
