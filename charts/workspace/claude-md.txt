@@ -421,7 +421,7 @@ so orchestration can't fork-bomb the pod or run away on API spend.
 | Tool | Purpose |
 |------|---------|
 | `spawn_agent(prompt, assistant, mode)` | Launch a sub-agent in its own tmux session. Returns `task_id` immediately. `mode` is `headless` (default) or `interactive`. |
-| `get_agent_status(task_id)` | Check status (`running`/`completed`/`error`/`killed`) and `exit_code`. |
+| `get_agent_status(task_id)` | Check status (`running`/`waiting-for-input`/`completed`/`error`/`killed`/`terminated`/`parked`) and `exit_code`. |
 | `list_subagents()` | List all agents you've spawned (auto-detects your task context). |
 | `get_agent_output(task_id, tail)` | Retrieve the output log from an agent. |
 | `wait_for_agent(task_id, timeout)` | Block until the agent finishes, then return its output. |
