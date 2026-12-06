@@ -18112,7 +18112,10 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         if len(qs) == 2:
             upstream_path = upstream_path + '?' + qs[1]
         if method == 'GET' and self.headers.get('Upgrade', '').lower() == 'websocket':
-            self._proxy_app_websocket(T3_PORT, upstream_path, allow_internal=True)
+            # T3 refuses a socket whose Origin doesn't match the Host it gets
+            # (401 invalid_credential even with a valid session), so match it.
+            self._proxy_app_websocket(T3_PORT, upstream_path, allow_internal=True,
+                                      origin=f'http://127.0.0.1:{T3_PORT}')
             return True
         extra_cookies = []
         if (method == 'GET' and m.group(1) == '/'
@@ -18126,7 +18129,8 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                                 rewrite_spa=True, extra_set_cookies=extra_cookies)
         return True
 
-    def _proxy_app_websocket(self, port, upstream_path, allow_internal=False):
+    def _proxy_app_websocket(self, port, upstream_path, allow_internal=False,
+                             origin=None):
         """Hijack the underlying TCP socket and relay a WebSocket session
         between the client and the upstream app.
 
@@ -18186,7 +18190,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                     continue
                 if kl == 'origin':
                     # Rewrite to the localhost form the upstream expects.
-                    req_lines.append(f'Origin: http://localhost:{port}')
+                    req_lines.append(f'Origin: {origin or f"http://localhost:{port}"}')
                     continue
                 req_lines.append(f'{k}: {v}')
             req_lines.append('X-Forwarded-Prefix: ' + prefix)

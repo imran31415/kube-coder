@@ -28,7 +28,19 @@ class _FakeT3Upstream(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path == '/' or self.path.startswith('/?'):
+        if self.path.startswith('/ws'):
+            # Like real T3 0.1.14 (checked in a pod): a socket whose Origin
+            # doesn't match the Host it was sent gets 401 invalid_credential.
+            origin_ok = self.headers.get('Origin') in (
+                None, 'http://' + (self.headers.get('Host') or ''))
+            self.send_response(101 if origin_ok else 401)
+            if origin_ok:
+                self.send_header('Upgrade', 'websocket')
+                self.send_header('Connection', 'Upgrade')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            self.close_connection = True
+        elif self.path == '/' or self.path.startswith('/?'):
             body = (
                 b'<!doctype html><html><head>'
                 b'<script type="module" src="/assets/main-abc.js"></script>'
@@ -186,6 +198,30 @@ class T3IntegrationTest(unittest.TestCase):
             data = json.loads(body)
             self.assertEqual(data['status'], 'up')
             self.assertEqual(data['port'], self.upstream_port)
+
+    def test_websocket_origin_matches_the_host_t3_is_sent(self):
+        """The browser's Origin (the public host) must not reach T3, and
+        neither may `localhost` against a 127.0.0.1 Host: T3 401s both."""
+        import socket
+        with mock.patch.object(srv, 'T3_ENABLED', True), \
+             mock.patch.object(srv, 'T3_PORT', self.upstream_port), \
+             mock.patch.object(srv, 'READONLY_MODE', False), \
+             mock.patch.object(srv.BrowserHandler, 'check_app_proxy_auth',
+                               return_value=True):
+            s = socket.create_connection(('127.0.0.1', self.port), timeout=5)
+            try:
+                s.sendall((
+                    'GET /api/t3-proxy/ws?orchestrationProtocol=2 HTTP/1.1\r\n'
+                    'Host: ws.example.com\r\n'
+                    'Origin: https://ws.example.com\r\n'
+                    'Upgrade: websocket\r\nConnection: Upgrade\r\n'
+                    'Sec-WebSocket-Version: 13\r\n'
+                    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+                    'Cookie: t3_session_test=tok123\r\n\r\n').encode())
+                status_line = s.recv(200).split(b'\r\n', 1)[0]
+            finally:
+                s.close()
+            self.assertIn(b' 101 ', status_line)
 
     def test_referer_escape_redirects_back_to_t3_proxy(self):
         with mock.patch.object(srv, 'T3_ENABLED', True), \
