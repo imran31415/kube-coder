@@ -68,8 +68,6 @@ export function composerLayout(m: ComposerMetrics, expanded: boolean): ComposerL
   return { height, cap, lines, tall: lines >= TOGGLE_LINES || natural > cap + 1 };
 }
 
-export type ResizePhase = 'before' | 'after' | 'end';
-
 export interface ComposerSizeOptions {
   textareaRef: RefObject<HTMLTextAreaElement>;
   /** The chat pane the caps are a share of. */
@@ -79,10 +77,6 @@ export interface ComposerSizeOptions {
   composerRef?: RefObject<HTMLElement>;
   /** The draft — re-measured whenever it changes. */
   value: string;
-  /** Bracket every height write, so a host with a scroller above the composer
-   *  can keep a reader glued to the bottom: 'before' (nothing written yet),
-   *  'after' (target height set) and 'end' (any toggle animation finished). */
-  onResize?: (phase: ResizePhase) => void;
 }
 
 const ANIM_CLASS = 'composer-input--animating';
@@ -97,13 +91,11 @@ function px(v: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-export function useComposerSize({ textareaRef, paneRef, composerRef, value, onResize }: ComposerSizeOptions) {
+export function useComposerSize({ textareaRef, paneRef, composerRef, value }: ComposerSizeOptions) {
   const [expanded, setExpanded] = useState(false);
   const [tall, setTall] = useState(false);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
-  const onResizeRef = useRef(onResize);
-  onResizeRef.current = onResize;
   // Set by toggle(): animate the next measure and put the caret back after it.
   const animateNext = useRef(false);
   const caretRef = useRef<{ start: number; end: number; dir: 'forward' | 'backward' | 'none'; focused: boolean } | null>(null);
@@ -136,8 +128,6 @@ export function useComposerSize({ textareaRef, paneRef, composerRef, value, onRe
     const card = composerRef?.current ?? ta.parentElement;
     const chrome = card ? Math.max(0, card.offsetHeight - prev) : 0;
     const scrollTop = ta.scrollTop;
-    const notify = onResizeRef.current;
-    notify?.('before');
 
     ta.style.height = 'auto';
     const layout = composerLayout(
@@ -173,12 +163,10 @@ export function useComposerSize({ textareaRef, paneRef, composerRef, value, onRe
         ta.removeEventListener('transitionend', onEnd);
         ta.classList.remove(ANIM_CLASS);
         restoreCaret(ta);
-        onResizeRef.current?.('end');
       };
       ta.addEventListener('transitionend', onEnd);
       timer = window.setTimeout(done, ANIM_FALLBACK_MS);
       endAnim.current = done;
-      notify?.('after');
       return;
     }
     ta.style.height = target;
@@ -186,8 +174,6 @@ export function useComposerSize({ textareaRef, paneRef, composerRef, value, onRe
     // scrolled draft jumped back to its first line on every keystroke.
     ta.scrollTop = scrollTop;
     restoreCaret(ta);
-    notify?.('after');
-    notify?.('end');
   }
   const measureRef = useRef(measure);
   measureRef.current = measure;

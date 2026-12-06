@@ -3,6 +3,7 @@ import {
   distanceFromBottom,
   isFollowing,
   isAtBottom,
+  wasAtBottomBeforeShrink,
   FOLLOW_FUZZ_PX,
   AT_BOTTOM_PX,
   type ScrollMetrics,
@@ -63,5 +64,23 @@ describe('isAtBottom — may a reflow correct the viewport? (#790)', () => {
 
   it('yes when the thread is too short to scroll at all', () => {
     expect(isAtBottom({ scrollTop: 0, scrollHeight: 120, clientHeight: 500 })).toBe(true);
+  });
+});
+
+describe('wasAtBottomBeforeShrink', () => {
+  it('is isAtBottom when the viewport did not shrink (content reflow, #790)', () => {
+    expect(wasAtBottomBeforeShrink(at(0), 0)).toBe(true);
+    expect(wasAtBottomBeforeShrink(at(AT_BOTTOM_PX + 1), 0)).toBe(false);
+    expect(wasAtBottomBeforeShrink(at(30), -20)).toBe(false); // a grown viewport earns no slack
+  });
+
+  it('credits a reader the shrink that moved them off the bottom', () => {
+    // Composer grew 120px under a glued reader: 120px short now, 0 before.
+    expect(wasAtBottomBeforeShrink(at(120), 120)).toBe(true);
+    expect(wasAtBottomBeforeShrink(at(120 + AT_BOTTOM_PX), 120)).toBe(true);
+  });
+
+  it('does not grab a reader who was already scrolled up before the shrink', () => {
+    expect(wasAtBottomBeforeShrink(at(300), 120)).toBe(false);
   });
 });

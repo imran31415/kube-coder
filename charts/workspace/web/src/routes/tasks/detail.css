@@ -213,7 +213,14 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
+/* The terminal's 360px (280px mobile) floors are for the full-height Session
+   tab. Here it shares the column with a composer that auto-grows/expands, so
+   let the iframe actually shrink — ttyd refits and keeps the newest lines in
+   view — instead of overflowing on top of the composer. */
+.mc-term .term-pane-iframe,
+.mc-term .term-pane-device-stage { min-height: 0; }
 
 .mc-composer {
   border-top: 1px solid var(--border);

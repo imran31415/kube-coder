@@ -40,7 +40,7 @@ import {
   TURN_WINDOW_STEP,
   type RevealAnchor,
 } from './transcriptWindow';
-import { isFollowing, isAtBottom } from './scrollPin';
+import { isFollowing, wasAtBottomBeforeShrink } from './scrollPin';
 import { proxyUrl } from '../../api/apps';
 import { navigate, routeHref } from '../../store/router';
 import { PROVIDER_KEYS_PATH } from '../../util/assistantReady';
@@ -58,7 +58,7 @@ import {
 } from '../tasks/imageAttach';
 import { pushToast } from '../../store/ui';
 import { useAttachmentPreview, AttachmentLightbox, type PreviewItem } from '../../components/composer/AttachmentLightbox';
-import { useComposerSize, type ResizePhase } from '../../components/composer/useComposerSize';
+import { useComposerSize } from '../../components/composer/useComposerSize';
 import { ComposerExpandButton } from '../../components/composer/ComposerExpandButton';
 import {
   recognitionCtor,
@@ -840,32 +840,10 @@ export function Chat({
 
   // Composer auto-grow + expand toggle (shared with the Builds composer). The
   // resize still happens in one rAF so the intermediate height:auto used to
-  // measure is never painted (#348) — see useComposerSize.
-  //
-  // A composer that grows shrinks the transcript's viewport from below, and
-  // the transcript's ResizeObserver deliberately only corrects a reader who is
-  // *still* at the literal bottom (#790) — which, after the viewport shrank
-  // by a line, they no longer are. So the resize is bracketed: note whether
-  // the reader was glued to the bottom before the write, and if so keep them
-  // there after it (and on every frame of an expand/collapse animation).
-  const composerGluedRef = useRef(false);
-  function onComposerResize(phase: ResizePhase) {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (phase === 'before') {
-      composerGluedRef.current = pinnedRef.current && isAtBottom(el);
-      return;
-    }
-    if (composerGluedRef.current) writeBottom();
-    if (phase === 'end') composerGluedRef.current = false;
-  }
-  const sizer = useComposerSize({
-    textareaRef: taRef,
-    paneRef,
-    composerRef: formRef,
-    value: draft,
-    onResize: onComposerResize,
-  });
+  // measure is never painted (#348) — see useComposerSize. The transcript
+  // stays pinned through it via the viewport-shrink rule in the
+  // ResizeObserver below.
+  const sizer = useComposerSize({ textareaRef: taRef, paneRef, composerRef: formRef, value: draft });
 
   // Click a thumbnail → full-size preview with prev/next and Remove.
   const imageItems: PreviewItem[] = attachments
@@ -1153,7 +1131,13 @@ export function Chat({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    // The viewport's height at the previous callback, to tell "the viewport
+    // shrank under the reader" apart from "the content reflowed".
+    let lastViewport = el.clientHeight;
     const ro = new ResizeObserver(() => {
+      const viewport = el.clientHeight;
+      const shrunkBy = lastViewport - viewport;
+      lastViewport = viewport;
       if (!pinnedRef.current) return;
       // `pinnedRef` stays true across the whole 80px "still following" fuzz
       // zone onTranscriptScroll uses — right for deciding whether a *new*
@@ -1165,10 +1149,14 @@ export function Chat({
       // more than ~80px away — so scrolling up never progressed (#790). Only
       // correct a reader who is still glued to the exact bottom, measured
       // fresh here rather than from the flag.
-      // The one exception: a composer resize in progress for a reader who was
-      // at the bottom when it began (see onComposerResize) — each frame of an
-      // expand animation shrinks the viewport a little more.
-      if (!isAtBottom(el) && !composerGluedRef.current) return;
+      //
+      // Same strictness when the *viewport* shrank (the composer growing or
+      // expanding, attachments or a banner appearing): the question is asked
+      // of the moment before the shrink, since a scroller losing height from
+      // below keeps its scrollTop and leaves a glued reader `shrunkBy` short.
+      // Without this, a composer that actually grows (#348's auto-grow had
+      // been silently pinned at its min-height) buried the newest message.
+      if (!wasAtBottomBeforeShrink(el, shrunkBy)) return;
       writeBottom();
     });
     ro.observe(el); // the viewport (composer resize shrinks/grows it)
