@@ -21,7 +21,9 @@ vi.mock('./MessagingSection', () => ({
 vi.mock('./UpdatesSection', () => ({ UpdatesSection: () => <div data-testid="sec-updates" /> }));
 vi.mock('./BrowserSection', () => ({ BrowserSection: () => <div data-testid="sec-browser" /> }));
 vi.mock('./MetricsSection', () => ({ MetricsSection: () => <div data-testid="sec-metrics" /> }));
-vi.mock('./WorktreesSection', () => ({ WorktreesSection: () => <div data-testid="sec-worktrees" /> }));
+vi.mock('./WorktreesSummaryCard', () => ({
+  WorktreesSummaryCard: () => <div data-testid="sec-worktrees" />,
+}));
 vi.mock('./WorktreesPage', () => ({ WorktreesPage: () => <div data-testid="page-worktrees" /> }));
 
 import { SettingsRoute } from './index';
@@ -135,6 +137,15 @@ describe('SettingsRoute shell (#439)', () => {
     expect(document.getElementById('providers')).toContainElement(
       screen.getByTestId('sec-provider-keys'),
     );
+  });
+
+  it('keeps the worktrees deep links landing on the card (#977)', () => {
+    window.history.replaceState({}, '', '/settings#worktrees');
+    currentPath.value = '/settings';
+    render(<SettingsRoute />);
+    expect(currentPath.value).toBe('/settings/workspace');
+    expect(window.location.hash).toBe('#worktrees');
+    expect(document.getElementById('worktrees')).toContainElement(screen.getByTestId('sec-worktrees'));
   });
 
   it('redirects legacy hash links: /settings#mcp → /settings/providers#mcp', () => {

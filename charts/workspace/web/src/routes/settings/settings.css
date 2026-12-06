@@ -689,6 +689,7 @@
 .wt-card-status-warn { color: var(--warn); }
 .wt-card-status-danger { color: var(--danger); }
 .wt-card-status-text { overflow: hidden; text-overflow: ellipsis; }
+.wt-card-actions a.btn { text-decoration: none; }
 .wt-card-actions {
   display: flex;
   flex-wrap: wrap;

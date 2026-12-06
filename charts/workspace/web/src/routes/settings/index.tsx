@@ -14,7 +14,7 @@ import { BrowserSection } from './BrowserSection';
 import { MetricsSection } from './MetricsSection';
 import { UpdatesSection } from './UpdatesSection';
 import { MobileSection } from './MobileSection';
-import { WorktreesSection } from './WorktreesSection';
+import { WorktreesSummaryCard } from './WorktreesSummaryCard';
 import { WorktreesPage } from './WorktreesPage';
 import './settings.css';
 
@@ -265,7 +265,7 @@ function GroupSections({ slug }: { slug: string }) {
           <Anchor id="updates"><UpdatesSection /></Anchor>
           <Anchor id="browser"><BrowserSection /></Anchor>
           <Anchor id="metrics"><MetricsSection /></Anchor>
-          <Anchor id="worktrees"><WorktreesSection /></Anchor>
+          <Anchor id="worktrees"><WorktreesSummaryCard /></Anchor>
         </>
       );
     default:

@@ -161,6 +161,31 @@ describe('Worktrees page (#977)', () => {
     await waitFor(() => expect(listMock).toHaveBeenCalledTimes(2));
   });
 
+  it('links each worktree to its Build and will not remove a running one', async () => {
+    listMock.mockResolvedValue(mixed());
+    render(<WorktreesPage />);
+    await screen.findByText('kc/big');
+    fireEvent.click(screen.getByRole('button', { name: /Running and idle Builds/ }));
+    expect(screen.getByText('deploy').getAttribute('href')).toMatch(/\/tasks\/r\/changes$/);
+    expect(screen.getByRole('button', { name: 'Remove kc/run' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Remove kc/big' })).not.toBeDisabled();
+  });
+
+  it('will not offer to remove a leftover a live task is working in', async () => {
+    listMock.mockResolvedValue(list([], { leftovers: [leftover({ live: true })] }));
+    render(<WorktreesPage />);
+    await screen.findByText('in use');
+    expect(screen.getByRole('button', { name: 'Remove t-gone' })).toBeDisabled();
+  });
+
+  it('explains itself when the server has no worktree support', async () => {
+    listMock.mockResolvedValue(list([], { available: false }));
+    render(<WorktreesPage />);
+    expect(await screen.findByText(/not available in this workspace/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('toolbar')).not.toBeInTheDocument();
+  });
+
   it('removes a leftover with force after warning it is still a checkout', async () => {
     listMock.mockResolvedValue(list([], { leftovers: [leftover()] }));
     removeMock.mockResolvedValue({ removed: true } as never);

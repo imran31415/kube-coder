@@ -41,8 +41,6 @@ import {
   type WorktreeSort,
 } from './worktreesView';
 
-export const WORKTREES_PAGE_PATH = '/settings/workspace/worktrees';
-
 /** The expanded half of a row: where it lives and why it is still here. */
 function ItemDetails({ it }: { it: WorktreeItem }) {
   if (it.kind === 'leftover') {

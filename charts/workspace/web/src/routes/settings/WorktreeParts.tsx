@@ -1,3 +1,7 @@
+/**
+ * Building blocks shared by the Worktrees summary card and the Worktrees page
+ * (#977). Every one of them reads and acts through useWorktrees().
+ */
 import type { WorktreeLeftover, WorktreeRow } from '../../api/worktrees';
 import { Button } from '../../components/primitives/Button';
 import { Pill } from '../../components/primitives/Pill';
@@ -5,15 +9,8 @@ import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { navigate, routeHref } from '../../store/router';
-import {
-  KEEP_REASON_LABEL,
-  diffStatLabel,
-  formatBytes,
-  formatDuration,
-  worktreeStateOf,
-} from '../../util/worktree';
+import { formatBytes } from '../../util/worktree';
 import { worktreeKey, type WorktreesController } from './useWorktrees';
-export { LEFTOVER_HINT } from './worktreesView';
 
 export const STATE_PILL = {
   live: { tone: 'success', label: 'running' },
@@ -22,13 +19,6 @@ export const STATE_PILL = {
   orphaned: { tone: 'warn', label: 'no Build' },
   manual: { tone: 'info', label: 'made by hand' },
 } as const;
-
-/** "app.py, README.md, +2 more" — the first few uncommitted files. */
-export function dirtyPreview(row: WorktreeRow): string {
-  if (row.keep_reason !== 'dirty' || !row.dirty_files?.length) return '';
-  const files = row.dirty_files;
-  return ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? `, +${files.length - 3} more` : ''})`;
-}
 
 export function OwnerLink({ row }: { row: WorktreeRow }) {
   const to = `/tasks/${encodeURIComponent(row.task_id)}/changes`;
@@ -43,36 +33,6 @@ export function OwnerLink({ row }: { row: WorktreeRow }) {
     >
       {row.owner_name || row.task_id}
     </a>
-  );
-}
-
-/** One worktree: branch, state, size, diff stat, where it lives, who owns it. */
-export function WorktreeRowItem({ row, wt }: { row: WorktreeRow; wt: WorktreesController }) {
-  const stateKey = worktreeStateOf(row);
-  const state = STATE_PILL[stateKey];
-  const sizeLabel = formatBytes(row.size_bytes);
-  const idleLabel = stateKey === 'idle' ? formatDuration(row.idle_seconds) : '';
-  return (
-    <div class="settings-sub-row">
-      <div class="settings-sub-label">
-        <span class="settings-sub-name mono">{row.branch}</span>
-        <Pill tone={state.tone} mono>{state.label}</Pill>
-        {sizeLabel && <span class="muted mono">{sizeLabel}</span>}
-        {row.stat && row.stat.files_changed > 0 && <span class="muted">{diffStatLabel(row.stat)}</span>}
-      </div>
-      <div class="settings-sub-control">
-        <RemoveButton row={row} wt={wt} />
-      </div>
-      <div class="settings-sub-note settings-radio-hint muted">
-        <span class="mono">{row.path}</span>
-        {row.port ? <> · port <span class="mono">{row.port}</span></> : null}
-        {idleLabel ? <> · idle {idleLabel}</> : null}
-        {row.task_id && <>{' · '}<OwnerLink row={row} /></>}
-        {row.keep_reason && KEEP_REASON_LABEL[row.keep_reason] && (
-          <> · kept: {KEEP_REASON_LABEL[row.keep_reason]}{dirtyPreview(row)}</>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -109,26 +69,6 @@ export function RemoveLeftoverButton({ item, wt }: { item: WorktreeLeftover; wt:
         <Icon name="trash" size={14} /> Remove
       </Button>
     </MutatorOnly>
-  );
-}
-
-/** A folder in a worktree slot with no manifest (#853). */
-export function LeftoverRow({ item, wt }: { item: WorktreeLeftover; wt: WorktreesController }) {
-  const sz = formatBytes(item.size_bytes);
-  return (
-    <div class="settings-sub-row">
-      <div class="settings-sub-label">
-        <span class="settings-sub-name mono">{item.slug}</span>
-        <Pill tone="warn" mono>{item.live ? 'in use' : 'leftover'}</Pill>
-        {sz && <span class="muted mono">{sz}</span>}
-      </div>
-      <div class="settings-sub-control">
-        <RemoveLeftoverButton item={item} wt={wt} />
-      </div>
-      <div class="settings-sub-note settings-radio-hint muted">
-        <span class="mono">{item.path}</span>
-      </div>
-    </div>
   );
 }
 
@@ -208,26 +148,6 @@ export function SweepButton({ wt, variant }: { wt: WorktreesController; variant?
 export function lastSweepLabel(wt: WorktreesController): string {
   const at = wt.data?.sweep.last_run_at;
   return at ? new Date(at * 1000).toLocaleString() : '';
-}
-
-/** "Clean up now" as a settings row, with what it does and when it last ran. */
-export function SweepRow({ wt }: { wt: WorktreesController }) {
-  const last = lastSweepLabel(wt);
-  return (
-    <div class="settings-row">
-      <div class="settings-row-label">
-        Clean up now
-        <div class="settings-radio-hint muted">
-          Runs the automatic cleanup immediately. It only removes worktrees whose Build has
-          finished and that hold nothing unique.
-          {last && <> Last run {last}.</>}
-        </div>
-      </div>
-      <div class="settings-row-control">
-        <SweepButton wt={wt} />
-      </div>
-    </div>
-  );
 }
 
 /** Every confirm step the hook can raise. Mount once per surface. */

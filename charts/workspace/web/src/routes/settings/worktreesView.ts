@@ -6,6 +6,9 @@
 import type { WorktreeLeftover, WorktreeList, WorktreeRow } from '../../api/worktrees';
 import { formatBytes, worktreeStateOf, type WorktreeState } from '../../util/worktree';
 
+/** The dedicated Worktrees page the Settings card links to. */
+export const WORKTREES_PAGE_PATH = '/settings/workspace/worktrees';
+
 export const LEFTOVER_HINT =
   'These folders have no worktree record, usually because a removal was interrupted. They use ' +
   'disk space, and cleanup leaves them alone because nothing says what is in them.';
