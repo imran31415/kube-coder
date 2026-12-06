@@ -663,6 +663,10 @@ export function mockScanDetail(id: string): ScanDetail {
   };
 }
 
+// One row per kind the server's probe reports (#988), so the demo shows every
+// section of the Apps screen (#998): two web apps and a stopped pin, an HTTP
+// API and a database under Other services, and an agent's own port under the
+// collapsed internals.
 export const mockApps: AppEntry[] = [
   {
     port: 3000,
@@ -671,6 +675,8 @@ export const mockApps: AppEntry[] = [
     status: 'running',
     strip_prefix: false,
     addr: '127.0.0.1',
+    kind: 'web',
+    owner: { pid: 4121, comm: 'node' },
   },
   {
     port: 8080,
@@ -679,6 +685,8 @@ export const mockApps: AppEntry[] = [
     status: 'running',
     strip_prefix: false,
     addr: '127.0.0.1',
+    kind: 'web',
+    owner: { pid: 4388, comm: 'python3' },
   },
   {
     port: 5173,
@@ -687,6 +695,38 @@ export const mockApps: AppEntry[] = [
     status: 'stopped',
     strip_prefix: true,
     addr: '127.0.0.1',
+    kind: null,
+    owner: null,
+  },
+  {
+    port: 8000,
+    name: '',
+    pinned: false,
+    status: 'running',
+    strip_prefix: false,
+    addr: '127.0.0.1',
+    kind: 'http',
+    owner: { pid: 4502, comm: 'uvicorn' },
+  },
+  {
+    port: 5432,
+    name: '',
+    pinned: false,
+    status: 'running',
+    strip_prefix: false,
+    addr: '127.0.0.1',
+    kind: 'tcp',
+    owner: { pid: 812, comm: 'postgres' },
+  },
+  {
+    port: 41873,
+    name: '',
+    pinned: false,
+    status: 'running',
+    strip_prefix: false,
+    addr: '127.0.0.1',
+    kind: 'agent',
+    owner: { pid: 5120, comm: 'claude' },
   },
 ];
 
