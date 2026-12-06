@@ -3158,6 +3158,14 @@ WATCH_MAX_PER_THREAD = int(os.environ.get('KC_HYPERVISOR_WATCH_MAX', '8'))
 # Ceiling for one `command`-kind predicate run, so a hung predicate can't stall
 # the tick loop for long.
 WATCH_COMMAND_TIMEOUT = 10.0
+# `port` watchers (#997): seconds to keep polling for a new port that serves a
+# page before firing on the smallest new port anyway. A dev server can listen
+# before it serves HTML (Vite/Next warm-up); one that never does (an API-only
+# Build) still gets its preview, just this much later.
+WATCH_PORT_SETTLE = 30.0
+# Most new ports page-checked per poll, smallest first: the tick loop runs the
+# check inline, and each one can take app_probe.PROBE_TIMEOUT.
+WATCH_PORT_PROBE_MAX = 4
 # Task statuses that complete a `task` watcher. waiting-for-input is included
 # deliberately: interactive (Build-tab) tasks keep their tmux REPL alive after
 # finishing the work, so quiescence → waiting-for-input IS their "done / needs
@@ -3203,6 +3211,10 @@ class WatcherManager:
         # (workspace-internal ports already filtered out). Powers `port`
         # watchers; None when unwired (outside a real pod).
         self._ports: Optional[Callable[[], Any]] = None
+        # Returns app_probe's kind ('web' | 'http' | 'tcp') for one listening
+        # port, or None. Lets a `port` watcher prefer a port serving a page
+        # (#997); None when unwired, and then it fires as it always did.
+        self._port_kind: Optional[Callable[[int], Optional[str]]] = None
         # Delivery seams — tests replace these to observe/steer injection.
         # `_deliver` injects a follow-up text turn (task/command/file watchers);
         # `_deliver_embed` appends a live-preview embed straight into the
@@ -3229,6 +3241,11 @@ class WatcherManager:
         currently-listening loopback dev-server ports (ints), with workspace
         infrastructure ports already filtered out."""
         self._ports = fn
+
+    def set_port_kind_provider(self, fn: Callable[[int], Optional[str]]) -> None:
+        """Wire the page check `port` watchers run when they fire (#997):
+        `fn(port)` returns 'web' when the port serves an HTML page."""
+        self._port_kind = fn
 
     def set_task_notifier(self, on_reply: Optional[Callable[[str, str, str], Any]] = None,
                           on_release: Optional[Callable[[str, str], Any]] = None) -> None:
@@ -3521,7 +3538,7 @@ class WatcherManager:
                 continue
             w['last_check_at'] = now
             changed = True
-            fired, outcome = self._evaluate(w)
+            fired, outcome = self._evaluate(w, now)
             if fired:
                 w['state'] = 'fired'
                 w['fired_at'] = now
@@ -3640,7 +3657,7 @@ class WatcherManager:
             changed = True
         return changed, effects
 
-    def _evaluate(self, w: Dict[str, Any]) -> tuple:
+    def _evaluate(self, w: Dict[str, Any], now: Optional[float] = None) -> tuple:
         """(fired, outcome) for one armed watcher. Exceptions bubble to the
         per-thread guard in tick() — a transient error skips the pass rather
         than mis-firing."""
@@ -3692,13 +3709,37 @@ class WatcherManager:
             baseline = set(w.get('baseline_ports') or [])
             new = sorted(p for p in self._current_ports() if p not in baseline)
             if new:
-                # Smallest new port — deterministic, and the common dev-server
-                # ports (3000, 5173, 8000…) sort ahead of ephemeral helpers.
-                port = new[0]
+                port = self._pick_new_port(w, new, _now() if now is None else now)
+                if port is None:
+                    return False, ''  # not serving a page yet: next poll
                 w['detected_port'] = port
                 return True, f'a dev server is now listening on port {port}'
             return False, ''
         return False, ''
+
+    def _pick_new_port(self, w: Dict[str, Any], new: List[int],
+                       now: float) -> Optional[int]:
+        """Which of the sorted `new` ports a `port` watcher fires on, or None
+        to wait for the next poll (#997).
+
+        The smallest new port serving a page wins — the common dev-server
+        ports (3000, 5173, 8000…) sort ahead of ephemeral helpers. Until one
+        does, wait, but for no more than WATCH_PORT_SETTLE after a new port
+        was first seen; then the smallest new port, as before the page check.
+        """
+        if self._port_kind is None:
+            return new[0]
+        for port in new[:WATCH_PORT_PROBE_MAX]:
+            try:
+                kind = self._port_kind(port)
+            except Exception:
+                kind = None
+            if kind == 'web':
+                return port
+        first_seen = w.setdefault('new_port_seen_at', now)
+        if now - first_seen < WATCH_PORT_SETTLE:
+            return None
+        return new[0]
 
     def _current_ports(self) -> List[int]:
         """Snapshot of listening dev-server ports via the wired provider. Never

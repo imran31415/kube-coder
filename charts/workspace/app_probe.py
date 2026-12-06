@@ -141,6 +141,25 @@ def owners(inodes, owner_pids, proc_root='/proc'):
         return {i: (_owners.get(i) if i else None) for i in inodes}
 
 
+def non_agent_ports(listeners, owner_pids, proc_root='/proc'):
+    """Sorted ports of `listeners` (`[{port, inode}]`) not held by an agent
+    CLI (#997).
+
+    The port source for `port` watchers, which runs on every watcher poll:
+    an owner lookup only, cached per inode, and never an HTTP probe. A port
+    whose owner cannot be seen (another user's process, an app in a
+    container) is kept, as it was before agents were told apart.
+    """
+    entries = [e for e in listeners if e.get('port')]
+    try:
+        found = owners([e.get('inode') for e in entries], owner_pids,
+                       proc_root=proc_root)
+    except Exception:
+        found = {}
+    return sorted(e['port'] for e in entries
+                  if not (found.get(e.get('inode')) or {}).get('agent'))
+
+
 # --- probe ---------------------------------------------------------------
 
 def probe_host(addr):

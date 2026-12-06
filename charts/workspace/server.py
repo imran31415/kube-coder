@@ -9949,6 +9949,27 @@ class AppsManager:
         return app_probe.annotate(rows, listeners, cls.socket_owner_pids)
 
     @classmethod
+    def watch_ports(cls):
+        """Loopback ports a `port` watcher may fire on (first-win preview,
+        #484): every listener except the workspace's own infrastructure and
+        the ports agent CLIs hold for themselves (#997). Runs on every watcher
+        poll, so it reads /proc and never probes a port."""
+        listeners = [e for e in cls.parse_listen_ports()
+                     if e['port'] not in cls.INTERNAL_PORTS]
+        return app_probe.non_agent_ports(listeners, cls.socket_owner_pids)
+
+    @classmethod
+    def page_kind(cls, port):
+        """app_probe kind of whatever listens on loopback `port` right now
+        (`web`, `http` or `tcp`), or None when nothing does. Uncached, so a
+        dev server still warming up reads `web` as soon as it serves a page."""
+        entry = next((e for e in cls.parse_listen_ports() if e['port'] == port),
+                     None)
+        if entry is None:
+            return None
+        return app_probe.probe(port, entry.get('addr', ''))
+
+    @classmethod
     def is_proxyable(cls, port):
         """(ok, reason). Called by the proxy before forwarding."""
         try:
@@ -12602,19 +12623,20 @@ if __name__ == "__main__":
             return ClaudeTaskManager.task_status(task_id)
 
         def _hv_watch_listening_ports():
-            # Loopback dev-server ports currently listening, with the workspace's
-            # own infrastructure ports filtered out — the baseline/diff source
-            # for `port` watchers (first-win auto-preview, #484).
+            # Loopback dev-server ports currently listening, without the
+            # workspace's infrastructure ports or agent CLIs' own ports (#997)
+            # — the baseline/diff source for `port` watchers (first-win
+            # auto-preview, #484).
             try:
-                ports = {e['port'] for e in AppsManager.parse_listen_ports()}
+                return AppsManager.watch_ports()
             except Exception:
                 return []
-            return sorted(ports - AppsManager.INTERNAL_PORTS)
 
         try:
             hv_watchers.set_task_status_provider(_hv_watch_task_status)
             hv_watchers.set_board_run_provider(BoardRunsManager.get)
             hv_watchers.set_ports_provider(_hv_watch_listening_ports)
+            hv_watchers.set_port_kind_provider(AppsManager.page_kind)
             hv_watchers.set_task_notifier(on_reply=hv_watch_reply_notify,
                                           on_release=hv_watch_release)
             hv_watchers.start()
