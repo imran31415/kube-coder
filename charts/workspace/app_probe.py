@@ -89,16 +89,21 @@ def _read(path, limit=4096):
         return b''
 
 
+def _exe_name(base):
+    """Basename of `/proc/<pid>/exe`, or '' when it cannot be read (another
+    user's process, or one that has already exited)."""
+    try:
+        return os.path.basename(os.readlink(os.path.join(base, 'exe')))
+    except OSError:
+        return ''
+
+
 def process_info(pid, proc_root='/proc'):
     """`{'pid', 'comm', 'agent'}` for `pid`. `agent` is True when any of the
     process's names is an agent CLI's."""
     base = os.path.join(proc_root, str(pid))
     comm = _read(os.path.join(base, 'comm')).decode('utf-8', 'replace').strip()
-    names = {comm}
-    try:
-        names.add(os.path.basename(os.readlink(os.path.join(base, 'exe'))))
-    except OSError:
-        pass
+    names = {comm, _exe_name(base)}
     argv = _read(os.path.join(base, 'cmdline')).split(b'\0')
     for arg in argv[:2]:
         if arg:
@@ -195,7 +200,9 @@ def probe(port, addr='127.0.0.1', timeout=PROBE_TIMEOUT):
                     break
                 data += chunk
     except (OSError, ValueError):
-        pass
+        # Refused, reset, or timed out: whatever arrived before that (often
+        # nothing) is all there is to classify.
+        return parse_response_head(data) if data else KIND_TCP
     return parse_response_head(data) if data else KIND_TCP
 
 

@@ -11081,10 +11081,8 @@ class AppsManager:
 
     @classmethod
     def list_apps(cls):
-        """Merged list shown on the Applications page.
-
-        Order: pinned entries first (sorted by name), then discovered
-        entries that aren't pinned (sorted by port).
+        """Merged list shown on the Applications page: pinned entries first
+        (by name), then discovered ones (by port). `kind`/`owner`: app_probe.
         """
         listeners = {entry['port']: entry for entry in cls.parse_listen_ports()}
         pins = cls._load_pins()
@@ -11130,7 +11128,6 @@ class AppsManager:
                 'strip_prefix': False,
                 'addr': listeners[port].get('addr', ''),
             })
-        # `kind` (web/http/tcp/agent) and `owner` for each listening row (#988).
         return app_probe.annotate(rows, listeners, cls.socket_owner_pids)
 
     @classmethod
