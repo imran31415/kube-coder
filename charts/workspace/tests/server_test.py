@@ -34,6 +34,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
+import task_manager  # noqa: E402
 
 sys.path.insert(0, HERE)
 from live_state import (  # noqa: E402
@@ -309,7 +310,7 @@ class AssistantSelectionTests(unittest.TestCase):
         # available_assistants()/resolve_assistant() read the module-level
         # WORKSPACE_DEFAULT_ASSISTANT (fixed at import from KC_DEFAULT_ASSISTANT).
         # Snapshot it so tests can patch the workspace default and restore.
-        self._saved_default = server.WORKSPACE_DEFAULT_ASSISTANT
+        self._saved_default = task_manager.WORKSPACE_DEFAULT_ASSISTANT
 
     def tearDown(self):
         server.ClaudeTaskManager.TASKS_DIR = self._orig_tasks_dir
@@ -326,7 +327,7 @@ class AssistantSelectionTests(unittest.TestCase):
                   'KC_LIBREFANG_AGENT', 'KC_LIBREFANG_ENABLED'):
             os.environ.pop(k, None)
         os.environ.update(self._saved_env)
-        server.WORKSPACE_DEFAULT_ASSISTANT = self._saved_default
+        task_manager.WORKSPACE_DEFAULT_ASSISTANT = self._saved_default
 
     def test_default_lists_claude_and_ante(self):
         avail = server.ClaudeTaskManager.available_assistants()
@@ -463,7 +464,7 @@ class AssistantSelectionTests(unittest.TestCase):
     def test_vanilla_default_is_claude_first(self):
         # No KC_DEFAULT_ASSISTANT → claude is first and the only default, exactly
         # as before the knob existed.
-        server.WORKSPACE_DEFAULT_ASSISTANT = 'claude'
+        task_manager.WORKSPACE_DEFAULT_ASSISTANT = 'claude'
         avail = server.ClaudeTaskManager.available_assistants()
         self.assertEqual(avail[0]['id'], 'claude')
         self.assertTrue(avail[0]['default'])
@@ -472,7 +473,7 @@ class AssistantSelectionTests(unittest.TestCase):
     def test_configured_default_flagged_and_sorted_first(self):
         # An enabled non-claude default (ante is always enabled) becomes the sole
         # default and sorts to the front; claude loses the flag.
-        server.WORKSPACE_DEFAULT_ASSISTANT = 'ante'
+        task_manager.WORKSPACE_DEFAULT_ASSISTANT = 'ante'
         avail = server.ClaudeTaskManager.available_assistants()
         self.assertEqual(avail[0]['id'], 'ante')
         self.assertTrue(avail[0]['default'])
@@ -483,7 +484,7 @@ class AssistantSelectionTests(unittest.TestCase):
         # opencode-zen configured but no OPENCODE_API_KEY → not enabled, so the
         # default falls back to claude AND a loud warning is emitted (never a
         # silent revert).
-        server.WORKSPACE_DEFAULT_ASSISTANT = 'opencode-zen'
+        task_manager.WORKSPACE_DEFAULT_ASSISTANT = 'opencode-zen'
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):
             avail = server.ClaudeTaskManager.available_assistants()
@@ -495,7 +496,7 @@ class AssistantSelectionTests(unittest.TestCase):
     def test_resolve_falls_back_to_workspace_default(self):
         # Unknown/disabled request → the configured workspace default (ante is
         # always enabled), not hardcoded claude.
-        server.WORKSPACE_DEFAULT_ASSISTANT = 'ante'
+        task_manager.WORKSPACE_DEFAULT_ASSISTANT = 'ante'
         buf = io.StringIO()
         with contextlib.redirect_stderr(buf):
             self.assertEqual(server.ClaudeTaskManager.resolve_assistant('garbage'), 'ante')
@@ -520,7 +521,7 @@ class AssistantSelectionTests(unittest.TestCase):
 
     def test_zen_is_default_when_configured_and_enabled(self):
         os.environ['OPENCODE_API_KEY'] = 'sk-zen-test'
-        server.WORKSPACE_DEFAULT_ASSISTANT = 'opencode-zen'
+        task_manager.WORKSPACE_DEFAULT_ASSISTANT = 'opencode-zen'
         avail = server.ClaudeTaskManager.available_assistants()
         self.assertEqual(avail[0]['id'], 'opencode-zen')
         self.assertTrue(avail[0]['default'])
@@ -1897,13 +1898,13 @@ class SSRFGuardTests(unittest.TestCase):
             'http://does-not-exist.invalid/hook'))
 
     def test_allow_internal_hooks_opts_back_in(self):
-        orig = server.ALLOW_INTERNAL_HOOKS
+        orig = task_manager.ALLOW_INTERNAL_HOOKS
         try:
-            server.ALLOW_INTERNAL_HOOKS = True
+            task_manager.ALLOW_INTERNAL_HOOKS = True
             self.assertTrue(server.ClaudeTaskManager._is_safe_response_url(
                 'http://127.0.0.1/x'))
         finally:
-            server.ALLOW_INTERNAL_HOOKS = orig
+            task_manager.ALLOW_INTERNAL_HOOKS = orig
 
 
 class RequestBodyCapTests(unittest.TestCase):

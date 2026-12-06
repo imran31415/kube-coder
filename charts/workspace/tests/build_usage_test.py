@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import server  # noqa: E402
+import task_manager  # noqa: E402
 import token_usage as tu  # noqa: E402
 # Shared large-transcript fixture builders — deliberately reused so the Build
 # path and the reader are held to the same scale (see token_usage_test).
@@ -146,7 +147,7 @@ class CreateTaskRecordsSessionIdTest(unittest.TestCase):
                               return_value=('', '', '')),
             mock.patch.object(server.ProviderKeysManager, 'env_overlay',
                               return_value={}),
-            mock.patch.object(server, 'threading'),
+            mock.patch.object(task_manager, 'threading'),
             mock.patch.object(server.EventBroker, 'publish'),
             mock.patch.object(server.subprocess, 'run',
                               return_value=mock.Mock(returncode=0, stdout='',
@@ -196,10 +197,10 @@ class TaskUsageTest(unittest.TestCase):
         # Route both session-log resolvers at our fake project tree, keeping the
         # real slug + exact-<session_id>.jsonl semantics.
         self._proj_patch = mock.patch.object(
-            server, 'hv_claude_project_dir', lambda wd: self._proj_dir(wd))
+            task_manager, 'hv_claude_project_dir', lambda wd: self._proj_dir(wd))
         self._proj_patch.start()
         self._loc_patch = mock.patch.object(
-            server, 'hv_locate_session_log', self._locate)
+            task_manager, 'hv_locate_session_log', self._locate)
         self._loc_patch.start()
 
     def tearDown(self):
