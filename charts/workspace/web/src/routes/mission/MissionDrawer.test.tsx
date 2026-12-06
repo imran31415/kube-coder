@@ -209,4 +209,24 @@ describe('MissionDrawer', () => {
       expect(screen.getByText(/No tool trace \(codex is not instrumented\)/)).toBeInTheDocument();
     });
   });
+
+  it('displays outcome attribution and unverified reasons in the drawer (#951)', async () => {
+    const failedCard = card({
+      state: 'done',
+      finished_at: now - 10,
+      outcome: {
+        ok: false,
+        label: 'failed',
+        failure_class: 'verify',
+        detail: 'failed · verify',
+        attribution: 'observed 500, expected 200, because auth header missing',
+      },
+    });
+    stubFetch(detail({ card: failedCard }));
+    render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText(/failed · verify/)).toBeInTheDocument();
+    });
+    expect(screen.getByText('observed 500, expected 200, because auth header missing')).toBeInTheDocument();
+  });
 });

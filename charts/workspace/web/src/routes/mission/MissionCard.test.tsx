@@ -116,4 +116,27 @@ describe('MissionCard privileged_ops (#950)', () => {
     );
     expect(container.querySelector('.mission-priv')).toBeNull();
   });
+
+  it('distinguishes unverified_success, verified, and failed outcomes (#951)', () => {
+    const { container: c1 } = render(
+      <MissionCard card={baseCard({
+        outcome: { ok: false, label: 'unverified_success', detail: 'unverified' },
+      })} />,
+    );
+    expect(c1.querySelector('.mission-outcome-warn')?.textContent).toContain('○ unverified');
+
+    const { container: c2 } = render(
+      <MissionCard card={baseCard({
+        outcome: { ok: true, label: 'autonomous_verified_success', detail: 'verified' },
+      })} />,
+    );
+    expect(c2.querySelector('.mission-outcome-ok')?.textContent).toContain('✓ verified');
+
+    const { container: c3 } = render(
+      <MissionCard card={baseCard({
+        outcome: { ok: false, label: 'failed', failure_class: 'tool', detail: 'failed · tool · exit 1' },
+      })} />,
+    );
+    expect(c3.querySelector('.mission-outcome-bad')?.textContent).toContain('✕ failed · tool · exit 1');
+  });
 });

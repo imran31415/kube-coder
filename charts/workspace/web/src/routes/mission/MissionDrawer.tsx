@@ -116,6 +116,26 @@ export function MissionDrawer({
             )}
           </div>
           {card.headline && <p class="mission-drawer-headline muted">{card.headline}</p>}
+          {card.outcome && (
+            <div class={`mission-drawer-outcome ${
+              card.outcome.label === 'unverified_success'
+                ? 'mission-outcome-warn'
+                : card.outcome.ok
+                  ? 'mission-outcome-ok'
+                  : 'mission-outcome-bad'
+            }`}>
+              <span>
+                {card.outcome.label === 'unverified_success' ? '○' : card.outcome.ok ? '✓' : '✕'}{' '}
+                {card.outcome.detail}
+              </span>
+              {card.outcome.attribution && (
+                <div class="mission-outcome-attr muted">{card.outcome.attribution}</div>
+              )}
+              {card.outcome.reasons && card.outcome.reasons.length > 0 && !card.outcome.attribution && (
+                <div class="mission-outcome-attr muted">{card.outcome.reasons.join(' · ')}</div>
+              )}
+            </div>
+          )}
           <EvidenceChips evidence={card.evidence} />
           <PrivilegedOpsSummary ops={card.privileged_ops} autoApprove={card.auto_approve} maxItems={0} />
           {(card.repo || card.branch) && (

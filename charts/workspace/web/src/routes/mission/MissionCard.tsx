@@ -135,6 +135,16 @@ export function PrivilegedOpsSummary({
   );
 }
 
+function outcomeTone(outcome: NonNullable<Card['outcome']>): { cls: string; glyph: string } {
+  if (outcome.label === 'unverified_success') {
+    return { cls: 'mission-outcome-warn', glyph: '○' };
+  }
+  if (outcome.ok) {
+    return { cls: 'mission-outcome-ok', glyph: '✓' };
+  }
+  return { cls: 'mission-outcome-bad', glyph: '✕' };
+}
+
 /**
  * One board card. The whole body is clickable — it opens the detail drawer
  * when the board provides onSelect (falling back to full-session navigation),
@@ -219,11 +229,14 @@ export function MissionCard({
         </span>
       </div>
 
-      {card.outcome && (
-        <div class={`mission-outcome ${card.outcome.ok ? 'mission-outcome-ok' : 'mission-outcome-bad'}`}>
-          {card.outcome.ok ? '✓' : '✕'} {card.outcome.detail}
-        </div>
-      )}
+      {card.outcome && (() => {
+        const tone = outcomeTone(card.outcome);
+        return (
+          <div class={`mission-outcome ${tone.cls}`}>
+            {tone.glyph} {card.outcome.detail}
+          </div>
+        );
+      })()}
 
       <EvidenceChips evidence={card.evidence} />
       <PrivilegedOpsSummary ops={card.privileged_ops} autoApprove={card.auto_approve} />

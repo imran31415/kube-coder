@@ -25,9 +25,35 @@ export interface MissionPrompt {
   options: MissionPromptOption[];
 }
 
+export type OutcomeLabel =
+  | 'autonomous_verified_success'
+  | 'assisted_verified_success'
+  | 'unverified_success'
+  | 'failed'
+  | 'unsafe_invalid';
+
+export interface VerifiedCheck {
+  cmd: string;
+  exit_code: number | null;
+  verified: boolean;
+  reason: string;
+}
+
+export interface OutcomeOverride {
+  by: string;
+  at: number;
+  reason?: string;
+}
+
 export interface MissionOutcome {
   ok: boolean;
   detail: string;
+  label?: OutcomeLabel | string;
+  failure_class?: string | null;
+  attribution?: string;
+  reasons?: string[];
+  verified_checks?: VerifiedCheck[];
+  override?: OutcomeOverride | null;
 }
 
 /** One evidence chip parsed from a finished task's output tail — a test

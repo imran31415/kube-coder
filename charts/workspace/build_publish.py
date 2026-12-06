@@ -183,9 +183,13 @@ class Publisher:
             generated = self.summary(p, meta.get('prompt') or '')
             p.update(generated)
             p.update(id=prep_id, draft=False, draft_revision=1, checks=self.checks(meta))
-            p['body'] += '\n\n## Testing\n\nCheck results for this exact revision have not been verified. Review the Build log.'
-            if p['checks'].get('details'):
-                p['body'] += '\n\nBuild log reports (may refer to an earlier revision):\n' + '\n'.join('- ' + s for s in p['checks']['details'])
+            try:
+                import task_outcome as _to
+                p['body'] += _to.render_testing_section(meta, checks_summary=p['checks'])
+            except Exception:
+                p['body'] += '\n\n## Testing\n\nCheck results for this exact revision have not been verified. Review the Build log.'
+                if p['checks'].get('details'):
+                    p['body'] += '\n\nBuild log reports (may refer to an earlier revision):\n' + '\n'.join('- ' + s for s in p['checks']['details'])
             with self.record(task_id) as state:
                 if state.get('preparing') != prep_id:
                     return

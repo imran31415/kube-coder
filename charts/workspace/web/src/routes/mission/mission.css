@@ -277,7 +277,18 @@
   margin-bottom: 2px;
 }
 .mission-outcome-ok { color: var(--success); }
+.mission-outcome-warn { color: var(--warn); }
 .mission-outcome-bad { color: var(--danger); }
+.mission-drawer-outcome {
+  font-size: var(--text-sm);
+  margin-bottom: var(--size-2);
+}
+.mission-outcome-attr {
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
 
 /* ---- evidence chips on Done cards (#425) ---- */
 .mission-evidence {

@@ -475,6 +475,23 @@ def _t_board_action(a):
               'preview': (a.get('preview') or '')})
 
 
+def _t_report_outcome(a):
+    """Report a Build's structured outcome (claim, requirements, checks,
+    limitations, failure_class, attribution) for deterministic trace
+    cross-checking (#951). Defaults task_id to $KC_TASK_ID."""
+    task_id = (a.get('task_id') or os.environ.get('KC_TASK_ID') or '').strip()
+    if not task_id:
+        return _err('task_id is required (or run inside a Build with KC_TASK_ID set)')
+    claim = (a.get('claim') or '').strip()
+    if not claim:
+        return _err('claim is required: done, partial, blocked or failed')
+    body = {'claim': claim}
+    for key in ('requirements', 'checks', 'limitations', 'failure_class', 'attribution'):
+        if key in a and a[key] is not None:
+            body[key] = a[key]
+    return _call('POST', f'/api/claude/tasks/{urllib.parse.quote(task_id)}/outcome', body=body)
+
+
 def _t_board_report(a):
     """Report the disposition for one item — how a board turn ENDS.
 
@@ -1579,6 +1596,31 @@ TOOLS: Dict[str, Any] = {
                          'description': 'What backs the claim — what was '
                                         'tried, what was found, links.'},
         }, required=['disposition'], kind='write'),
+    'report_outcome': _tool(
+        'report_outcome',
+        'Report the structured verification outcome of this Build (defaults to '
+        '$KC_TASK_ID). The server deterministically cross-checks every claimed '
+        'check against tool_trace.jsonl after the last edit. failure_class and '
+        'attribution are required whenever claim != "done".',
+        _t_report_outcome,
+        properties={
+            'task_id': {'type': 'string',
+                        'description': 'Build task ID (defaults to $KC_TASK_ID).'},
+            'claim': {'type': 'string',
+                      'description': 'done | partial | blocked | failed'},
+            'requirements': {'type': 'array',
+                             'description': '[{text, evidence, status: met|unmet|unverified}]'},
+            'checks': {'type': 'array',
+                       'description': '[{cmd, exit_code, timed_out}]'},
+            'limitations': {'type': 'array',
+                            'description': 'Known gaps or timed-out suites.'},
+            'failure_class': {
+                'type': 'string',
+                'description': 'Required when claim != done: context | tool | '
+                               'feedback | verify | recovery | entropy | model | unknown'},
+            'attribution': {'type': 'string',
+                            'description': 'Required when claim != done: observed X, expected Y, because Z.'},
+        }, required=['claim'], kind='write'),
 }
 
 
