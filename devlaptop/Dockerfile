@@ -179,6 +179,32 @@ RUN ARCH=$(dpkg --print-architecture) \
   && echo "${CS_SHA256}  /tmp/cs.deb" | sha256sum -c - \
   && apt-get update && apt-get install -y /tmp/cs.deb && rm /tmp/cs.deb
 
+# T3 Code (web UI and control plane for AI coding agents, MIT-licensed)
+# https://github.com/pingdotgg/t3code
+# Self-contained executable + bundled web client distributed per arch on GitHub
+# Releases. Each tarball contains `t3` plus sibling `client/`, `lib/`,
+# `node_modules/`, and `resource-monitor/` directories, so we unpack into /opt/t3
+# and expose /usr/local/bin/t3 as a symlink. Both per-arch SHA-256 digests are
+# pinned from GitHub's release API (`assets[].digest`) and re-pinned by
+# Renovate's postUpgradeTask (scripts/renovate/t3-sha.mjs).
+# renovate: datasource=github-releases depName=pingdotgg/t3code
+ARG T3_VERSION=0.1.14
+ARG T3_SHA256_AMD64=fa7dac81fc43fe23a0fca9aff1dfbbd3aee1c34de8081a5c3055246153ced0d2
+ARG T3_SHA256_ARM64=33044030a98677fd09fc47eb2ad01eea166c53416be25fe46269c97fe27c82af
+RUN ARCH=$(dpkg --print-architecture) \
+  && case "$ARCH" in \
+       amd64) T3_ARCH=x64; T3_SHA256="$T3_SHA256_AMD64" ;; \
+       arm64) T3_ARCH=arm64; T3_SHA256="$T3_SHA256_ARM64" ;; \
+       *) echo "FATAL: no pinned t3 sha256 for arch $ARCH" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-${T3_ARCH}.tar.gz" -o /tmp/t3.tar.gz \
+  && echo "${T3_SHA256}  /tmp/t3.tar.gz" | sha256sum -c - \
+  && mkdir -p /opt/t3 \
+  && tar -xzf /tmp/t3.tar.gz -C /opt/t3 --strip-components=1 \
+  && rm /tmp/t3.tar.gz \
+  && ln -s /opt/t3/t3 /usr/local/bin/t3 \
+  && test "$(t3 --version)" = "t3 v${T3_VERSION}"
+
 # Claude Code CLI (terminal assistant). Bring your own API key (or Bedrock/Vertex).
 # https://docs.anthropic.com/en/docs/claude-code/setup
 # Version is pinned for reproducible builds. To bump: update CLAUDE_CODE_VERSION,

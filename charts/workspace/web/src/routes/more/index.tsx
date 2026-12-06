@@ -2,7 +2,7 @@ import { navigate, visibleNavGroups, navLabel, WORKSPACE_TAIL } from '../../stor
 import { sheetOpen, theme } from '../../store/ui';
 import { Icon, type IconName } from '../../components/Icon';
 import { Button } from '../../components/primitives/Button';
-import { createTerminalTask, terminalUrl, vscodeUrl } from '../../api/tasks';
+import { createTerminalTask, t3Url, terminalUrl, vscodeUrl } from '../../api/tasks';
 import { refreshTasks } from '../../store/tasks';
 import { serverMode } from '../../store/server-mode';
 import './more.css';
@@ -87,6 +87,15 @@ export function MoreSheet() {
       },
       hint: 'code-server at /home/dev',
     },
+    ...(serverMode.value.t3Enabled ? [{
+      label: 'Open T3 Code',
+      icon: 'play' as const,
+      onSelect: () => {
+        window.open(t3Url(), '_blank');
+        sheetOpen.value = null;
+      },
+      hint: 'T3 Code agent UI',
+    }] : []),
   ];
   const quickActions: MoreEntry[] = [
     ...mutatingEntries,

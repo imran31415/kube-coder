@@ -1,0 +1,210 @@
+"""Tests for T3 Code workspace integration (proxy, auth bootstrap, health, Dockerfile pins)."""
+import http.client
+import http.server
+import json
+import os
+import re
+import socketserver
+import sys
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+WORKSPACE_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = WORKSPACE_DIR.parent.parent
+if str(WORKSPACE_DIR) not in sys.path:
+    sys.path.insert(0, str(WORKSPACE_DIR))
+
+import server as srv  # noqa: E402
+
+
+class _FakeT3Upstream(http.server.BaseHTTPRequestHandler):
+    """Minimal loopback HTTP server mimicking T3 Code's web server."""
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == '/' or self.path.startswith('/?'):
+            body = (
+                b'<!doctype html><html><head>'
+                b'<script type="module" src="/assets/main-abc.js"></script>'
+                b'</head><body><div id="root"></div></body></html>'
+            )
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('X-Frame-Options', 'DENY')
+            self.send_header('Content-Security-Policy', "frame-ancestors 'none'")
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == '/assets/main-abc.js':
+            body = b'function mk(e){return Yx({routeTree:y4,history:tO(e)})}'
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == '/api/auth/session':
+            cookie = self.headers.get('Cookie', '')
+            body = json.dumps({'authenticated': 't3_session_' in cookie}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self):
+        if self.path == '/api/auth/browser-session':
+            length = int(self.headers.get('Content-Length') or 0)
+            payload = json.loads(self.rfile.read(length) or b'{}')
+            if payload.get('credential') == 'TESTCRED1234':
+                body = b'{"authenticated":true}'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header(
+                    'Set-Cookie',
+                    't3_session_test=tok123; Path=/; HttpOnly; SameSite=Lax',
+                )
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+        self.send_response(401)
+        self.end_headers()
+
+
+class _ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class T3IntegrationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.upstream = _ThreadedHTTPServer(('127.0.0.1', 0), _FakeT3Upstream)
+        cls.upstream_port = cls.upstream.server_address[1]
+        threading.Thread(target=cls.upstream.serve_forever, daemon=True).start()
+
+        cls.server = _ThreadedHTTPServer(('127.0.0.1', 0), srv.BrowserHandler)
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.upstream.shutdown()
+        cls.upstream.server_close()
+
+    def _req(self, method, path, headers=None):
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=5)
+        try:
+            conn.request(method, path, headers=headers or {})
+            resp = conn.getresponse()
+            body = resp.read()
+            return resp.status, resp.getheaders(), body
+        finally:
+            conn.close()
+
+    def test_mode_and_health_when_disabled(self):
+        with mock.patch.object(srv, 'T3_ENABLED', False), \
+             mock.patch.object(srv, 'READONLY_MODE', False):
+            status, _, body = self._req('GET', '/api/mode')
+            self.assertEqual(status, 200)
+            self.assertFalse(json.loads(body)['t3Enabled'])
+
+            status, _, body = self._req('GET', '/health/t3')
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data['status'], 'disabled')
+            self.assertFalse(data['enabled'])
+
+            status, _, _ = self._req('GET', '/api/t3-proxy/')
+            self.assertEqual(status, 404)
+
+    def test_mode_and_proxy_disabled_in_readonly_mode(self):
+        with mock.patch.object(srv, 'T3_ENABLED', True), \
+             mock.patch.object(srv, 'READONLY_MODE', True):
+            status, _, body = self._req('GET', '/api/mode')
+            self.assertEqual(status, 200)
+            self.assertFalse(json.loads(body)['t3Enabled'])
+
+            status, _, _ = self._req('GET', '/api/t3-proxy/')
+            self.assertEqual(status, 404)
+
+    def test_proxy_html_js_rewrite_and_session_bootstrap(self):
+        fake_proc = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({'credential': 'TESTCRED1234'}),
+        )
+        with mock.patch.object(srv, 'T3_ENABLED', True), \
+             mock.patch.object(srv, 'T3_PORT', self.upstream_port), \
+             mock.patch.object(srv, 'READONLY_MODE', False), \
+             mock.patch.object(srv.BrowserHandler, 'check_app_proxy_auth', return_value=True), \
+             mock.patch.object(srv.subprocess, 'run', return_value=fake_proc) as run_mock:
+            # 1. Trailing-slash normalization
+            status, hdrs, _ = self._req('GET', '/api/t3-proxy')
+            self.assertEqual(status, 301)
+            self.assertEqual(dict(hdrs).get('Location'), './t3-proxy/')
+
+            # 2. First visit mints & attaches t3_session cookie, rewrites HTML
+            status, hdrs, body = self._req('GET', '/api/t3-proxy/')
+            self.assertEqual(status, 200)
+            self.assertEqual(run_mock.call_count, 1)
+            set_cookies = [v for k, v in hdrs if k.lower() == 'set-cookie']
+            self.assertTrue(any('t3_session_test=tok123' in c for c in set_cookies))
+            self.assertIn(b'src="assets/main-abc.js"', body)
+            self.assertIn(b'window.__KC_T3_BASE__=P', body)
+            self.assertNotIn('x-frame-options', {k.lower() for k, _ in hdrs})
+
+            # 3. Second visit with t3_session_ cookie skips bootstrap
+            status, _, _ = self._req(
+                'GET', '/api/t3-proxy/',
+                headers={'Cookie': 't3_session_test=tok123'},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(run_mock.call_count, 1)
+
+            # 4. JS bundle gets TanStack Router basepath injected
+            status, _, js_body = self._req('GET', '/api/t3-proxy/assets/main-abc.js')
+            self.assertEqual(status, 200)
+            self.assertIn(
+                b'{basepath:window.__KC_T3_BASE__||"/",routeTree:y4',
+                js_body,
+            )
+
+            # 5. /health/t3 reports up
+            status, _, body = self._req('GET', '/health/t3')
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data['status'], 'up')
+            self.assertEqual(data['port'], self.upstream_port)
+
+    def test_referer_escape_redirects_back_to_t3_proxy(self):
+        with mock.patch.object(srv, 'T3_ENABLED', True), \
+             mock.patch.object(srv, 'READONLY_MODE', False):
+            status, hdrs, _ = self._req(
+                'GET', '/assets/lazy-chunk.js',
+                headers={'Referer': 'https://ws.example.com/oauth/api/t3-proxy/'},
+            )
+            self.assertEqual(status, 302)
+            self.assertEqual(
+                dict(hdrs).get('Location'),
+                '/oauth/api/t3-proxy/assets/lazy-chunk.js',
+            )
+
+    def test_dockerfile_pins_t3_with_sha256_and_renovate(self):
+        df = (REPO_ROOT / 'devlaptop' / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertIn('# renovate: datasource=github-releases depName=pingdotgg/t3code', df)
+        self.assertRegex(df, r'ARG T3_VERSION=\d+\.\d+\.\d+')
+        self.assertRegex(df, r'ARG T3_SHA256_AMD64=[0-9a-f]{64}')
+        self.assertRegex(df, r'ARG T3_SHA256_ARM64=[0-9a-f]{64}')
+
+
+if __name__ == '__main__':
+    unittest.main()

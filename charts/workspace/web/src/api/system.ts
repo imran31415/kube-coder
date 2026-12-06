@@ -2,6 +2,7 @@ import { apiGet } from './client';
 
 export interface Health {
   vscode?: boolean;
+  t3?: boolean;
   terminal?: boolean;
   browser?: boolean;
   /** server.py adds an aggregate 'ok' field in some shapes; allow any */
@@ -35,6 +36,9 @@ export interface ServerMode {
    *  container runtime in the pod rather than an assistant, so a workspace can
    *  have all the others and not this. False hides /security entirely. */
   scansEnabled?: boolean;
+  /** T3 Code web UI & coding agent control plane. False hides the T3 tab and
+   *  404s /api/t3-proxy/*. */
+  t3Enabled?: boolean;
 }
 
 export const getMode = () => apiGet<ServerMode>('/api/mode');

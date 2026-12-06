@@ -155,13 +155,17 @@ class ModeResponseTests(unittest.TestCase):
         (payload,), _ = h.send_json.call_args
         self.assertEqual(set(payload), {
             'readOnly', 'authed', 'authMode', 'demoShowAll', 'ctoEnabled',
-            'devcontainerEnabled', 'boardEnabled', 'scansEnabled'})
+            'devcontainerEnabled', 'boardEnabled', 'scansEnabled', 't3Enabled'})
         self.assertEqual(payload['readOnly'], server.READONLY_MODE)
         self.assertEqual(payload['authMode'], server.AUTH_MODE)
         self.assertEqual(payload['authed'], server.AUTH_MODE != 'none')
         self.assertEqual(payload['demoShowAll'], server.DEMO_SHOW_ALL)
         self.assertEqual(payload['boardEnabled'], server._BOARDS_AVAILABLE)
         self.assertEqual(payload['scansEnabled'], server.SCANS_ENABLED)
+        self.assertEqual(
+            payload['t3Enabled'],
+            server.T3_ENABLED and not server.READONLY_MODE,
+        )
 
     def test_the_flags_follow_the_server_module(self):
         # Read through handlers.server, so a patched value is visible — which
@@ -198,7 +202,8 @@ class HandlerIsMiddlewareOnlyTests(unittest.TestCase):
         'serve_next_spa', '_is_spa_history_path',
         # the app proxy — middleware, not routes
         '_dispatch_app_proxy', '_dispatch_referer_proxy',
-        '_dispatch_terminal_proxy', '_proxy_app_request',
+        '_dispatch_terminal_proxy', '_dispatch_t3_proxy',
+        '_bootstrap_t3_session', '_proxy_app_request',
         '_proxy_app_websocket', '_rewrite_proxied_html',
         '_rewrite_location_header',
     }

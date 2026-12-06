@@ -5,7 +5,7 @@ import { HealthDot } from './HealthDot';
 import { MetricsBar } from './MetricsBar';
 import { MutatorOnly, ReadOnlyPill } from './MutatorOnly';
 import { WaitingBadge } from './WaitingBadge';
-import { createTerminalTask, terminalUrl, vscodeUrl } from '../api/tasks';
+import { createTerminalTask, t3Url, terminalUrl, vscodeUrl } from '../api/tasks';
 import { refreshTasks } from '../store/tasks';
 import { serverMode } from '../store/server-mode';
 import { navigate, HOME_PATH } from '../store/router';
@@ -101,6 +101,19 @@ export function Topbar() {
             VS Code ↗
           </a>
         </MutatorOnly>
+        {serverMode.value.t3Enabled && (
+          <MutatorOnly>
+            <a
+              class="topbar-link topbar-link-strong"
+              href={t3Url()}
+              target="_blank"
+              rel="noopener"
+              title="Open T3 Code (coding agent UI)"
+            >
+              T3 ↗
+            </a>
+          </MutatorOnly>
+        )}
         {/* Terminal stays openable on the read-only demo — it's the scripted
             simulated-claude.sh showcase. Hidden only on a (hypothetical)
             plain read-only deploy that isn't running the demo. */}

@@ -13,6 +13,7 @@ on_term() {
   log_stage "SIGTERM received, killing tmux server and child services"
   tmux kill-server 2>/dev/null || true
   pkill -TERM -f "code-server" 2>/dev/null || true
+  pkill -TERM -f "/opt/t3/t3" 2>/dev/null || true
   pkill -TERM -f "ttyd" 2>/dev/null || true
   pkill -TERM -f "websockify" 2>/dev/null || true
   pkill -TERM -f "python3 server.py" 2>/dev/null || true
@@ -194,6 +195,11 @@ persist_cred .config/.wrangler dir   # wrangler / Cloudflare Workers auth
 for herdr_dir in .config/herdr .local/state/herdr .herdr; do
   link_cred_dir "/home/ubuntu/$herdr_dir" "/home/dev/$herdr_dir"
 done
+
+# Persist T3 Code state (SQLite DB, projects, threads, worktrees, auth
+# sessions) on the PVC across both homes (/home/ubuntu for interactive
+# terminals and /home/dev for the boot service).
+link_cred_dir /home/ubuntu/.t3 /home/dev/.t3
 
 # Interactive shells (ttyd, code-server, SSH) run with HOME=/home/ubuntu,
 # which is rebuilt from skel on every pod restart — so rc-file edits and
@@ -621,6 +627,21 @@ NODE_OPTIONS="--max-old-space-size=1536" \
   /home/dev > /tmp/code-server.log 2>&1 &
 {{- else }}
 log_stage "code-server disabled (codeServer.enabled=false); skipping launch"
+{{- end }}
+
+{{- if dig "enabled" true (.Values.t3 | default dict) }}
+if [ "${READONLY_MODE:-false}" != "true" ] && command -v t3 >/dev/null 2>&1; then
+  log_stage "starting T3 Code on 127.0.0.1:{{ dig "port" 3773 (.Values.t3 | default dict) }}"
+  T3CODE_HOME=/home/dev/.t3 \
+    t3 serve --mode web --host 127.0.0.1 \
+    --port {{ dig "port" 3773 (.Values.t3 | default dict) }} \
+    --base-dir /home/dev/.t3 \
+    /home/dev > /tmp/t3.log 2>&1 &
+else
+  log_stage "T3 Code skipped (READONLY_MODE=${READONLY_MODE:-false} or t3 binary absent)"
+fi
+{{- else }}
+log_stage "T3 Code disabled (t3.enabled=false); skipping launch"
 {{- end }}
 
 log_stage "starting ttyd"
@@ -1325,6 +1346,20 @@ while true; do
       --user-data-dir /home/dev/.local/share/code-server \
       --extensions-dir /home/dev/.local/share/code-server/extensions \
       /home/dev >> /tmp/code-server.log 2>&1 &
+  fi
+  {{- end }}
+  {{- if dig "enabled" true (.Values.t3 | default dict) }}
+  if [ "${READONLY_MODE:-false}" != "true" ] && command -v t3 >/dev/null 2>&1; then
+    if ! netstat -tln 2>/dev/null | grep -qE ":{{ dig "port" 3773 (.Values.t3 | default dict) }}\b"; then
+      log_stage "restarting T3 Code (killing stale processes first)"
+      pkill -f "/opt/t3/t3" 2>/dev/null || true
+      sleep 1
+      T3CODE_HOME=/home/dev/.t3 \
+        t3 serve --mode web --host 127.0.0.1 \
+        --port {{ dig "port" 3773 (.Values.t3 | default dict) }} \
+        --base-dir /home/dev/.t3 \
+        /home/dev >> /tmp/t3.log 2>&1 &
+    fi
   fi
   {{- end }}
   if ! netstat -tln 2>/dev/null | grep -q :7681; then
