@@ -47,6 +47,20 @@ describe('SystemAppsMenu (#976)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  it('pins the menu to the viewport under the trigger so the topbar cannot clip it', () => {
+    // .topbar has overflow: hidden; a menu positioned inside it was invisible.
+    render(<SystemAppsMenu />);
+    const trigger = screen.getByRole('button', { name: 'Open System Apps menu' });
+    trigger.getBoundingClientRect = () =>
+      ({ top: 10, bottom: 42, left: 800, right: 950, width: 150, height: 32,
+         x: 800, y: 10, toJSON: () => ({}) }) as DOMRect;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('menu', { name: 'System Apps' });
+    expect(menu.style.top).toBe('48px');      // trigger bottom + 6
+    expect(menu.style.right).toBe('250px');   // viewport width - trigger right
+  });
+
   it('hides disabled services based on serverMode flags', () => {
     serverMode.value = {
       readOnly: false,

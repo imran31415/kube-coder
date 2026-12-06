@@ -5,7 +5,12 @@
 }
 
 .sysapps-trigger {
+  /* .topbar-link is a plain inline box; without flex the icon, label and
+     chevron stacked vertically and gap did nothing. */
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .sysapps-trigger.is-open {
@@ -14,10 +19,13 @@
 }
 
 .sysapps-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 60;
+  /* Portaled to <body> and fixed: inside .topbar (overflow: hidden, and a
+     backdrop-filter that contains even fixed children) it was clipped.
+     top/right are set inline from the trigger's position. */
+  position: fixed;
+  top: calc(var(--topbar-total, 48px) + 6px);
+  right: 8px;
+  z-index: 200;
   min-width: 260px;
   padding: 6px;
   border-radius: var(--radius);

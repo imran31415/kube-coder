@@ -3,6 +3,7 @@ import { getHealth } from '../api/system';
 import { visibleSystemApps, type SystemAppHealthKey } from '../config/systemApps';
 import { serverMode } from '../store/server-mode';
 import { Icon } from './Icon';
+import { Portal } from './Portal';
 import './SystemAppsMenu.css';
 
 type ServiceState = 'up' | 'down' | 'unknown';
@@ -25,8 +26,14 @@ export function SystemAppsMenu() {
   const apps = visibleSystemApps(mode);
   const [open, setOpen] = useState(false);
   const [health, setHealth] = useState<Record<string, ServiceState>>({});
+  // The topbar clips overflow (overflow: hidden) and, through backdrop-filter,
+  // is the containing block even for position: fixed -- so a menu rendered
+  // inside it was cut off and never visible. Portal it to <body> and pin it to
+  // the viewport under the trigger.
+  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -49,8 +56,22 @@ export function SystemAppsMenu() {
 
   useEffect(() => {
     if (!open) return;
+    function place() {
+      const r = triggerRef.current?.getBoundingClientRect();
+      if (r) setPos({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) });
+    }
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
     function onDocClick(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const t = e.target as Node;
+      // The menu is portaled to <body>, so it is not inside rootRef.
+      if (rootRef.current && !rootRef.current.contains(t)
+          && !menuRef.current?.contains(t)) {
         setOpen(false);
       }
     }
@@ -103,7 +124,14 @@ export function SystemAppsMenu() {
       </button>
 
       {open && (
-        <div class="sysapps-menu" role="menu" aria-label="System Apps">
+        <Portal>
+        <div
+          ref={menuRef}
+          class="sysapps-menu"
+          role="menu"
+          aria-label="System Apps"
+          style={pos ? { top: `${pos.top}px`, right: `${pos.right}px` } : undefined}
+        >
           <div class="sysapps-header">System Apps</div>
           {apps.map((app) => {
             const st = health[app.healthKey] ?? 'unknown';
@@ -160,6 +188,7 @@ export function SystemAppsMenu() {
             );
           })}
         </div>
+        </Portal>
       )}
     </div>
   );
