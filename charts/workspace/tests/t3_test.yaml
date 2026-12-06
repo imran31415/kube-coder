@@ -1,7 +1,13 @@
 suite: T3 Code workspace integration
+# deployment.yaml `include`s the configmaps for its checksum annotations, so
+# they have to be rendered alongside it — same list as deployment_test.yaml.
 templates:
   - templates/deployment.yaml
+  - templates/claude-configmap.yaml
+  - templates/terminal-entry-configmap.yaml
   - templates/workspace-entrypoint-configmap.yaml
+  - templates/assistant-secret.yaml
+  - templates/ssh-server-configmap.yaml
 values:
   - test-values.yaml
 tests:
