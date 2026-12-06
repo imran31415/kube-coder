@@ -949,8 +949,12 @@
 .td-bar-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .td-bar-icon-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 
+/* "+ New build" in the Build bar: labelled on desktop, icon-only on phones. */
+.td-bar-new-build { flex: 0 0 auto; gap: var(--size-1); }
+
 /* Mobile: tighten everything, ensure the bar stays single-row. */
 @media (max-width: 720px) {
+  .td-bar-new-build-label { display: none; }
   .td-bar { padding: 0 var(--size-2); height: 38px; }
   .td-bar-tab { padding: 5px 8px; font-size: var(--text-sm); }
   .td-bar-icon-btn { width: 32px; height: 32px; }
