@@ -3,6 +3,7 @@ from observability_logging import legacy_log
 from observability_http import ObservedHTTP
 from observability_metrics import ProcessCounters, REGISTRY
 from observability_logging import problem
+import app_probe
 import metrics_listener
 import poll_cache
 import http.server
@@ -11129,7 +11130,8 @@ class AppsManager:
                 'strip_prefix': False,
                 'addr': listeners[port].get('addr', ''),
             })
-        return rows
+        # `kind` (web/http/tcp/agent) and `owner` for each listening row (#988).
+        return app_probe.annotate(rows, listeners, cls.socket_owner_pids)
 
     @classmethod
     def is_proxyable(cls, port):
