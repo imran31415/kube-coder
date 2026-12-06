@@ -22,8 +22,16 @@
   border-bottom: 1px solid var(--border);
   background: var(--surface);
 }
-.lightbox-name {
+/* Name with its size right beside it; stacked on phones (below). */
+.lightbox-title {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-2);
+}
+.lightbox-name {
+  flex: 0 1 auto;
   min-width: 0;
   margin: 0;
   font-size: var(--text-lg);
@@ -206,6 +214,20 @@
   .lightbox-stage.is-doc .lightbox-nav.is-prev { left: calc(var(--size-2) + 8px); }
   .lightbox-stage.is-doc .lightbox-nav.is-next { right: calc(var(--size-2) + 8px); }
   .lightbox-text-body { padding: var(--size-3) var(--size-3) 64px; }
+  /* Give the filename the room: size under it, Remove as an icon (its
+     accessible name stays "Remove"). */
+  .lightbox-head { gap: var(--size-2); padding-left: var(--size-3); }
+  .lightbox-title { flex-direction: column; align-items: stretch; gap: 0; }
+  .lightbox-name { font-size: var(--text-md); }
+  .lightbox-size { font-size: var(--text-xs); }
+  .lightbox-btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
   .modal-dialog.lightbox.is-none .lightbox-stage.is-doc { padding: var(--size-4) var(--size-3) 72px; }
 }
 

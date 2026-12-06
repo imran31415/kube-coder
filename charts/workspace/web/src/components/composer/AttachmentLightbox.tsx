@@ -69,10 +69,12 @@ export function AttachmentLightbox({ items, openId, onNavigate, onClose, onRemov
       {item && (
         <>
           <div class="lightbox-head">
-            <h2 id={headingId} class="lightbox-name" title={item.name}>
-              {item.name}
-            </h2>
-            {size != null && <span class="lightbox-size">{formatBytes(size)}</span>}
+            <div class="lightbox-title">
+              <h2 id={headingId} class="lightbox-name" title={item.name}>
+                {item.name}
+              </h2>
+              {size != null && <span class="lightbox-size">{formatBytes(size)}</span>}
+            </div>
             {many && (
               <span class="lightbox-count" aria-live="polite">
                 {index + 1} of {items.length}
@@ -81,7 +83,7 @@ export function AttachmentLightbox({ items, openId, onNavigate, onClose, onRemov
             <div class="lightbox-actions">
               {onRemove && (
                 <Button variant="ghost" size="sm" onClick={() => onRemove(item.id)}>
-                  <Icon name="trash" size={13} /> Remove
+                  <Icon name="trash" size={13} /> <span class="lightbox-btn-label">Remove</span>
                 </Button>
               )}
               <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close preview" title="Close (Esc)">
