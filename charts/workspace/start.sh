@@ -630,13 +630,38 @@ log_stage "code-server disabled (codeServer.enabled=false); skipping launch"
 {{- end }}
 
 {{- if dig "enabled" true (.Values.t3 | default dict) }}
+# Launch T3 Code without letting a pod-env ANTHROPIC_API_KEY shadow an active
+# Claude subscription (OAuth) login. In Claude Code SDK/headless mode, an env
+# ANTHROPIC_API_KEY always overrides ~/.claude/.credentials.json — so a depleted
+# cluster/Helm API key fails with "Credit balance is too low" even when the user
+# is signed into Claude Pro/Max. Keep ANTHROPIC_API_KEY only when no OAuth login
+# exists or the user explicitly saved one in Settings -> Provider Keys.
+start_t3_serve() {
+  local port="$1"
+  local log_mode="$2"
+  local -a env_cmd=(env T3CODE_HOME=/home/dev/.t3)
+  if [ -s /home/dev/.claude/.credentials.json ]; then
+    local has_user_key=0
+    if [ -r /home/dev/.claude-tasks/provider-keys.json ] \
+       && grep -q '"ANTHROPIC_API_KEY"[[:space:]]*:[[:space:]]*"[^"]' /home/dev/.claude-tasks/provider-keys.json 2>/dev/null; then
+      has_user_key=1
+    fi
+    if [ "$has_user_key" -eq 0 ]; then
+      env_cmd+=(-u ANTHROPIC_API_KEY)
+    fi
+  fi
+  if [ "$log_mode" = "append" ]; then
+    "${env_cmd[@]}" t3 serve --mode web --host 127.0.0.1 \
+      --port "$port" --base-dir /home/dev/.t3 /home/dev >> /tmp/t3.log 2>&1 &
+  else
+    "${env_cmd[@]}" t3 serve --mode web --host 127.0.0.1 \
+      --port "$port" --base-dir /home/dev/.t3 /home/dev > /tmp/t3.log 2>&1 &
+  fi
+}
+
 if [ "${READONLY_MODE:-false}" != "true" ] && command -v t3 >/dev/null 2>&1; then
   log_stage "starting T3 Code on 127.0.0.1:{{ dig "port" 3773 (.Values.t3 | default dict) }}"
-  T3CODE_HOME=/home/dev/.t3 \
-    t3 serve --mode web --host 127.0.0.1 \
-    --port {{ dig "port" 3773 (.Values.t3 | default dict) }} \
-    --base-dir /home/dev/.t3 \
-    /home/dev > /tmp/t3.log 2>&1 &
+  start_t3_serve "{{ dig "port" 3773 (.Values.t3 | default dict) }}" "truncate"
 else
   log_stage "T3 Code skipped (READONLY_MODE=${READONLY_MODE:-false} or t3 binary absent)"
 fi
@@ -1354,11 +1379,7 @@ while true; do
       log_stage "restarting T3 Code (killing stale processes first)"
       pkill -f "/opt/t3/t3" 2>/dev/null || true
       sleep 1
-      T3CODE_HOME=/home/dev/.t3 \
-        t3 serve --mode web --host 127.0.0.1 \
-        --port {{ dig "port" 3773 (.Values.t3 | default dict) }} \
-        --base-dir /home/dev/.t3 \
-        /home/dev >> /tmp/t3.log 2>&1 &
+      start_t3_serve "{{ dig "port" 3773 (.Values.t3 | default dict) }}" "append"
     fi
   fi
   {{- end }}

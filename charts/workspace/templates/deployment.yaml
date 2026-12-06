@@ -440,6 +440,12 @@ spec:
           value: {{ dig "enabled" true (.Values.t3 | default dict) | quote }}
         - name: T3_PORT
           value: {{ dig "port" 3773 (.Values.t3 | default dict) | quote }}
+        # System Apps availability flags (#976) — exported so /api/mode hides
+        # disabled services from the System Apps menu instead of showing dead links.
+        - name: CODE_SERVER_ENABLED
+          value: {{ dig "enabled" true (.Values.codeServer | default dict) | quote }}
+        - name: BROWSER_ENABLED
+          value: {{ dig "enabled" true (.Values.browser | default dict) | quote }}
         {{- if (.Values.gateway).enabled }}
         {{- if (.Values.gateway).allowUnsigned }}
         {{- /*

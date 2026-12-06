@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { paletteOpen, theme, drawerOpen, type DrawerKey } from '../store/ui';
+import { visibleSystemApps } from '../config/systemApps';
+import { serverMode } from '../store/server-mode';
 import { navigate, ROUTES, navGroupFor, navLabel } from '../store/router';
 import { tasks, selectTask } from '../store/tasks';
 import { sheetOpen } from '../store/ui';
@@ -93,7 +95,16 @@ function staticActions(): PaletteEntry[] {
       },
     },
   ];
-  return [...routes, ...actions];
+  const systemApps: PaletteEntry[] = visibleSystemApps(serverMode.value).map((app) => ({
+    id: `sysapp:${app.id}`,
+    group: 'System Apps',
+    label: `Open ${app.label}`,
+    hint: app.hint,
+    icon: app.icon,
+    match: `open system app ${app.label} ${app.keywords}`.toLowerCase(),
+    onSelect: () => { void app.launch(); },
+  }));
+  return [...routes, ...systemApps, ...actions];
 }
 
 function dataEntries(isMobile: boolean): PaletteEntry[] {

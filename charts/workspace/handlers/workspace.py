@@ -65,6 +65,16 @@ class WorkspaceRoutes:
             # T3 Code web UI & agent control plane. Hidden in read-only mode
             # or when t3.enabled=false in Helm values.
             't3Enabled': handlers.server.T3_ENABLED and not handlers.server.READONLY_MODE,
+            # System Apps availability (#976) — read from pod env (defaults true
+            # when unset so legacy/test environments keep showing VS Code & Browser).
+            'codeServerEnabled': (
+                os.environ.get('CODE_SERVER_ENABLED', 'true').lower() == 'true'
+                and not handlers.server.READONLY_MODE
+            ),
+            'browserEnabled': (
+                os.environ.get('BROWSER_ENABLED', 'true').lower() == 'true'
+                and not handlers.server.READONLY_MODE
+            ),
         })
 
     def handle_missioncontrol_queue(self):

@@ -190,6 +190,7 @@
      buttons in the topbar clipped them on narrow screens. Theme toggle stays
      because it's a one-tap action with no good alternative location. */
   .topbar-link { display: none; }
+  .sysapps { display: none; }
   .mbar { display: none; }
 }
 @media (max-width: 480px) {
