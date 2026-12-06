@@ -16,6 +16,8 @@ import {
   filesFromClipboard,
   readClipboard,
   uploadTaskFile,
+  fileDigest,
+  screenDuplicates,
   ATTACH_ACCEPT,
 } from './imageAttach';
 
@@ -252,5 +254,83 @@ describe('readClipboard', () => {
   it('returns empty when the clipboard is fully unavailable', async () => {
     stubClipboard({});
     expect(await readClipboard()).toEqual({ text: '', images: [] });
+  });
+});
+
+describe('fileDigest', () => {
+  it('is the SHA-256 of the bytes, as hex', async () => {
+    const d = await fileDigest(new File(['abc'], 'a.txt'));
+    expect(d).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+
+  it('hashes a given blob once, however often it is compared', async () => {
+    const f = new File(['same'], 'x.png');
+    const spy = vi.spyOn(f, 'arrayBuffer');
+    await fileDigest(f);
+    await fileDigest(f);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('resolves null (guard fails open) without Web Crypto', async () => {
+    vi.stubGlobal('crypto', {});
+    try {
+      expect(await fileDigest(new File(['abc'], 'b.txt'))).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('screenDuplicates', () => {
+  const png = (bytes: string, name = 'image.png') => new File([bytes], name, { type: 'image/png' });
+
+  function run(incoming: File[], existing: Array<Blob | undefined>) {
+    const accepted: File[] = [];
+    const dupes: File[] = [];
+    let syncAccepted: File[] = [];
+    screenDuplicates(incoming, existing, {
+      accept: (fs) => accepted.push(...fs),
+      duplicate: (f) => dupes.push(f),
+    });
+    syncAccepted = [...accepted];
+    return { accepted, dupes, syncAccepted };
+  }
+
+  it('accepts a file of a new size synchronously, without hashing', () => {
+    const fresh = png('brand-new-shot');
+    const spy = vi.spyOn(fresh, 'arrayBuffer');
+    const r = run([fresh], [png('old')]);
+    expect(r.syncAccepted).toEqual([fresh]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('rejects a byte-identical re-paste, even under a different name', async () => {
+    const first = png('screenshot-bytes', 'image.png');
+    const again = png('screenshot-bytes', 'image (1).png');
+    const r = run([again], [first]);
+    expect(r.syncAccepted).toEqual([]);
+    await vi.waitFor(() => expect(r.dupes).toEqual([again]));
+    expect(r.accepted).toEqual([]);
+  });
+
+  it('accepts a same-size file whose bytes differ', async () => {
+    const r = run([png('bbbb')], [png('aaaa')]);
+    await vi.waitFor(() => expect(r.accepted).toHaveLength(1));
+    expect(r.dupes).toEqual([]);
+  });
+
+  it('dedupes within a single paste/drop, keeping the first copy', async () => {
+    const a = png('twin', 'a.png');
+    const b = png('twin', 'b.png');
+    const c = png('loner-file');
+    const r = run([a, b, c], []);
+    expect(r.syncAccepted).toEqual([c]);
+    await vi.waitFor(() => expect(r.dupes).toEqual([b]));
+    expect(r.accepted).toEqual([c, a]);
+  });
+
+  it('ignores existing entries that carry no file', () => {
+    const f = png('x');
+    expect(run([f], [undefined]).syncAccepted).toEqual([f]);
   });
 });
