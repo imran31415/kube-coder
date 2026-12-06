@@ -649,9 +649,10 @@ def resolve_for_task(
         or (meta.get('workdir') if isinstance(meta.get('workdir'), str) else '') \
         or ''
     proj_id = (meta.get('project_id') or '').strip() if isinstance(meta.get('project_id'), str) else ''
-    if not proj_id and cwd and project_for_workdir_fn is not None:
+    lookup_dir = (wt.get('repo_root') if isinstance(wt.get('repo_root'), str) and wt.get('repo_root') else None) or cwd
+    if not proj_id and lookup_dir and project_for_workdir_fn is not None:
         try:
-            proj_id = project_for_workdir_fn(cwd) or ''
+            proj_id = project_for_workdir_fn(lookup_dir) or ''
         except Exception as e:
             print(f'[check-registry] project lookup failed: {e}', file=sys.stderr)
             proj_id = ''

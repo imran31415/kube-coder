@@ -3691,7 +3691,7 @@ class ClaudeTaskManager:
                 f.write(WorktreeManager.isolation_note(worktree))
             if cr is not None and prompt:
                 f.write(cr.format_preamble_checks(cr.resolve_for_task(
-                    meta, ProjectsManager.get_project, ProjectsManager.project_for_workdir)[0]))
+                    meta, ProjectsManager.get_project)[0]))
             f.write(prompt)
 
         # Log read-access for every auto-injected memory (best-effort).
