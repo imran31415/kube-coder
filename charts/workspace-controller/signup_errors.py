@@ -25,6 +25,14 @@ ERRORS = {
     'github_user_changed': (409, 'That username now belongs to a different account. Look it up again.', False),
     'allowlist_readonly': (409, 'This person is allowed in the Helm values. Remove them there.', False),
     'allowlist_full': (409, 'The list is full. Remove someone first.', False),
+    # Automatic approval, the waitlist and the block list (#963).
+    'signup_blocked': (403, "This GitHub account can't create a workspace.", False),
+    'account_too_new': (403, 'Your GitHub account is too new to sign up yet.', False),
+    'signup_waitlisted': (409, "You're still in line. We'll keep your place.", False),
+    'signup_full': (409, 'No seats are free right now.', False),
+    'waitlist_full': (409, 'The waitlist is full right now. Check back later.', False),
+    'waitlist_entry_missing': (404, 'That person is no longer on the waitlist. Refresh.', False),
+    'blocklist_full': (409, 'The block list is full. Unblock someone first.', False),
 }
 
 

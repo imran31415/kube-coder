@@ -159,6 +159,8 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                 ('/api/worktrees/sweep', 'handle_worktrees_sweep'),
                 ('/api/claude/auth/token/regenerate',
                  'handle_claude_regenerate_token'),
+                ('/api/claude/auth/pair', 'handle_claude_pair_create'),
+                ('/api/claude/auth/pair/claim', 'handle_claude_pair_claim'),
                 ('/api/claude/tasks/t1/message', 'handle_claude_followup'),
                 ('/api/claude/tasks/t1/rename', 'handle_claude_rename_task'),
                 ('/api/claude/tasks/t1/redeliver-hook',
@@ -333,6 +335,7 @@ class TaskEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
         # bearer-authed call would let a leaked token renew itself.
         self.assertEqual(self.get('/api/claude/auth/token')[0], 401)
         self.assertEqual(self.post('/api/claude/auth/token/regenerate')[0], 401)
+        self.assertEqual(self.post('/api/claude/auth/pair')[0], 401)
 
 
 

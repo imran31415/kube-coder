@@ -119,6 +119,20 @@ EXPO_PUBLIC_HOST=https://imran.dev.scalebase.io \
 
 These are read only when set (production builds leave them unset → normal onboarding).
 
+### Connecting with "Open in app"
+
+On the phone, the workspace dashboard's **Settings → Mobile app → Open in app**
+opens `kubecoder://connect?host=…&code=…`. The app names the host and asks
+before connecting (any web page can open such a link), trades the one-time code
+for the API token (`POST /api/claude/auth/pair/claim`; the code works once and
+for 5 minutes), and connects. A failure puts the previous connection, or the
+demo, back. Phones only: the desktop app keeps using host + token.
+
+`EXPO_PUBLIC_SIGNUP_URL` (an `https://` URL, e.g. the public signup page) adds
+**New here? Get a workspace** to onboarding; unset, the link is hidden. Put it in
+`.env` or the EAS build profile, not inline before an npm script (that never
+reaches the bundle on Windows), and start Metro with `--clear` after changing it.
+
 ### Push notifications
 
 Once connected, the app registers this phone with the workspace, which pushes

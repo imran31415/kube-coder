@@ -6,7 +6,8 @@ metadata:
   labels:
     {{- include "wc.labels" . | nindent 4 }}
 spec:
-  replicas: 2
+  {{- if not (regexMatch "^([2-9]|1[0-9]|20)$" (toString .Values.controller.replicas)) }}{{ fail "controller.replicas must be a whole number from 2 to 20 (its PodDisruptionBudget keeps one up)" }}{{ end }}
+  replicas: {{ .Values.controller.replicas }}
   selector:
     matchLabels:
       app: workspace-controller
@@ -72,6 +73,34 @@ spec:
           value: {{ join "," .Values.signup.allowedGithubIds | quote }}
         - name: SIGNUP_ALLOWLIST_MAX_ENTRIES
           value: {{ .Values.signup.allowlist.maxEntries | int | quote }}
+        - name: SIGNUP_AUTO_APPROVE
+          value: {{ .Values.signup.autoApprove.enabled | quote }}
+        - name: SIGNUP_MIN_ACCOUNT_AGE_DAYS
+          value: {{ .Values.signup.autoApprove.minAccountAgeDays | int | quote }}
+        - name: SIGNUP_SEATS
+          value: {{ .Values.signup.autoApprove.seats | int | quote }}
+        - name: SIGNUP_WAITLIST
+          value: {{ .Values.signup.waitlist.enabled | quote }}
+        - name: SIGNUP_WAITLIST_MAX_ENTRIES
+          value: {{ .Values.signup.waitlist.maxEntries | int | quote }}
+        - name: SIGNUP_SUPPORT_URL
+          value: {{ .Values.signup.supportUrl | quote }}
+        - name: SIGNUP_WORKSPACE_BUILD_MODE
+          value: {{ .Values.signup.workspace.buildMode | quote }}
+        - name: SIGNUP_WORKSPACE_RUNTIME_CLASS
+          value: {{ .Values.signup.workspace.runtimeClassName | quote }}
+        - name: SIGNUP_WORKSPACE_KEEPER_IMAGE
+          value: {{ .Values.signup.workspace.keeperImage | quote }}
+        - name: SIGNUP_WORKSPACE_PVC_SIZE
+          value: {{ .Values.signup.workspace.pvcSize | toString | quote }}
+        - name: SIGNUP_WORKSPACE_CPU_REQUEST
+          value: {{ .Values.signup.workspace.resources.requests.cpu | toString | quote }}
+        - name: SIGNUP_WORKSPACE_MEMORY_REQUEST
+          value: {{ .Values.signup.workspace.resources.requests.memory | toString | quote }}
+        - name: SIGNUP_WORKSPACE_CPU_LIMIT
+          value: {{ .Values.signup.workspace.resources.limits.cpu | toString | quote }}
+        - name: SIGNUP_WORKSPACE_MEMORY_LIMIT
+          value: {{ .Values.signup.workspace.resources.limits.memory | toString | quote }}
         {{- if .Values.signup.enabled }}
         - name: SIGNUP_ORIGIN
           value: {{ printf "https://%s" (required "signup.host is required" .Values.signup.host) | quote }}
@@ -178,6 +207,10 @@ spec:
           value: {{ .Values.controller.image.pullSecretName | quote }}
         - name: WORKSPACE_IMAGE_TAG
           value: {{ .Values.provision.workspaceImageTag | quote }}
+        - name: WORKSPACE_IMAGE_REPO
+          value: {{ .Values.provision.workspaceImageRepository | quote }}
+        - name: WORKSPACE_CLUSTER_ISSUER
+          value: {{ .Values.provision.clusterIssuer | quote }}
         # Shared cluster Secrets projected into each provisioned workspace so the
         # console path matches a hand-scaffolded one (self-serve updates + shared
         # OpenRouter). Blank => that feature stays off.

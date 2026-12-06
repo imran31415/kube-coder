@@ -23,8 +23,42 @@ export interface AccessEntry {
   workspace: AccessWorkspace | null;
 }
 
+/** The approval rules, read-only here: they live in the Helm values. */
+export interface AccessPolicy {
+  autoApprove: boolean;
+  minAccountAgeDays: number;
+  /** Every signup workspace that isn't deleted holds a seat; no limit with automatic approval off. */
+  seats: { used: number; limit: number | null };
+  waitlist: boolean;
+  waitlistLimit: number;
+}
+
+/** Someone in line, in queue order (first in, first served). */
+export interface WaitlistEntry {
+  githubId: string;
+  login: string | null;
+  position: number;
+  /** Epoch seconds. */
+  joinedAt?: number;
+  /** A free seat is theirs: they can create a workspace now. */
+  seatHeld: boolean;
+}
+
+export interface BlockedEntry {
+  githubId: string;
+  login: string | null;
+  addedBy?: string;
+  /** Epoch seconds. */
+  addedAt?: number;
+  note?: string;
+}
+
 export interface AccessOverview {
   entries: AccessEntry[];
+  policy: AccessPolicy;
+  waitlist: WaitlistEntry[];
+  /** Newest first. */
+  blocked: BlockedEntry[];
   /** Most console entries the list holds (Helm entries don't count). */
   limit: number;
   /** Longest note the server accepts. */
@@ -40,6 +74,7 @@ export interface GithubAccount {
   avatarUrl: string;
   allowed: boolean;
   source: 'helm' | 'console' | null;
+  blocked: boolean;
   workspace: AccessWorkspace | null;
 }
 
@@ -62,6 +97,33 @@ export const allowAccount = (login: string, githubId: string, note: string) =>
 
 export const removeAccount = (githubId: string) =>
   api<{ removed: boolean }>(`/api/allowlist/${encodeURIComponent(githubId)}`, {
+    method: 'DELETE',
+    timeoutMs: WRITE_TIMEOUT_MS,
+  });
+
+/** "Let in": allowlists them and takes them off the waitlist. */
+export const admitWaitlisted = (githubId: string) =>
+  api<{ entry: AccessEntry; created: boolean }>(`/api/allowlist/waitlist/${encodeURIComponent(githubId)}/admit`, {
+    method: 'POST',
+    body: {},
+    timeoutMs: WRITE_TIMEOUT_MS,
+  });
+
+export const removeWaitlisted = (githubId: string) =>
+  api<{ removed: boolean }>(`/api/allowlist/waitlist/${encodeURIComponent(githubId)}`, {
+    method: 'DELETE',
+    timeoutMs: WRITE_TIMEOUT_MS,
+  });
+
+export const blockAccount = (login: string, githubId: string, note: string) =>
+  api<{ entry: BlockedEntry; created: boolean }>('/api/allowlist/blocked', {
+    method: 'POST',
+    body: { login, githubId, note },
+    timeoutMs: WRITE_TIMEOUT_MS,
+  });
+
+export const unblockAccount = (githubId: string) =>
+  api<{ removed: boolean }>(`/api/allowlist/blocked/${encodeURIComponent(githubId)}`, {
     method: 'DELETE',
     timeoutMs: WRITE_TIMEOUT_MS,
   });

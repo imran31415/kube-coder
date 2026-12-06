@@ -21,7 +21,11 @@ from signup_test import fixture
 ADMIN = {'X-Forwarded-Preferred-Username': 'alice', 'X-Forwarded-Email': 'alice@example.test'}
 ENDPOINTS = (('GET', '/api/allowlist', None), ('GET', '/api/allowlist/lookup?login=mona', None),
              ('POST', '/api/allowlist', '{"login": "mona", "githubId": "456"}'),
-             ('DELETE', '/api/allowlist/456', None))
+             ('DELETE', '/api/allowlist/456', None),
+             ('POST', '/api/allowlist/waitlist/456/admit', '{}'),
+             ('DELETE', '/api/allowlist/waitlist/456', None),
+             ('POST', '/api/allowlist/blocked', '{"login": "mona", "githubId": "456"}'),
+             ('DELETE', '/api/allowlist/blocked/456', None))
 
 
 class AllowlistHTTPTest(unittest.TestCase):
@@ -100,6 +104,36 @@ class AllowlistHTTPTest(unittest.TestCase):
         self.assertEqual(self.write('DELETE', '/api/allowlist/456'), (200, {'removed': True}))
         self.assertEqual(self.write('DELETE', '/api/allowlist/456'), (200, {'removed': False}))
 
+    def test_waitlist_let_in_and_remove_round_trip(self):
+        self.service.access.waitlist.add('456', 'Mona', 'self')
+        _, overview = self.call('GET', '/api/allowlist', headers=ADMIN)
+        self.assertEqual([(w['githubId'], w['position']) for w in overview['waitlist']], [('456', 1)])
+        self.assertEqual(overview['policy']['autoApprove'], False)
+        self.assertEqual(self.write('POST', '/api/allowlist/waitlist/456/admit', '{"x": 1}')[1]['code'],
+                         'invalid_request')
+        status, admitted = self.write('POST', '/api/allowlist/waitlist/456/admit', '{}')
+        self.assertEqual((status, admitted['entry']['addedBy'], admitted['entry']['note']),
+                         (200, 'alice', 'From the waitlist'))
+        self.assertTrue(self.service.allowlist.allows('456', fresh=True))
+        self.assertEqual(self.call('GET', '/api/allowlist', headers=ADMIN)[1]['waitlist'], [])
+        status, payload = self.write('POST', '/api/allowlist/waitlist/456/admit', '{}')
+        self.assertEqual((status, payload['code']), (404, 'waitlist_entry_missing'))
+        self.service.access.waitlist.add('789', 'acme', 'self')
+        self.assertEqual(self.write('DELETE', '/api/allowlist/waitlist/789'), (200, {'removed': True}))
+        self.assertEqual(self.write('DELETE', '/api/allowlist/waitlist/789'), (200, {'removed': False}))
+
+    def test_block_and_unblock_round_trip(self):
+        status, blocked = self.write('POST', '/api/allowlist/blocked',
+                                     '{"login": "mona", "githubId": "456", "note": "spam"}')
+        self.assertEqual((status, blocked['created'], blocked['entry']['note']), (201, True, 'spam'))
+        self.assertTrue(self.call('GET', '/api/allowlist/lookup?login=mona', headers=ADMIN)[1]['blocked'])
+        self.assertEqual([b['githubId'] for b in self.call('GET', '/api/allowlist', headers=ADMIN)[1]['blocked']],
+                         ['456'])
+        status, payload = self.write('POST', '/api/allowlist/blocked', '{"login": "mona", "githubId": "999"}')
+        self.assertEqual((status, payload['code']), (409, 'github_user_changed'))
+        self.assertEqual(self.write('DELETE', '/api/allowlist/blocked/456'), (200, {'removed': True}))
+        self.assertEqual(self.write('DELETE', '/api/allowlist/blocked/456'), (200, {'removed': False}))
+
     def test_non_browser_admin_without_origin_is_attributed(self):
         headers = {'Authorization': 'Bearer devtoken'}
         status, added = self.call('POST', '/api/allowlist', '{"login": "mona", "githubId": "456"}', headers)
@@ -147,6 +181,11 @@ class AllowlistHTTPTest(unittest.TestCase):
         self.assertEqual([route_identity(p) for p in (
             '/oauth/api/allowlist', '/api/allowlist/lookup?login=x', '/api/allowlist/456', '/api/allowlist/7')],
             ['/api/allowlist', '/api/allowlist/lookup', '/api/allowlist/:id', '/api/allowlist/:id'])
+        self.assertEqual([route_identity(p) for p in (
+            '/api/allowlist/waitlist/456/admit', '/api/allowlist/waitlist/9', '/api/allowlist/blocked',
+            '/api/allowlist/blocked/7', '/api/signup/waitlist', '/api/allowlist/waitlist/x')],
+            ['/api/allowlist/waitlist/:id/admit', '/api/allowlist/waitlist/:id', '/api/allowlist/blocked',
+             '/api/allowlist/blocked/:id', '/api/signup/waitlist', 'other'])
 
     def test_signup_listener_has_no_allowlist_route(self):
         signup = self.serve(signup_handler(self.service, 'https://signup.example.test', 's' * 32, b'<html></html>'))

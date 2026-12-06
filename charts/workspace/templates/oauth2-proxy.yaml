@@ -71,6 +71,10 @@ spec:
         - --allowed-group={{ $owner }}
         - --insecure-oidc-skip-nonce=false
         - --code-challenge-method=S256
+        # One sign-in cookie per attempt, so two tabs signing in at once don't
+        # overwrite each other's PKCE verifier (a 500 "Invalid code_verifier").
+        - --cookie-csrf-per-request=true
+        - --cookie-csrf-per-request-limit=10
         {{- else }}
         - --provider=github
         {{- end }}

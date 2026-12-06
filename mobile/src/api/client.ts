@@ -280,6 +280,47 @@ export async function ping(): Promise<boolean> {
   return true;
 }
 
+/** Code from the dashboard's "Open in app" link was used, expired or replaced. */
+export const PAIRING_EXPIRED = 'This link has expired. Open it again from Settings → Mobile app.';
+
+/**
+ * Trades a one-time "Open in app" code for the workspace's API token (#963).
+ * Phones only (the desktop core reaches nothing but the connected host). No
+ * Authorization header: the code is the credential, and no saved token may
+ * travel to a host the person has only just been shown.
+ */
+export async function claimPairing(host: string, code: string): Promise<string> {
+  const policy = validateHost(host, 'workspace');
+  if (!policy.ok) throw new ApiError(policy.reason ?? 'Insecure host', 0);
+  const base = policy.url ?? host;
+  const unreachable = `Couldn't reach ${base.replace(/^https?:\/\//i, '')}. Try again.`;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(buildUrl(base, '/api/claude/auth/pair/claim'), {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+      redirect: 'manual',
+      signal: abort.signal,
+    });
+  } catch {
+    throw new ApiError(unreachable, 0, 'unreachable');
+  } finally {
+    clearTimeout(timer);
+  }
+  const data: unknown = await res.json().catch(() => null);
+  const body = data && typeof data === 'object' ? (data as { code?: unknown; token?: unknown }) : {};
+  if (res.status === 410 || body.code === 'pairing_expired') {
+    throw new ApiError(PAIRING_EXPIRED, 410, 'pairing_expired');
+  }
+  if (!res.ok || typeof body.token !== 'string' || !body.token) {
+    throw new ApiError(unreachable, res.status, 'unreachable');
+  }
+  return body.token;
+}
+
 // ---- Tasks -----------------------------------------------------------------
 
 // The server (and the dashboard SPA) name the task id `task_id`; the app uses

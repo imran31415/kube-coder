@@ -27,6 +27,12 @@ controller:
   # ws-<user> convention used by the workspace chart.
   workspacePrefix: "ws-"
 
+  # Controller pods. Every one serves the console and the public signup page;
+  # one at a time runs the signup worker (a Lease). At least 2: the
+  # PodDisruptionBudget keeps one up while a node drains. Raise it for signup
+  # traffic.
+  replicas: 2
+
   # Defense-in-depth on top of the oauth2-proxy gate: if set (comma-separated
   # GitHub usernames), controller.py also checks X-Auth-Request-User against
   # this list. Leave empty to trust the oauth2-proxy --github-user gate alone.
@@ -351,6 +357,13 @@ provision:
   # empty unless you need a specific offline fallback.
   workspaceImageTag: ""
 
+  # Registry repository of the workspace image (tag devlaptop-<release>), and
+  # the default push destination for image builds inside a workspace.
+  workspaceImageRepository: registry.digitalocean.com/resourceloop/coder
+  # cert-manager ClusterIssuer for each workspace's own certificate. Unused
+  # when the certificate is shared (signup.sharedCertificate).
+  clusterIssuer: letsencrypt-production
+
   # Shared cluster Secret names projected into every provisioned workspace so the
   # console path matches a hand-scaffolded one. Blank => that feature stays off.
   workspaceSelfServeSecret: ""     # self-serve update token (== update.selfServeSecretName)
@@ -376,6 +389,50 @@ signup:
   # ConfigMap limit, so a very large value is bounded by that instead.
   allowlist:
     maxEntries: 1000
+  # Automatic approval (#963): let people in without an admin, up to `seats`
+  # workspaces in total. Every workspace record that isn't deleted holds a seat
+  # (failed and admin-created ones included); allowlisted people don't need one
+  # and aren't capped. Accounts younger than minAccountAgeDays wait (0 = no age
+  # check). The cap is soft: creates landing in the same second can both pass.
+  # Requires sharedCertificate: per-workspace certificates would run into Let's
+  # Encrypt's limit of about 50 new certificates a week per domain.
+  autoApprove:
+    enabled: false
+    minAccountAgeDays: 30   # 0-3650
+    seats: 0                # 1-100000 when enabled
+  # A first-come waitlist. With autoApprove on, the first people in line take
+  # seats as they free up (eligibility is checked on each visit, nothing is
+  # sent to them: there is no email). With autoApprove off, admins let people
+  # in from "Signup access". Someone in line within the free seats holds a seat
+  # until they create a workspace or an admin removes them.
+  waitlist:
+    enabled: false
+    maxEntries: 2000        # 1-5000
+  # Shown on the "blocked" and failed-setup screens when set (https:// only).
+  supportUrl: ""
+  # Settings for every workspace this Dex pipeline creates (signup and Dex admin
+  # creation). kaniko is the default and the recommended mode for public
+  # signup; buildkit needs runtimeClassName, an existing RuntimeClass (e.g.
+  # kata). keeperImage turns on sleep-when-idle, e.g.
+  # ghcr.io/imran31415/kube-coder/keeper:<version>.
+  workspace:
+    buildMode: kaniko       # kaniko | buildkit
+    runtimeClassName: ""
+    keeperImage: ""
+    # What each signup workspace asks of the cluster. With automatic approval
+    # this is the cost of a seat: a node fits about (allocatable memory /
+    # requests.memory) of them. Requests may not exceed limits.
+    pvcSize: 20Gi
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "2", memory: 4Gi}
+  # The signup page's GitHub sign-in proxy. At least 2 replicas (its
+  # PodDisruptionBudget keeps one up while a node drains); raise for traffic.
+  proxy:
+    replicas: 2
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}
   # client-id, client-secret, cookie-secret, csrf-secret (>=32 chars)
   existingSecretName: ""
   sharedCertificate: false

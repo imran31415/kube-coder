@@ -8,6 +8,27 @@
 {{- end }}
 {{- if not (regexMatch "^[1-9][0-9]{0,5}$" (toString .Values.signup.allowlist.maxEntries)) }}{{ fail "signup.allowlist.maxEntries must be a whole number from 1 to 999999" }}{{ end }}
 {{- if not .Values.provision.enabled }}{{ fail "dex.enabled requires provision.enabled" }}{{ end }}
+{{- $auto := .Values.signup.autoApprove }}
+{{- $work := .Values.signup.workspace }}
+{{- if and (or $auto.enabled .Values.signup.waitlist.enabled) (not .Values.signup.enabled) }}{{ fail "signup.autoApprove and signup.waitlist require signup.enabled" }}{{ end }}
+{{- if not (regexMatch "^[0-9]{1,4}$" (toString $auto.minAccountAgeDays)) }}{{ fail "signup.autoApprove.minAccountAgeDays must be a whole number from 0 to 3650" }}{{ end }}
+{{- if gt (int $auto.minAccountAgeDays) 3650 }}{{ fail "signup.autoApprove.minAccountAgeDays must be a whole number from 0 to 3650" }}{{ end }}
+{{- if not (regexMatch "^[0-9]{1,6}$" (toString $auto.seats)) }}{{ fail "signup.autoApprove.seats must be a whole number from 0 to 100000" }}{{ end }}
+{{- if gt (int $auto.seats) 100000 }}{{ fail "signup.autoApprove.seats must be a whole number from 0 to 100000" }}{{ end }}
+{{- if and $auto.enabled (lt (int $auto.seats) 1) }}{{ fail "signup.autoApprove.seats must be at least 1 when automatic approval is on" }}{{ end }}
+{{- if and $auto.enabled (not .Values.signup.sharedCertificate) }}{{ fail "signup.autoApprove requires signup.sharedCertificate: per-workspace certificates would hit Let's Encrypt's weekly limit" }}{{ end }}
+{{- if not (regexMatch "^[1-9][0-9]{0,3}$" (toString .Values.signup.waitlist.maxEntries)) }}{{ fail "signup.waitlist.maxEntries must be a whole number from 1 to 5000" }}{{ end }}
+{{- if gt (int .Values.signup.waitlist.maxEntries) 5000 }}{{ fail "signup.waitlist.maxEntries must be a whole number from 1 to 5000" }}{{ end }}
+{{- if and .Values.signup.supportUrl (not (hasPrefix "https://" .Values.signup.supportUrl)) }}{{ fail "signup.supportUrl must start with https://" }}{{ end }}
+{{- if not (has $work.buildMode (list "kaniko" "buildkit")) }}{{ fail "signup.workspace.buildMode must be kaniko or buildkit" }}{{ end }}
+{{- if and $work.runtimeClassName (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $work.runtimeClassName)) }}{{ fail "signup.workspace.runtimeClassName must be a RuntimeClass name" }}{{ end }}
+{{- if and (eq $work.buildMode "buildkit") (not $work.runtimeClassName) }}{{ fail "signup.workspace.buildMode buildkit needs signup.workspace.runtimeClassName" }}{{ end }}
+{{- if regexMatch `[\s"\\]` $work.keeperImage }}{{ fail "signup.workspace.keeperImage must be an image reference" }}{{ end }}
+{{- $quantity := `^[0-9]+(\.[0-9]+)?(m|k|M|G|T|Ki|Mi|Gi|Ti)?$` }}
+{{- range $name, $value := dict "pvcSize" $work.pvcSize "resources.requests.cpu" $work.resources.requests.cpu "resources.requests.memory" $work.resources.requests.memory "resources.limits.cpu" $work.resources.limits.cpu "resources.limits.memory" $work.resources.limits.memory }}
+{{- if not (regexMatch $quantity (toString $value)) }}{{ fail (printf "signup.workspace.%s must be a Kubernetes quantity, e.g. 1Gi or 500m" $name) }}{{ end }}
+{{- end }}
+{{- if not (regexMatch "^([2-9]|[1-4][0-9]|50)$" (toString .Values.signup.proxy.replicas)) }}{{ fail "signup.proxy.replicas must be a whole number from 2 to 50 (its PodDisruptionBudget keeps one up)" }}{{ end }}
 {{- if eq .Values.dex.stateNamespace .Values.namespace }}{{ fail "dex.stateNamespace must be separate from the controller namespace" }}{{ end }}
 apiVersion: v1
 kind: Namespace
@@ -51,7 +72,7 @@ metadata:
   name: workspace-signup-oauth2
   namespace: {{ .Values.namespace }}
 spec:
-  replicas: 2
+  replicas: {{ .Values.signup.proxy.replicas }}
   selector:
     matchLabels: {app: workspace-signup-oauth2}
   template:
@@ -79,6 +100,10 @@ spec:
         - --email-domain=*
         - --insecure-oidc-skip-nonce=false
         - --code-challenge-method=S256
+        # One sign-in cookie per attempt, so two tabs signing in at once don't
+        # overwrite each other's PKCE verifier (a 500 "Invalid code_verifier").
+        - --cookie-csrf-per-request=true
+        - --cookie-csrf-per-request-limit=10
         - --upstream=http://workspace-controller:8082/
         - --http-address=0.0.0.0:4180
         - --reverse-proxy=true
@@ -112,8 +137,7 @@ spec:
         livenessProbe:
           httpGet: {path: /ping, port: http}
         resources:
-          requests: {cpu: 50m, memory: 64Mi}
-          limits: {cpu: 200m, memory: 128Mi}
+          {{- toYaml .Values.signup.proxy.resources | nindent 10 }}
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true

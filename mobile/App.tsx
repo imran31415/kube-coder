@@ -11,7 +11,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import OnboardingScreen from './src/screens/OnboardingScreen';
@@ -36,6 +36,8 @@ import {
   replayParkedNotificationTap,
 } from './src/push/notifications';
 import { useConfig } from './src/store/useConfig';
+import { handleConnectLink } from './src/store/connect';
+import { connectPrompt } from './src/util/connectPrompt';
 import { initDesktop, onNavigatorReady, saveDesktopNavState } from './src/desktop/desktopApp';
 import { initWindowVisibility } from './src/util/useWindowVisible';
 import { colors, font } from './src/theme';
@@ -237,10 +239,23 @@ export default function App() {
     // Whether the window can be seen: polling and spinners pause while it
     // cannot (#833).
     const detachVisibility = initWindowVisibility();
+    // The dashboard's "Open in app" link (#963), once the saved connection is
+    // known so the prompt can say what it replaces. Phones only: the desktop
+    // core reaches nothing but the connected host.
+    let disposed = false;
+    let links: { remove(): void } | null = null;
+    const onLink = (url: string | null | undefined) => {
+      if (url) void handleConnectLink(url, connectPrompt);
+    };
     hydrate().then(() => {
       void registerForPush();
+      if (disposed || (Platform.OS !== 'ios' && Platform.OS !== 'android')) return;
+      Linking.getInitialURL().then(onLink, () => {});
+      links = Linking.addEventListener('url', ({ url }) => onLink(url));
     });
     return () => {
+      disposed = true;
+      links?.remove();
       detach();
       detachDesktop();
       detachVisibility();

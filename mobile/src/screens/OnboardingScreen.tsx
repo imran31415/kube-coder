@@ -12,6 +12,7 @@ import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -21,11 +22,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Button, Label } from '../components/ui';
-import { ping } from '../api/client';
-import { registerForPush } from '../push/notifications';
 import { validateHost } from '../util/urlPolicy';
-import { enterDemoMode, getConfig, saveConnection } from '../store/config';
+import { openLink } from '../util/openLink';
+import { enterDemoMode } from '../store/config';
+import { connectWorkspace } from '../store/connect';
 import { colors, font, gradients, radius, space } from '../theme';
+
+// Where a newcomer gets a workspace (the public signup page, #963). Unset
+// hides the link, so a store build can leave it out.
+const RAW_SIGNUP_URL = (process.env.EXPO_PUBLIC_SIGNUP_URL ?? '').trim();
+const SIGNUP_URL = /^https:\/\/\S+$/i.test(RAW_SIGNUP_URL) ? RAW_SIGNUP_URL : '';
 
 export default function OnboardingScreen() {
   const [host, setHost] = useState('');
@@ -47,24 +53,14 @@ export default function OnboardingScreen() {
       return;
     }
     setBusy(true);
-    // Persist the normalized (validated) URL so the client can read host+token,
-    // then validate connectivity.
-    await saveConnection(policy.url ?? host, token);
     try {
-      await ping();
-      // success — App re-renders into the tab navigator via config subscription.
-      // Register this device for push now that we're connected (best-effort).
-      void registerForPush();
+      // On success App re-renders into the tabs via the config subscription;
+      // on failure the app stays here with the fields as typed.
+      await connectWorkspace(policy.url ?? host, token);
     } catch (e) {
       setError(`Could not connect: ${(e as Error).message}`);
-      // roll back so we stay on onboarding
-      await saveConnection('', '');
-      setHost(host);
-      setToken(token);
     } finally {
       setBusy(false);
-      // keep fields populated if we rolled back
-      if (getConfig().host) return;
     }
   }
 
@@ -146,10 +142,23 @@ export default function OnboardingScreen() {
             <Text style={styles.hint}>
               Point this at any kube-coder workspace: a cloud host
               (https://you.example.com) or a local one (http://localhost:6080 via
-              kubectl port-forward). Get the host + token from your dashboard →
-              Settings → Mobile app → Copy. Your token is stored securely on this
-              device.
+              kubectl port-forward). On this phone, open your dashboard → Settings →
+              Mobile app → Open in app, or copy the host + token from there. Your
+              token is stored securely on this device.
             </Text>
+
+            {SIGNUP_URL ? (
+              <Pressable
+                accessibilityRole="link"
+                hitSlop={8}
+                onPress={() => openLink(SIGNUP_URL).catch(() => setError("Couldn't open the signup page."))}
+                style={styles.signup}
+              >
+                <Text style={styles.signupText}>
+                  New here? <Text style={styles.signupStrong}>Get a workspace</Text>
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -197,4 +206,7 @@ const styles = StyleSheet.create({
   dividerText: { color: colors.textFaint, fontSize: font.size.sm },
   demoNote: { color: colors.textMuted, fontSize: font.size.sm, textAlign: 'center', lineHeight: 19 },
   hint: { color: colors.textFaint, fontSize: font.size.sm, marginTop: space.xl, lineHeight: 19 },
+  signup: { alignSelf: 'center', marginTop: space.xl, paddingVertical: space.sm },
+  signupText: { color: colors.textMuted, fontSize: font.size.md },
+  signupStrong: { color: colors.accent, fontWeight: '700' },
 });

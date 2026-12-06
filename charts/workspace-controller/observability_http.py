@@ -17,9 +17,10 @@ METHODS = frozenset(('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS')
 EXACT_ROUTES = frozenset(('/', '/health', '/healthz', '/livez', '/metrics', '/metrics/prometheus',
                           '/api/workspaces', '/api/insights', '/api/capacity', '/api/capacity/summary',
                           '/api/spend', '/api/events', '/api/admin/token', '/api/provision/config', '/api/provision',
-                          '/api/allowlist', '/api/allowlist/lookup'))
+                          '/api/allowlist', '/api/allowlist/lookup', '/api/allowlist/blocked'))
 WORKSPACE_ROUTE = re.compile(r'^/api/(self/)?workspaces/[^/]+(?:/(metrics|start|stop|restart|update|version|resources))?$')
 ALLOWLIST_ENTRY_ROUTE = re.compile(r'^/api/allowlist/[0-9]+$')
+SIGNUP_LIST_ROUTE = re.compile(r'^/api/allowlist/(waitlist|blocked)/[0-9]+(/admit)?$')
 
 
 #: Every path no route template claims. One series, however many distinct
@@ -33,10 +34,14 @@ def route_identity(path):
         path = path[6:]
     if path in EXACT_ROUTES:
         return path
-    if path in ('/api/signup/config', '/api/signup/me', '/api/signup/workspace', '/api/signup/status', '/api/signup/retry', '/signup'):
+    if path in ('/api/signup/config', '/api/signup/me', '/api/signup/workspace', '/api/signup/status',
+                '/api/signup/retry', '/api/signup/waitlist', '/signup'):
         return path
     if ALLOWLIST_ENTRY_ROUTE.fullmatch(path):
         return '/api/allowlist/:id'
+    match = SIGNUP_LIST_ROUTE.fullmatch(path)
+    if match:
+        return f'/api/allowlist/{match[1]}/:id' + (match[2] or '')
     match = WORKSPACE_ROUTE.fullmatch(path)
     if match:
         return '/api/' + (match[1] or '') + 'workspaces/:user' + ('/' + match[2] if match[2] else '')

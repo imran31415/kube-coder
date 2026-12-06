@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
-import { getApiToken, regenerateApiToken } from '../../api/mobile';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { connectLink, createPairing, getApiToken, regenerateApiToken } from '../../api/mobile';
 import { Button } from '../../components/primitives/Button';
 import { Input } from '../../components/primitives/Input';
 import { Icon } from '../../components/Icon';
@@ -11,6 +11,10 @@ import { pushToast } from '../../store/ui';
  * token is fetched from the OAuth-gated /api/claude/auth/token (browser session
  * only), revealed on demand, copied with one tap, and rotatable.
  */
+/** If the page is still in front this long after opening the link, the app
+ *  probably isn't installed. */
+const OPEN_CHECK_MS = 2000;
+
 export function MobileSection() {
   // scheme+host with no path — exactly the host the mobile app's first screen wants.
   const host = window.location.origin;
@@ -18,6 +22,9 @@ export function MobileSection() {
   const [revealed, setRevealed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [notOpened, setNotOpened] = useState(false);
+  const openCheck = useRef<ReturnType<typeof setTimeout>>();
 
   async function load() {
     setLoading(true);
@@ -31,7 +38,24 @@ export function MobileSection() {
   }
   useEffect(() => {
     void load();
+    return () => clearTimeout(openCheck.current);
   }, []);
+
+  /** Opens the app with a one-time code, so nothing has to be typed or pasted. */
+  async function openInApp() {
+    setOpening(true);
+    setNotOpened(false);
+    try {
+      const { code } = await createPairing();
+      window.location.assign(connectLink(host, code));
+      clearTimeout(openCheck.current);
+      openCheck.current = setTimeout(() => setNotOpened(document.visibilityState === 'visible'), OPEN_CHECK_MS);
+    } catch {
+      pushToast("Couldn't create a link. Try again.", { kind: 'danger' });
+    } finally {
+      setOpening(false);
+    }
+  }
 
   async function copy(text: string, label: string) {
     try {
@@ -76,9 +100,24 @@ export function MobileSection() {
       <h2 class="settings-section-title">Mobile app</h2>
       <p class="settings-row-hint muted">
         Drive this workspace from the kube-coder mobile app (iOS / Android) — list and
-        message build sessions, browse memory, watch metrics. On the app's first screen,
-        enter the host and token below, then tap <strong>Connect</strong>.
+        message build sessions, browse memory, watch metrics. On this phone, tap{' '}
+        <strong>Open in app</strong>. Elsewhere, enter the host and token below on the
+        app's first screen.
       </p>
+
+      <div class="settings-row">
+        <div class="settings-row-label">Connect this phone</div>
+        <div class="settings-row-control">
+          <Button variant="primary" onClick={openInApp} disabled={opening}>
+            {opening ? 'Opening…' : 'Open in app'}
+          </Button>
+          <p class="settings-row-hint muted" role="status">
+            {notOpened
+              ? 'Didn’t open? Install the app, or use the host and token below.'
+              : 'Opens the app on this phone. Works once, expires in 5 minutes.'}
+          </p>
+        </div>
+      </div>
 
       <div class="settings-row">
         <label class="settings-row-label" for="mobile-host">Workspace host</label>

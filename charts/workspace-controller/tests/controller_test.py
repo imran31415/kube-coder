@@ -13,6 +13,7 @@ import os
 import sys
 import types
 import unittest
+from unittest.mock import patch
 
 # controller.py lives one dir up; import it without installing anything.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -354,6 +355,77 @@ class ProvisionPureLogicTest(unittest.TestCase):
             self.assertIn('sharedSecretName: "coder-shared-assistant"', text)
             self.assertIn('namespace: ws-octo', text)
             self.assertIn('controllerNamespace: coder', text)
+
+    def render(self, **extra):
+        controller.NAMESPACE = 'coder'
+        opts = dict({'login': 'Octo', 'slug': 'octo', 'host': 'octo.dev.scalebase.io', 'imageTag': 'v9.9.9'}, **extra)
+        return controller.render_values_yaml(opts, 'Ov23liclientid', 'cookiesecret32xxxxxxxxxxxxxxxxxxx')
+
+    def test_workspaces_outside_the_signup_pipeline_render_as_before(self):
+        text = self.render()
+        for line in ('  pullPolicy: Always\n', '  mode: buildkit\n'):
+            self.assertIn(line, text)
+        self.assertNotIn('runtimeClassName', text)
+        self.assertNotIn('keeper:', text)
+        self.assertTrue(text.endswith('    privateKey: ""\n'))
+
+    def test_signup_workspaces_get_the_safe_build_mode_and_optional_extras(self):
+        text = self.render(workspace={'buildMode': 'kaniko', 'runtimeClassName': '', 'keeperImage': ''})
+        self.assertIn('  pullPolicy: IfNotPresent\n', text)
+        self.assertIn('  mode: kaniko\n', text)
+        self.assertNotIn('runtimeClassName', text)
+        self.assertNotIn('keeper:', text)
+        text = self.render(workspace={'buildMode': 'buildkit', 'runtimeClassName': 'kata',
+                                      'keeperImage': 'ghcr.io/imran31415/kube-coder/keeper:1.90.2'})
+        self.assertIn('  mode: buildkit\n', text)
+        self.assertTrue(text.endswith('\nruntimeClassName: "kata"\n\nkeeper:\n  enabled: true\n'
+                                      '  image: "ghcr.io/imran31415/kube-coder/keeper:1.90.2"\n'
+                                      '  sleep:\n    enabled: true\n'))
+        try:
+            import yaml
+        except ImportError:
+            return
+        doc = yaml.safe_load(text)
+        self.assertEqual((doc['runtimeClassName'], doc['keeper']['sleep']['enabled'], doc['build']['mode']),
+                         ('kata', True, 'buildkit'))
+
+    def test_registry_and_certificate_issuer_come_from_settings(self):
+        with patch.object(controller, 'DEFAULT_IMAGE_REPO', 'ghcr.io/acme/coder'), \
+                patch.object(controller, 'WORKSPACE_CLUSTER_ISSUER', 'acme-issuer'):
+            text = self.render()
+        self.assertIn('  repository: ghcr.io/acme/coder\n  tag: devlaptop-v9.9.9\n', text)
+        self.assertIn('  defaultDestinationRepo: ghcr.io/acme/coder\n', text)
+        self.assertIn('    clusterIssuer: acme-issuer\n', text)
+        self.assertIn("    clusterIssuer: ''\n", self.render(sharedTls=True))
+
+    def test_bad_registry_or_issuer_settings_stop_the_controller(self):
+        controller.validate_workspace_settings()   # the defaults are fine
+        for name, value in (('DEFAULT_IMAGE_REPO', 'ghcr.io/acme/coder:latest'), ('DEFAULT_IMAGE_REPO', 'coder'),
+                            ('DEFAULT_IMAGE_REPO', 'ghcr.io/Acme/coder'), ('WORKSPACE_CLUSTER_ISSUER', 'Lets Encrypt')):
+            with self.subTest(name=name, value=value), patch.object(controller, name, value), \
+                    self.assertRaises(ValueError):
+                controller.validate_workspace_settings()
+
+    def test_signup_workspaces_take_their_size_from_settings(self):
+        text = self.render(pvcSize='10Gi', resources={'requests': {'cpu': '100m', 'memory': '512Mi'},
+                                                      'limits': {'cpu': '1', 'memory': '2Gi'}})
+        self.assertIn('  pvcSize: 10Gi\n', text)
+        self.assertIn('  requests:\n    cpu: "100m"\n    memory: "512Mi"\n'
+                      '  limits:\n    cpu: "1"\n    memory: "2Gi"\n', text)
+
+    def test_in_place_editors_still_edit_the_workspace_when_a_keeper_is_rendered(self):
+        text = self.render(workspace={'buildMode': 'kaniko', 'runtimeClassName': '',
+                                      'keeperImage': 'ghcr.io/x/keeper:1.0.0'})
+        limited, changed = controller._swap_resource_limits(text, {'memory': '8Gi'})
+        self.assertTrue(changed)
+        self.assertIn('  limits:\n    cpu: "2"\n    memory: "8Gi"\n', limited)
+        tagged, changed = controller._swap_image_tag(text, 'devlaptop-v9.9.10')
+        self.assertTrue(changed)
+        self.assertIn('tag: devlaptop-v9.9.10', tagged)
+        self.assertIn('image: "ghcr.io/x/keeper:1.0.0"', tagged)
+
+    def test_the_tls_secret_name_is_shared_with_readiness(self):
+        self.assertIn(f'secretName: {controller.workspace_tls_secret("octo")}\n', self.render())
 
     def test_oauth_secret_yaml_holds_only_secret(self):
         text = controller.render_oauth_secret_yaml('supersecret')

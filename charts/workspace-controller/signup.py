@@ -27,7 +27,12 @@ def identity(headers):
     return owner, login
 
 
-def handler(service, origin, csrf_secret, index_html):
+def public_access(decision):
+    """The part of an access decision the signup page may see."""
+    return {key: decision[key] for key in ('state', 'position', 'availableOn') if key in decision}
+
+
+def handler(service, origin, csrf_secret, index_html, support_url=''):
     class SignupHandler(ObservedHTTP, http.server.BaseHTTPRequestHandler):
         telemetry_service = 'controller'
 
@@ -69,7 +74,8 @@ def handler(service, origin, csrf_secret, index_html):
                 if not mutate and path == '/api/signup/config':
                     self.send_json({'enabled': True})
                     return
-                routes = {'/api/signup/workspace', '/api/signup/retry'} if mutate else {'/api/signup/me', '/api/signup/status'}
+                routes = ({'/api/signup/workspace', '/api/signup/retry', '/api/signup/waitlist'} if mutate
+                          else {'/api/signup/me', '/api/signup/status'})
                 if path not in routes:
                     self.send_json({'error': 'Not found.'}, 404)
                     return
@@ -84,11 +90,18 @@ def handler(service, origin, csrf_secret, index_html):
                     body = json.loads(self.rfile.read(length) or b'{}')
                     if body != {}:
                         raise SignupError('invalid_request')
-                    record = service.create(owner, login) if path.endswith('/workspace') else service.retry(owner)
+                    if path.endswith('/waitlist'):
+                        self.send_json({'access': public_access(service.access.join(owner, login))})
+                        return
+                    record = (service.create(owner, login) if path.endswith('/workspace')
+                              else service.retry(owner, login=login))
                     self.send_json({'operation': service.public(record)}, 202)
                 elif path.endswith('/me'):
-                    self.send_json({'login': login, 'eligible': service.allowlist.allows(owner),
-                                    'csrfToken': self.csrf(owner), 'operation': service.public(service.get(owner))})
+                    access = public_access(service.access.decide(owner, login))
+                    self.send_json({'login': login, 'eligible': access['state'] == 'allowed',
+                                    'csrfToken': self.csrf(owner), 'operation': service.public(service.get(owner)),
+                                    'access': access, 'typicalSeconds': service.typical_seconds(),
+                                    'supportUrl': support_url})
                 else:
                     self.send_json({'operation': service.public(service.get(owner))})
             except SignupError as exc:
