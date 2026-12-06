@@ -26,6 +26,20 @@ def env_seconds(name, default):
         return float(default)
 
 
+def read_proc_cpu_times():
+    """(idle, total) jiffies from the aggregate `cpu` line of /proc/stat."""
+    with open('/proc/stat', 'r') as f:
+        line = f.readline()
+        parts = line.split()
+        # cpu user nice system idle iowait irq softirq steal guest guest_nice
+        if parts[0] == 'cpu':
+            times = [int(x) for x in parts[1:]]
+            idle = times[3] + times[4]  # idle + iowait
+            total = sum(times)
+            return idle, total
+    return 0, 0
+
+
 def file_fingerprint(paths):
     """(mtime_ns, size, inode) per path, None for a missing one."""
     out = []

@@ -1238,21 +1238,8 @@ except ValueError:
 class MetricsCollector:
     """Collects system metrics from /proc filesystem and os.statvfs"""
 
-    @staticmethod
-    def _read_cpu_times():
-        with open('/proc/stat', 'r') as f:
-            line = f.readline()
-            parts = line.split()
-            # cpu user nice system idle iowait irq softirq steal guest guest_nice
-            if parts[0] == 'cpu':
-                times = [int(x) for x in parts[1:]]
-                idle = times[3] + times[4]  # idle + iowait
-                total = sum(times)
-                return idle, total
-        return 0, 0
-
-    _cpu = poll_cache.CpuSampler(  # delta since last poll, no 500 ms sleep
-        lambda: MetricsCollector._read_cpu_times())
+    # CPU % as the delta since the last poll, no 500 ms sleep per request.
+    _cpu = poll_cache.CpuSampler(lambda: poll_cache.read_proc_cpu_times())
 
     @staticmethod
     def get_cpu_usage():

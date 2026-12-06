@@ -168,7 +168,7 @@ class CpuDeltaTests(unittest.TestCase):
         self.addCleanup(self.cpu.reset)
         self.clock = [1000.0]
         self.samples = []
-        p1 = mock.patch.object(MC, '_read_cpu_times',
+        p1 = mock.patch.object(server.poll_cache, 'read_proc_cpu_times',
                                side_effect=lambda: self.samples.pop(0))
         p2 = mock.patch.object(server.time, 'monotonic',
                                side_effect=lambda: self.clock[0])
@@ -232,7 +232,7 @@ class CpuDeltaTests(unittest.TestCase):
         self.sleep.assert_called_once_with(self.cpu.first_sample)
 
     def test_read_error_returns_safe_default(self):
-        with mock.patch.object(MC, '_read_cpu_times', side_effect=OSError('x')):
+        with mock.patch.object(server.poll_cache, 'read_proc_cpu_times', side_effect=OSError('x')):
             out = MC.get_cpu_usage()
         self.assertEqual(out['usage_percent'], 0.0)
         self.assertIn('error', out)
