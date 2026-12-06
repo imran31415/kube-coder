@@ -2,8 +2,7 @@ import { navigate, visibleNavGroups, navLabel, WORKSPACE_TAIL } from '../../stor
 import { sheetOpen, theme } from '../../store/ui';
 import { Icon, type IconName } from '../../components/Icon';
 import { Button } from '../../components/primitives/Button';
-import { createTerminalTask, t3Url, terminalUrl, vscodeUrl } from '../../api/tasks';
-import { refreshTasks } from '../../store/tasks';
+import { visibleSystemApps } from '../../config/systemApps';
 import { serverMode } from '../../store/server-mode';
 import './more.css';
 
@@ -44,21 +43,6 @@ const ROUTE_HINTS: Record<string, string> = {
   '/docs': 'Learn how every feature works',
 };
 
-async function openNewTerminalMobile() {
-  const win = window.open('about:blank', '_blank');
-  if (win) win.opener = null;
-  try {
-    await createTerminalTask();
-    void refreshTasks();
-  } catch {
-    /* fall through, still open ttyd */
-  }
-  const url = terminalUrl();
-  if (win && !win.closed) win.location.replace(url);
-  else window.location.href = url;
-  sheetOpen.value = null;
-}
-
 function routeEntry(path: string, label?: string): MoreEntry {
   return {
     label: label ?? navLabel(path),
@@ -69,36 +53,16 @@ function routeEntry(path: string, label?: string): MoreEntry {
 }
 
 export function MoreSheet() {
-  // Read-only public demo hides the two "open a new editor session" entries.
-  // Visitors can browse but not spawn new terminals / VS Code instances.
-  const mutatingEntries: MoreEntry[] = serverMode.value.readOnly ? [] : [
-    {
-      label: 'New terminal',
-      icon: 'play',
-      onSelect: () => { void openNewTerminalMobile(); },
-      hint: 'Register a bash task and open ttyd in a new tab',
+  const systemAppEntries: MoreEntry[] = visibleSystemApps(serverMode.value).map((app) => ({
+    label: app.label,
+    icon: app.icon,
+    onSelect: () => {
+      void app.launch();
+      sheetOpen.value = null;
     },
-    {
-      label: 'Open VS Code',
-      icon: 'files',
-      onSelect: () => {
-        window.open(vscodeUrl('/home/dev'), '_blank');
-        sheetOpen.value = null;
-      },
-      hint: 'code-server at /home/dev',
-    },
-    ...(serverMode.value.t3Enabled ? [{
-      label: 'Open T3 Code',
-      icon: 'play' as const,
-      onSelect: () => {
-        window.open(t3Url(), '_blank');
-        sheetOpen.value = null;
-      },
-      hint: 'T3 Code agent UI',
-    }] : []),
-  ];
+    hint: app.hint,
+  }));
   const quickActions: MoreEntry[] = [
-    ...mutatingEntries,
     {
       label: theme.value === 'light' ? 'Switch to dark' : 'Switch to light',
       icon: theme.value === 'light' ? 'moon' : 'sun',
@@ -114,6 +78,7 @@ export function MoreSheet() {
   // Workspace tail (Settings) — everything except Chat, which is the bar's
   // other slot.
   const sections: MoreSection[] = [
+    ...(systemAppEntries.length > 0 ? [{ title: 'System Apps', entries: systemAppEntries }] : []),
     { title: 'Quick actions', entries: quickActions },
     ...visibleNavGroups({
       ctoEnabled: serverMode.value.ctoEnabled,

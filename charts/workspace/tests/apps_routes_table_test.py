@@ -155,7 +155,8 @@ class ModeResponseTests(unittest.TestCase):
         (payload,), _ = h.send_json.call_args
         self.assertEqual(set(payload), {
             'readOnly', 'authed', 'authMode', 'demoShowAll', 'ctoEnabled',
-            'devcontainerEnabled', 'boardEnabled', 'scansEnabled', 't3Enabled'})
+            'devcontainerEnabled', 'boardEnabled', 'scansEnabled', 't3Enabled',
+            'codeServerEnabled', 'browserEnabled'})
         self.assertEqual(payload['readOnly'], server.READONLY_MODE)
         self.assertEqual(payload['authMode'], server.AUTH_MODE)
         self.assertEqual(payload['authed'], server.AUTH_MODE != 'none')

@@ -36,7 +36,7 @@ tests:
             name: T3_ENABLED
             value: "false"
 
-  - it: links /home/ubuntu/.t3 onto /home/dev/.t3 and binds t3 serve to loopback
+  - it: links /home/ubuntu/.t3 onto /home/dev/.t3, binds t3 serve to loopback, and unsets pod ANTHROPIC_API_KEY when OAuth is active
     template: templates/workspace-entrypoint-configmap.yaml
     asserts:
       - matchRegex:
@@ -45,9 +45,29 @@ tests:
       - matchRegex:
           path: data["start.sh"]
           pattern: 't3 serve --mode web --host 127\.0\.0\.1'
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'env_cmd\+=\(-u ANTHROPIC_API_KEY\)'
       - notMatchRegex:
           path: data["start.sh"]
           pattern: 't3 serve[^\n]*0\.0\.0\.0'
+
+  - it: exports CODE_SERVER_ENABLED and BROWSER_ENABLED for System Apps menu (#976)
+    template: templates/deployment.yaml
+    set:
+      codeServer.enabled: false
+      browser.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CODE_SERVER_ENABLED
+            value: "false"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROWSER_ENABLED
+            value: "false"
 
   - it: skips launching t3 serve when t3.enabled=false
     template: templates/workspace-entrypoint-configmap.yaml

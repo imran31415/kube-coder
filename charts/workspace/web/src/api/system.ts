@@ -39,6 +39,12 @@ export interface ServerMode {
   /** T3 Code web UI & coding agent control plane. False hides the T3 tab and
    *  404s /api/t3-proxy/*. */
   t3Enabled?: boolean;
+  /** code-server (VS Code) availability (#976). Undefined/true shows VS Code
+   *  in the System Apps menu; false hides it when codeServer.enabled=false. */
+  codeServerEnabled?: boolean;
+  /** In-pod virtual browser / noVNC availability (#976). Undefined/true shows
+   *  Browser (VNC) in System Apps; false hides it when browser.enabled=false. */
+  browserEnabled?: boolean;
 }
 
 export const getMode = () => apiGet<ServerMode>('/api/mode');

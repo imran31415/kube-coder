@@ -13,14 +13,16 @@ beforeEach(() => {
 });
 
 describe('MoreSheet categories (#267)', () => {
-  it('renders Quick actions plus the Workspace sections (Mission Control, Machine, Knowledge)', () => {
+  it('renders System Apps, Quick actions, and Workspace sections (Mission Control, Machine, Knowledge)', () => {
     render(<MoreSheet />);
-    for (const title of ['Quick actions', 'Mission Control', 'Machine', 'Knowledge']) {
+    for (const title of ['System Apps', 'Quick actions', 'Mission Control', 'Machine', 'Knowledge']) {
       expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
     }
-    // Quick actions keeps the pre-existing action entries.
-    expect(screen.getByText('New terminal')).toBeInTheDocument();
-    expect(screen.getByText('Open VS Code')).toBeInTheDocument();
+    // System Apps shows built-in workspace tools.
+    expect(screen.getByText('Terminal')).toBeInTheDocument();
+    expect(screen.getByText('VS Code')).toBeInTheDocument();
+    expect(screen.getByText('Browser (VNC)')).toBeInTheDocument();
+    // Quick actions keeps non-mutating preferences.
     expect(screen.getByText('Switch to light')).toBeInTheDocument();
     // Display labels from the shared source of truth.
     expect(screen.getByText('Builds')).toBeInTheDocument();
@@ -30,11 +32,12 @@ describe('MoreSheet categories (#267)', () => {
     expect(screen.getByText('Settings')).toBeInTheDocument();
   });
 
-  it('hides the mutating quick actions in read-only mode', () => {
+  it('hides System Apps in read-only mode', () => {
     serverMode.value = { readOnly: true, authed: true, authMode: 'basic', demoShowAll: false };
     render(<MoreSheet />);
-    expect(screen.queryByText('New terminal')).toBeNull();
-    expect(screen.queryByText('Open VS Code')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'System Apps' })).toBeNull();
+    expect(screen.queryByText('Terminal')).toBeNull();
+    expect(screen.queryByText('VS Code')).toBeNull();
     // Theme toggle survives — it's not a mutation.
     expect(screen.getByText('Switch to light')).toBeInTheDocument();
   });
