@@ -79,11 +79,13 @@ export async function readTextPreview(
   }
 
   const text = shown.join('\n');
+  const n = shown.length.toLocaleString();
+  const linesWord = shown.length === 1 ? 'line' : 'lines';
   let notice: string | null = null;
   if (whole && shown.length < all.length) {
-    notice = `Showing first ${shown.length.toLocaleString()} lines of ${all.length.toLocaleString()}`;
+    notice = `Showing first ${n} ${linesWord} of ${all.length.toLocaleString()}`;
   } else if (!whole) {
-    notice = `Showing first ${shown.length.toLocaleString()} lines (first ${formatBytes(maxBytes)} of ${formatBytes(blob.size)})`;
+    notice = `Showing first ${n} ${linesWord} (first ${formatBytes(maxBytes)} of ${formatBytes(blob.size)})`;
   } else if (cutMidLine) {
     notice = `Showing the first ${formatBytes(maxBytes)} of ${formatBytes(blob.size)}`;
   }

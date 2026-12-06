@@ -18,6 +18,7 @@ import {
   uploadTaskFile,
   fileDigest,
   screenDuplicates,
+  docPreviewKind,
   ATTACH_ACCEPT,
 } from './imageAttach';
 
@@ -332,5 +333,28 @@ describe('screenDuplicates', () => {
   it('ignores existing entries that carry no file', () => {
     const f = png('x');
     expect(run([f], [undefined]).syncAccepted).toEqual([f]);
+  });
+});
+
+describe('docPreviewKind', () => {
+  it('reads every text-like extension the attach flow accepts as text', () => {
+    for (const n of ['notes.txt', 'README.md', 'a.json', 'c.yaml', 'd.yml', 'e.csv', 'f.log', 'g.ts', 'h.py', 'i.go', 'j.sql', 'k.html', 'l.env', 'm.svg', 'N.MD']) {
+      expect(docPreviewKind({ name: n }), n).toBe('text');
+    }
+  });
+  it('renders a PDF by extension or MIME', () => {
+    expect(docPreviewKind({ name: 'spec.pdf' })).toBe('pdf');
+    expect(docPreviewKind({ name: 'blob', type: 'application/pdf' })).toBe('pdf');
+  });
+  it('falls back to MIME for extension-less files', () => {
+    expect(docPreviewKind({ name: 'clip', type: 'text/plain' })).toBe('text');
+    expect(docPreviewKind({ name: 'data', type: 'application/json' })).toBe('text');
+    expect(docPreviewKind({ name: 'x', type: 'application/octet-stream' })).toBe('none');
+  });
+  it('gives zips, rasters and unknowns no inline preview', () => {
+    expect(docPreviewKind({ name: 'src.zip' })).toBe('none');
+    expect(docPreviewKind({ name: 'photo.heic' })).toBe('none');
+    expect(docPreviewKind({ name: 'model.bin' })).toBe('none');
+    expect(docPreviewKind({})).toBe('none');
   });
 });

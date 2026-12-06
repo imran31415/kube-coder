@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../Icon';
 import { formatBytes } from '../../util/formatBytes';
-import { readTextPreview, type DocPreviewKind } from './docPreview';
+import { readTextPreview, type DocPreviewKind } from './textPreview';
 
 export interface DocSlide {
   name: string;
