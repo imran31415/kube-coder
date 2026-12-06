@@ -25,6 +25,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
+import projects_manager  # noqa: E402
 
 PM = server.ProjectsManager
 
@@ -256,7 +257,7 @@ class MatchingAndPulseTests(ProjectsManagerBase):
 
 class BriefTests(ProjectsManagerBase):
     def _patch_memory(self, rows):
-        return mock.patch.object(server, 'MemoryManager', _FakeMemory(rows))
+        return mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory(rows))
 
     def test_project_memories_partition_by_tag(self):
         rows = [
@@ -335,7 +336,7 @@ class DiscoveryTests(ProjectsManagerBase):
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=fake_dirs), \
              mock.patch.object(PM, '_git_remote', return_value='o/kube-coder'), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory(rows)):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory(rows)):
             result = PM.discover(auto_provision=True)
 
         by_id = {c['id']: c for c in result['candidates']}
@@ -359,7 +360,7 @@ class DiscoveryTests(ProjectsManagerBase):
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=fake_dirs), \
              mock.patch.object(PM, '_git_remote', return_value='o/x'), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             result = PM.discover(auto_provision=False)
         self.assertEqual(result['registered'], [])
         self.assertIsNone(PM.get_project('x'))
@@ -370,7 +371,7 @@ class DiscoveryTests(ProjectsManagerBase):
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=[]), \
              mock.patch.object(os.path, 'isdir', return_value=True), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             result = PM.discover(auto_provision=False)
         by_id = {c['id']: c for c in result['candidates']}
         self.assertIn('kube-coder', by_id)
@@ -458,7 +459,7 @@ class AttributionTests(ProjectsManagerBase):
         self._write_task('t3', self._worktree('issue-3'), status='completed')
         self._write_task('t4', os.path.join(self.home, 'elsewhere'),
                          status='running')
-        with mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+        with mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             brief = PM.brief('kube-coder')
         self.assertEqual(brief['tasks']['running'], 1)
         self.assertEqual(brief['tasks']['waiting'], 1)
@@ -484,7 +485,7 @@ class AttributionTests(ProjectsManagerBase):
                          status='running', project_id='kube-coder')
         self._write_task('t2', os.path.join(self.home, 'scratch'),
                          status='running', project_id='other')
-        with mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+        with mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             brief = PM.brief('kube-coder')
         self.assertEqual(brief['tasks']['running'], 1)
         self.assertEqual(brief['tasks']['total'], 1)
@@ -549,7 +550,7 @@ class AttributionTests(ProjectsManagerBase):
         rows = [_mem('claude.kube-coder', 'k', 'v', tags=[])]
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=[]), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory(rows)):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory(rows)):
             PM.discover(auto_provision=True)
         self.assertEqual(PM.get_project('kube-coder')['workdirs'], [self.repo])
 
@@ -560,12 +561,12 @@ class AttributionTests(ProjectsManagerBase):
         rows = [_mem('claude.kube-coder', 'k', 'v', tags=[])]
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=[]), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory(rows)):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory(rows)):
             result = PM.discover(auto_provision=True)
         self.assertIn('kube-coder', result['backfilled'])
         self.assertEqual(PM.get_project('kube-coder')['workdirs'], [self.repo])
         # …and the worktree task now actually counts.
-        with mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+        with mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             brief = PM.brief('kube-coder')
         self.assertEqual(brief['tasks']['running'], 1)
 
@@ -577,7 +578,7 @@ class AttributionTests(ProjectsManagerBase):
         rows = [_mem('claude.kube-coder', 'k', 'v', tags=[])]
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=[]), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory(rows)):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory(rows)):
             result = PM.discover(auto_provision=True)
         self.assertEqual(result['backfilled'], [])
         self.assertEqual(PM.get_project('kube-coder')['workdirs'],
@@ -686,7 +687,7 @@ class DevcontainerIntegrationTests(ProjectsManagerBase):
         self.addCleanup(lambda: setattr(PM, 'HOME_ROOT', self._orig_home_root))
 
     def _patch_memory(self, rows):
-        return mock.patch.object(server, 'MemoryManager', _FakeMemory(rows))
+        return mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory(rows))
 
     def _make(self, name, config=None, dotfile=False):
         path = os.path.join(self.tmp, name)
@@ -731,7 +732,7 @@ class DevcontainerIntegrationTests(ProjectsManagerBase):
                       'has_devcontainer': True, 'mtime': 5}]
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=fake_dirs), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             result = PM.discover(auto_provision=True)
         candidate = result['candidates'][0]
         self.assertEqual(candidate['confidence'], 'high')
@@ -748,7 +749,7 @@ class DevcontainerIntegrationTests(ProjectsManagerBase):
                       'has_devcontainer': True, 'mtime': 5}]
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=fake_dirs), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             result = PM.discover(auto_provision=True)
         self.assertEqual(result['candidates'][0]['name'], 'api')
 
@@ -759,7 +760,7 @@ class DevcontainerIntegrationTests(ProjectsManagerBase):
                       'has_devcontainer': True, 'mtime': 5}]
         with mock.patch.object(server.WorkspaceManager, 'list_dirs',
                                return_value=fake_dirs), \
-             mock.patch.object(server, 'MemoryManager', _FakeMemory([])):
+             mock.patch.object(projects_manager, 'MemoryManager', _FakeMemory([])):
             result = PM.discover(auto_provision=True)
         self.assertEqual(result['candidates'][0]['name'], 'api')
         self.assertEqual(result['candidates'][0]['confidence'], 'high')
@@ -820,7 +821,7 @@ class DevcontainerIntegrationTests(ProjectsManagerBase):
     def test_brief_is_unaffected_when_the_module_is_missing(self):
         wd = self._make('kc', {'name': 'KC dev'})
         PM.create({'id': 'kc', 'workdirs': [wd]})
-        with mock.patch.object(server, '_DEVCONTAINER_AVAILABLE', False), \
+        with mock.patch.object(projects_manager, '_DEVCONTAINER_AVAILABLE', False), \
                 self._patch_memory([]):
             brief = PM.brief('kc')
         self.assertEqual(brief['devcontainer'], [])
