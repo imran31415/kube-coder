@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import type { MissionCard as Card, MissionPromptOption } from '../../api/mission';
+import type { MissionCard as Card, MissionPromptOption, PrivilegedOp } from '../../api/mission';
 import { WAITING_REASON_LABEL } from '../../api/tasks';
 import { stopThread } from '../../api/hypervisor';
 import { killTask, sendFollowup } from '../../store/tasks';
@@ -99,6 +99,42 @@ export function EvidenceChips({ evidence }: { evidence: Card['evidence'] }) {
   );
 }
 
+/** Privileged-ops audit badge & list (#950): surfaces high-risk operations
+ *  detected in a Build's transcript so skip-permissions Builds can be audited
+ *  at a glance. Renders nothing when no privileged ops were recorded. */
+export function PrivilegedOpsSummary({
+  ops,
+  autoApprove,
+  maxItems = 3,
+}: {
+  ops?: PrivilegedOp[];
+  autoApprove?: boolean;
+  maxItems?: number;
+}) {
+  if (!ops || ops.length === 0) return null;
+  const shown = maxItems > 0 ? ops.slice(0, maxItems) : ops;
+  const hidden = ops.length - shown.length;
+  return (
+    <div class="mission-priv" onClick={(e) => e.stopPropagation()}>
+      <div class="mission-priv-head">
+        <span class="mission-priv-badge">
+          ⚠ {ops.length} privileged {ops.length === 1 ? 'op' : 'ops'}
+        </span>
+        {autoApprove && <span class="mission-priv-auto">auto-approve</span>}
+      </div>
+      <ul class="mission-priv-list">
+        {shown.map((op, i) => (
+          <li key={op.id || i} class="mission-priv-item">
+            <span class="mission-priv-rule">{op.label}</span>
+            {op.summary && <span class="mission-priv-cmd">{op.summary}</span>}
+          </li>
+        ))}
+        {hidden > 0 && <li class="mission-priv-more">+{hidden} more</li>}
+      </ul>
+    </div>
+  );
+}
+
 /**
  * One board card. The whole body is clickable — it opens the detail drawer
  * when the board provides onSelect (falling back to full-session navigation),
@@ -190,6 +226,7 @@ export function MissionCard({
       )}
 
       <EvidenceChips evidence={card.evidence} />
+      <PrivilegedOpsSummary ops={card.privileged_ops} autoApprove={card.auto_approve} />
 
       <div class="mission-card-title">{card.title}</div>
       {card.headline && <div class="mission-card-headline muted">{card.headline}</div>}

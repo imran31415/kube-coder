@@ -265,6 +265,14 @@ except Exception as _cg_import_err:
     _CONTEXT_GAUGE_AVAILABLE = False
     legacy_log('workspace', f'[context-gauge] import failed: {_cg_import_err}', file=sys.stderr)
 
+try:
+    import tool_trace as tt
+    _TOOL_TRACE_AVAILABLE = True
+except Exception as _tt_import_err:
+    tt = None  # type: ignore
+    _TOOL_TRACE_AVAILABLE = False
+    legacy_log('workspace', f'[tool-trace] import failed: {_tt_import_err}', file=sys.stderr)
+
 # gateway: the Conversation Gateway (issue #306) — chat with the Hypervisor from
 # outside the app over a channel (WhatsApp first). Channel-agnostic core here;
 # the WhatsApp adapter lives in adapters/whatsapp.py. Same colocated-package
@@ -3973,6 +3981,10 @@ class ClaudeTaskManager:
                     # Token spend for this Build (#574) — zero-but-marked when
                     # the assistant isn't instrumented.
                     'usage': ClaudeTaskManager.usage_view(meta),
+                    'auto_approve': bool(meta.get('auto_approve')),
+                    'trace': (tt.trace_view(meta, tu.is_instrumented)
+                              if (_TOOL_TRACE_AVAILABLE and _TOKEN_USAGE_AVAILABLE) else None),
+                    'privileged_ops': list(meta.get('privileged_ops') or []),
                 }
                 # Waiting Builds only, so every other row is unchanged.
                 if meta.get('waiting_reason'):
@@ -4621,6 +4633,10 @@ class ClaudeTaskManager:
         usage_view = ClaudeTaskManager.usage_view(meta)
         if usage_view is not None:
             meta['usage'] = usage_view
+        if _TOOL_TRACE_AVAILABLE and _TOKEN_USAGE_AVAILABLE:
+            meta['trace'] = tt.trace_view(meta, tu.is_instrumented)
+        meta['auto_approve'] = bool(meta.get('auto_approve'))
+        meta['privileged_ops'] = list(meta.get('privileged_ops') or [])
 
         # Get recent output from live tmux pane or fallback to log file
         recent_output = ''
@@ -6497,36 +6513,36 @@ class ClaudeTaskManager:
             existing = meta.get('usage') if isinstance(meta.get('usage'), dict) else {}
             assistant = meta.get('assistant') or ''
             if not tu.is_instrumented(assistant):
-                # Codex / Antigravity / Ante / OpenCode / LibreFang / kc-harness
-                # (and `kind: terminal` rows, which run no assistant at all)
-                # report nothing. Stamp the marker once so a reader can tell
-                # this 0 apart from a measured one, then stop.
-                if existing.get('coverage') == tu.COVERAGE_NOT_INSTRUMENTED:
+                has_trace = (not _TOOL_TRACE_AVAILABLE
+                             or (isinstance(meta.get('trace'), dict)
+                                 and meta['trace'].get('coverage') == tt.COVERAGE_NONE))
+                if existing.get('coverage') == tu.COVERAGE_NOT_INSTRUMENTED and has_trace:
                     return existing
                 return ClaudeTaskManager._store_usage(
                     meta, task_dir,
                     ClaudeTaskManager._usage_unavailable(
-                        meta, tu.COVERAGE_NOT_INSTRUMENTED), None)
+                        meta, tu.COVERAGE_NOT_INSTRUMENTED), None,
+                    trace=tt.empty_trace(tt.COVERAGE_NONE) if _TOOL_TRACE_AVAILABLE else None,
+                    privileged_ops=[] if _TOOL_TRACE_AVAILABLE else None)
             session_id = meta.get('claude_session_id') or ''
             if not _valid_uuid(session_id):
-                # A Build created before #574 (or by a path that didn't pin the
-                # id). We deliberately do NOT fall back to "most recently
-                # modified .jsonl in this project dir": that guess silently
-                # attributes another session's spend the moment two sessions
-                # share a workdir. An honest unknown beats a wrong number.
-                if existing.get('coverage') == tu.COVERAGE_NO_SESSION:
+                has_trace = (not _TOOL_TRACE_AVAILABLE
+                             or (isinstance(meta.get('trace'), dict)
+                                 and meta['trace'].get('coverage') == tt.COVERAGE_NO_SESSION))
+                if existing.get('coverage') == tu.COVERAGE_NO_SESSION and has_trace:
                     return existing
                 return ClaudeTaskManager._store_usage(
                     meta, task_dir,
                     ClaudeTaskManager._usage_unavailable(
-                        meta, tu.COVERAGE_NO_SESSION), None)
+                        meta, tu.COVERAGE_NO_SESSION), None,
+                    trace=tt.empty_trace(tt.COVERAGE_NO_SESSION) if _TOOL_TRACE_AVAILABLE else None,
+                    privileged_ops=[] if _TOOL_TRACE_AVAILABLE else None)
 
             state = meta.get('usage_ingest') if isinstance(
                 meta.get('usage_ingest'), dict) else {}
             live = meta.get('status') in task_status.LIVE_STATUSES
-            if not live and state.get('final'):
-                # The CLI is gone and the settling scan already ran: the figure
-                # can't change again, so stop re-reading (and re-writing) it.
+            has_trace = not _TOOL_TRACE_AVAILABLE or isinstance(meta.get('trace'), dict)
+            if not live and state.get('final') and has_trace:
                 return existing or None
             if live and not force:
                 last = state.get('scanned_at')
@@ -6535,24 +6551,36 @@ class ClaudeTaskManager:
                     return existing or None
 
             workdir = meta.get('workdir') or '/home/dev'
-            # The existing resolvers: exact <session_id>.jsonl, plus the
-            # slugified project dir for this session's subagent transcripts
-            # (their spend appears ONLY there).
             main = hv_locate_session_log(workdir, session_id)
             paths = [main] if main else []
             paths += tu.subagent_transcripts(
                 hv_claude_project_dir(workdir), session_id)
 
-            usage, new_state = tu.ingest(paths, state,
-                                         coverage=tu.COVERAGE_MEASURED)
+            scan_state = state if (not _TOOL_TRACE_AVAILABLE or 'trace' in state or not state.get('files')) else {}
+            collector = (
+                tt.TraceCollector(
+                    task_dir, workdir=workdir,
+                    allowed_roots=tt.allowed_roots_for_meta(meta),
+                    prev_state=scan_state.get('trace'), main_path=main)
+                if _TOOL_TRACE_AVAILABLE else None
+            )
+            usage, new_state = tu.ingest(
+                paths, scan_state, coverage=tu.COVERAGE_MEASURED,
+                on_record=collector.on_record if collector else None,
+                on_reset=collector.on_reset if collector else None)
             usage['assistant'] = assistant
             usage['session_id'] = session_id
             usage['transcript_found'] = bool(paths)
-            # Context/cache gauge (#946): the main transcript's last two
-            # API calls — subagents run in their own context window.
             usage['recent_calls'] = tu.recent_calls(new_state, main)
+            trace_summary = priv_ops = None
+            if collector is not None:
+                trace_summary, priv_ops, trace_state = collector.finalize(
+                    paths, coverage=tt.COVERAGE_MEASURED)
+                new_state['trace'] = trace_state
             new_state['final'] = not live
-            return ClaudeTaskManager._store_usage(meta, task_dir, usage, new_state)
+            return ClaudeTaskManager._store_usage(
+                meta, task_dir, usage, new_state,
+                trace=trace_summary, privileged_ops=priv_ops)
         except Exception as e:
             # Ingestion is measurement; a failure here must cost the Build
             # nothing. Log and move on.
@@ -6635,24 +6663,30 @@ class ClaudeTaskManager:
             return None
 
     @staticmethod
-    def _store_usage(meta, task_dir, usage, ingest_state):
-        """Persist a Build's usage ledger under task.json's `usage`, with the
-        resume state alongside in `usage_ingest` (private — stripped from API
-        responses). One locked read-modify-write, so it can't race the status
-        reconciler."""
+    def _store_usage(meta, task_dir, usage, ingest_state,
+                     trace=None, privileged_ops=None):
+        """Persist a Build's usage ledger (and optional tool trace / privileged
+        ops) in one locked read-modify-write."""
         def mutate(m):
             m['usage'] = usage
             if ingest_state is None:
                 m.pop('usage_ingest', None)
             else:
                 m['usage_ingest'] = ingest_state
+            if trace is not None:
+                m['trace'] = trace
+            if privileged_ops is not None:
+                m['privileged_ops'] = privileged_ops
         updated = ClaudeTaskManager._atomic_update_meta(task_dir, mutate)
-        # Keep the caller's in-memory copy consistent with what was written.
         meta['usage'] = usage
         if ingest_state is None:
             meta.pop('usage_ingest', None)
         else:
             meta['usage_ingest'] = ingest_state
+        if trace is not None:
+            meta['trace'] = trace
+        if privileged_ops is not None:
+            meta['privileged_ops'] = privileged_ops
         return (updated or meta).get('usage')
 
     @staticmethod
@@ -16815,6 +16849,10 @@ def _mc_task_card(meta, task_dir, now):
                       if meta.get('parent_task_id') else None),
         'children': [],  # filled by the assembler from sub_task_ids
         '_sub_task_ids': meta.get('sub_task_ids', []),
+        'auto_approve': bool(meta.get('auto_approve')),
+        'trace': (tt.trace_view(meta, tu.is_instrumented)
+                  if (_TOOL_TRACE_AVAILABLE and _TOKEN_USAGE_AVAILABLE) else None),
+        'privileged_ops': list(meta.get('privileged_ops') or []),
     }
 
     if meta.get('worktree'):
@@ -17042,30 +17080,15 @@ def _mc_entry(at, kind, text, detail='', link=None, status='ok'):
             'detail': _mc_clip(detail, 140), 'link': link, 'status': status}
 
 
-def _mc_task_timeline(meta, card, children):
-    """Coarse activity timeline for a task card, derived from what the task
-    metadata records (no transcript parsing): start, sub-agent spawns,
-    waiting-on-input, and the terminal transition."""
+def _mc_task_timeline(meta, card, children, task_dir=None):
+    """Activity timeline for a Build/sub-agent card (#950): combines lifecycle
+    anchors with tool calls from tool_trace.jsonl in the build_activity shape."""
+    if _TOOL_TRACE_AVAILABLE:
+        return tt.task_timeline(
+            meta, card, children, task_dir, _mc_entry, _mc_primary_arg,
+            max_entries=_MC_DETAIL_TIMELINE_MAX)
     entries = [_mc_entry(meta.get('created_at'), 'start', 'Started',
                          detail=meta.get('prompt', ''))]
-    for child_id, child in children:
-        entries.append(_mc_entry(
-            child.get('created_at'), 'subagent',
-            f"Spawned sub-agent — {child.get('name') or child_id}",
-            detail=child.get('prompt', ''),
-            link=f'subagent:{child_id}'))
-    if card['state'] == 'waiting':
-        prompt = card.get('waiting_prompt') or {}
-        idle = card.get('waiting_reason') == 'idle'
-        entries.append(_mc_entry(
-            card.get('waiting_since'), 'waiting',
-            'Turn ended, no question detected' if idle else 'Waiting on your input',
-            detail=prompt.get('question') or '', status='pending'))
-    outcome = card.get('outcome')
-    if outcome and card.get('finished_at'):
-        entries.append(_mc_entry(
-            card['finished_at'], 'end', outcome['detail'],
-            status='ok' if outcome['ok'] else 'error'))
     entries.sort(key=lambda e: e['at'] or 0)
     return entries
 
@@ -17077,32 +17100,9 @@ def _mc_chat_timeline(session, summary):
                          detail=summary.get('title') or '')]
     if hv_build_activity is None:
         return entries
-    for e in hv_build_activity(session.read_events())['timeline']:
-        kind = e.get('kind')
-        if kind == 'tool':
-            is_sub = e.get('category') == 'subagent'
-            if is_sub:
-                text = (f"Sub-agent · {e['subagent_type']}"
-                        if e.get('subagent_type') else 'Sub-agent')
-                detail = e.get('description') or ''
-            else:
-                text = f"Using {e.get('label') or e.get('tool') or 'tool'}"
-                detail = _mc_primary_arg(e.get('input'))
-            # A sub-build carries the created task id — cross-link the cards.
-            link = (f"build:{e['task_id']}"
-                    if e.get('category') == 'build' and e.get('task_id')
-                    else None)
-            entries.append(_mc_entry(
-                e.get('ts'), 'subagent' if is_sub else 'tool', text,
-                detail=detail, link=link, status=e.get('status') or 'ok'))
-        elif kind == 'error':
-            entries.append(_mc_entry(e.get('ts'), 'error',
-                                     e.get('text') or 'Error',
-                                     status='error'))
-        elif kind == 'status':
-            entries.append(_mc_entry(e.get('ts'), 'status',
-                                     str(e.get('status') or 'status'),
-                                     status='muted'))
+    act = hv_build_activity(session.read_events())['timeline']
+    if _TOOL_TRACE_AVAILABLE:
+        entries.extend(tt.activity_to_mc_entries(act, _mc_entry, _mc_primary_arg))
     if len(entries) > _MC_DETAIL_TIMELINE_MAX:
         entries = entries[:1] + entries[-(_MC_DETAIL_TIMELINE_MAX - 1):]
     return entries
@@ -17152,7 +17152,7 @@ def missioncontrol_card_detail(card_id):
         tail = '\n'.join(tail.splitlines()[-_MC_DETAIL_TAIL_LINES:])
         return {
             'card': card,
-            'timeline': _mc_task_timeline(meta, card, children),
+            'timeline': _mc_task_timeline(meta, card, children, task_dir=task_dir),
             'output_tail': tail,
         }
 

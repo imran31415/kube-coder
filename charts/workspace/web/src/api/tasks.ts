@@ -1,5 +1,7 @@
 import { apiGet, apiPost, apiDelete, authPrefix } from './client';
 import { coerceTaskSummary, coerceTaskDetail, safeArray } from './shape';
+import type { ActivityEntry, ActivityCounts } from './hypervisor';
+import type { PrivilegedOp, TraceSummary } from './mission';
 
 /**
  * `terminated` (#792) is NOT a flavour of completed: the pod restarted and
@@ -66,6 +68,21 @@ export interface TaskSummary {
    *  reaper closed it, and the waiting reason it was parked on. */
   parked_at?: number;
   parked_reason?: WaitingReason;
+  /** Whether the Build was launched with skip-permissions (#950). */
+  auto_approve?: boolean;
+  /** Deterministic tool/action trace summary (#950). */
+  trace?: TraceSummary | null;
+  /** High-risk operations detected in the Build's transcript (#950). */
+  privileged_ops?: PrivilegedOp[];
+}
+
+export interface TaskActivity {
+  task_id: string;
+  timeline: ActivityEntry[];
+  counts: ActivityCounts;
+  trace: TraceSummary | null;
+  auto_approve: boolean;
+  privileged_ops: PrivilegedOp[];
 }
 
 /**
@@ -447,3 +464,7 @@ export const createTerminalTask = () =>
 export const listAssistants = () => apiGet<{ assistants: AssistantOption[] }>('/api/claude/assistants').then((r) => r.assistants);
 
 export const listWorkdirs = () => apiGet<{ dirs: WorkdirOption[] }>('/api/workspace/dirs').then((r) => r.dirs);
+
+/** Structured tool/action trace for a Build in the same shape as thread activity (#950). */
+export const getTaskActivity = (taskId: string) =>
+  apiGet<TaskActivity>(`/api/claude/tasks/${encodeURIComponent(taskId)}/activity`);

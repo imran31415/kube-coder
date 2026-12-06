@@ -147,6 +147,7 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                 ('/api/claude/assistants', 'handle_claude_list_assistants'),
                 ('/api/claude/tasks/t1', 'handle_claude_get_task'),
                 ('/api/claude/tasks/t1/output', 'handle_claude_get_output'),
+                ('/api/claude/tasks/t1/activity', 'handle_claude_get_activity'),
                 ('/api/claude/tasks/t1/stream', 'handle_claude_stream_output'),
                 ('/api/worktrees', 'handle_worktrees_list')):
             self.assertEqual(self.resolve('GET', path), expected, path)

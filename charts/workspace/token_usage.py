@@ -500,7 +500,9 @@ def recent_calls(ingest_state: Any, path: Optional[str]) -> List[Dict[str, Any]]
 
 
 def _scan_file(path: str, state: Dict[str, Any],
-               bucket: Dict[str, Any]) -> Dict[str, Any]:
+               bucket: Dict[str, Any],
+               on_record: Any = None,
+               on_reset: Any = None) -> Dict[str, Any]:
     """Recompute one transcript's cumulative usage, resuming where we left off.
 
     Returns the file's new state: `{'usage', 'offset', 'inode', 'size', 'keys'}`.
@@ -543,6 +545,11 @@ def _scan_file(path: str, state: Dict[str, Any],
             _warn(bucket, 'transcript_rewritten', os.path.basename(path))
         usage = empty_usage(source=SOURCE_TRANSCRIPT)
         offset, keys, recent = 0, [], []
+        if on_reset is not None:
+            try:
+                on_reset(path)
+            except Exception as e:
+                _warn(bucket, 'trace_reset_failed', f'{type(e).__name__}: {e}')
 
     seen = set(keys)
     # Key of the message group being read. Carried over from the ring so the
@@ -582,6 +589,11 @@ def _scan_file(path: str, state: Dict[str, Any],
             if not isinstance(obj, dict):
                 _warn(bucket, 'transcript_bad_line', os.path.basename(path))
                 continue
+            if on_record is not None:
+                try:
+                    on_record(path, obj, line_at)
+                except Exception as e:
+                    _warn(bucket, 'trace_record_failed', f'{type(e).__name__}: {e}')
             msg = obj.get('message')
             if not isinstance(msg, dict):
                 continue
@@ -646,6 +658,8 @@ def subagent_transcripts(project_dir: str, session_id: str) -> List[str]:
 def ingest(paths: Iterable[str],
            ingest_state: Optional[Dict[str, Any]] = None,
            coverage: str = COVERAGE_MEASURED,
+           on_record: Any = None,
+           on_reset: Any = None,
            ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Scan transcripts and return `(usage, ingest_state)`.
 
@@ -667,7 +681,8 @@ def ingest(paths: Iterable[str],
         paths = paths[:MAX_TRACKED_FILES]
     for p in paths:
         try:
-            fs = _scan_file(p, prev_files.get(p) or {}, total)
+            fs = _scan_file(p, prev_files.get(p) or {}, total,
+                            on_record=on_record, on_reset=on_reset)
         except Exception as e:  # a reader bug must never cost the caller its data
             _warn(total, 'transcript_scan_failed', f'{type(e).__name__}: {e}')
             fs = prev_files.get(p) or {}
