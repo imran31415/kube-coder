@@ -163,7 +163,7 @@ export default function AppsScreen() {
       accessible
       accessibilityLabel={`Port ${item.port}, ${item.owner?.comm ?? 'unknown process'}, ${kindReason(item.kind)}`}
     >
-      <Text style={styles.svcPort}>:{item.port}</Text>
+      <Text style={styles.svcPort}>{`:${item.port}`}</Text>
       <View style={styles.rowMain}>
         <Text style={styles.svcProc} numberOfLines={1}>
           {item.owner ? item.owner.comm : 'unknown'}

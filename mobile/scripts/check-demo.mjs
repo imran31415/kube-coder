@@ -175,6 +175,24 @@ for (const [i, label] of SCREENS.entries()) {
   }
 }
 
+// ---- 4b. Apps: an agent's port sits in the collapsed internals (#998) ------
+try {
+  await openDrawerAndGo(page, 'Apps');
+  await sleep(900);
+  const before = await visibleText();
+  report.check(
+    /Web apps/i.test(before) && /Other services/i.test(before) && !/:41873/.test(before),
+    "Apps: sectioned, with the agent's port hidden until asked for",
+  );
+  await clickVisible(page.getByLabel(/Agent and tool internals/), 'internals toggle');
+  await sleep(500);
+  const after = await visibleText();
+  report.check(/:41873/.test(after) && /claude/.test(after), 'Apps: expanding internals shows the agent port');
+  await shot('18b-apps-internals');
+} catch (e) {
+  report.fail('Apps: internals section expands', e.message);
+}
+
 // ---- 5. a new Build starts and opens ---------------------------------------
 try {
   await openDrawerAndGo(page, 'Builds');
