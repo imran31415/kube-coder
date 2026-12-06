@@ -76,13 +76,15 @@ def write(path, value):
 
 class Publisher:
     def __init__(self, root, task, assert_idle, *, wt_root=None, github=None,
-                 summary=generate, emit=None, checks=None, background=True):
+                 summary=generate, emit=None, checks=None, run_checks=None,
+                 background=True):
         self.root = Path(root)
         self.task, self.assert_idle = task, assert_idle
         self.wt_root = wt_root
         self.github, self.summary = github or GitHub(), summary
         self.emit = emit or (lambda task, event, data: None)
         self.checks = checks or (lambda meta: {'state': 'unknown', 'source': 'build_log', 'revision_match': False})
+        self.run_checks = run_checks
         self.background = background
         self._wake = threading.Event()
         self._start_lock = threading.Lock()
@@ -130,7 +132,7 @@ class Publisher:
                       'draft', 'draft_revision', 'summary_status', 'summary_error', 'checks', 'author')}
             public['destination'] = {k: v for k, v in prepared['destination'].items() if k != 'push_url'}
         operation = state.get('operation')
-        op = {k: operation.get(k) for k in ('id', 'stage', 'commit_sha', 'error', 'created_at', 'updated_at')} if operation else None
+        op = {k: operation.get(k) for k in ('id', 'stage', 'commit_sha', 'error', 'checks', 'created_at', 'updated_at')} if operation else None
         if op:
             op['preparation_id'] = operation['prepared']['id']
         return {'supported': True, 'eligibility': {'can_prepare': error is None,
@@ -273,10 +275,13 @@ class Publisher:
                 if current and current.get('stage') != 'published' and current.get('commit_sha'):
                     raise PublishError('recovery_required', 'Retry the existing operation before starting another publish.')
                 now = time.time()
+                override_checks = body.get('override_checks') is True
+                override_reason = str(body.get('override_reason') or '').strip()[:300]
                 state['operation'] = {'id': 'pub-' + secrets.token_hex(12), 'stage': 'queued',
                     'prepared': json.loads(json.dumps(p)), 'title': p['title'], 'body': p['body'],
                     'draft': p['draft'], 'created_at': now, 'updated_at': now,
-                    'commit_date': datetime.now(timezone.utc).isoformat(), 'error': None}
+                    'commit_date': datetime.now(timezone.utc).isoformat(), 'error': None,
+                    'override_checks': override_checks, 'override_reason': override_reason}
             state['requests'][key] = {'hash': request_hash, 'operation_id': state['operation']['id']}
             while len(state['requests']) > 256:
                 state['requests'].pop(next(iter(state['requests'])))
@@ -349,6 +354,56 @@ class Publisher:
                 current = pg.snapshot(meta, current_dest, directory)
                 if current['fingerprint'] != p['fingerprint']:
                     raise PublishError('stale_preparation', 'Changes or destination moved since review. No new content was published.')
+            if self.run_checks is not None and not operation.get('checks_verified'):
+                operation['stage'] = 'verifying'
+                save()
+                check_res = self.run_checks(meta, p['path'], p['fingerprint'])
+                if isinstance(check_res, dict):
+                    check_res.setdefault('revision', p['fingerprint'])
+                    check_res['revision_match'] = True
+                    operation['checks'] = check_res
+                    with self.record(task_id) as st_chk:
+                        if st_chk.get('preparation') and st_chk['preparation'].get('id') == p['id']:
+                            st_chk['preparation']['checks'] = check_res
+                        st_chk['operation'] = operation
+                    cstate = check_res.get('state') or 'none'
+                    if cstate in ('failed', 'timed_out'):
+                        if operation.get('override_checks'):
+                            override = {
+                                'reason': operation.get('override_reason') or 'human override',
+                                'at': time.time(),
+                            }
+                            check_res['override'] = override
+                            try:
+                                import check_registry as _cr
+                                operation['body'] = _cr.replace_testing_section(
+                                    operation['body'],
+                                    _cr.render_pr_testing_table(check_res, override=override))
+                            except Exception as _e:
+                                operation['body'] = operation['body'] + f'\n\n> Check override: {override["reason"]}'
+                            operation['checks_verified'] = True
+                            save()
+                        else:
+                            names = ', '.join(
+                                r.get('name', '?') for r in (check_res.get('blocking_failures') or [])
+                            ) or 'required check'
+                            code = 'checks_timed_out' if cstate == 'timed_out' else 'checks_failed'
+                            verb = 'timed out' if cstate == 'timed_out' else 'failed'
+                            raise PublishError(
+                                code,
+                                f'Required checks {verb}: {names}. Fix them or override checks to publish.')
+                    elif cstate == 'passed':
+                        try:
+                            import check_registry as _cr
+                            operation['body'] = _cr.replace_testing_section(
+                                operation['body'],
+                                _cr.render_pr_testing_table(check_res))
+                        except Exception:
+                            operation['body'] = operation['body']
+                        operation['checks_verified'] = True
+                        save()
+                    else:
+                        operation['checks_verified'] = True
             operation['stage'] = 'committing'
             save()
             sha = pg.commit(p, operation, save, directory)

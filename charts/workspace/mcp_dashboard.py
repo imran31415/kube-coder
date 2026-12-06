@@ -492,6 +492,19 @@ def _t_report_outcome(a):
     return _call('POST', f'/api/claude/tasks/{urllib.parse.quote(task_id)}/outcome', body=body)
 
 
+def _t_run_checks(a):
+    """Run the project's confirmed checks in the Build's worktree (#952)."""
+    task_id = (a.get('task_id') or os.environ.get('KC_TASK_ID') or '').strip()
+    if not task_id:
+        return _err('task_id is required (or run inside a Build with KC_TASK_ID set)')
+    body = {}
+    if a.get('names') is not None:
+        if not isinstance(a['names'], list):
+            return _err('names must be a list of check names')
+        body['names'] = a['names']
+    return _call('POST', f'/api/claude/tasks/{urllib.parse.quote(task_id)}/checks/run', body=body)
+
+
 def _t_board_report(a):
     """Report the disposition for one item — how a board turn ENDS.
 
@@ -1621,6 +1634,19 @@ TOOLS: Dict[str, Any] = {
             'attribution': {'type': 'string',
                             'description': 'Required when claim != done: observed X, expected Y, because Z.'},
         }, required=['claim'], kind='write'),
+    'run_checks': _tool(
+        'run_checks',
+        'Run the project\'s confirmed checks (.kc/checks.yaml or project checks) '
+        'in this Build\'s worktree with their configured timeouts. Returns '
+        '{name, exit_code, duration_ms, timed_out, tail} per check and feeds '
+        'the Build outcome record (#952).',
+        _t_run_checks,
+        properties={
+            'task_id': {'type': 'string',
+                        'description': 'Build task ID (defaults to $KC_TASK_ID).'},
+            'names': {'type': 'array',
+                      'description': 'Optional subset of check names to run; omit for all confirmed checks.'},
+        }, kind='write'),
 }
 
 

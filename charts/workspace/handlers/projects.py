@@ -60,6 +60,24 @@ class ProjectRoutes:
             return
         self.send_json(brief)
 
+    def handle_project_checks(self):
+        """Return the project's resolved check registry + unconfirmed suggestions (#952)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if not self._require_cto():
+            return
+        cfg = handlers.server.ProjectsManager.get_project(self._project_id)
+        if cfg is None:
+            self.send_json({'error': 'Project not found'}, 404)
+            return
+        cr = handlers.server.cr
+        if cr is None:
+            self.send_json({'source': 'none', 'path': None, 'checks': [], 'suggested': [], 'error': None})
+            return
+        workdirs = cfg.get('workdirs') or []
+        self.send_json(cr.resolve_registry(workdirs[0] if workdirs else '', cfg))
+
     def handle_project_create(self):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
@@ -136,6 +154,8 @@ ROUTES.add('GET', '/api/projects', 'handle_project_list')
 # Sub-resource before the bare {id}; anchored, so presentational.
 ROUTES.add('GET', re.compile(rf'^/api/projects/{_PROJECT}/brief$'),
            'handle_project_brief', sets='_project_id')
+ROUTES.add('GET', re.compile(rf'^/api/projects/{_PROJECT}/checks$'),
+           'handle_project_checks', sets='_project_id')
 ROUTES.add('GET', re.compile(rf'^/api/projects/{_PROJECT}$'),
            'handle_project_get', sets='_project_id')
 

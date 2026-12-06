@@ -265,21 +265,19 @@ except Exception as _cg_import_err:
     _CONTEXT_GAUGE_AVAILABLE = False
     legacy_log('workspace', f'[context-gauge] import failed: {_cg_import_err}', file=sys.stderr)
 
-try:
-    import tool_trace as tt
-    _TOOL_TRACE_AVAILABLE = True
-except Exception as _tt_import_err:
-    tt = None  # type: ignore
-    _TOOL_TRACE_AVAILABLE = False
-    legacy_log('workspace', f'[tool-trace] import failed: {_tt_import_err}', file=sys.stderr)
+def _opt_import(name):
+    try:
+        return __import__(name)
+    except Exception as err:
+        legacy_log('workspace', f'[{name}] import failed: {err}', file=sys.stderr)
+        return None
 
-try:
-    import task_outcome as to
-    _TASK_OUTCOME_AVAILABLE = True
-except Exception as _to_import_err:
-    to = None  # type: ignore
-    _TASK_OUTCOME_AVAILABLE = False
-    legacy_log('workspace', f'[task-outcome] import failed: {_to_import_err}', file=sys.stderr)
+
+tt = _opt_import('tool_trace')
+_TOOL_TRACE_AVAILABLE = tt is not None
+to = _opt_import('task_outcome')
+_TASK_OUTCOME_AVAILABLE = to is not None
+cr = _opt_import('check_registry')
 
 # gateway: the Conversation Gateway (issue #306) — chat with the Hypervisor from
 # outside the app over a channel (WhatsApp first). Channel-agnostic core here;
@@ -3684,21 +3682,16 @@ class ClaudeTaskManager:
         with open(meta_path, 'w') as f:
             json.dump(meta, f, indent=2)
 
-        # Write prompt to a file so we can paste it cleanly via tmux. We
-        # prepend the memory-injection block here so the model sees prior
-        # context before the user's actual request.
-        # system_preamble (e.g. the Hypervisor's role/context note) is pasted
-        # ahead of the user's text but deliberately NOT stored in meta['prompt'],
-        # so it never pollutes the task title / list.
         prompt_file = os.path.join(task_dir, 'prompt.txt')
         with open(prompt_file, 'w') as f:
             f.write(injection_block)
             if system_preamble:
                 f.write(system_preamble)
-            # Only with a prompt: an empty first message must stay empty, or
-            # the note itself would be pasted AND submitted as the first turn.
             if worktree and prompt:
                 f.write(WorktreeManager.isolation_note(worktree))
+            if cr is not None and prompt:
+                f.write(cr.format_preamble_checks(cr.resolve_for_task(
+                    meta, ProjectsManager.get_project)[0]))
             f.write(prompt)
 
         # Log read-access for every auto-injected memory (best-effort).
@@ -5346,6 +5339,16 @@ class ClaudeTaskManager:
             ClaudeTaskManager.TASKS_DIR, task_id, actor=actor, reason=reason,
             atomic_update_meta=ClaudeTaskManager._atomic_update_meta,
             load_trace_fn=tt.load_trace if _TOOL_TRACE_AVAILABLE else None)
+
+    @staticmethod
+    def run_checks(task_id, names=None):
+        if cr is None:
+            return None, 'check_registry unavailable', 503
+        return cr.run_task_checks_on_disk(
+            ClaudeTaskManager.TASKS_DIR, task_id, names=names,
+            atomic_update_meta=ClaudeTaskManager._atomic_update_meta,
+            get_project_fn=ProjectsManager.get_project,
+            project_for_workdir_fn=ProjectsManager.project_for_workdir)
 
     @staticmethod
     def _api_key_to_reject():
@@ -7859,10 +7862,7 @@ class ProjectsManager:
     _ID_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,63}$')
     STATUSES = ('active', 'paused', 'archived')
     _MUTABLE_FIELDS = ('name', 'workdirs', 'repo', 'memory_namespace',
-                       'status', 'north_star', 'last_seen_at',
-                       # Per-project assistant configuration (#483, #362). Ride
-                       # PUT /api/projects/{id} and the update_project MCP tool
-                       # for free, so the CTO can also set them itself.
+                       'status', 'north_star', 'last_seen_at', 'checks',
                        'default_assistant', 'default_model', 'default_effort')
     # The three fields above, as one tuple — used by _normalize and defaults_for.
     _ASSISTANT_FIELDS = ('default_assistant', 'default_model', 'default_effort')
@@ -8016,6 +8016,11 @@ class ProjectsManager:
         ls = cfg.get('last_seen_at')
         if ls is not None and not isinstance(ls, (int, float)):
             return 'last_seen_at must be a number'
+        if 'checks' in cfg and cfg['checks'] is not None and cr is not None:
+            try:
+                cfg['checks'] = cr.normalize_checks(cfg['checks'])
+            except cr.CheckError as e:
+                return e.detail
         return None
 
     @staticmethod
@@ -8037,12 +8042,10 @@ class ProjectsManager:
             'memory_namespace': data.get('memory_namespace') or f'project.{project_id}',
             'status': data.get('status', 'active'),
             'north_star': data.get('north_star') or '',
-            # Per-project assistant config (#483, #362). Empty = "inherit the
-            # workspace default", which is what every existing project has, so
-            # nothing changes until a user (or the CTO) sets one.
             'default_assistant': data.get('default_assistant') or '',
             'default_model': data.get('default_model') or '',
             'default_effort': data.get('default_effort') or '',
+            'checks': data.get('checks') if data.get('checks') is not None else [],
             'last_seen_at': data.get('last_seen_at'),
             'created_at': now,
             'updated_at': now,
@@ -8601,6 +8604,7 @@ class ProjectsManager:
             'decisions': decisions_all[:ProjectsManager._BRIEF_DECISIONS],
             'memories': others_all[:ProjectsManager._BRIEF_MEMORIES],
             'git': git,
+            'checks': (cr.resolve_registry(workdirs[0] if workdirs else '', cfg) if cr is not None else None),
             'devcontainer': ProjectsManager._devcontainer_brief(workdirs),
             'triggers': ProjectsManager._project_triggers(workdirs),
             'counts': {'goals': len(goals_all), 'decisions': len(decisions_all),
@@ -8658,6 +8662,8 @@ class ProjectsManager:
                 b = g['branch'] or ('missing' if not g['exists'] else '?')
                 L.append(f"- `{g['workdir']}` @ {b}")
 
+        if brief.get('checks') and cr is not None:
+            L.extend(cr.format_brief_checks(brief['checks']))
         if brief['triggers']:
             L.append("")
             L.append("## Triggers")
@@ -17276,7 +17282,10 @@ def build_publisher():
                     os.environ.get('KC_PUBLISH_DIR') or os.path.join(ClaudeTaskManager.TASKS_DIR, 'publishing'),
                     ClaudeTaskManager.read_meta, _publish_idle, wt_root=WorktreeManager.root(),
                     github=GitHub(GitHubManager.AUTH_MODE_FILE, GitHubManager.TOKEN_FILE),
-                    emit=_publish_event, checks=_publish_checks)
+                    emit=_publish_event, checks=_publish_checks,
+                    run_checks=(None if cr is None else lambda m, p, r: cr.publish_run_checks(
+                        m, p, r, get_project_fn=ProjectsManager.get_project,
+                        project_for_workdir_fn=ProjectsManager.project_for_workdir)))
     return _PUBLISHER
 
 

@@ -64,6 +64,11 @@ try:
 except ImportError:  # pragma: no cover - ships beside this file
     tool_trace = None
 
+try:
+    import check_registry
+except ImportError:  # pragma: no cover - ships beside this file
+    check_registry = None
+
 # ───────────────────────────────────────────────────────────────────────────
 # Constants
 # ───────────────────────────────────────────────────────────────────────────
@@ -942,6 +947,42 @@ def _tool_report_outcome(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+PROJECTS_DIR = '/home/dev/.claude-projects'
+
+
+def _load_project_cfg(project_id: str) -> Optional[Dict[str, Any]]:
+    if not project_id or '/' in project_id or '..' in project_id:
+        return None
+    path = os.path.join(PROJECTS_DIR, f'{project_id}.json')
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _tool_run_checks(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Run the project's confirmed checks in this Build's worktree (#952)."""
+    if check_registry is None:
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'check_registry module unavailable'}]}
+    if not isinstance(args, dict):
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'arguments must be an object'}]}
+    task_id = str(args.get('task_id') or os.environ.get('KC_TASK_ID') or '').strip()
+    if not task_id or '/' in task_id or '\\' in task_id or '..' in task_id:
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'task_id is required (or run inside a Build with KC_TASK_ID set)'}]}
+    names = args.get('names')
+    if names is not None and not isinstance(names, list):
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'names must be a list of check names'}]}
+    res, err, _ = check_registry.run_task_checks_on_disk(
+        TASKS_DIR, task_id, names=names,
+        atomic_update_meta=_update_meta,
+        get_project_fn=_load_project_cfg,
+    )
+    if err:
+        return {'isError': True, 'content': [{'type': 'text', 'text': err}]}
+    return {'content': [{'type': 'text', 'text': json.dumps(res)}]}
+
+
 # ───────────────────────────────────────────────────────────────────────────
 # Tool registry
 # ───────────────────────────────────────────────────────────────────────────
@@ -1145,6 +1186,27 @@ TOOLS: Dict[str, Any] = {
                     'attribution': {'type': 'string', 'description': 'Required when claim != done: observed X, expected Y, because Z'},
                 },
                 'required': ['claim'],
+            },
+        },
+    },
+    'run_checks': {
+        'handler': _tool_run_checks,
+        'schema': {
+            'name': 'run_checks',
+            'description': 'Run the project\'s confirmed checks (.kc/checks.yaml or project checks) '
+                           'in this Build\'s worktree with their configured timeouts. Returns '
+                           '{name, exit_code, duration_ms, timed_out, tail} per check and records '
+                           'the results as verification evidence for report_outcome (#952).',
+            'inputSchema': {
+                'type': 'object',
+                'properties': {
+                    'task_id': {'type': 'string', 'description': 'Build task ID (defaults to $KC_TASK_ID)'},
+                    'names': {
+                        'type': 'array',
+                        'items': {'type': 'string'},
+                        'description': 'Optional subset of check names to run; omit to run all confirmed checks.',
+                    },
+                },
             },
         },
     },

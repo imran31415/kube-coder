@@ -170,6 +170,28 @@ class TaskRoutes:
             return
         self.send_json(result)
 
+    def handle_claude_run_checks(self):
+        """Run the Build's registered project checks in its worktree (#952)."""
+        if self._readonly_block():
+            return
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            data = {}
+        names = (data or {}).get('names') if isinstance(data, dict) else None
+        if names is not None and not isinstance(names, list):
+            self.send_json({'error': 'names must be a list of check names'}, 400)
+            return
+        result, err, status = handlers.server.ClaudeTaskManager.run_checks(
+            self._claude_task_id, names=names)
+        if err:
+            self.send_json({'error': err}, status)
+            return
+        self.send_json(result)
+
     def handle_claude_override_outcome(self):
         """Record a human review override on a Build's outcome (#951)."""
         if self._readonly_block():
@@ -1071,6 +1093,8 @@ ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/outcome/override$
            'handle_claude_override_outcome', sets='_claude_task_id')
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/outcome$'),
            'handle_claude_report_outcome', sets='_claude_task_id')
+ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/checks/run$'),
+           'handle_claude_run_checks', sets='_claude_task_id')
 # Build publishing (#710): publish, prepare a review, save the draft, retry an
 # operation. PATCH saves the draft too, below.
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish$'),
