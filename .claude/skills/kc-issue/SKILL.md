@@ -3,7 +3,7 @@ name: kc-issue
 description: Spin up an isolated agent to work a GitHub issue of kube-coder or any other repo checked out in the workspace. Given an issue number, pulls the issue text and launches a background Claude task that is BORN inside its own git worktree, branched from a freshly-fetched origin default branch, so it cannot work in the shared clone. Use whenever the user wants to "work on issue N", "start an agent on issue N", or set up a per-issue worktree. Also lists issue worktrees and their task status.
 user-invocable: true
 allowed-tools: Bash, Read, mcp__dashboard__create_task, mcp__dashboard__list_tasks, mcp__dashboard__get_task
-argument-hint: "<issue-number> [--pr]  |  list  |  lint [file]  |  <slug> \"free text\""
+argument-hint: "<issue-number> [--no-pr]  |  list  |  lint [file]  |  <slug> \"free text\""
 ---
 
 # kc-issue — one issue, one clean worktree, one agent
@@ -34,15 +34,23 @@ bash "$CLAUDE_SKILL_DIR/kc-issue.sh" list
 Then call `mcp__dashboard__list_tasks` and correlate by worktree/branch so the
 user sees which issues have a live agent.
 
-### `<issue-number>` (optionally `--pr`) — start an agent on an issue
+### `<issue-number>` (optionally `--no-pr`) — start an agent on an issue
 
-**Step 1 — create/reuse the worktree and get the prompt.** If the user passed
-`--pr` (auto-open a PR when done), set `KC_AUTO_PR=1`:
+**Every run opens a PR by default (#987).** The agent pushes its branch right
+after the first commit that compiles (so a pod restart mid-preflight loses
+nothing), runs the checks, and opens a PR with `Fixes #N`. If the checks cannot
+be made green it still opens one — as a **draft** listing the failing checks —
+so the run always leaves something to review. A PR is one click to close; an
+unpushed run lost to a restart is a whole re-run.
+
+**Step 1 — create/reuse the worktree and get the prompt.** Only if the user
+passed `--no-pr` (commit and stop, no push), set `KC_AUTO_PR=0`. `--pr` is still
+accepted and is a no-op — it is the default now:
 ```bash
-# without --pr (default: preflight then STOP for review):
+# default, and with --pr (push early, preflight, open a PR — draft if red):
 bash "$CLAUDE_SKILL_DIR/kc-issue.sh" <N>
-# with --pr (preflight, push, open PR):
-KC_AUTO_PR=1 bash "$CLAUDE_SKILL_DIR/kc-issue.sh" <N>
+# with --no-pr (preflight, commit, then STOP for review — nothing pushed):
+KC_AUTO_PR=0 bash "$CLAUDE_SKILL_DIR/kc-issue.sh" <N>
 ```
 Capture the JSON it prints on stdout:
 `{issue,title,url,worktree,branch,port,prompt_file,auto_pr,mode,repo_root,repo,slug,base_ref,lint,lint_blockers}`.
@@ -94,9 +102,11 @@ in that worktree — tell the user and offer its task instead of starting anothe
 
 **Step 4 — confirm & report.** Tell the user: the task id, and — from the
 `worktree` object in the response (server mode) or the JSON (script mode) — the
-branch, the worktree path and the preview port. Offer to show live output with
-`mcp__dashboard__get_task`; the Build's **Changes** tab is where they review the
-diff and copy the push command.
+branch, the worktree path and the preview port — and whether it will open a PR
+(`auto_pr` in the JSON: `"1"` by default, `"0"` with `--no-pr`). Offer to show
+live output with `mcp__dashboard__get_task`; the agent reports the PR URL when
+it finishes. With `--no-pr`, the Build's **Changes** tab is where they review
+the diff and push.
 
 ### `<slug> "free text"` — ad-hoc (no GitHub issue)
 Same flow; the description text is used in place of an issue body — and it is
@@ -153,4 +163,4 @@ to keep track.
 
 ### Publishing a retained completed Build (#710)
 
-After the agent session has ended, the human can use Changes ? Prepare review ? Push & Open PR on web or phone. This reviews a snapshot and runs a durable server-owned commit/push/PR operation. It discovers existing head/base PRs and uses the configured repository, base and GitHub account. Do not invoke this post-session API from an active agent that holds the worktree: its live-writer gate intentionally refuses that. Existing explicit in-agent `KC_AUTO_PR=1` and shipping instructions keep their current path; the UI discovers their PR afterward.
+After the agent session has ended, the human can use Changes → Prepare review → Push & Open PR on web or phone. This reviews a snapshot and runs a durable server-owned commit/push/PR operation. It discovers existing head/base PRs and uses the configured repository, base and GitHub account. Do not invoke this post-session API from an active agent that holds the worktree: its live-writer gate intentionally refuses that. `kc-issue` Builds open their own PR by default (#987) and keep that path; the UI discovers their PR afterward. This flow is for a Build launched with `KC_AUTO_PR=0` / `--no-pr`, or one that ended before it pushed.

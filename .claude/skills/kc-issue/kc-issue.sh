@@ -27,7 +27,9 @@
 #   kc-issue.sh lint [file]               # lint a body (file or stdin); no git
 #
 # Env:
-#   KC_AUTO_PR=1       bake "open a PR" into the done-list
+#   KC_AUTO_PR=0       opt OUT of the PR: commit and STOP for review (#987).
+#                      Default (unset / 1) bakes "push early, open a PR" into
+#                      the done-list, so every run leaves something to review.
 #   KC_ISSUE_STRICT=1  refuse to spawn when the body trips a lint blocker
 set -euo pipefail
 
@@ -60,7 +62,11 @@ detect_repo_slug() {
 REPO_ROOT="$(detect_repo_root)"
 REPO_SLUG="$(detect_repo_slug)"
 REPO_NAME="$(basename "$REPO_ROOT")"
-AUTO_PR="${KC_AUTO_PR:-0}"   # set to 1 to bake "open a PR" into the done-list
+# Open a PR by default (#987): a finished agent's commits otherwise sit unpushed
+# in a worktree a pod restart can wipe, with nothing to review on a phone. A PR
+# is one click to close; a lost run is a whole re-run. KC_AUTO_PR=0 opts out.
+AUTO_PR="${KC_AUTO_PR:-1}"
+[ "$AUTO_PR" = 0 ] || AUTO_PR=1
 # Refuse to spawn when the issue body trips a lint blocker (default: warn only).
 # Env rather than a flag to match KC_AUTO_PR / KC_REPO_* — the positional args
 # are already <issue|slug> [desc] and adding a flag would mean reworking parsing.
@@ -317,10 +323,15 @@ cmd_new() {
     ship="Push your branch and open a PR against $base_branch."
   fi
   if [ "$AUTO_PR" = 1 ]; then
-    done_list="3. $checks
-4. Commit to your branch with a message referencing (#$n).
-5. $ship Put \`Fixes #$n\` in the PR body.
-6. Report the PR URL."
+    # Push right after the first compiling commit (CLAUDE.md "Push early"), and
+    # if the checks will not go green, still open the PR — as a draft listing
+    # what fails — so the run never ends with nothing to review.
+    done_list="3. As soon as it compiles, commit to your branch with a message referencing (#$n) and push the branch (\`git push -u origin HEAD\`), BEFORE validating — a pod restart loses unpushed work.
+4. $checks
+5. Commit the fixes (referencing (#$n)) and push again.
+6. $ship Put \`Fixes #$n\` in the PR body.
+   If the checks cannot be made green, open it anyway as a **draft** PR (\`gh pr create --draft\`) and list each failing check and its error in the body.
+7. Report the PR URL (say if it is a draft, and why)."
   else
     done_list="3. $checks
 4. Commit to your branch with a message referencing (#$n).

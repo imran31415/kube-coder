@@ -372,7 +372,16 @@ fi
     mkdir -p /home/dev/.claude/skills
     for _skill in kc-issue; do
       _src="/home/dev/kube-coder/.claude/skills/$_skill"
-      [ -d "$_src" ] && ln -sfn "$_src" "/home/dev/.claude/skills/$_skill"
+      _dst="/home/dev/.claude/skills/$_skill"
+      [ -d "$_src" ] || continue
+      # A REAL directory here (a hand-installed copy from before this link
+      # existed) makes `ln -sfn` nest the link INSIDE it, so the stale copy
+      # keeps winning forever (#987). Move it aside — out of the skills dir, so
+      # it is not loaded as a duplicate skill — and kept, never deleted.
+      if [ -d "$_dst" ] && [ ! -L "$_dst" ]; then
+        mv "$_dst" "/home/dev/.claude/$_skill.pre987.$(date +%s)"
+      fi
+      ln -sfn "$_src" "$_dst"
     done
     log_stage "linked Hypervisor-global skills into ~/.claude/skills"
   fi
