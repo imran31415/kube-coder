@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
+import type { ComponentChildren, ComponentType } from 'preact';
 import { theme, density, type Theme, type Density, pushToast } from '../../store/ui';
 import { currentPath, pathSuffix, routeHref, navigate } from '../../store/router';
 import { useIsMobile } from '../../hooks/useMediaQuery';
@@ -15,6 +15,7 @@ import { MetricsSection } from './MetricsSection';
 import { UpdatesSection } from './UpdatesSection';
 import { MobileSection } from './MobileSection';
 import { WorktreesSection } from './WorktreesSection';
+import { WorktreesPage } from './WorktreesPage';
 import './settings.css';
 
 const THEMES: { id: Theme; label: string }[] = [
@@ -272,10 +273,22 @@ function GroupSections({ slug }: { slug: string }) {
   }
 }
 
+/**
+ * Pages that live under a settings group but are not in the pill nav
+ * (#977): `/settings/workspace/worktrees` is the full Worktrees manager the
+ * Workspace card links to. Keyed by the full suffix; the value is the group
+ * whose pill stays active.
+ */
+const SUB_PAGES: Record<string, { group: string; Page: ComponentType }> = {
+  'workspace/worktrees': { group: 'workspace', Page: WorktreesPage },
+};
+
 export function SettingsRoute() {
   const isMobile = useIsMobile();
   const suffix = pathSuffix(currentPath.value);
-  const group = SETTINGS_GROUPS.find((g) => g.slug === suffix) ?? SETTINGS_GROUPS[0];
+  const subPage = SUB_PAGES[suffix];
+  const groupSlug = subPage ? subPage.group : suffix;
+  const group = SETTINGS_GROUPS.find((g) => g.slug === groupSlug) ?? SETTINGS_GROUPS[0];
 
   // Old-style hash deep links (`/settings#mcp`) redirect to the sub-page that
   // now owns the section, keeping the hash so the anchor scroll below fires.
@@ -296,7 +309,7 @@ export function SettingsRoute() {
       const el = document.getElementById(hash);
       if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView();
     });
-  }, [group.slug]);
+  }, [group.slug, suffix]);
 
   // Only render the pill nav on General for desktop — on mobile the category
   // list *is* the navigation and the pills would duplicate it.
@@ -307,13 +320,17 @@ export function SettingsRoute() {
       <header class="route-header">
         <h1 class="route-title">Settings</h1>
         <p class="route-subtitle muted">
-          {group.slug === '' ? 'Appearance, diagnostics, and every settings group.' : group.blurb}
+          {subPage
+            ? 'Every isolated worktree on this workspace, and what can be cleaned up.'
+            : group.slug === '' ? 'Appearance, diagnostics, and every settings group.' : group.blurb}
         </p>
       </header>
 
       {showNav && <SettingsNav active={group.slug} />}
 
-      {group.slug === '' ? <GeneralPage isMobile={isMobile} /> : <GroupSections slug={group.slug} />}
+      {subPage
+        ? <subPage.Page />
+        : group.slug === '' ? <GeneralPage isMobile={isMobile} /> : <GroupSections slug={group.slug} />}
     </div>
   );
 }

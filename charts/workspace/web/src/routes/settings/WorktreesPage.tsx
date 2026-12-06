@@ -1,0 +1,318 @@
+import { useState } from 'preact/hooks';
+import { Button } from '../../components/primitives/Button';
+import { Pill } from '../../components/primitives/Pill';
+import { Icon } from '../../components/Icon';
+import { Drawer } from '../../components/Drawer';
+import { MutatorOnly } from '../../components/MutatorOnly';
+import { navigate, routeHref } from '../../store/router';
+import {
+  KEEP_REASON_LABEL,
+  diffStatLabel,
+  formatBytes,
+  formatDuration,
+} from '../../util/worktree';
+import { useWorktrees, type WorktreesController } from './useWorktrees';
+import {
+  CleanupSuggestionsPanel,
+  IsolationDocsLink,
+  OwnerLink,
+  RemoveButton,
+  RemoveLeftoverButton,
+  STATE_PILL,
+  SweepButton,
+  WorktreeDialogs,
+  WorktreeStatPills,
+  lastSweepLabel,
+} from './WorktreeParts';
+import {
+  FILTERS,
+  SORTS,
+  countsLine,
+  filterItems,
+  groupItems,
+  itemIdle,
+  itemSize,
+  sortItems,
+  summarize,
+  toItems,
+  warningsFor,
+  type WorktreeFilter,
+  type WorktreeItem,
+  type WorktreeSort,
+} from './worktreesView';
+
+export const WORKTREES_PAGE_PATH = '/settings/workspace/worktrees';
+
+/** The expanded half of a row: where it lives and why it is still here. */
+function ItemDetails({ it }: { it: WorktreeItem }) {
+  if (it.kind === 'leftover') {
+    const { item } = it;
+    return (
+      <dl class="wt-details">
+        <dt>Path</dt><dd class="mono">{item.path}</dd>
+        <dt>Contents</dt>
+        <dd>{item.has_git ? 'Still a git checkout — may hold uncommitted work.' : 'Not a git checkout.'}</dd>
+        {item.modified_at > 0 && (
+          <><dt>Last changed</dt><dd>{new Date(item.modified_at * 1000).toLocaleString()}</dd></>
+        )}
+      </dl>
+    );
+  }
+  const { row } = it;
+  const idle = formatDuration(row.idle_seconds);
+  const kept = row.keep_reason && KEEP_REASON_LABEL[row.keep_reason];
+  return (
+    <dl class="wt-details">
+      <dt>Path</dt><dd class="mono">{row.path}</dd>
+      {row.port ? <><dt>Port</dt><dd class="mono">{row.port}</dd></> : null}
+      {it.state === 'idle' && idle ? <><dt>Idle</dt><dd>{idle}</dd></> : null}
+      {row.source_root ? <><dt>From</dt><dd class="mono">{row.source_root}</dd></> : null}
+      {kept ? <><dt>Kept</dt><dd>{kept}</dd></> : null}
+      {row.dirty_files?.length ? (
+        <>
+          <dt>Uncommitted</dt>
+          <dd class="mono">
+            {row.dirty_files.slice(0, 10).join(', ')}
+            {row.dirty_files.length > 10 ? `, +${row.dirty_files.length - 10} more` : ''}
+          </dd>
+        </>
+      ) : null}
+    </dl>
+  );
+}
+
+interface ItemRowProps {
+  it: WorktreeItem;
+  wt: WorktreesController;
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+/** A compact row that expands to its path, port, keep reason and dirty files. */
+function ItemRow({ it, wt, expanded, onToggle }: ItemRowProps) {
+  const size = formatBytes(itemSize(it) || null);
+  const name = it.kind === 'worktree' ? it.row.branch || it.row.slug : it.item.slug;
+  const pill = it.kind === 'worktree'
+    ? STATE_PILL[it.state as keyof typeof STATE_PILL]
+    : { tone: 'warn' as const, label: it.item.live ? 'in use' : 'leftover' };
+  const idle = it.state === 'idle' ? formatDuration(itemIdle(it)) : '';
+  const detailsId = `wt-details-${it.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  return (
+    <li class={`wt-row ${expanded ? 'wt-row-open' : ''}`} data-state={it.state}>
+      <div class="wt-row-main">
+        <button
+          type="button"
+          class="wt-row-toggle"
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          aria-label={`${expanded ? 'Hide' : 'Show'} details for ${name}`}
+          onClick={onToggle}
+        >
+          <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
+        </button>
+        <div class="wt-row-text">
+          <div class="wt-row-line">
+            <span class="wt-row-name mono">{name}</span>
+            <Pill tone={pill.tone} mono>{pill.label}</Pill>
+          </div>
+          <div class="wt-row-meta muted">
+            {size && <span class="mono">{size}</span>}
+            {it.kind === 'worktree' && it.row.stat && it.row.stat.files_changed > 0 && (
+              <span>{diffStatLabel(it.row.stat)}</span>
+            )}
+            {idle && <span>idle {idle}</span>}
+            {it.kind === 'worktree' && it.row.task_id && (
+              <span><OwnerLink row={it.row} /></span>
+            )}
+            {it.kind === 'worktree' && it.row.keep_reason === 'dirty' && <span class="wt-row-flag">uncommitted changes</span>}
+          </div>
+        </div>
+        <div class="wt-row-actions">
+          {it.kind === 'worktree'
+            ? <RemoveButton row={it.row} wt={wt} />
+            : <RemoveLeftoverButton item={it.item} wt={wt} />}
+        </div>
+      </div>
+      {expanded && (
+        <div class="wt-row-details" id={detailsId}>
+          <ItemDetails it={it} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Settings → Workspace → Worktrees (#977): the full manager the Settings card
+ * links to. Filter by state, sort by size / idle time / name, review and
+ * approve cleanup suggestions in a drawer, and remove what nobody needs.
+ */
+export function WorktreesPage() {
+  const wt = useWorktrees();
+  const [filter, setFilter] = useState<WorktreeFilter>('all');
+  const [sort, setSort] = useState<WorktreeSort>('size');
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
+  const [drawer, setDrawer] = useState(false);
+
+  const { data } = wt;
+  const items = toItems(data);
+  const summary = summarize(items);
+  const warnings = warningsFor(data, summary);
+  const visible = sortItems(filterItems(items, filter), sort);
+  const last = lastSweepLabel(wt);
+  // The drawer follows the suggestions: it closes by itself once an approved
+  // cleanup has run (or the request failed), with nothing left to show.
+  const drawerOpen = drawer && (wt.busy === 'suggest' || wt.busy === 'cleanup' || wt.suggestions !== null);
+
+  const toggleRow = (key: string) => setOpen((p) => ({ ...p, [key]: !p[key] }));
+  const renderRows = (list: WorktreeItem[]) => (
+    <ul class="wt-list">
+      {list.map((it) => (
+        <ItemRow key={it.key} it={it} wt={wt} expanded={Boolean(open[it.key])} onToggle={() => toggleRow(it.key)} />
+      ))}
+    </ul>
+  );
+
+  async function openSuggestions() {
+    setDrawer(true);
+    await wt.loadSuggestions();
+  }
+  function closeDrawer() {
+    setDrawer(false);
+    wt.closeSuggestions();
+  }
+
+  const settingsHref = '/settings/workspace';
+  return (
+    <div class="wt-page">
+      <a
+        class="wt-back"
+        href={routeHref(`${settingsHref}#worktrees`)}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+          e.preventDefault();
+          navigate(settingsHref);
+        }}
+      >
+        <Icon name="chevron-left" size={14} /> Workspace settings
+      </a>
+
+      <section class="settings-section wt-head">
+        <h2 class="settings-section-title">
+          Worktrees
+          <WorktreeStatPills wt={wt} />
+        </h2>
+        {data?.available && items.length > 0 && <p class="wt-counts">{countsLine(summary)}</p>}
+        {warnings.length > 0 && (
+          <ul class="wt-warnings">
+            {warnings.map((w) => (
+              <li key={w.id} class={`wt-warning wt-warning-${w.tone}`}>
+                <Icon name="info" size={14} /> {w.text}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p class="settings-row-hint muted">
+          Builds started with <strong>Isolated worktree</strong> each get their own folder, branch and
+          port under <span class="mono">{data?.root ?? '~/.worktrees'}</span>. Finished ones that
+          changed nothing, or whose work is already pushed, are cleaned up automatically; anything
+          else stays until you remove it. Removing a worktree never deletes its branch.{' '}
+          <IsolationDocsLink />
+        </p>
+        {last && <p class="settings-row-hint muted">Automatic cleanup last ran {last}.</p>}
+        {data && !data.available && (
+          <p class="settings-row-hint muted">Worktree isolation is not available in this workspace.</p>
+        )}
+      </section>
+
+      {data?.available && (
+        <section class="settings-section wt-body">
+          <div class="wt-toolbar" role="toolbar" aria-label="Worktree filters and actions">
+            <div class="wt-chips" role="group" aria-label="Filter by state">
+              {FILTERS.map((f) => {
+                const n = f.id === 'all' ? items.length : summary.counts[f.id];
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    class={`wt-chip ${filter === f.id ? 'wt-chip-active' : ''}`}
+                    aria-pressed={filter === f.id}
+                    onClick={() => setFilter(f.id)}
+                  >
+                    {f.label} <span class="wt-chip-n">{n}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div class="wt-toolbar-end">
+              <label class="wt-sort">
+                <span class="muted">Sort</span>
+                <select
+                  value={sort}
+                  aria-label="Sort worktrees"
+                  onChange={(e) => setSort((e.currentTarget as HTMLSelectElement).value as WorktreeSort)}
+                >
+                  {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+              </label>
+              <MutatorOnly>
+                <Button
+                  type="button"
+                  disabled={wt.busy === 'suggest' || wt.busy === 'cleanup'}
+                  onClick={() => void openSuggestions()}
+                >
+                  {wt.busy === 'suggest' ? 'Checking…' : 'Suggest cleanup'}
+                </Button>
+                <SweepButton wt={wt} />
+              </MutatorOnly>
+            </div>
+          </div>
+
+          {items.length === 0 ? (
+            <p class="settings-row-hint muted wt-empty">No worktrees yet.</p>
+          ) : visible.length === 0 ? (
+            <p class="settings-row-hint muted wt-empty">Nothing in this state.</p>
+          ) : filter === 'all' ? (
+            groupItems(visible).map((g) => {
+              const isOpen = groupOpen[g.id] ?? !g.collapsedByDefault;
+              const bytes = formatBytes(g.items.reduce((a, it) => a + itemSize(it), 0) || null);
+              return (
+                <div class="wt-group" key={g.id} data-group={g.id}>
+                  <button
+                    type="button"
+                    class="wt-group-head"
+                    aria-expanded={isOpen}
+                    onClick={() => setGroupOpen((p) => ({ ...p, [g.id]: !isOpen }))}
+                  >
+                    <Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={14} />
+                    <span class="wt-group-title">{g.title}</span>
+                    <span class="muted">{g.items.length}{bytes ? ` · ${bytes}` : ''}</span>
+                  </button>
+                  {isOpen && g.hint && <p class="settings-row-hint muted wt-group-hint">{g.hint}</p>}
+                  {isOpen && renderRows(g.items)}
+                </div>
+              );
+            })
+          ) : (
+            renderRows(visible)
+          )}
+        </section>
+      )}
+
+      <Drawer open={drawerOpen} onClose={closeDrawer} title="Cleanup suggestions" width={480}>
+        <p class="settings-row-hint muted">
+          Idle Builds, merged worktrees and leftover folders that are safe to remove, with disk
+          space and reasons. Nothing is removed until you approve it.
+        </p>
+        {wt.busy === 'suggest' && !wt.suggestions ? (
+          <p class="settings-row-hint muted">Checking…</p>
+        ) : (
+          <div class="settings-subs"><CleanupSuggestionsPanel wt={wt} /></div>
+        )}
+      </Drawer>
+
+      <WorktreeDialogs wt={wt} />
+    </div>
+  );
+}

@@ -13,6 +13,7 @@ import {
   worktreeStateOf,
 } from '../../util/worktree';
 import { worktreeKey, type WorktreesController } from './useWorktrees';
+export { LEFTOVER_HINT } from './worktreesView';
 
 export const STATE_PILL = {
   live: { tone: 'success', label: 'running' },
@@ -29,12 +30,13 @@ export function dirtyPreview(row: WorktreeRow): string {
   return ` (${files.slice(0, 3).join(', ')}${files.length > 3 ? `, +${files.length - 3} more` : ''})`;
 }
 
-function OwnerLink({ row }: { row: WorktreeRow }) {
+export function OwnerLink({ row }: { row: WorktreeRow }) {
   const to = `/tasks/${encodeURIComponent(row.task_id)}/changes`;
   return (
     <a
       href={routeHref(to)}
       onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
         e.preventDefault();
         navigate(to);
       }}
@@ -129,10 +131,6 @@ export function LeftoverRow({ item, wt }: { item: WorktreeLeftover; wt: Worktree
     </div>
   );
 }
-
-export const LEFTOVER_HINT =
-  'These folders have no worktree record, usually because a removal was interrupted. They use ' +
-  'disk space, and cleanup leaves them alone because nothing says what is in them.';
 
 /**
  * The cleanup candidates with a checkbox each, and the approve button. The
@@ -276,5 +274,37 @@ export function WorktreeDialogs({ wt }: { wt: WorktreesController }) {
         onCancel={wt.cancelCleanup}
       />
     </>
+  );
+}
+
+/** `count / max` and the total size (free disk in its tooltip). */
+export function WorktreeStatPills({ wt }: { wt: WorktreesController }) {
+  const data = wt.data;
+  if (!data) return null;
+  const totalSizeLabel = formatBytes(data.total_bytes);
+  const freeDiskLabel = formatBytes(data.disk?.free_bytes);
+  return (
+    <>
+      <Pill tone={data.count >= data.max ? 'warn' : 'neutral'} mono title="In use of KC_MAX_WORKTREES">
+        {data.count} / {data.max}
+      </Pill>
+      {totalSizeLabel && (
+        <Pill tone="neutral" mono title={freeDiskLabel ? `${freeDiskLabel} free on disk` : 'Total worktree disk usage'}>
+          {totalSizeLabel}
+        </Pill>
+      )}
+    </>
+  );
+}
+
+/** In-app link to the isolation guide. */
+export function IsolationDocsLink({ label = 'How isolation works' }: { label?: string }) {
+  return (
+    <a
+      href={routeHref('/docs/builds-worktrees')}
+      onClick={(e) => { e.preventDefault(); navigate('/docs/builds-worktrees'); }}
+    >
+      {label}
+    </a>
   );
 }

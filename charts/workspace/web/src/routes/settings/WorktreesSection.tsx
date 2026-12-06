@@ -1,16 +1,15 @@
 import { Button } from '../../components/primitives/Button';
-import { Pill } from '../../components/primitives/Pill';
 import { MutatorOnly } from '../../components/MutatorOnly';
-import { navigate, routeHref } from '../../store/router';
-import { formatBytes } from '../../util/worktree';
 import { useWorktrees } from './useWorktrees';
 import {
   CleanupSuggestionsPanel,
+  IsolationDocsLink,
   LEFTOVER_HINT,
   LeftoverRow,
   SweepRow,
   WorktreeDialogs,
   WorktreeRowItem,
+  WorktreeStatPills,
 } from './WorktreeParts';
 
 /**
@@ -24,36 +23,18 @@ export function WorktreesSection() {
   const { data, busy, suggestions } = wt;
   const rows = data?.worktrees ?? [];
   const leftovers = data?.leftovers ?? [];
-  const totalSizeLabel = formatBytes(data?.total_bytes);
-  const freeDiskLabel = formatBytes(data?.disk?.free_bytes);
   return (
     <section class="settings-section">
       <h2 class="settings-section-title">
         Worktrees
-        {data && (
-          <>
-            <Pill tone={data.count >= data.max ? 'warn' : 'neutral'} mono title="In use of KC_MAX_WORKTREES">
-              {data.count} / {data.max}
-            </Pill>
-            {totalSizeLabel && (
-              <Pill tone="neutral" mono title={freeDiskLabel ? `${freeDiskLabel} free on disk` : 'Total worktree disk usage'}>
-                {totalSizeLabel}
-              </Pill>
-            )}
-          </>
-        )}
+        <WorktreeStatPills wt={wt} />
       </h2>
       <p class="settings-row-hint muted">
         Builds started with <strong>Isolated worktree</strong> each get their own folder, branch and
         port under <span class="mono">{data?.root ?? '~/.worktrees'}</span>. Finished ones that changed
         nothing, or whose work is already pushed, are cleaned up automatically; anything else stays
         until you remove it. Removing a worktree never deletes its branch.{' '}
-        <a
-          href={routeHref('/docs/builds-worktrees')}
-          onClick={(e) => { e.preventDefault(); navigate('/docs/builds-worktrees'); }}
-        >
-          How isolation works
-        </a>
+        <IsolationDocsLink />
       </p>
 
       {data && !data.available && (

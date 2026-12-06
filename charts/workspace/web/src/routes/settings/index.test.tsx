@@ -22,6 +22,7 @@ vi.mock('./UpdatesSection', () => ({ UpdatesSection: () => <div data-testid="sec
 vi.mock('./BrowserSection', () => ({ BrowserSection: () => <div data-testid="sec-browser" /> }));
 vi.mock('./MetricsSection', () => ({ MetricsSection: () => <div data-testid="sec-metrics" /> }));
 vi.mock('./WorktreesSection', () => ({ WorktreesSection: () => <div data-testid="sec-worktrees" /> }));
+vi.mock('./WorktreesPage', () => ({ WorktreesPage: () => <div data-testid="page-worktrees" /> }));
 
 import { SettingsRoute } from './index';
 
@@ -101,6 +102,23 @@ describe('SettingsRoute shell (#439)', () => {
     expect(screen.getByTestId('sec-metrics')).toBeInTheDocument();
     expect(screen.getByTestId('sec-worktrees')).toBeInTheDocument();
     expect(activePill()).toBe('Workspace');
+  });
+
+  it('renders the Worktrees page at /settings/workspace/worktrees under the Workspace pill (#977)', () => {
+    renderAt('/settings/workspace/worktrees');
+    expect(screen.getByTestId('page-worktrees')).toBeInTheDocument();
+    expect(activePill()).toBe('Workspace');
+    for (const id of ALL_SECTIONS) {
+      expect(screen.queryByTestId(id)).not.toBeInTheDocument();
+    }
+    // Not a pill of its own.
+    expect(screen.queryByRole('link', { name: 'Worktrees' })).not.toBeInTheDocument();
+  });
+
+  it('does not treat an unknown nested path as a sub-page', () => {
+    renderAt('/settings/workspace/nope');
+    expect(screen.queryByTestId('page-worktrees')).not.toBeInTheDocument();
+    expect(screen.getByText('Appearance')).toBeInTheDocument();
   });
 
   it('falls back to General for an unknown sub-route', () => {
