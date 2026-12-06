@@ -202,3 +202,88 @@ export async function uploadTaskFile(taskId: string, file: File): Promise<string
 /** Back-compat alias — the Build-tab composer still imports uploadTaskImage.
  *  Images resolve their extension the same way, so behaviour is unchanged. */
 export const uploadTaskImage = uploadTaskFile;
+
+// ── Duplicate guard ─────────────────────────────────────────────────────────
+// Pasting the same screenshot twice is an easy slip — a 56px thumbnail gives
+// no hint it is already there — and each copy costs the agent another image
+// read. A file is a duplicate when its bytes match an attachment already in
+// the composer (or an earlier file in the same paste/drop), regardless of name:
+// a re-pasted clipboard image arrives as a fresh `image.png` every time.
+
+const digestCache = new WeakMap<Blob, Promise<string | null>>();
+
+/**
+ * SHA-256 of a blob's bytes as lower-case hex, memoised per Blob so a file
+ * already in the composer is hashed at most once however many pastes it is
+ * compared against. Resolves null where Web Crypto is unavailable (plain-HTTP
+ * origins have no `crypto.subtle`) or the read fails: the guard then fails
+ * open, which is exactly the behaviour before it existed.
+ */
+export function fileDigest(blob: Blob): Promise<string | null> {
+  let p = digestCache.get(blob);
+  if (!p) {
+    p = (async () => {
+      const subtle = globalThis.crypto?.subtle;
+      if (!subtle) return null;
+      try {
+        const buf = await subtle.digest('SHA-256', await blob.arrayBuffer());
+        return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+      } catch {
+        return null;
+      }
+    })();
+    digestCache.set(blob, p);
+  }
+  return p;
+}
+
+export interface DuplicateHandlers {
+  /** Files to attach. Called synchronously for every file whose size matches
+   *  nothing (no hashing needed), and later for files that survived hashing. */
+  accept: (files: File[]) => void;
+  /** One call per file whose bytes match something already attached. */
+  duplicate: (file: File) => void;
+}
+
+/**
+ * Drop byte-identical files before they become attachment chips. Two files
+ * can only be identical if their sizes match, so that is checked first and
+ * synchronously: the common case (a new screenshot) is accepted in the same
+ * tick, keeping paste → chip → Enter as immediate as before, and only a size
+ * collision pays for a SHA-256. `existing` is the composer's current files;
+ * entries without a File (none today) are simply never matched.
+ */
+export function screenDuplicates(
+  incoming: File[],
+  existing: Array<Blob | undefined>,
+  { accept, duplicate }: DuplicateHandlers,
+): void {
+  const have = existing.filter((b): b is Blob => !!b);
+  const sizeCount = new Map<number, number>();
+  for (const f of [...have, ...incoming]) sizeCount.set(f.size, (sizeCount.get(f.size) ?? 0) + 1);
+  const unique = incoming.filter((f) => sizeCount.get(f.size) === 1);
+  const suspects = incoming.filter((f) => sizeCount.get(f.size)! > 1);
+  if (unique.length) accept(unique);
+  if (!suspects.length) return;
+  void (async () => {
+    const sizes = new Set(suspects.map((f) => f.size));
+    const seen = new Set<string>();
+    for (const b of have) {
+      if (!sizes.has(b.size)) continue;
+      const d = await fileDigest(b);
+      if (d) seen.add(`${b.size}:${d}`);
+    }
+    const fresh: File[] = [];
+    for (const f of suspects) {
+      const d = await fileDigest(f);
+      const key = d && `${f.size}:${d}`;
+      if (key && seen.has(key)) {
+        duplicate(f);
+        continue;
+      }
+      if (key) seen.add(key);
+      fresh.push(f);
+    }
+    if (fresh.length) accept(fresh);
+  })();
+}

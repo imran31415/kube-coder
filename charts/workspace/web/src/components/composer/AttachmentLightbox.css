@@ -1,0 +1,89 @@
+/* Image preview dialog for composer attachments and transcript images. Sits on
+   the shared .modal-scrim; the box is widened and made dark-neutral so the
+   picture, not the chrome, is the focus. */
+.modal-dialog.lightbox {
+  width: auto;
+  max-width: min(1600px, calc(100vw - 32px)) !important;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+@supports not (height: 100dvh) {
+  .modal-dialog.lightbox { max-height: calc(100vh - 32px); }
+}
+.lightbox-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-3);
+  min-width: 0;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.lightbox-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lightbox-count {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.lightbox-actions { flex: none; display: flex; align-items: center; gap: 4px; }
+.lightbox-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  min-width: min(320px, calc(100vw - 32px));
+  padding: var(--size-3);
+}
+/* Fit-to-viewport: never wider/taller than the screen minus the header. */
+.lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px - 49px - 2 * var(--size-3));
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+@supports not (height: 100dvh) {
+  .lightbox-img { max-height: calc(100vh - 32px - 49px - 2 * var(--size-3)); }
+}
+.lightbox-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: background var(--motion-fast);
+}
+.lightbox-nav:hover { background: rgba(0, 0, 0, 0.8); }
+.lightbox-nav:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lightbox-nav.is-prev { left: var(--size-3); }
+.lightbox-nav.is-next { right: var(--size-3); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-dialog.lightbox { animation: lightbox-in var(--motion-fast); }
+}
+@keyframes lightbox-in {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: none; }
+}

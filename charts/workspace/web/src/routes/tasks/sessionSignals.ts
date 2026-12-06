@@ -21,6 +21,8 @@ export interface DraftAttachment {
   previewUrl: string;
   /** Absolute on-disk path Claude Code will read; set once uploaded. */
   path?: string;
+  /** The pasted/picked file, kept for the byte-identical duplicate check. */
+  file?: File;
   status: 'uploading' | 'ready' | 'error';
 }
 
