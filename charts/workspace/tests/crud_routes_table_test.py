@@ -61,6 +61,7 @@ class ProjectRouteTests(DomainRouteTests, unittest.TestCase):
                 ('GET', '/api/projects', 'handle_project_list'),
                 ('GET', '/api/projects/p1', 'handle_project_get'),
                 ('GET', '/api/projects/p1/brief', 'handle_project_brief'),
+                ('GET', '/api/projects/p1/checks', 'handle_project_checks'),
                 ('POST', '/api/projects', 'handle_project_create'),
                 ('POST', '/api/projects/_discover', 'handle_project_discover'),
                 ('PUT', '/api/projects/p1', 'handle_project_update'),
@@ -78,6 +79,7 @@ class ProjectRouteTests(DomainRouteTests, unittest.TestCase):
     def test_the_id_lands_on_the_attribute_each_handler_reads(self):
         for http_method, path in (('GET', '/api/projects/p1'),
                                   ('GET', '/api/projects/p1/brief'),
+                                  ('GET', '/api/projects/p1/checks'),
                                   ('PUT', '/api/projects/p1'),
                                   ('DELETE', '/api/projects/p1')):
             self.assertEqual(

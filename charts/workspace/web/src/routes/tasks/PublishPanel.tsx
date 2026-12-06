@@ -53,12 +53,23 @@ function Review({ taskId }: { taskId: string }) {
   const active = publishing(status) || busy || !!status.preparing;
   const changed = p && (p.title !== title || p.body !== body || p.draft !== draft);
   const saved = () => publishAction(taskId, 'draft', { preparation_id: p!.id, draft_revision: editRevision.current, title, body, draft });
-  async function submit() {
+  async function submit(overrideChecks = false) {
     const s = changed ? await saved() : status!;
     accept(s, true);
     const ready = s.preparation!;
-    return publishAction(taskId, '', { preparation_id: ready.id, fingerprint: ready.fingerprint, draft_revision: ready.draft_revision, idempotency_key: crypto.randomUUID() });
+    return publishAction(taskId, '', {
+      preparation_id: ready.id,
+      fingerprint: ready.fingerprint,
+      draft_revision: ready.draft_revision,
+      idempotency_key: crypto.randomUUID(),
+      ...(overrideChecks ? { override_checks: true } : {}),
+    });
   }
+  const opChecks = status.operation?.checks ?? p?.checks;
+  const checkResults = opChecks?.results ?? [];
+  const canOverrideChecks = status.operation?.stage === 'failed'
+    && (status.operation.error?.code === 'checks_failed' || status.operation.error?.code === 'checks_timed_out')
+    && !!p;
   return <section class="publish-panel" aria-label="Publish Build">
     <strong>Publish this Build</strong>
     <p>Review the changes, then commit this snapshot and open a GitHub pull request.</p>
@@ -67,7 +78,25 @@ function Review({ taskId }: { taskId: string }) {
     {status.pr && <a class="publish-action" href={status.pr.url} target="_blank" rel="noopener noreferrer">Open PR #{status.pr.number} · {status.pr.state}</a>}
     {status.operation && <p role="status" aria-live="polite">Publishing: {status.operation.stage.replaceAll('_', ' ')}{status.operation.commit_sha && ` · ${status.operation.commit_sha.slice(0, 7)}`}</p>}
     {status.operation?.error && <p role="alert">{status.operation.error.message}</p>}
-    {status.operation?.stage === 'failed' && <button disabled={active} onClick={() => void act(() => publishAction(taskId, `${status.operation!.id}/retry`))}>Retry saved publish</button>}
+    {checkResults.length > 0 && (
+      <div class="publish-checks-list">
+        {checkResults.map((c) => (
+          <details key={c.name} open={c.status !== 'passed'}>
+            <summary>
+              {c.name}: <strong>{c.status}</strong>
+              {c.timed_out ? ' (timed out)' : c.exit_code != null ? ` (exit ${c.exit_code})` : ''}
+            </summary>
+            {c.tail && <pre tabIndex={0}>{c.tail}</pre>}
+          </details>
+        ))}
+      </div>
+    )}
+    {canOverrideChecks && (
+      <button disabled={active} onClick={() => void act(() => submit(true))}>
+        Override checks &amp; publish
+      </button>
+    )}
+    {status.operation?.stage === 'failed' && !canOverrideChecks && <button disabled={active} onClick={() => void act(() => publishAction(taskId, `${status.operation!.id}/retry`))}>Retry saved publish</button>}
     <details><summary>Destination options</summary>
       <label>Push remote<input value={remote} placeholder="Use project configuration" onInput={e => setRemote(e.currentTarget.value)} disabled={active} /></label>
       <label>Base branch<input value={base} placeholder="Use Build base" onInput={e => setBase(e.currentTarget.value)} disabled={active} /></label>
@@ -93,7 +122,7 @@ function Review({ taskId }: { taskId: string }) {
       <button disabled={active || !changed || !title.trim()} onClick={() => void act(saved)}>Save description</button>
       <div class="publish-footer">{status.pr && status.operation?.stage === 'published' && status.operation.preparation_id === p.id
         ? <a class="publish-action" href={status.pr.url} target="_blank" rel="noopener noreferrer">View PR</a>
-        : <button disabled={active || !title.trim() || !status.eligibility.can_publish} onClick={() => void act(submit)}>{publishing(status) ? 'Publishing…' : status.pr ? 'Push updates' : 'Push & Open PR'}</button>}</div>
+        : <button disabled={active || !title.trim() || !status.eligibility.can_publish} onClick={() => void act(() => submit(false))}>{publishing(status) ? 'Publishing…' : status.pr ? 'Push updates' : 'Push & Open PR'}</button>}</div>
     </>}
   </section>;
 }

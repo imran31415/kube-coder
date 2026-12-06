@@ -544,8 +544,9 @@ def evaluate_outcome(
         all_verified = False
         reasons.append('no checks reported')
     else:
+        check_runs = [r for r in (meta.get('check_runs') or []) if isinstance(r, dict)]
         trace_meta = meta.get('trace') if isinstance(meta.get('trace'), dict) else {}
-        if trace_meta.get('coverage') == 'none':
+        if trace_meta.get('coverage') == 'none' and not check_runs:
             all_verified = False
             reasons.append('tool trace unavailable for this assistant')
 
@@ -566,14 +567,37 @@ def evaluate_outcome(
 
             matched = False
             best_reason = 'no_trace_match'
-            for row in rows:
-                ok_row, r_reason = _trace_row_matches_check(row, chk, last_edit_at)
-                if ok_row:
-                    matched = True
-                    best_reason = 'matched'
+            # First-class check_runs evidence from the check registry (#952).
+            for crun in check_runs:
+                ran_at = crun.get('ran_at')
+                for cr in (crun.get('results') or []):
+                    if not isinstance(cr, dict):
+                        continue
+                    if cr.get('name') != cmd and not _cmd_matches_trace(cmd, cr.get('run') or ''):
+                        continue
+                    if last_edit_at is not None and (not isinstance(ran_at, (int, float)) or float(ran_at) < float(last_edit_at)):
+                        best_reason = 'before_last_edit'
+                        continue
+                    if cr.get('timed_out') or cr.get('status') == 'timed_out':
+                        best_reason = 'timed_out'
+                        continue
+                    if cr.get('status') == 'passed' and cr.get('exit_code') == 0:
+                        matched = True
+                        best_reason = 'check_registry'
+                        break
+                    best_reason = 'trace_errored'
+                if matched:
                     break
-                if r_reason in ('before_last_edit', 'timed_out', 'interrupted', 'trace_errored', 'exit_code_mismatch'):
-                    best_reason = r_reason
+
+            if not matched:
+                for row in rows:
+                    ok_row, r_reason = _trace_row_matches_check(row, chk, last_edit_at)
+                    if ok_row:
+                        matched = True
+                        best_reason = 'matched'
+                        break
+                    if r_reason in ('before_last_edit', 'timed_out', 'interrupted', 'trace_errored', 'exit_code_mismatch'):
+                        best_reason = r_reason
             if not matched:
                 all_verified = False
                 reasons.append(f'{best_reason}: {_clip(cmd, 80)}')

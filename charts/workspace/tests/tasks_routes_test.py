@@ -173,7 +173,8 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                 ('/api/claude/tasks/t1/key', 'handle_claude_send_key'),
                 ('/api/claude/tasks/t1/outcome', 'handle_claude_report_outcome'),
                 ('/api/claude/tasks/t1/outcome/override',
-                 'handle_claude_override_outcome')):
+                 'handle_claude_override_outcome'),
+                ('/api/claude/tasks/t1/checks/run', 'handle_claude_run_checks')):
             self.assertEqual(self.resolve('POST', path), expected, path)
 
     def test_the_deletes(self):

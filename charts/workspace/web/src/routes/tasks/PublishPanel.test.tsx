@@ -91,4 +91,28 @@ describe('Build publication', () => {
     expect(await screen.findByRole('link', { name: 'View PR' })).toHaveAttribute('href', s.pr.url);
     expect(screen.queryByText('Push updates')).not.toBeInTheDocument();
   });
+
+  it('shows failing check tail and explicit override action when verifying fails (#952)', async () => {
+    const s = prepared();
+    s.operation = {
+      id: 'pub-fail',
+      preparation_id: s.preparation!.id,
+      stage: 'failed',
+      error: { code: 'checks_failed', message: 'Required checks failed: unit.' },
+      checks: {
+        state: 'failed',
+        revision_match: true,
+        results: [
+          { name: 'unit', status: 'failed', exit_code: 1, timed_out: false, tail: 'FAIL src/app.test.ts' },
+        ],
+      },
+    };
+    vi.mocked(getPublish).mockResolvedValue(s);
+    vi.mocked(publishAction).mockResolvedValue({ ...s, operation: { id: 'pub-over', stage: 'pushing' } });
+    render(<PublishPanel taskId="t1" />);
+    expect(await screen.findByText('FAIL src/app.test.ts')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Override checks & publish'));
+    await waitFor(() => expect(publishAction).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(publishAction).mock.calls[0][2]).toMatchObject({ override_checks: true });
+  });
 });
