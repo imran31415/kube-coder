@@ -50,3 +50,16 @@ export function isFollowing(m: ScrollMetrics): boolean {
 export function isAtBottom(m: ScrollMetrics): boolean {
   return distanceFromBottom(m) <= AT_BOTTOM_PX;
 }
+
+/**
+ * Strict, but asked about the moment *before* the viewport shrank by
+ * `shrunkBy` px. A scroller that loses height from below (the composer
+ * auto-growing or expanding, an attachment row or banner appearing above it)
+ * keeps its scrollTop, so a reader who was parked on the bottom is suddenly
+ * `shrunkBy` px short of it — and `isAtBottom` alone would refuse to put them
+ * back. Content reflow doesn't change the viewport (shrunkBy is 0), so this
+ * is exactly `isAtBottom` there and #790 stays fixed.
+ */
+export function wasAtBottomBeforeShrink(m: ScrollMetrics, shrunkBy: number): boolean {
+  return distanceFromBottom(m) - Math.max(0, shrunkBy) <= AT_BOTTOM_PX;
+}

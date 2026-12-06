@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BoardRunCards } from './BoardRunCard';
 import { Icon } from '../../components/Icon';
 import { Button } from '../../components/primitives/Button';
@@ -40,7 +40,7 @@ import {
   TURN_WINDOW_STEP,
   type RevealAnchor,
 } from './transcriptWindow';
-import { isFollowing, isAtBottom } from './scrollPin';
+import { isFollowing, wasAtBottomBeforeShrink } from './scrollPin';
 import { proxyUrl } from '../../api/apps';
 import { navigate, routeHref } from '../../store/router';
 import { PROVIDER_KEYS_PATH } from '../../util/assistantReady';
@@ -53,8 +53,14 @@ import {
   isVideoFile,
   filesFromClipboard,
   uploadTaskFile,
+  screenDuplicates,
+  docPreviewKind,
   ATTACH_ACCEPT,
 } from '../tasks/imageAttach';
+import { pushToast } from '../../store/ui';
+import { useAttachmentPreview, AttachmentLightbox, type PreviewItem } from '../../components/composer/AttachmentLightbox';
+import { useComposerSize } from '../../components/composer/useComposerSize';
+import { ComposerExpandButton } from '../../components/composer/ComposerExpandButton';
 import {
   recognitionCtor,
   sttSupported,
@@ -70,13 +76,17 @@ import {
  *  it — same mechanism as the Build tab: upload, then the file's absolute path
  *  is appended to the outgoing message and Claude reads it by path. Images get
  *  an object-URL thumbnail; other allowed types (pdf/md/txt/csv/code/…) render
- *  as an icon + filename chip. */
+ *  as an icon + filename pill. Both open the attachment lightbox. */
 interface Attachment {
   id: string;
   name: string;
   kind: 'image' | 'file';
   /** Object URL for the thumbnail — images only. */
   previewUrl?: string;
+  /** The picked/pasted file: the byte-identical duplicate check hashes it and
+   *  the lightbox reads doc previews from it. Optional — without it a doc
+   *  previews as an info card. */
+  file?: File;
   path?: string;
   status: 'uploading' | 'ready' | 'error';
 }
@@ -228,6 +238,31 @@ function EmbedBlock({ port, title, height }: { port: number; title?: string; hei
   );
 }
 
+/** A transcript image that opens full-size in the same lightbox the composer
+ *  uses for attachments — an agent's screenshot shrunk to the column width is
+ *  often unreadable inline. */
+function ZoomableImage({ src, alt, class: klass, style }: { src: string; alt: string; class: string; style?: Record<string, string> }) {
+  const [open, setOpen] = useState(false);
+  const items: PreviewItem[] = [{ id: 'img', name: alt, src }];
+  return (
+    <>
+      <button
+        type="button"
+        class="hv-zoom"
+        aria-label={`Enlarge ${alt}`}
+        title="Click to enlarge"
+        onClick={(e) => {
+          (e.currentTarget as HTMLElement).focus();
+          setOpen(true);
+        }}
+      >
+        <img class={klass} src={src} alt={alt} loading="lazy" style={style} />
+      </button>
+      <AttachmentLightbox items={items} openId={open ? 'img' : null} onNavigate={() => {}} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
 /** An inline image or video. Workspace files go through the authed
  *  /api/files/raw endpoint; external URLs are used directly. */
 function MediaBlock({
@@ -251,7 +286,7 @@ function MediaBlock({
       {mediaKind === 'video' ? (
         <video class="hv-media-el" src={src} controls preload="metadata" style={{ maxHeight: `${maxH}px` }} />
       ) : (
-        <img class="hv-media-el" src={src} alt={title || 'image'} loading="lazy" style={{ maxHeight: `${maxH}px` }} />
+        <ZoomableImage class="hv-media-el" src={src} alt={title || 'image'} style={{ maxHeight: `${maxH}px` }} />
       )}
       {title && <figcaption class="hv-media-cap">{title}</figcaption>}
     </figure>
@@ -303,7 +338,7 @@ function FileBlock({ path, title, height }: { path: string; title?: string; heig
   } else if (!preview) {
     body = <div class="hv-file-msg">Loading {name}…</div>;
   } else if (preview.kind === 'image') {
-    body = <img class="hv-file-media" src={fileRawUrl(path)} alt={title || name} loading="lazy" />;
+    body = <ZoomableImage class="hv-file-media" src={fileRawUrl(path)} alt={title || name} />;
   } else if (preview.kind === 'video') {
     body = <video class="hv-file-media" src={fileRawUrl(path)} controls preload="metadata" />;
   } else if (inFrame) {
@@ -577,6 +612,7 @@ export function Chat({
   welcome,
 }: { hideEmptyState?: boolean; welcome?: ComponentChildren } = {}) {
   const [draft, setDraft] = useState('');
+  const composerId = useId();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   // Inline feedback when the user tries to attach something we can't send
   // (video, or an unsupported type) — never a silent drop.
@@ -601,6 +637,9 @@ export function Chat({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  // The chat pane (composer caps are a share of its height) and the composer card.
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
   // Whether the view is pinned to the bottom. We only auto-scroll on new events
   // while pinned — so scrolling up to read history isn't yanked back down by the
   // 2s poll. Starts true; the scroll handler flips it as the user scrolls.
@@ -751,30 +790,38 @@ export function Chat({
     } else if (allowed.length) {
       setAttachError(null);
     }
-    for (const file of allowed) {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const kind = isImageFile(file) ? 'image' : 'file';
-      // Only images get an object-URL thumbnail; other types show an icon chip.
-      const previewUrl = kind === 'image' ? URL.createObjectURL(file) : undefined;
-      const name = file.name || (kind === 'image' ? 'image' : 'file');
-      setAttachments((a) => [...a, { id, name, kind, previewUrl, status: 'uploading' }]);
-      // Reuse the Build tab's uploader; 'hypervisor' → .claude-tasks/hypervisor/attachments.
-      void uploadTaskFile('hypervisor', file)
-        .then((path) =>
-          setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x))),
-        )
-        .catch((err: unknown) => {
-          setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
-          // Say so out loud — an error chip alone is easy to miss, and a photo
-          // that silently never reaches the agent is the bug this guards (#755).
-          // A storage refusal (#556) won't be cured by retrying, so say why.
-          setAttachError(
-            isStorageRefusal(err)
-              ? `${name} was not uploaded. ${err.message}`
-              : `${name} failed to upload — remove it and try again.`,
-          );
-        });
-    }
+    // Byte-identical to something already attached → skip it and say so. New
+    // files (no size match) are accepted synchronously, so paste → Enter
+    // still carries the picture.
+    screenDuplicates(allowed, attachments.map((a) => a.file), {
+      accept: (fresh) => fresh.forEach(attachOne),
+      duplicate: (f) => pushToast(`Already attached: ${f.name || 'image'}`, { kind: 'info', ttl: 2500 }),
+    });
+  }
+
+  function attachOne(file: File) {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const kind = isImageFile(file) ? 'image' : 'file';
+    // Only images get an object-URL thumbnail; other types show an icon chip.
+    const previewUrl = kind === 'image' ? URL.createObjectURL(file) : undefined;
+    const name = file.name || (kind === 'image' ? 'image' : 'file');
+    setAttachments((a) => [...a, { id, name, kind, previewUrl, file, status: 'uploading' }]);
+    // Reuse the Build tab's uploader; 'hypervisor' → .claude-tasks/hypervisor/attachments.
+    void uploadTaskFile('hypervisor', file)
+      .then((path) =>
+        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x))),
+      )
+      .catch((err: unknown) => {
+        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
+        // Say so out loud — an error chip alone is easy to miss, and a photo
+        // that silently never reaches the agent is the bug this guards (#755).
+        // A storage refusal (#556) won't be cured by retrying, so say why.
+        setAttachError(
+          isStorageRefusal(err)
+            ? `${name} was not uploaded. ${err.message}`
+            : `${name} failed to upload — remove it and try again.`,
+        );
+      });
   }
 
   function removeAttachment(id: string) {
@@ -794,19 +841,32 @@ export function Chat({
   // Bounded render window over the tail of the transcript (#525).
   const { start: turnStart, hidden: hiddenTurns } = turnWindow(turns.length, visibleTurns);
 
-  useEffect(() => {
-    const el = taRef.current;
-    if (!el) return;
-    // Resize inside rAF so the intermediate height:auto (needed to measure
-    // scrollHeight) is never painted — Firefox otherwise flashes the composer
-    // between the two heights on every keystroke, resizing the transcript
-    // above it in the same frame (#348).
-    const raf = requestAnimationFrame(() => {
-      el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [draft]);
+  // Composer auto-grow + expand toggle (shared with the Builds composer). The
+  // resize still happens in one rAF so the intermediate height:auto used to
+  // measure is never painted (#348) — see useComposerSize. The transcript
+  // stays pinned through it via the viewport-shrink rule in the
+  // ResizeObserver below.
+  const sizer = useComposerSize({ textareaRef: taRef, paneRef, composerRef: formRef, value: draft });
+
+  // Click a thumbnail or a doc pill → the lightbox, which steps through every
+  // attachment in order: images full size, docs as text / PDF / an info card.
+  const previewItems: PreviewItem[] = attachments.map((a) =>
+    a.kind === 'image' && a.previewUrl
+      ? { id: a.id, name: a.name, src: a.previewUrl, size: a.file?.size }
+      : {
+          id: a.id,
+          kind: 'doc',
+          name: a.name,
+          file: a.file,
+          size: a.file?.size,
+          type: a.file?.type,
+          preview: docPreviewKind({ name: a.name, type: a.file?.type }),
+        },
+  );
+  const preview = useAttachmentPreview(previewItems, {
+    onRemove: removeAttachment,
+    fallbackFocus: () => taRef.current,
+  });
 
   // The pin write below dispatches a real `scroll` event; remembering the exact
   // offset we wrote lets onTranscriptScroll tell that echo apart from a user
@@ -987,6 +1047,9 @@ export function Chat({
     attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
     setAttachments([]);
     setAttachError(null);
+    // A long prompt was written in the expanded box; the reply belongs to the
+    // transcript, so give it the room back.
+    sizer.collapse();
     taRef.current?.focus();
   }
 
@@ -1082,7 +1145,13 @@ export function Chat({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    // The viewport's height at the previous callback, to tell "the viewport
+    // shrank under the reader" apart from "the content reflowed".
+    let lastViewport = el.clientHeight;
     const ro = new ResizeObserver(() => {
+      const viewport = el.clientHeight;
+      const shrunkBy = lastViewport - viewport;
+      lastViewport = viewport;
       if (!pinnedRef.current) return;
       // `pinnedRef` stays true across the whole 80px "still following" fuzz
       // zone onTranscriptScroll uses — right for deciding whether a *new*
@@ -1094,7 +1163,14 @@ export function Chat({
       // more than ~80px away — so scrolling up never progressed (#790). Only
       // correct a reader who is still glued to the exact bottom, measured
       // fresh here rather than from the flag.
-      if (!isAtBottom(el)) return;
+      //
+      // Same strictness when the *viewport* shrank (the composer growing or
+      // expanding, attachments or a banner appearing): the question is asked
+      // of the moment before the shrink, since a scroller losing height from
+      // below keeps its scrollTop and leaves a glued reader `shrunkBy` short.
+      // Without this, a composer that actually grows (#348's auto-grow had
+      // been silently pinned at its min-height) buried the newest message.
+      if (!wasAtBottomBeforeShrink(el, shrunkBy)) return;
       writeBottom();
     });
     ro.observe(el); // the viewport (composer resize shrinks/grows it)
@@ -1207,7 +1283,7 @@ export function Chat({
   );
 
   return (
-    <div class="hv-chat">
+    <div class="hv-chat" ref={paneRef}>
       {active && (
         <ActivityPanel threadId={active} running={working}>
           <WorkspaceContext />
@@ -1402,38 +1478,10 @@ export function Chat({
         </div>
       )}
 
-      {attachments.length > 0 && (
-        <div class="hv-attachments">
-          {attachments.map((a) => (
-            <div
-              key={a.id}
-              class={`hv-attachment is-${a.status} ${a.kind === 'file' ? 'is-doc' : ''}`}
-              title={a.name}
-            >
-              {a.kind === 'image' && a.previewUrl ? (
-                <img src={a.previewUrl} alt={a.name} />
-              ) : (
-                <span class="hv-attachment-doc">
-                  <Icon name="files" size={16} />
-                  <span class="hv-attachment-name">{a.name}</span>
-                </span>
-              )}
-              <button
-                type="button"
-                class="hv-attachment-x"
-                onClick={() => removeAttachment(a.id)}
-                title="Remove"
-                aria-label={`Remove ${a.name}`}
-              >
-                <Icon name="close" size={10} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
       <form
-        class="hv-composer"
+        ref={formRef}
+        class={`hv-composer${sizer.expanded ? ' is-expanded' : ''}`}
+        onKeyDown={(e) => sizer.onKeyDown(e)}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -1447,6 +1495,49 @@ export function Chat({
         }}
         onDragOver={(e) => e.preventDefault()}
       >
+        {attachments.length > 0 && (
+          <div class="hv-attachments">
+            {attachments.map((a) => (
+              <div
+                key={a.id}
+                class={`hv-attachment is-${a.status} ${a.kind === 'file' ? 'is-doc' : ''}`}
+                title={a.name}
+              >
+                {a.kind === 'image' && a.previewUrl ? (
+                  // The whole thumbnail opens the preview; the ✕ is a separate
+                  // sibling button, so removing never opens it.
+                  <button
+                    type="button"
+                    class="hv-attachment-preview"
+                    aria-label={`Preview ${a.name}`}
+                    onClick={(e) => preview.open(a.id, e.currentTarget as HTMLElement)}
+                  >
+                    <img src={a.previewUrl} alt="" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    class="hv-attachment-doc"
+                    aria-label={`Preview ${a.name}`}
+                    onClick={(e) => preview.open(a.id, e.currentTarget as HTMLElement)}
+                  >
+                    <Icon name="files" size={16} />
+                    <span class="hv-attachment-name">{a.name}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  class="hv-attachment-x"
+                  onClick={() => removeAttachment(a.id)}
+                  title="Remove"
+                  aria-label={`Remove ${a.name}`}
+                >
+                  <Icon name="close" size={10} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         {showMenu && (
           <SlashMenu
             items={matches}
@@ -1467,8 +1558,10 @@ export function Chat({
             input.value = '';
           }}
         />
+        <div class="composer-input-row">
         <textarea
           ref={taRef}
+          id={composerId}
           class="hv-composer-input"
           aria-label="Message Kube-Coder"
           value={draft}
@@ -1493,6 +1586,10 @@ export function Chat({
           rows={1}
           disabled={blocked}
         />
+          {sizer.showToggle && (
+            <ComposerExpandButton expanded={sizer.expanded} onToggle={sizer.toggle} controls={composerId} />
+          )}
+        </div>
         <div class="hv-composer-bar">
           <div class="hv-composer-tools">
         <button
@@ -1562,6 +1659,7 @@ export function Chat({
         )}
         </div>
       </form>
+      {preview.lightbox}
     </div>
   );
 }

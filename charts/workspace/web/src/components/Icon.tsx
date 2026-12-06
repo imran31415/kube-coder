@@ -27,6 +27,8 @@ export type IconName =
   | 'chevron-down'
   | 'fullscreen'
   | 'fullscreen-exit'
+  | 'expand'
+  | 'collapse'
   | 'inbox'
   | 'chat'
   | 'terminal'
@@ -185,6 +187,18 @@ const PATHS: Record<IconName, JSX.Element> = {
   'fullscreen-exit': (
     <>
       <path d="M7 3v4H3M13 3v4h4M7 17v-4H3M13 17v-4h4" />
+    </>
+  ),
+  // Diagonal arrows — "make this box bigger/smaller" (the chat composer),
+  // kept distinct from `fullscreen`, which the chat header uses for focus mode.
+  expand: (
+    <>
+      <path d="M12 3h5v5M17 3l-6 6M8 17H3v-5M3 17l6-6" />
+    </>
+  ),
+  collapse: (
+    <>
+      <path d="M16 9h-5V4M11 9l6-6M4 11h5v5M9 11l-6 6" />
     </>
   ),
   inbox: (

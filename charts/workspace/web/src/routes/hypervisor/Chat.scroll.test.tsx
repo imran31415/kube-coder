@@ -43,23 +43,24 @@ function msg(seq: number, role: HvEvent['role'], text: string): HvEvent {
 
 /** Fake layout for the transcript viewport: height derived from the rendered
  *  message blocks, scrollTop clamped like a real scroller. */
-function fakeLayout(el: Element, clientHeight = 250) {
+function fakeLayout(el: Element, clientHeight: number | (() => number) = 250) {
   let top = 0;
   let clientH = clientHeight;
+  const ch = () => (typeof clientH === 'function' ? clientH() : clientH);
   const scrollHeight = () => el.querySelectorAll('.hv-msg, .hv-turn, .hv-board-card').length * BLOCK_H;
   Object.defineProperty(el, 'scrollHeight', { configurable: true, get: scrollHeight });
-  Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => clientH });
+  Object.defineProperty(el, 'clientHeight', { configurable: true, get: ch });
   Object.defineProperty(el, 'scrollTop', {
     configurable: true,
     get: () => top,
     set: (v: number) => {
-      top = Math.max(0, Math.min(v, Math.max(0, scrollHeight() - clientH)));
+      top = Math.max(0, Math.min(v, Math.max(0, scrollHeight() - ch())));
     },
   });
   return {
     /** Distance from the bottom, the way the component measures it (a viewport
      *  taller than the content still counts as "at the bottom"). */
-    fromBottom: () => Math.max(0, scrollHeight() - top - clientH),
+    fromBottom: () => Math.max(0, scrollHeight() - top - ch()),
     scrollHeight,
     setClientHeight: (h: number) => {
       clientH = h;
@@ -203,6 +204,77 @@ describe('Chat transcript pinning (#530)', () => {
   });
 });
 
+
+describe('Chat transcript — the composer growing under it', () => {
+  // The viewport is whatever the composer leaves: 400px minus the textarea's
+  // inline height (which useComposerSize writes). happy-dom has no layout, so
+  // the textarea's scrollHeight is its line count × 24px, and ResizeObserver
+  // never fires on its own — `resized()` delivers what a browser would after
+  // the composer's height write.
+  let observers: Array<() => void> = [];
+  const resized = () => observers.forEach((cb) => cb());
+  beforeEach(() => {
+    observers = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          observers.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLTextAreaElement) {
+        return this.value.split('\n').length * 24;
+      },
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (HTMLTextAreaElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+  });
+
+  function mount() {
+    const { container } = render(<Chat />);
+    const ta = container.querySelector('textarea') as HTMLTextAreaElement;
+    const el = container.querySelector('.hv-transcript') as HTMLElement;
+    const layout = fakeLayout(el, () => 400 - (parseFloat(ta.style.height) || 0));
+    // A browser delivers one callback on observe(), recording the viewport.
+    resized();
+    return { ta, el, layout };
+  }
+
+  it('keeps a reader at the bottom there as a long draft grows the composer', async () => {
+    const { ta, layout } = mount();
+    await settle();
+    expect(layout.fromBottom()).toBe(0);
+
+    // A tall draft shrinks the viewport by well over a line. The transcript's
+    // ResizeObserver only corrects a reader still at the exact bottom (#790);
+    // asked *after* the shrink that reader is >100px short, so without the
+    // viewport-shrink rule the newest message ends up under the composer.
+    fireEvent.input(ta, { target: { value: Array.from({ length: 10 }, (_, i) => `line ${i}`).join('\n') } });
+    await waitFor(() => expect(parseFloat(ta.style.height)).toBeGreaterThan(100));
+    expect(layout.fromBottom()).toBeGreaterThan(100); // what the shrink did
+    resized();
+    expect(layout.fromBottom()).toBe(0);
+  });
+
+  it('leaves a reader who scrolled up where they are', async () => {
+    const { ta, el, layout } = mount();
+    await settle();
+    layout.scrollTo(0);
+    fireEvent.input(ta, { target: { value: 'a\nb\nc\nd\ne\nf' } });
+    await waitFor(() => expect(parseFloat(ta.style.height)).toBeGreaterThan(100));
+    resized();
+    await settle();
+    expect(el.scrollTop).toBe(0);
+  });
+});
 
 describe('Chat transcript — Board approval cards (#838)', () => {
   const pending = {

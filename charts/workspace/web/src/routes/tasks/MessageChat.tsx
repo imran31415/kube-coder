@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { TaskStatus, PendingPrompt, PromptOption } from '../../api/tasks';
 import { getTask, sendTaskKey } from '../../api/tasks';
 import { sendFollowup } from '../../store/tasks';
@@ -8,7 +8,10 @@ import { Icon } from '../../components/Icon';
 import { serverMode } from '../../store/server-mode';
 import { TerminalPane } from './TerminalPane';
 import { getSessionSignals, type DraftAttachment } from './sessionSignals';
-import { imagesFromClipboard, isImageFile, uploadTaskImage } from './imageAttach';
+import { imagesFromClipboard, isImageFile, uploadTaskImage, screenDuplicates } from './imageAttach';
+import { useAttachmentPreview, type PreviewItem } from '../../components/composer/AttachmentLightbox';
+import { useComposerSize } from '../../components/composer/useComposerSize';
+import { ComposerExpandButton } from '../../components/composer/ComposerExpandButton';
 import { pushUploadError } from '../../store/uploadErrors';
 import { isAliveStatus } from '../../util/taskStatus';
 
@@ -86,6 +89,14 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
   const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const inputId = useId();
+
+  // Same composer behaviour as the Hypervisor chat: auto-grow to a share of
+  // this pane, then scroll; an expand toggle for long replies. The terminal
+  // above simply gets shorter (ttyd refits itself).
+  const sizer = useComposerSize({ textareaRef: inputRef, paneRef, composerRef: formRef, value: msg });
 
   // Poll the task's live screen for an interactive prompt (numbered permission
   // menu / yes-no) so we can render quick-reply buttons. Only runs while the
@@ -158,21 +169,29 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
       pushToast('Read-only public demo — attachments are disabled.', { kind: 'warn' });
       return;
     }
-    for (const file of imgs) {
-      const id = `${Date.now().toString(36)}-${Math.round(Math.random() * 1e9).toString(36)}`;
-      const previewUrl = URL.createObjectURL(file);
-      const att: DraftAttachment = { id, name: file.name || 'pasted image', previewUrl, status: 'uploading' };
-      setAttachments((a) => [...a, att]);
-      void (async () => {
-        try {
-          const path = await uploadTaskImage(taskId, file);
-          setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x)));
-        } catch (err) {
-          setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
-          pushUploadError(err, 'Image upload failed');
-        }
-      })();
-    }
+    // Skip a byte-identical re-paste of an image that is already attached.
+    // Read the store, not the render closure: the toolbar Paste arrives via
+    // an effect and two pastes can land before a re-render.
+    screenDuplicates(imgs, session.draftAttachments.value.map((a) => a.file), {
+      accept: (fresh) => fresh.forEach(attachImage),
+      duplicate: (f) => pushToast(`Already attached: ${f.name || 'pasted image'}`, { kind: 'info', ttl: 2500 }),
+    });
+  }
+
+  function attachImage(file: File) {
+    const id = `${Date.now().toString(36)}-${Math.round(Math.random() * 1e9).toString(36)}`;
+    const previewUrl = URL.createObjectURL(file);
+    const att: DraftAttachment = { id, name: file.name || 'pasted image', previewUrl, file, status: 'uploading' };
+    setAttachments((a) => [...a, att]);
+    void (async () => {
+      try {
+        const path = await uploadTaskImage(taskId, file);
+        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x)));
+      } catch (err) {
+        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
+        pushUploadError(err, 'Image upload failed');
+      }
+    })();
   }
 
   function removeAttachment(id: string) {
@@ -182,6 +201,12 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
       return a.filter((x) => x.id !== id);
     });
   }
+
+  const imageItems: PreviewItem[] = attachments.map((a) => ({ id: a.id, name: a.name, src: a.previewUrl, size: a.file?.size }));
+  const preview = useAttachmentPreview(imageItems, {
+    onRemove: removeAttachment,
+    fallbackFocus: () => inputRef.current,
+  });
 
   function clearAttachments() {
     for (const a of session.draftAttachments.value) URL.revokeObjectURL(a.previewUrl);
@@ -228,6 +253,7 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
     setBusy(true);
     setMsg('');
     clearAttachments();
+    sizer.collapse();
     try {
       await sendFollowup(taskId, finalText);
     } finally {
@@ -276,13 +302,15 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
   }
 
   return (
-    <div class="mc">
+    <div class="mc" ref={paneRef}>
       <div class="mc-term">
         <TerminalPane taskId={taskId} />
       </div>
 
       <form
+        ref={formRef}
         class={`mc-composer${dragOver ? ' mc-composer--dragover' : ''}`}
+        onKeyDown={(e) => sizer.onKeyDown(e)}
         onSubmit={onSend}
         onDrop={onDrop}
         onDragOver={onDragOver}
@@ -317,7 +345,14 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
                 class={`mc-chip mc-chip--${a.status}`}
                 title={a.status === 'error' ? 'Upload failed' : a.name}
               >
-                <img class="mc-chip-thumb" src={a.previewUrl} alt={a.name} />
+                <button
+                  type="button"
+                  class="mc-chip-preview"
+                  aria-label={`Preview ${a.name}`}
+                  onClick={(e) => preview.open(a.id, e.currentTarget as HTMLElement)}
+                >
+                  <img class="mc-chip-thumb" src={a.previewUrl} alt="" />
+                </button>
                 {a.status === 'uploading' && <span class="mc-chip-spinner" />}
                 {a.status === 'error' && <span class="mc-chip-badge">!</span>}
                 <button
@@ -334,8 +369,10 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
           </div>
         )}
 
+        <div class="composer-input-row">
         <textarea
           ref={inputRef}
+          id={inputId}
           class="mc-input"
           aria-label="Reply to the assistant"
           placeholder={
@@ -351,12 +388,17 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
           onInput={(e) => setMsg((e.target as HTMLTextAreaElement).value)}
           onKeyDown={onKey}
           onPaste={onPaste}
-          // rows is just the floor — CSS min-height drives the real height so
-          // it can collapse to a single line on mobile (maximizing the terminal
-          // viewport) while staying multi-line on desktop.
+          // rows is just the floor — CSS min-height drives the resting height
+          // so it can collapse to a single line on mobile (maximizing the
+          // terminal viewport) while staying multi-line on desktop; it then
+          // auto-grows with the draft (useComposerSize).
           rows={1}
           disabled={busy || readOnly}
         />
+          {sizer.showToggle && (
+            <ComposerExpandButton expanded={sizer.expanded} onToggle={sizer.toggle} controls={inputId} />
+          )}
+        </div>
         <div class="mc-composer-actions">
           <span class="muted mc-hint">
             {uploading ? 'Uploading image…' : 'Sent as a follow-up to the live session above.'}
@@ -405,6 +447,7 @@ export function MessageChat({ taskId, status }: MessageChatProps) {
           </div>
         </div>
       </form>
+      {preview.lightbox}
     </div>
   );
 }

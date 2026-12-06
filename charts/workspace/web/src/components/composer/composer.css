@@ -1,0 +1,50 @@
+/* Shared chat-composer pieces (Hypervisor chat + Builds "Send message").
+   The textarea and the expand toggle share a row: the toggle gets its own
+   gutter at the top-right rather than floating over the textarea, where it
+   would sit on top of the textarea's scrollbar once a draft overflows. */
+.composer-input-row {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+/* The textarea is the row's flexible item — horizontally. Its height comes
+   from useComposerSize's inline style; it must NOT be a flex item of the
+   composer's column, whose flex-basis would override that height. */
+.composer-input-row > textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-height: none;
+}
+.composer-expand-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 8px 8px 0 2px;
+  padding: 0;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  transition: background var(--motion-fast), color var(--motion-fast), border-color var(--motion-fast);
+}
+.composer-expand-btn:hover {
+  color: var(--text);
+  background: var(--surface-3);
+  border-color: var(--border);
+}
+.composer-expand-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.composer-expand-btn[aria-expanded='true'] { color: var(--accent); }
+@media (pointer: coarse) {
+  .composer-expand-btn { width: 36px; height: 36px; margin-top: 4px; }
+}
+
+/* Only the explicit expand/collapse animates — never per-keystroke growth. */
+@media (prefers-reduced-motion: no-preference) {
+  .composer-input--animating {
+    transition: height var(--motion-base) !important;
+  }
+}

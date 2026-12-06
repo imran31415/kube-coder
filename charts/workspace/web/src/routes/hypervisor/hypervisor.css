@@ -1228,7 +1228,9 @@
   border-radius: var(--radius);
   resize: none;
   min-height: 44px;
-  max-height: 200px;
+  /* No max-height: useComposerSize sets the height inline and caps it at a
+     share of the chat pane (45%, ≥6 lines), or ~80% when expanded. A fixed
+     200px here is what kept long drafts in a tiny scrolling box. */
   line-height: 1.5;
   transition: border-color var(--motion-fast), background var(--motion-fast);
 }
@@ -1638,22 +1640,45 @@
   .hv-mic-btn.is-listening { animation: none; }
 }
 
+/* Attachment chips sit inside the composer card, above the textarea. */
 .hv-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: var(--size-2);
-  padding: var(--size-2) var(--size-3) 0;
+  padding: 10px 12px 0;
 }
 .hv-attachment {
   position: relative;
-  width: 56px;
-  height: 56px;
+  width: 64px;
+  height: 64px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface);
 }
-.hv-attachment img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* The thumbnail itself is the preview button (opens the lightbox). */
+.hv-attachment-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.hv-attachment-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform var(--motion-fast);
+}
+.hv-attachment-preview:hover img { transform: scale(1.06); }
+.hv-attachment-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) {
+  .hv-attachment-preview img { transition: none; }
+  .hv-attachment-preview:hover img { transform: none; }
+}
 .hv-attachment.is-uploading { opacity: 0.6; }
 .hv-attachment.is-error { border-color: var(--danger); }
 /* Non-image attachments (pdf/md/txt/code/…): an icon + filename pill instead of
@@ -1667,13 +1692,25 @@
   align-items: center;
   padding: 0 24px 0 8px;
 }
+/* The pill is the preview button; the ✕ stays a separate sibling on top. */
 .hv-attachment-doc {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  height: 100%;
+  margin: 0 0 0 -8px;
+  padding: 0 0 0 8px;
+  border: 0;
+  background: none;
   color: var(--text-muted);
+  font: inherit;
+  text-align: left;
+  cursor: zoom-in;
 }
+.hv-attachment-doc:hover { color: var(--text); }
+.hv-attachment-doc:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
 .hv-attachment-doc svg { flex-shrink: 0; }
 .hv-attachment-name {
   overflow: hidden;
@@ -1683,19 +1720,38 @@
 }
 .hv-attachment-x {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  z-index: 1;
+  top: 3px;
+  right: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   color: #fff;
-  background: rgba(0, 0, 0, 0.6);
-  border: 0;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: var(--radius-pill);
   cursor: pointer;
 }
+/* A 28px hit area around the 18px dot, so removing doesn't need a sniper. */
+.hv-attachment-x::after { content: ''; position: absolute; inset: -5px; }
+.hv-attachment-x:hover { background: var(--danger); border-color: transparent; }
+.hv-attachment-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hv-attachment.is-doc .hv-attachment-x { top: 50%; transform: translateY(-50%); }
+
+/* Transcript images open in the same lightbox. */
+.hv-zoom {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  border-radius: var(--radius);
+}
+.hv-zoom:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hv-file .hv-zoom { margin: 0 auto; }
 
 /* Multiple-choice picker — a ```choice block the backend split into a choice
    event. Clickable option buttons so the user never types "1". */
