@@ -27,24 +27,18 @@ web/README.md
 
 # Workspace Python backend — baked into the image (devlaptop/Dockerfile ->
 # /opt/browser-src) and seeded by start.sh; NOT rendered into a ConfigMap
-# anymore (#430). The chart doesn't reference these at render time, and bundling
-# them into the chart tarball blew the 1 MiB Helm-release-Secret limit.
-server.py
-hypervisor_session.py
-gateway.py
-harness.py
-harness_test.py
-mcp_agent_orchestrator.py
-mcp_dashboard.py
-mcp_memory.py
-mcp_registry.py
-memory_inject_hook.py
-playwright_reaper.py
-seed_claude_config.py
-seed_demo.py
+# anymore (#430). The chart doesn't reference any of it at render time, and
+# bundling it into the chart tarball blows the 1 MiB Helm-release-Secret limit.
+# Excluded by pattern, not by name: a named list went stale every time a module
+# was split out of server.py, and #985's task_manager.py (~240 KB) tipped
+# v1.93.0's release Secret over the limit ("Too long: may not be more than
+# 1048576 bytes"). tests/helmignore_test.py guards this.
+*.py
+adapters/
+boards/
+handlers/
 memory/
 skills/
-adapters/
 
 # Python bytecode caches
 __pycache__/
