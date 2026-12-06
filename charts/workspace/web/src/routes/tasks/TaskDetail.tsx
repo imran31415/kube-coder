@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import './detail.css';
 import type { TaskDetail as TaskDetailType } from '../../api/tasks';
 import { PopoverMenu, PopoverItem, PopoverSection, PopoverDivider } from '../../components/PopoverMenu';
-import { previewFullscreen } from '../../store/ui';
+import { drawerOpen, previewFullscreen } from '../../store/ui';
 import { getSessionSignals } from './sessionSignals';
 import { readClipboard, uploadTaskImage } from './imageAttach';
 import { pushUploadError } from '../../store/uploadErrors';
@@ -325,6 +325,9 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
           <div class={`td-banner td-banner-${banner.tone}`} role="status">
             <strong>{banner.title}</strong>
             <span>{banner.body}</span>
+            {typeof t.error === 'string' && t.error && (
+              <span class="td-banner-reason">Reason: {t.error}</span>
+            )}
             {isParkedStatus(t.status) && (
               <MutatorOnly>
                 <div class="td-banner-actions">
@@ -552,6 +555,20 @@ function TaskBar({
           <Icon name={previewFullscreen.value ? 'fullscreen-exit' : 'fullscreen'} size={14} />
         </button>
       )}
+      {/* Always reachable: the list's own "New build" button is hidden while
+          the list is collapsed, in fullscreen, and on mobile with a Build
+          open, which left a finished Build's page with no way to start one. */}
+      <MutatorOnly>
+        <button
+          type="button"
+          class="td-bar-icon-btn td-bar-new-build"
+          onClick={() => (drawerOpen.value = 'new-task')}
+          title="New build"
+          aria-label="New build"
+        >
+          <Icon name="plus" size={14} />
+        </button>
+      </MutatorOnly>
       <PopoverMenu
         align="right"
         trigger={({ onClick, ref, 'aria-expanded': ex }) => (

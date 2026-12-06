@@ -187,6 +187,64 @@ class CandidateTests(ReaperBase):
         self.assertEqual(tmux.verbs(), [])
 
 
+class EmptyPromptTests(ReaperBase):
+    """A Build started without a first message is interactive: the user types
+    into the REPL. There is nothing to deliver, so it must never be reaped."""
+
+    def _empty(self, tid, text=''):
+        d = self._task(tid)
+        with open(os.path.join(d, 'prompt.txt'), 'w') as f:
+            f.write(text)
+        return d
+
+    def test_empty_prompt_build_is_settled_not_redelivered(self):
+        self._empty('t1')
+        out, tmux, deliver = self._reap()
+        self.assertEqual(out, {'retried': 0, 'errored': 0})
+        deliver.assert_not_called()
+        self.assertNotIn('kill-session', tmux.verbs())
+        meta = self._read('t1')
+        self.assertIs(meta['prompt_delivered'], True)
+        self.assertEqual(meta['status'], 'waiting-for-input')
+        self.assertNotIn('prompt_redelivery_attempts', meta)
+
+    def test_whitespace_only_prompt_counts_as_empty(self):
+        self._empty('t1', '\n  \n')
+        out, _, deliver = self._reap()
+        self.assertEqual(out, {'retried': 0, 'errored': 0})
+        deliver.assert_not_called()
+
+    def test_exhausted_empty_prompt_build_is_not_failed(self):
+        # Builds already flagged before the fix may have spent every retry.
+        self._empty('t1')
+        meta_path = os.path.join(self.tmp, 't1', 'task.json')
+        with open(meta_path) as f:
+            m = json.load(f)
+        m['prompt_redelivery_attempts'] = 3
+        with open(meta_path, 'w') as f:
+            json.dump(m, f)
+        out, tmux, _ = self._reap()
+        self.assertEqual(out, {'retried': 0, 'errored': 0})
+        self.assertNotIn('kill-session', tmux.verbs())
+        self.assertEqual(self._read('t1')['status'], 'waiting-for-input')
+
+    def test_missing_prompt_file_is_not_treated_as_empty(self):
+        d = self._task('t1')
+        os.remove(os.path.join(d, 'prompt.txt'))
+        out, _, deliver = self._reap()
+        self.assertEqual(out, {'retried': 1, 'errored': 0})
+        deliver.assert_called_once()
+
+    def test_prompt_file_empty_helper(self):
+        d = self._task('t1')
+        pf = os.path.join(d, 'prompt.txt')
+        self.assertFalse(CTM._prompt_file_empty(pf))
+        with open(pf, 'w') as f:
+            f.write('   ')
+        self.assertTrue(CTM._prompt_file_empty(pf))
+        self.assertFalse(CTM._prompt_file_empty(os.path.join(d, 'nope.txt')))
+
+
 class RetryTests(ReaperBase):
     def test_first_pass_redelivers_instead_of_failing(self):
         self._task('t1')

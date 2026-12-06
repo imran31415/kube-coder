@@ -3754,6 +3754,20 @@ class ClaudeTaskManager:
         # Send the initial prompt to the interactive claude session after it starts
         # Use tmux load-buffer + paste-buffer for clean multi-line handling
         def send_prompt():
+            # An empty first message is a supported, interactive Build: the
+            # user types into the REPL themselves. There is nothing to paste,
+            # and a paste of nothing can never be verified, so recording that
+            # as `prompt_delivered: False` handed the Build to the reaper,
+            # which errored it once it went idle.
+            if ClaudeTaskManager._prompt_file_empty(prompt_file):
+                try:
+                    ClaudeTaskManager._atomic_update_meta(
+                        task_dir,
+                        lambda m: m.__setitem__('prompt_delivered', True))
+                except Exception as e:
+                    legacy_log('workspace', f"[ClaudeTaskManager] prompt_delivered update failed: {e}",
+                          file=sys.stderr)
+                return
             # Wait for the assistant's TUI to finish drawing before pasting,
             # rather than a blind fixed delay. Pasting into a half-drawn screen
             # (banner, MCP download, or a leftover dialog) drops the prompt. For
@@ -4054,6 +4068,17 @@ class ClaudeTaskManager:
     _redelivering_lock = threading.Lock()
 
     @staticmethod
+    def _prompt_file_empty(prompt_file):
+        """True when a Build's prompt.txt has nothing to paste: an interactive
+        Build started without a first message. A missing or unreadable file
+        is NOT empty -- the reaper must not wave through what it cannot read."""
+        try:
+            with open(prompt_file, encoding='utf-8', errors='replace') as f:
+                return not f.read().strip()
+        except OSError:
+            return False
+
+    @staticmethod
     def _reap_candidate(meta, now):
         """True when task.json says this Build is idle with an undelivered
         prompt. `prompt_delivered` must be literally False: absent means
@@ -4156,6 +4181,17 @@ class ClaudeTaskManager:
                 continue
             if not isinstance(meta, dict) or \
                     not ClaudeTaskManager._reap_candidate(meta, now):
+                continue
+            # A Build started without a first message has nothing to deliver;
+            # Builds launched before the launch path learned that still carry
+            # `prompt_delivered: False`, so settle them here instead of
+            # erroring a session the user is typing into.
+            if ClaudeTaskManager._prompt_file_empty(
+                    os.path.join(task_dir, 'prompt.txt')):
+                ClaudeTaskManager._atomic_update_meta(
+                    task_dir,
+                    lambda m: m.__setitem__('prompt_delivered', True)
+                    if m.get('prompt_delivered') is False else False)
                 continue
             task_id = meta.get('task_id') or entry
             with ClaudeTaskManager._redelivering_lock:
