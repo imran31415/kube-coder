@@ -59,3 +59,61 @@ describe('MissionCard waiting_reason', () => {
     expect(container.querySelector('.mission-reason')).toBeNull();
   });
 });
+
+describe('MissionCard privileged_ops (#950)', () => {
+  const now = Math.floor(Date.now() / 1000);
+  const baseCard = (over: Partial<Card>): Card => ({
+    id: 'build:p1', ref_id: 'p1', kind: 'build', state: 'done',
+    title: 'skip-perm build', headline: '', assistant: 'claude', model: '',
+    workdir: '/home/dev/proj', repo: 'proj', branch: 'main',
+    created_at: now - 300, updated_at: now - 10, finished_at: now - 10,
+    waiting_since: null, waiting_prompt: null,
+    outcome: { ok: true, detail: 'completed' }, evidence: [],
+    parent_id: null, children: [],
+    ...over,
+  });
+
+  it('shows a privileged-ops badge and list for rm -rf outside workdir under auto_approve', () => {
+    render(
+      <MissionCard
+        card={baseCard({
+          auto_approve: true,
+          privileged_ops: [
+            {
+              id: 't1',
+              tool: 'Bash',
+              rule: 'rm_rf',
+              rules: ['rm_rf', 'outside_workdir'],
+              label: 'rm -rf · outside workdir',
+              summary: 'rm -rf /var/cache/outside',
+            },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText(/1 privileged op\b/)).toBeInTheDocument();
+    expect(screen.getByText('auto-approve')).toBeInTheDocument();
+    expect(screen.getByText('rm -rf · outside workdir')).toBeInTheDocument();
+    expect(screen.getByText('rm -rf /var/cache/outside')).toBeInTheDocument();
+  });
+
+  it('caps the inline card list at 3 items with a +N more indicator', () => {
+    const ops = [1, 2, 3, 4].map((i) => ({
+      id: `op-${i}`,
+      tool: 'Bash',
+      rule: 'sudo',
+      label: 'sudo',
+      summary: `sudo cmd-${i}`,
+    }));
+    render(<MissionCard card={baseCard({ auto_approve: true, privileged_ops: ops })} />);
+    expect(screen.getByText(/4 privileged ops/)).toBeInTheDocument();
+    expect(screen.getByText('+1 more')).toBeInTheDocument();
+  });
+
+  it('renders no privileged-ops badge when the list is empty', () => {
+    const { container } = render(
+      <MissionCard card={baseCard({ auto_approve: true, privileged_ops: [] })} />,
+    );
+    expect(container.querySelector('.mission-priv')).toBeNull();
+  });
+});

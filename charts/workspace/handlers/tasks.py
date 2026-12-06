@@ -123,6 +123,33 @@ class TaskRoutes:
         # raw-text consumer was retired with the dashboard.html removal.
         self.send_json({'output': output})
 
+    def handle_claude_get_activity(self):
+        """Structured tool/action trace in the build_activity shape (#950)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        task_id = self._claude_task_id
+        task_dir = os.path.join(handlers.server.ClaudeTaskManager.TASKS_DIR, task_id)
+        meta_path = os.path.join(task_dir, 'task.json')
+        if not os.path.isfile(meta_path):
+            self.send_json({'error': 'Task not found'}, 404)
+            return
+        try:
+            with open(meta_path, 'r') as f:
+                meta = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            self.send_json({'error': 'Task metadata unreadable'}, 500)
+            return
+        handlers.server.ClaudeTaskManager._reconcile_status(meta, task_dir)
+        tt = handlers.server.tt
+        tu = handlers.server.tu
+        if tt is None or tu is None:
+            self.send_json({'task_id': task_id, 'timeline': [], 'counts': {},
+                            'trace': None, 'auto_approve': bool(meta.get('auto_approve')),
+                            'privileged_ops': list(meta.get('privileged_ops') or [])})
+            return
+        self.send_json(tt.task_activity_payload(meta, task_dir, tu.is_instrumented))
+
     def handle_claude_stream_output(self):
         """Server-Sent Events stream of a task's rendered tmux output.
 
@@ -949,6 +976,8 @@ ROUTES.add('GET',
            'handle_claude_get_delivery', sets='_claude_task_id')
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/output$'),
            'handle_claude_get_output', sets='_claude_task_id')
+ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/activity$'),
+           'handle_claude_get_activity', sets='_claude_task_id')
 # Was one pattern with an optional `(/diff)?` group the handler branched on.
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/worktree/diff$'),
            'handle_task_worktree_diff', sets='_claude_task_id')

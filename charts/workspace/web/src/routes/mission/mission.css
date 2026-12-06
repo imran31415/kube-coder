@@ -303,6 +303,69 @@
 }
 .mission-chip-link:hover { border-color: var(--accent); }
 
+/* ---- privileged-ops audit badge & list (#950) ---- */
+.mission-priv {
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  padding: 5px 8px;
+  margin-bottom: var(--size-2);
+  cursor: default;
+}
+.mission-priv-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+.mission-priv-badge {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--warn);
+}
+.mission-priv-auto {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-2);
+  color: var(--text-muted);
+}
+.mission-priv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mission-priv-item {
+  display: flex;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  line-height: 1.35;
+  min-width: 0;
+}
+.mission-priv-rule {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+  flex: none;
+}
+.mission-priv-cmd {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mission-priv-more {
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+}
+
 /* ---- waiting prompt + quick replies ---- */
 .mission-prompt {
   border: 1px solid var(--border);
@@ -458,10 +521,67 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.mission-drawer-h-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--size-2);
+  flex-wrap: wrap;
+  margin: var(--size-3) 0 var(--size-2);
+}
+.mission-drawer-h-row .mission-drawer-h {
+  margin: 0;
+}
+.mission-trace-summary {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.mission-trace-err {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+}
+.mission-trace-none {
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  margin-bottom: var(--size-2);
+}
+.mission-timeline-dur {
+  margin-left: var(--size-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mission-timeline-badge {
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+.mission-timeline-badge-err {
+  color: var(--danger);
+  background: var(--surface-3);
+}
+.mission-timeline-badge-warn {
+  color: var(--warn);
+  background: var(--surface-3);
+}
 .mission-timeline-detail {
   font-size: var(--text-sm);
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
+}
+.mission-timeline-err {
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  margin-top: 2px;
 }
 
 .mission-tail {

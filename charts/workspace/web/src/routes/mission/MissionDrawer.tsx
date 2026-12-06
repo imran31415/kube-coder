@@ -12,7 +12,8 @@ import { pushToast } from '../../store/ui';
 import { Drawer } from '../../components/Drawer';
 import { Button } from '../../components/primitives/Button';
 import { MutatorOnly } from '../../components/MutatorOnly';
-import { rel, cardHref, EvidenceChips } from './MissionCard';
+import { rel, cardHref, EvidenceChips, PrivilegedOpsSummary } from './MissionCard';
+import { fmtDuration } from '../hypervisor/activity';
 
 // Live cards keep moving while the drawer is open — refresh on this cadence.
 const DETAIL_REFRESH_MS = 8000;
@@ -116,6 +117,7 @@ export function MissionDrawer({
           </div>
           {card.headline && <p class="mission-drawer-headline muted">{card.headline}</p>}
           <EvidenceChips evidence={card.evidence} />
+          <PrivilegedOpsSummary ops={card.privileged_ops} autoApprove={card.auto_approve} maxItems={0} />
           {(card.repo || card.branch) && (
             <div class="mission-card-meta">
               {card.repo && <span>{card.repo}</span>}
@@ -123,7 +125,28 @@ export function MissionDrawer({
             </div>
           )}
 
-          <h3 class="mission-drawer-h">Timeline</h3>
+          <div class="mission-drawer-h-row">
+            <h3 class="mission-drawer-h">Timeline</h3>
+            {card.trace?.coverage === 'measured' && card.trace.tool_calls > 0 && (
+              <span class="mission-trace-summary">
+                {card.trace.tool_calls} {card.trace.tool_calls === 1 ? 'tool' : 'tools'}
+                {card.trace.edits > 0 && ` · ${card.trace.edits} ${card.trace.edits === 1 ? 'edit' : 'edits'}`}
+                {card.trace.runs > 0 && ` · ${card.trace.runs} ${card.trace.runs === 1 ? 'run' : 'runs'}`}
+                {card.trace.tool_errors > 0 && (
+                  <span class="mission-trace-err">
+                    {' · '}
+                    {card.trace.tool_errors} {card.trace.tool_errors === 1 ? 'error' : 'errors'}
+                  </span>
+                )}
+                {card.trace.truncated && ' · truncated'}
+              </span>
+            )}
+          </div>
+          {card.trace?.coverage === 'none' && (
+            <div class="mission-trace-none muted">
+              No tool trace ({card.assistant || 'assistant'} is not instrumented)
+            </div>
+          )}
           <ol class="mission-timeline">
             {detail.timeline.map((e, i) => (
               <li key={i} class="mission-timeline-row">
@@ -144,11 +167,30 @@ export function MissionDrawer({
                     ) : (
                       e.text
                     )}
+                    {e.duration_ms != null && (
+                      <span class="mission-timeline-dur">{fmtDuration(e.duration_ms)}</span>
+                    )}
+                    {e.exit_code != null && e.status === 'error' && (
+                      <span class="mission-timeline-badge mission-timeline-badge-err">
+                        exit {e.exit_code}
+                      </span>
+                    )}
+                    {e.interrupted && (
+                      <span class="mission-timeline-badge mission-timeline-badge-warn">
+                        interrupted
+                      </span>
+                    )}
+                    {e.privileged && (
+                      <span class="mission-timeline-badge mission-timeline-badge-warn">
+                        ⚠ {e.privileged.label}
+                      </span>
+                    )}
                     {e.at != null && (
                       <span class="mission-timeline-at muted">{rel(now - e.at)} ago</span>
                     )}
                   </div>
                   {e.detail && <div class="mission-timeline-detail muted">{e.detail}</div>}
+                  {e.error && <div class="mission-timeline-err">{e.error}</div>}
                 </div>
               </li>
             ))}

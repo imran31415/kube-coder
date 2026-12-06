@@ -38,6 +38,32 @@ export interface MissionEvidence {
   link: string | null;
 }
 
+export type TraceAction = 'read' | 'edit' | 'run' | 'search' | 'spawn' | 'memory' | 'web' | 'other';
+
+export interface TraceSummary {
+  coverage: 'measured' | 'none' | 'no_session_id' | string;
+  tool_calls: number;
+  tool_errors: number;
+  interrupted: number;
+  edits: number;
+  runs: number;
+  last_edit_at: number | null;
+  last_run_at: number | null;
+  by_action?: Record<string, number>;
+  truncated?: boolean;
+}
+
+export interface PrivilegedOp {
+  id?: string;
+  ts?: string;
+  ts_epoch?: number | null;
+  tool: string;
+  rule: string;
+  rules?: string[];
+  label: string;
+  summary: string;
+}
+
 /** Shallow reference to a spawned sub-agent, for the card's lineage line. */
 export interface MissionChildRef {
   id: string;
@@ -79,6 +105,12 @@ export interface MissionCard {
   evidence: MissionEvidence[];
   parent_id: string | null;
   children: MissionChildRef[];
+  /** Whether the Build was launched with skip-permissions (#950). */
+  auto_approve?: boolean;
+  /** Deterministic tool/action trace summary (#950). */
+  trace?: TraceSummary | null;
+  /** High-risk operations detected in the Build's transcript (#950). */
+  privileged_ops?: PrivilegedOp[];
 }
 
 export interface MissionPulse {
@@ -117,6 +149,12 @@ export interface MissionTimelineEntry {
   /** Namespaced card id to cross-link (spawned sub-agent / sub-build). */
   link: string | null;
   status: 'ok' | 'error' | 'pending' | 'muted' | string;
+  duration_ms?: number | null;
+  action?: TraceAction | string;
+  exit_code?: number | null;
+  interrupted?: boolean;
+  error?: string | null;
+  privileged?: { rule: string; rules?: string[]; label: string } | null;
 }
 
 export interface MissionDetail {

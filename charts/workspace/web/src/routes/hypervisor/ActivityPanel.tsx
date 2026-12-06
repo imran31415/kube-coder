@@ -2,7 +2,9 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { Icon } from '../../components/Icon';
 import { navigate } from '../../store/router';
-import { getThreadActivity, type ActivityEntry, type ThreadActivity } from '../../api/hypervisor';
+import { getThreadActivity, type ActivityEntry, type ActivityCounts } from '../../api/hypervisor';
+import { getTaskActivity } from '../../api/tasks';
+import type { TraceSummary } from '../../api/mission';
 import {
   fmtDuration, entryTone, entryLabel, totalErrors, clip,
   CATEGORY_META, categoryOf, toolTitle, toolSubtitle, summaryBadges,
@@ -20,12 +22,21 @@ import {
  * Collapsed and idle by default: it only polls the /activity endpoint while
  * open, at a faster cadence while a turn is running so it feels live.
  */
+interface ActivityView {
+  timeline: ActivityEntry[];
+  counts: ActivityCounts;
+  runner_log?: string;
+  trace?: TraceSummary | null;
+}
+
 export function ActivityPanel({
   threadId,
+  taskId,
   running,
   children,
 }: {
-  threadId: string;
+  threadId?: string;
+  taskId?: string;
   running: boolean;
   /** Extra context shown at the top of the expanded body (the workspace's
    *  running tasks) — folded in here so the chat column carries ONE
@@ -33,27 +44,30 @@ export function ActivityPanel({
   children?: ComponentChildren;
 }) {
   const [open, setOpen] = useState(false);
-  const [data, setData] = useState<ThreadActivity | null>(null);
+  const [data, setData] = useState<ActivityView | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const sourceKey = taskId ? `task:${taskId}` : threadId ? `thread:${threadId}` : '';
 
-  // Reset when switching threads so we never show one thread's activity on
+  // Reset when switching threads/builds so we never show one's activity on
   // another.
   useEffect(() => {
     setData(null);
     setErr(null);
-  }, [threadId]);
+  }, [sourceKey]);
 
-  // Poll only while open. Faster while the turn runs; skip when the tab is
-  // hidden. Fail-safe: a fetch error is shown but keeps the last data.
+  // Poll only while open. Faster while the turn/build runs; skip when the tab
+  // is hidden. Fail-safe: a fetch error is shown but keeps the last data.
   useEffect(() => {
-    if (!open || !threadId) return;
+    if (!open || !sourceKey) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       if (typeof document === 'undefined' || !document.hidden) {
         try {
-          const d = await getThreadActivity(threadId);
+          const d: ActivityView = taskId
+            ? await getTaskActivity(taskId)
+            : await getThreadActivity(threadId as string);
           if (!cancelled) {
             setData(d);
             setErr(null);
@@ -69,7 +83,7 @@ export function ActivityPanel({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [open, threadId, running]);
+  }, [open, sourceKey, taskId, threadId, running]);
 
   const counts = data?.counts;
   const errs = totalErrors(counts);
@@ -111,7 +125,11 @@ export function ActivityPanel({
           {err && <div class="hv-ap-err">{err}</div>}
           {!data && !err && <div class="hv-ap-empty">Loading…</div>}
           {data && data.timeline.length === 0 && !err && (
-            <div class="hv-ap-empty">No tool activity yet.</div>
+            <div class="hv-ap-empty">
+              {data.trace?.coverage === 'none'
+                ? 'Tool trace unavailable for this assistant.'
+                : 'No tool activity yet.'}
+            </div>
           )}
           {data && data.timeline.length > 0 && (
             <ol class="hv-ap-timeline">
@@ -121,18 +139,22 @@ export function ActivityPanel({
             </ol>
           )}
 
-          <div class="hv-ap-logbar">
-            <button
-              type="button"
-              class="hv-ap-logtoggle"
-              onClick={() => setShowLog((v) => !v)}
-              aria-expanded={showLog}
-            >
-              <Icon name="terminal" size={12} /> {showLog ? 'Hide' : 'Show'} runner log
-            </button>
-          </div>
-          {showLog && (
-            <pre class="hv-ap-log">{data?.runner_log?.trim() || '(runner log is empty)'}</pre>
+          {data?.runner_log !== undefined && (
+            <>
+              <div class="hv-ap-logbar">
+                <button
+                  type="button"
+                  class="hv-ap-logtoggle"
+                  onClick={() => setShowLog((v) => !v)}
+                  aria-expanded={showLog}
+                >
+                  <Icon name="terminal" size={12} /> {showLog ? 'Hide' : 'Show'} runner log
+                </button>
+              </div>
+              {showLog && (
+                <pre class="hv-ap-log">{data?.runner_log?.trim() || '(runner log is empty)'}</pre>
+              )}
+            </>
           )}
         </div>
       )}

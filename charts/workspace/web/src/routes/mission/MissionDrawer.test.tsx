@@ -135,4 +135,78 @@ describe('MissionDrawer', () => {
       expect(screen.getByRole('alert')).toBeInTheDocument();
     });
   });
+
+  it('renders build tool calls with durations, exit codes, errors, and privileged ops (#950)', async () => {
+    const buildCard = card({
+      state: 'done',
+      finished_at: now - 5,
+      auto_approve: true,
+      trace: {
+        coverage: 'measured',
+        tool_calls: 2,
+        tool_errors: 1,
+        interrupted: 0,
+        edits: 1,
+        runs: 1,
+        last_edit_at: now - 30,
+        last_run_at: now - 10,
+      },
+      privileged_ops: [
+        {
+          id: 'c2',
+          tool: 'Bash',
+          rule: 'rm_rf',
+          label: 'rm -rf · outside workdir',
+          summary: 'rm -rf /outside/dir',
+        },
+      ],
+    });
+    stubFetch(detail({
+      card: buildCard,
+      timeline: [
+        { at: now - 60, kind: 'start', text: 'Started', detail: 'fix bug', link: null, status: 'ok' },
+        {
+          at: now - 30, kind: 'tool', text: 'Using Edit', detail: 'src/a.ts',
+          link: null, status: 'ok', duration_ms: 120, action: 'edit',
+        },
+        {
+          at: now - 10, kind: 'tool', text: 'Using Bash', detail: 'rm -rf /outside/dir',
+          link: null, status: 'error', duration_ms: 8123, action: 'run',
+          exit_code: 1, error: 'Exit code 1: permission denied',
+          privileged: { rule: 'rm_rf', label: 'rm -rf · outside workdir' },
+        },
+      ],
+    }));
+    render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText('Using Bash')).toBeInTheDocument();
+    });
+    expect(screen.getByText('120ms')).toBeInTheDocument();
+    expect(screen.getByText('8.1s')).toBeInTheDocument();
+    expect(screen.getByText('exit 1')).toBeInTheDocument();
+    expect(screen.getByText('Exit code 1: permission denied')).toBeInTheDocument();
+    expect(screen.getByText(/1 privileged op\b/)).toBeInTheDocument();
+    expect(screen.getByText(/2 tools/)).toBeInTheDocument();
+  });
+
+  it('shows honest coverage notice for non-Claude assistants (#950)', async () => {
+    const codexCard = card({
+      assistant: 'codex',
+      trace: {
+        coverage: 'none',
+        tool_calls: 0,
+        tool_errors: 0,
+        interrupted: 0,
+        edits: 0,
+        runs: 0,
+        last_edit_at: null,
+        last_run_at: null,
+      },
+    });
+    stubFetch(detail({ card: codexCard }));
+    render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText(/No tool trace \(codex is not instrumented\)/)).toBeInTheDocument();
+    });
+  });
 });
