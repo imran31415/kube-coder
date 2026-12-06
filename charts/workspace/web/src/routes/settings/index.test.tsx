@@ -21,7 +21,10 @@ vi.mock('./MessagingSection', () => ({
 vi.mock('./UpdatesSection', () => ({ UpdatesSection: () => <div data-testid="sec-updates" /> }));
 vi.mock('./BrowserSection', () => ({ BrowserSection: () => <div data-testid="sec-browser" /> }));
 vi.mock('./MetricsSection', () => ({ MetricsSection: () => <div data-testid="sec-metrics" /> }));
-vi.mock('./WorktreesSection', () => ({ WorktreesSection: () => <div data-testid="sec-worktrees" /> }));
+vi.mock('./WorktreesSummaryCard', () => ({
+  WorktreesSummaryCard: () => <div data-testid="sec-worktrees" />,
+}));
+vi.mock('./WorktreesPage', () => ({ WorktreesPage: () => <div data-testid="page-worktrees" /> }));
 
 import { SettingsRoute } from './index';
 
@@ -103,6 +106,23 @@ describe('SettingsRoute shell (#439)', () => {
     expect(activePill()).toBe('Workspace');
   });
 
+  it('renders the Worktrees page at /settings/workspace/worktrees under the Workspace pill (#977)', () => {
+    renderAt('/settings/workspace/worktrees');
+    expect(screen.getByTestId('page-worktrees')).toBeInTheDocument();
+    expect(activePill()).toBe('Workspace');
+    for (const id of ALL_SECTIONS) {
+      expect(screen.queryByTestId(id)).not.toBeInTheDocument();
+    }
+    // Not a pill of its own.
+    expect(screen.queryByRole('link', { name: 'Worktrees' })).not.toBeInTheDocument();
+  });
+
+  it('does not treat an unknown nested path as a sub-page', () => {
+    renderAt('/settings/workspace/nope');
+    expect(screen.queryByTestId('page-worktrees')).not.toBeInTheDocument();
+    expect(screen.getByText('Appearance')).toBeInTheDocument();
+  });
+
   it('falls back to General for an unknown sub-route', () => {
     renderAt('/settings/nope');
     expect(screen.getByText('Appearance')).toBeInTheDocument();
@@ -117,6 +137,15 @@ describe('SettingsRoute shell (#439)', () => {
     expect(document.getElementById('providers')).toContainElement(
       screen.getByTestId('sec-provider-keys'),
     );
+  });
+
+  it('keeps the worktrees deep links landing on the card (#977)', () => {
+    window.history.replaceState({}, '', '/settings#worktrees');
+    currentPath.value = '/settings';
+    render(<SettingsRoute />);
+    expect(currentPath.value).toBe('/settings/workspace');
+    expect(window.location.hash).toBe('#worktrees');
+    expect(document.getElementById('worktrees')).toContainElement(screen.getByTestId('sec-worktrees'));
   });
 
   it('redirects legacy hash links: /settings#mcp → /settings/providers#mcp', () => {

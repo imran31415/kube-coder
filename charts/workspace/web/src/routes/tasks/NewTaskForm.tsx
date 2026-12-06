@@ -20,6 +20,7 @@ import {
   PROVIDER_KEYS_PATH,
 } from '../../util/assistantReady';
 import { navigate, currentPath, routeHref } from '../../store/router';
+import { WORKTREES_PAGE_PATH } from '../settings/worktreesView';
 import './new-task.css';
 
 /**
@@ -386,6 +387,17 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
       {error && (
         <p class="ntf-error" role="alert">
           {error}
+          {/worktree limit reached/i.test(error) && (
+            <>
+              {' '}
+              <a
+                href={routeHref(WORKTREES_PAGE_PATH)}
+                onClick={(e) => { e.preventDefault(); onClose(); navigate(WORKTREES_PAGE_PATH); }}
+              >
+                Manage worktrees
+              </a>
+            </>
+          )}
         </p>
       )}
 

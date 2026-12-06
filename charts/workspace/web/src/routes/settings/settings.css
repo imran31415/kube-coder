@@ -473,3 +473,244 @@
   background: var(--surface);
 }
 .settings-link-ws { font-weight: var(--weight-semibold); font-size: var(--text-lg); }
+
+/* ── Worktrees page (#977): /settings/workspace/worktrees ───────────────── */
+.wtm-page { max-width: 880px; margin: 0 auto; }
+.route-settings .wtm-page .settings-section { max-width: none; }
+.wtm-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: var(--size-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.wtm-back:hover { color: var(--text); }
+.wtm-counts { font-size: var(--text-md); margin-bottom: var(--size-2); }
+.wtm-warnings {
+  list-style: none;
+  margin: 0 0 var(--size-2);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wtm-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  border: 1px solid var(--border);
+}
+.wtm-warning svg { flex: 0 0 auto; margin-top: 2px; }
+.wtm-warning-warn {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  color: var(--warn);
+}
+.wtm-warning-danger {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+/* Toolbar: chips scroll sideways on a phone, like the settings tab row. */
+.wtm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2) var(--size-3);
+  padding-bottom: var(--size-3);
+  border-bottom: 1px solid var(--border);
+}
+.wtm-chips {
+  display: flex;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.wtm-chips::-webkit-scrollbar { display: none; }
+.wtm-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wtm-chip:hover { color: var(--text); border-color: var(--border-2); }
+.wtm-chip-active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+.wtm-chip-n { font-variant-numeric: tabular-nums; opacity: 0.75; }
+.wtm-toolbar-end {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+  flex-wrap: wrap;
+}
+.wtm-sort { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.wtm-sort select {
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.wtm-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  margin-top: var(--size-3);
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  font-size: var(--text-sm);
+}
+.wtm-bulk-label { flex: 1 1 auto; }
+
+.wtm-empty { padding-top: var(--size-3); }
+.wtm-group { border-top: 1px solid var(--border); }
+.wtm-group:first-of-type { border-top: 0; }
+.wtm-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: var(--size-3) 0 var(--size-2);
+  background: none;
+  border: 0;
+  color: var(--text);
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: pointer;
+}
+.wtm-group-title { font-weight: var(--weight-semibold); }
+.wtm-group-hint { margin-top: -4px; }
+
+.wtm-list { list-style: none; margin: 0; padding: 0; }
+.wtm-row { border-top: 1px solid var(--border); }
+.wtm-list .wtm-row:first-child { border-top: 0; }
+.wtm-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+  padding: var(--size-2) 0;
+}
+.wtm-row-check { flex: 0 0 auto; display: inline-flex; width: 18px; justify-content: center; }
+.wtm-row-check input { accent-color: var(--accent); }
+.wtm-row-toggle {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.wtm-row-toggle:hover { background: var(--surface-2); color: var(--text); }
+.wtm-row-text { flex: 1 1 auto; min-width: 0; }
+.wtm-row-line { display: flex; align-items: center; gap: var(--size-2); min-width: 0; }
+.wtm-row-name {
+  font-weight: var(--weight-medium);
+  font-size: var(--text-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.wtm-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--size-3);
+  font-size: var(--text-sm);
+  margin-top: 2px;
+}
+.wtm-row-flag { color: var(--warn); }
+.wtm-row-actions { flex: 0 0 auto; margin-left: auto; }
+.wtm-row-details { padding: 0 0 var(--size-3) 58px; }
+.wtm-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px var(--size-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.wtm-details dt { color: var(--text-muted); }
+.wtm-details dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  /* nowrap: a wrapping column flex sizes its line to the widest child, so
+     the chips would push the toolbar off the screen instead of scrolling. */
+  .wtm-toolbar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+  .wtm-chips { flex: 0 0 auto; }
+  .wtm-toolbar-end { justify-content: flex-start; }
+  /* Rows stack: the Remove button drops under the text. */
+  .wtm-row-main { flex-wrap: wrap; align-items: flex-start; }
+  .wtm-row-text { flex-basis: calc(100% - 60px); }
+  .wtm-row-actions { margin-left: 58px; }
+  .wtm-row-details { padding-left: 0; }
+  .wtm-details { grid-template-columns: 1fr; gap: 0; }
+  .wtm-details dt { margin-top: var(--size-2); }
+}
+
+/* ── Worktrees summary card (Settings → Workspace, #977) ─────────────────── */
+.wtm-card-line {
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 1.5em;
+  margin-bottom: 4px;
+}
+.wtm-card-counts { font-size: var(--text-md); }
+.wtm-card-status { display: flex; align-items: center; gap: 6px; }
+.wtm-card-status svg { flex: 0 0 auto; }
+.wtm-card-status-ok { color: var(--success); }
+.wtm-card-status-warn { color: var(--warn); }
+.wtm-card-status-danger { color: var(--danger); }
+.wtm-card-status-text { overflow: hidden; text-overflow: ellipsis; }
+/* On a phone the counts and the warning get two lines, still never more. */
+@media (max-width: 720px) {
+  .wtm-card-counts,
+  .wtm-card-status-text {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .wtm-card-status { align-items: flex-start; white-space: normal; }
+  .wtm-card-status svg { margin-top: 3px; }
+}
+.wtm-card-actions a.btn { text-decoration: none; }
+.wtm-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  margin-top: var(--size-3);
+}

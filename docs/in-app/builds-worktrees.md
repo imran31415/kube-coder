@@ -149,18 +149,39 @@ unique:
 Other ignored files, such as `node_modules`, are deleted with the worktree.
 They can be reinstalled.
 
-**Settings → Worktrees** lists every worktree, who owns it and why cleanup
-kept it, and has a *Clean up now* button.
+**Settings → Workspace** has a short **Worktrees** card: how many worktrees
+you have out of the limit, how much disk they use, a count by state (running,
+idle, finished, no Build, made by hand, leftovers), and one line that says
+whether anything needs you — near or at the limit, low free disk, or space
+sitting in worktrees nobody is using. Its *Clean up now* button runs the
+cleanup above straight away.
+
+**Manage worktrees** on that card opens the full list at
+`/settings/workspace/worktrees`:
+
+- Filter by state, and sort by size, idle time or name. Finished and no-Build
+  worktrees come first, then leftover folders and hand-made ones. Running
+  Builds are folded away at the bottom.
+- Open a row to see its folder, port, why cleanup kept it, and any uncommitted
+  files. *Remove* deletes the folder and keeps the branch; if the worktree has
+  uncommitted changes you are asked a second time before they are discarded.
+- *Suggest cleanup* opens a panel of what is safe to remove (idle Builds,
+  merged worktrees, leftover folders) with the reason and disk space for each.
+  Untick anything you want to keep, then approve.
+- Tick several rows and *Remove selected* to clear them in one go. This goes
+  through the same safety check as *Suggest cleanup*: anything with
+  uncommitted or unpushed work is skipped and listed, never forced.
 
 If a removal is cut off partway, the next cleanup pass finishes it. A folder
 with no worktree record, from a removal killed outright or one made by hand,
-appears under **Leftover folders**. Cleanup never deletes those, so remove them
-there yourself.
+shows up as a **leftover**. Cleanup never deletes those, so remove them from
+the Worktrees page yourself.
 
 ## Limits
 
 A workspace holds at most **20** worktrees by default. At the limit, a new
-isolated Build is refused with a message pointing at Settings → Worktrees —
+isolated Build is refused with a message pointing at the Worktrees page (the
+New Build form links straight to it) —
 after the cleanup has first taken anything it safely can. The message counts
 the ones pruning cannot help with, so you know before you start whether there
 is anything to free:
