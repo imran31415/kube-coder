@@ -435,6 +435,12 @@ jobs:
           # before deploy.
           target: runtime
 
+      - name: Smoke-test agent CLIs headless contract (#944)
+        # Offline contract check inside the loaded runtime image: verifies
+        # every installed agent CLI exits 0 on --version and still advertises
+        # every flag extracted from the runtime argv builders in --help.
+        run: docker run --rm --entrypoint python3 kube-coder:ci-test /opt/browser-src/cli_contract.py
+
       - name: Build provisioner image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
