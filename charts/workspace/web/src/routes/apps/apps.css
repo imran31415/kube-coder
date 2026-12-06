@@ -92,7 +92,8 @@
 }
 .apps-svc tbody tr:last-child td { border-bottom: 0; }
 .apps-svc-port, .apps-svc-bind { font-family: var(--font-mono); white-space: nowrap; }
-.apps-svc-proc { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.apps-svc-proc { font-family: var(--font-mono); overflow-wrap: break-word; }
+.apps-svc-comm { white-space: nowrap; }
 .apps-svc-kind { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .apps-svc-reason { font-size: var(--text-sm); }
 .apps-svc-actions { text-align: right; white-space: nowrap; width: 1%; }

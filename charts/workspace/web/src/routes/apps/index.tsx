@@ -333,7 +333,7 @@ function ServiceTable({
             <td class="apps-svc-port">:{a.port}</td>
             <td class="apps-svc-proc">
               {a.owner ? (
-                <span title={`pid ${a.owner.pid}`}>{a.owner.comm}</span>
+                <span class="apps-svc-comm" title={`pid ${a.owner.pid}`}>{a.owner.comm}</span>
               ) : (
                 <span class="muted">unknown</span>
               )}
