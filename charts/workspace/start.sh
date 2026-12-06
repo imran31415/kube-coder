@@ -650,6 +650,17 @@ start_t3_serve() {
       env_cmd+=(-u ANTHROPIC_API_KEY)
     fi
   fi
+  # T3's built-in browser (tabs, HTML previews) runs Chrome, whose sandbox needs
+  # unprivileged user namespaces. The pod's RuntimeDefault seccomp profile
+  # blocks them (and no-new-privileges rules out sudo / the setuid sandbox), so
+  # Chrome dies with "No usable sandbox!" and T3 asks for `t3 browser setup`,
+  # which only installs a host AppArmor profile and cannot help here. The pod
+  # is the isolation boundary, so turn Chrome's own sandbox off -- T3's
+  # supported switch -- only when it cannot start. An operator-set value wins.
+  if [ -z "${T3CODE_SERVER_BROWSER_SANDBOX:-}" ] \
+     && ! { command -v unshare >/dev/null 2>&1 && unshare -Ur true >/dev/null 2>&1; }; then
+    env_cmd+=(T3CODE_SERVER_BROWSER_SANDBOX=0)
+  fi
   if [ "$log_mode" = "append" ]; then
     "${env_cmd[@]}" t3 serve --mode web --host 127.0.0.1 \
       --port "$port" --base-dir /home/dev/.t3 /home/dev >> /tmp/t3.log 2>&1 &

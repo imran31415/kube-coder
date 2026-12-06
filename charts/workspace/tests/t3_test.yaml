@@ -52,6 +52,19 @@ tests:
           path: data["start.sh"]
           pattern: 't3 serve[^\n]*0\.0\.0\.0'
 
+  - it: disables Chrome's sandbox for t3 serve only when user namespaces are blocked, letting an operator value win
+    template: templates/workspace-entrypoint-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'if \[ -z "\$\{T3CODE_SERVER_BROWSER_SANDBOX:-\}" \]'
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'unshare -Ur true'
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'env_cmd\+=\(T3CODE_SERVER_BROWSER_SANDBOX=0\)'
+
   - it: exports CODE_SERVER_ENABLED and BROWSER_ENABLED for System Apps menu (#976)
     template: templates/deployment.yaml
     set:
