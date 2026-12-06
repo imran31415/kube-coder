@@ -116,6 +116,66 @@ class KcIssueTests(gf.GitTestCase):
         self.assertIn('kc-ship-pr', prompt)
         self.assertIn('Fixes #k-fix', prompt)
 
+    def _prompt(self, extra=None):
+        for skill in ('kc-preflight', 'kc-ship-pr'):
+            os.makedirs(os.path.join(self.repo, '.claude', 'skills', skill), exist_ok=True)
+        out = self.run_kc('k-fix', DESC, extra=extra)
+        with open(out['prompt_file'], encoding='utf-8') as f:
+            return out, f.read()
+
+    def test_default_prompt_opens_a_pr(self):
+        # #987: no flag, no env -> push early, open a PR, draft if red.
+        out, prompt = self._prompt()
+        self.assertEqual(out['auto_pr'], '1')
+        self.assertIn('kc-ship-pr', prompt)
+        self.assertIn('Fixes #k-fix', prompt)
+        self.assertIn('Report the PR URL', prompt)
+        self.assertNotIn('Do NOT push', prompt)
+        # Push right after the first compiling commit, BEFORE the checks run.
+        self.assertIn('git push -u origin HEAD', prompt)
+        self.assertLess(prompt.index('git push -u origin HEAD'),
+                        prompt.index('kc-preflight'))
+        # Red checks still leave something to review: a draft listing them.
+        self.assertIn('**draft** PR', prompt)
+        self.assertIn('--draft', prompt)
+        self.assertIn('failing check', prompt)
+        # KC_AUTO_PR=1 (the old opt-in, i.e. `--pr`) is the same prompt.
+        self.assertEqual(self._prompt({'KC_AUTO_PR': '1'})[1], prompt)
+
+    def test_auto_pr_0_restores_stop(self):
+        out, prompt = self._prompt({'KC_AUTO_PR': '0'})
+        self.assertEqual(out['auto_pr'], '0')
+        self.assertIn('STOP. Do NOT push or open a PR.', prompt)
+        self.assertIn('kc-preflight', prompt)
+        for absent in ('kc-ship-pr', 'Fixes #', 'git push', 'draft'):
+            self.assertNotIn(absent, prompt)
+
+    def test_boot_replaces_a_stale_user_global_copy_with_the_link(self):
+        # #987: a real kc-issue dir under ~/.claude/skills made start.sh's
+        # `ln -sfn` nest its link inside it, so the stale copy kept loading.
+        with open(os.path.join(HERE, '..', 'start.sh'), encoding='utf-8') as f:
+            boot = f.read()
+        loop = boot[boot.index('    for _skill in kc-issue; do'):]
+        loop = loop[:loop.index('    done\n') + len('    done\n')]
+        root = os.path.join(self.tmp, 'pvc')
+        loop = loop.replace('/home/dev', root)
+        src = os.path.join(root, 'kube-coder', '.claude', 'skills', 'kc-issue')
+        dst = os.path.join(root, '.claude', 'skills', 'kc-issue')
+        os.makedirs(src)
+        os.makedirs(dst)
+        with open(os.path.join(dst, 'SKILL.md'), 'w', encoding='utf-8') as f:
+            f.write('stale\n')
+        for _ in range(2):  # idempotent: the second boot keeps the link
+            subprocess.run([BASH, '-c', 'set -e\n' + loop], check=True, timeout=30)
+            self.assertTrue(os.path.islink(dst))
+            self.assertEqual(os.path.realpath(dst), os.path.realpath(src))
+        self.assertFalse(os.path.exists(os.path.join(src, 'kc-issue')))
+        kept = [n for n in os.listdir(os.path.join(root, '.claude'))
+                if n.startswith('kc-issue.pre987.')]
+        self.assertEqual(len(kept), 1)
+        with open(os.path.join(root, '.claude', kept[0], 'SKILL.md'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'stale\n')
+
     def test_the_lint_suite_still_passes(self):
         proc = subprocess.run([BASH, os.path.join(SKILLS, 'kc-issue', 'lint_test.sh')],
                               capture_output=True, text=True, timeout=120)
