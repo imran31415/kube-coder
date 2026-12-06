@@ -32,10 +32,11 @@
     "charts/workspace/observability_http.py": 1,
     "charts/workspace/page_watch.py": 1,
     "charts/workspace/playwright_reaper.py": 3,
+    "charts/workspace/projects_manager.py": 2,
     "charts/workspace/push_notify.py": 1,
     "charts/workspace/scans.py": 1,
     "charts/workspace/seed_claude_config.py": 1,
-    "charts/workspace/server.py": 26,
+    "charts/workspace/server.py": 24,
     "charts/workspace/skills/providers/__init__.py": 1,
     "charts/workspace/strix_connection.py": 2,
     "charts/workspace/task_manager.py": 6,
@@ -63,7 +64,7 @@
   "god_file_lines": {
     "charts/workspace-controller/controller.py": 3311,
     "charts/workspace/hypervisor_session.py": 3777,
-    "charts/workspace/server.py": 13672,
+    "charts/workspace/server.py": 12796,
     "mobile/src/screens/HypervisorScreen.tsx": 2499
   },
   "innerhtml": {
