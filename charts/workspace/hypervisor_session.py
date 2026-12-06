@@ -78,6 +78,7 @@ import task_status
 # Runtime catalog (#604): Antigravity's per-model effort ceiling (#958) lives
 # there so the chat adapter and the Build launch clamp it identically.
 import runtimes
+import hypervisor_ports
 
 # Explicit provider failures only. A generic exit, timeout, or failing tool
 # does not establish that this agent needs credentials. Do not probe files:
@@ -3158,14 +3159,6 @@ WATCH_MAX_PER_THREAD = int(os.environ.get('KC_HYPERVISOR_WATCH_MAX', '8'))
 # Ceiling for one `command`-kind predicate run, so a hung predicate can't stall
 # the tick loop for long.
 WATCH_COMMAND_TIMEOUT = 10.0
-# `port` watchers (#997): seconds to keep polling for a new port that serves a
-# page before firing on the smallest new port anyway. A dev server can listen
-# before it serves HTML (Vite/Next warm-up); one that never does (an API-only
-# Build) still gets its preview, just this much later.
-WATCH_PORT_SETTLE = 30.0
-# Most new ports page-checked per poll, smallest first: the tick loop runs the
-# check inline, and each one can take app_probe.PROBE_TIMEOUT.
-WATCH_PORT_PROBE_MAX = 4
 # Task statuses that complete a `task` watcher. waiting-for-input is included
 # deliberately: interactive (Build-tab) tasks keep their tmux REPL alive after
 # finishing the work, so quiescence → waiting-for-input IS their "done / needs
@@ -3207,13 +3200,9 @@ class WatcherManager:
         # Returns a task's status string, or None when the task doesn't exist.
         self._task_status: Optional[Callable[[str], Optional[str]]] = None
         self._board_run: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None
-        # Returns the set/list of loopback dev-server ports currently listening
-        # (workspace-internal ports already filtered out). Powers `port`
-        # watchers; None when unwired (outside a real pod).
+        # `port` watchers' providers; None when unwired (outside a real pod).
+        # See set_ports_provider.
         self._ports: Optional[Callable[[], Any]] = None
-        # Returns app_probe's kind ('web' | 'http' | 'tcp') for one listening
-        # port, or None. Lets a `port` watcher prefer a port serving a page
-        # (#997); None when unwired, and then it fires as it always did.
         self._port_kind: Optional[Callable[[int], Optional[str]]] = None
         # Delivery seams — tests replace these to observe/steer injection.
         # `_deliver` injects a follow-up text turn (task/command/file watchers);
@@ -3236,16 +3225,11 @@ class WatcherManager:
     def set_board_run_provider(self, fn) -> None:
         self._board_run = fn
 
-    def set_ports_provider(self, fn: Callable[[], Any]) -> None:
-        """Wire the live-port lister used by `port` watchers. `fn()` returns the
-        currently-listening loopback dev-server ports (ints), with workspace
-        infrastructure ports already filtered out."""
-        self._ports = fn
-
-    def set_port_kind_provider(self, fn: Callable[[int], Optional[str]]) -> None:
-        """Wire the page check `port` watchers run when they fire (#997):
-        `fn(port)` returns 'web' when the port serves an HTML page."""
-        self._port_kind = fn
+    def set_ports_provider(self, fn: Callable[[], Any], kind: Optional[Callable] = None) -> None:
+        """Wire `port` watchers. `fn()` returns the listening loopback dev-server
+        ports (ints), infrastructure and agent CLI ports already filtered out;
+        `kind(port)` says whether one serves a page yet (hypervisor_ports)."""
+        self._ports, self._port_kind = fn, kind
 
     def set_task_notifier(self, on_reply: Optional[Callable[[str, str, str], Any]] = None,
                           on_release: Optional[Callable[[str, str], Any]] = None) -> None:
@@ -3708,38 +3692,13 @@ class WatcherManager:
                 return False, ''  # provider not wired (shouldn't happen in-pod)
             baseline = set(w.get('baseline_ports') or [])
             new = sorted(p for p in self._current_ports() if p not in baseline)
-            if new:
-                port = self._pick_new_port(w, new, _now() if now is None else now)
-                if port is None:
-                    return False, ''  # not serving a page yet: next poll
+            port = hypervisor_ports.pick_new_port(
+                w, new, _now() if now is None else now, self._port_kind)
+            if port is not None:
                 w['detected_port'] = port
                 return True, f'a dev server is now listening on port {port}'
             return False, ''
         return False, ''
-
-    def _pick_new_port(self, w: Dict[str, Any], new: List[int],
-                       now: float) -> Optional[int]:
-        """Which of the sorted `new` ports a `port` watcher fires on, or None
-        to wait for the next poll (#997).
-
-        The smallest new port serving a page wins — the common dev-server
-        ports (3000, 5173, 8000…) sort ahead of ephemeral helpers. Until one
-        does, wait, but for no more than WATCH_PORT_SETTLE after a new port
-        was first seen; then the smallest new port, as before the page check.
-        """
-        if self._port_kind is None:
-            return new[0]
-        for port in new[:WATCH_PORT_PROBE_MAX]:
-            try:
-                kind = self._port_kind(port)
-            except Exception:
-                kind = None
-            if kind == 'web':
-                return port
-        first_seen = w.setdefault('new_port_seen_at', now)
-        if now - first_seen < WATCH_PORT_SETTLE:
-            return None
-        return new[0]
 
     def _current_ports(self) -> List[int]:
         """Snapshot of listening dev-server ports via the wired provider. Never

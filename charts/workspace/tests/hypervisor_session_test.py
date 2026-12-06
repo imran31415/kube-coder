@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import hypervisor_session as hs  # noqa: E402
+import hypervisor_ports  # noqa: E402
 import wait_guard  # noqa: E402
 from envassert import assert_env_lacks  # noqa: E402
 
@@ -2268,8 +2269,7 @@ class WatcherPortTest(WatcherTestBase):
         # warm-up) fires once it answers with a page, on that port.
         ports = set()
         kinds = {5173: 'tcp'}
-        self.mgr.set_ports_provider(lambda: sorted(ports))
-        self.mgr.set_port_kind_provider(kinds.get)
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=kinds.get)
         got = []
         self.mgr._deliver_embed = lambda tid, w: (
             got.append(w.get('detected_port')) or True)
@@ -2285,8 +2285,7 @@ class WatcherPortTest(WatcherTestBase):
     def test_prefers_a_larger_new_port_that_serves_a_page(self):
         ports = set()
         kinds = {3000: 'http', 5173: 'web'}
-        self.mgr.set_ports_provider(lambda: sorted(ports))
-        self.mgr.set_port_kind_provider(kinds.get)
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=kinds.get)
         got = []
         self.mgr._deliver_embed = lambda tid, w: (
             got.append(w.get('detected_port')) or True)
@@ -2299,8 +2298,7 @@ class WatcherPortTest(WatcherTestBase):
         # An API-only Build never serves a page: it still gets its preview,
         # WATCH_PORT_SETTLE after the port first appeared.
         ports = set()
-        self.mgr.set_ports_provider(lambda: sorted(ports))
-        self.mgr.set_port_kind_provider(lambda p: 'http')
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=lambda p: 'http')
         got = []
         self.mgr._deliver_embed = lambda tid, w: (
             got.append(w.get('detected_port')) or True)
@@ -2308,16 +2306,15 @@ class WatcherPortTest(WatcherTestBase):
         ports.update({8000, 9000})
         first = self.now + w['interval']
         self.mgr.tick(now=first)
-        self.mgr.tick(now=first + hs.WATCH_PORT_SETTLE - 1)
+        self.mgr.tick(now=first + hypervisor_ports.WATCH_PORT_SETTLE - 1)
         self.assertEqual(self._states(), ['armed'])
-        self.mgr.tick(now=first + hs.WATCH_PORT_SETTLE + w['interval'])
+        self.mgr.tick(now=first + hypervisor_ports.WATCH_PORT_SETTLE + w['interval'])
         self.assertEqual(self._states(), ['delivered'])
         self.assertEqual(got, [8000])
 
     def test_a_failing_page_check_still_fires_after_the_settle_window(self):
         ports = set()
-        self.mgr.set_ports_provider(lambda: sorted(ports))
-        self.mgr.set_port_kind_provider(mock.Mock(side_effect=OSError('boom')))
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=mock.Mock(side_effect=OSError('boom')))
         got = []
         self.mgr._deliver_embed = lambda tid, w: (
             got.append(w.get('detected_port')) or True)
@@ -2325,7 +2322,7 @@ class WatcherPortTest(WatcherTestBase):
         ports.add(4000)
         self.mgr.tick(now=self.now + w['interval'])
         self.assertEqual(self._states(), ['armed'])
-        self.mgr.tick(now=self.now + w['interval'] + hs.WATCH_PORT_SETTLE)
+        self.mgr.tick(now=self.now + w['interval'] + hypervisor_ports.WATCH_PORT_SETTLE)
         self.assertEqual(got, [4000])
 
     def test_missing_provider_never_fires(self):

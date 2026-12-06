@@ -599,17 +599,11 @@ class AppProbeTests(unittest.TestCase):
     # --- port watcher source (#997) ---
 
     def _watch_ports(self, listeners, owner_pids):
-        real_info = app_probe.process_info
         probe = mock.Mock(side_effect=AssertionError('watch_ports must not probe'))
-        with mock.patch.object(server.AppsManager, 'parse_listen_ports',
-                               staticmethod(lambda: listeners)), \
-                mock.patch.object(server.AppsManager, 'socket_owner_pids',
-                                  staticmethod(owner_pids)), \
-                mock.patch.object(app_probe, 'probe', probe), \
-                mock.patch.object(app_probe, 'process_info',
-                                  lambda pid, proc_root='/proc':
-                                  real_info(pid, self.proc)):
-            ports = server.AppsManager.watch_ports()
+        with mock.patch.object(app_probe, 'probe', probe):
+            ports = app_probe.watch_ports(listeners, owner_pids,
+                                          server.AppsManager.INTERNAL_PORTS,
+                                          proc_root=self.proc)
         probe.assert_not_called()
         return ports
 
@@ -642,16 +636,19 @@ class AppProbeTests(unittest.TestCase):
         self.assertEqual(ports, [5173])
 
     def test_page_kind_probes_the_listening_address_uncached(self):
-        listeners = staticmethod(lambda: [
-            {'port': 5173, 'addr': '::1', 'inode': 51}])
+        listeners = [{'port': 5173, 'addr': '::1', 'inode': 51}]
         probe = mock.Mock(side_effect=['tcp', 'web'])
-        with mock.patch.object(server.AppsManager, 'parse_listen_ports', listeners), \
-                mock.patch.object(app_probe, 'probe', probe):
-            self.assertEqual(server.AppsManager.page_kind(5173), 'tcp')
-            self.assertEqual(server.AppsManager.page_kind(5173), 'web')
-            self.assertIsNone(server.AppsManager.page_kind(3000))
+        with mock.patch.object(app_probe, 'probe', probe):
+            self.assertEqual(app_probe.page_kind(5173, listeners), 'tcp')
+            self.assertEqual(app_probe.page_kind(5173, listeners), 'web')
+            self.assertIsNone(app_probe.page_kind(3000, listeners))
         probe.assert_called_with(5173, '::1')
         self.assertEqual(probe.call_count, 2)
+
+    def test_page_kind_sees_a_real_page(self):
+        port = self._serve()
+        self.assertEqual(app_probe.page_kind(
+            port, [{'port': port, 'addr': '127.0.0.1'}]), 'web')
 
 
 #: `docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}'`, in the shapes
