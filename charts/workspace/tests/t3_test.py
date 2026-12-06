@@ -4,7 +4,9 @@ import http.server
 import json
 import os
 import re
+import shutil
 import socketserver
+import subprocess
 import sys
 import threading
 import unittest
@@ -204,6 +206,76 @@ class T3IntegrationTest(unittest.TestCase):
         self.assertRegex(df, r'ARG T3_VERSION=\d+\.\d+\.\d+')
         self.assertRegex(df, r'ARG T3_SHA256_AMD64=[0-9a-f]{64}')
         self.assertRegex(df, r'ARG T3_SHA256_ARM64=[0-9a-f]{64}')
+
+
+_SHIM_HARNESS = r"""
+const vm = require('vm');
+const code = require('fs').readFileSync(0, 'utf8');
+function run(pathname, calls) {
+  const out = [];
+  class WS { constructor(u) { out.push(u); } }
+  const ctx = {
+    location: {pathname, host: 'ws.example.test', protocol: 'https:',
+               origin: 'https://ws.example.test'},
+    navigator: {sendBeacon: (u) => { out.push('beacon:' + u); return true; }},
+    fetch: (u) => { out.push('fetch:' + u); },
+    XMLHttpRequest: function () {}, WebSocket: WS, EventSource: null,
+    Request: function (u) { this.url = u; },
+    document: {createElement: () => ({})}, Node: function () {},
+  };
+  ctx.XMLHttpRequest.prototype.open = function () {};
+  ctx.Node.prototype.appendChild = function () {};
+  ctx.Node.prototype.insertBefore = function () {};
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  calls(ctx);
+  return out;
+}
+console.log(JSON.stringify({
+  t3: run('/oauth/api/t3-proxy/', (w) => {
+    new w.WebSocket('wss://ws.example.test/ws?clientSurface=web');
+    new w.WebSocket('/ws');
+    new w.WebSocket('wss://ws.example.test/oauth/api/t3-proxy/ws');
+    new w.WebSocket('wss://elsewhere.test/ws');
+    w.navigator.sendBeacon('https://ws.example.test/api/observability/v1/traces');
+  }),
+  app: run('/oauth/api/app-proxy/3000/', (w) => {
+    new w.WebSocket('wss://ws.example.test/_next/webpack-hmr');
+    new w.WebSocket('wss://ws.example.test/oauth/api/app-proxy/3000/ws');
+    new w.WebSocket('ws://localhost:8086/sock');
+  }),
+}));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'node is not installed')
+class ProxyShimWebSocketTest(unittest.TestCase):
+    """Runs the injected shim in node. T3 Code opens wss://<host>/ws from
+    location.host -- a same-origin ABSOLUTE URL the shim used to pass through,
+    so the socket hit the site root and T3 sat at "Still connecting"."""
+
+    def test_same_origin_absolute_websocket_urls_are_proxied(self):
+        js = srv.BrowserHandler._APP_PROXY_SHIM.decode()
+        js = js.replace('<script>', '').replace('</script>', '')
+        proc = subprocess.run(['node', '-e', _SHIM_HARNESS], input=js,
+                              capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        got = json.loads(proc.stdout)
+        base = 'wss://ws.example.test/oauth/api/t3-proxy'
+        self.assertEqual(got['t3'], [
+            base + '/ws?clientSurface=web',
+            base + '/ws',
+            base + '/ws',                       # already proxied: untouched
+            'wss://elsewhere.test/ws',          # other origin: untouched
+            'beacon:/oauth/api/t3-proxy/api/observability/v1/traces',
+        ])
+        app = 'wss://ws.example.test/oauth/api/app-proxy'
+        self.assertEqual(got['app'], [
+            app + '/3000/_next/webpack-hmr',
+            app + '/3000/ws',
+            app + '/8086/sock',
+        ])
 
 
 if __name__ == '__main__':
