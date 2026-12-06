@@ -150,6 +150,47 @@ class TaskRoutes:
             return
         self.send_json(tt.task_activity_payload(meta, task_dir, tu.is_instrumented))
 
+    def handle_claude_report_outcome(self):
+        """Record a Build's structured outcome report and cross-check it against
+        tool_trace.jsonl (#951)."""
+        if self._readonly_block():
+            return
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        result, err, status = handlers.server.ClaudeTaskManager.record_outcome(
+            self._claude_task_id, data)
+        if err:
+            self.send_json({'error': err}, status)
+            return
+        self.send_json(result)
+
+    def handle_claude_override_outcome(self):
+        """Record a human review override on a Build's outcome (#951)."""
+        if self._readonly_block():
+            return
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        actor = self._memory_actor() if hasattr(self, '_memory_actor') else 'human'
+        reason = str((data or {}).get('reason') or '').strip()
+        result, err, status = handlers.server.ClaudeTaskManager.override_outcome(
+            self._claude_task_id, actor=actor, reason=reason)
+        if err:
+            self.send_json({'error': err}, status)
+            return
+        self.send_json(result)
+
     def handle_claude_stream_output(self):
         """Server-Sent Events stream of a task's rendered tmux output.
 
@@ -1026,6 +1067,10 @@ ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/scroll-mode$'),
            'handle_claude_scroll_mode', sets='_claude_task_id')
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/key$'),
            'handle_claude_send_key', sets='_claude_task_id')
+ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/outcome/override$'),
+           'handle_claude_override_outcome', sets='_claude_task_id')
+ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/outcome$'),
+           'handle_claude_report_outcome', sets='_claude_task_id')
 # Build publishing (#710): publish, prepare a review, save the draft, retry an
 # operation. PATCH saves the draft too, below.
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish$'),

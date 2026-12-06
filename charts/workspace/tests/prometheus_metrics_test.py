@@ -681,7 +681,7 @@ class CardinalityTests(unittest.TestCase):
     #: and `decision` come from boards.review.DISPOSITIONS and
     #: BoardMetricsManager.DECISION_STATES, both fixed tuples.
     ALLOWED = {'scope', 'class', 'model', 'coverage', 'status', 'outcome',
-               'section', 'board', 'disposition', 'decision'}
+               'section', 'board', 'disposition', 'decision', 'label'}
 
     def setUp(self):
         self.p = _parsed()
@@ -722,6 +722,7 @@ class MetricTypeTests(unittest.TestCase):
                     'memory_embeddings_worker_up', 'metrics_collector_up',
                     'board_dispositions', 'board_decisions',
                     'board_approval_rate', 'board_review_open',
+                    'task_outcomes', 'task_failures',
                     'upload_storage_used_bytes', 'upload_storage_quota_bytes')
 
     #: Incremented in memory as the event happens, so monotonic for the life of

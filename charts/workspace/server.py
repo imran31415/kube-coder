@@ -273,6 +273,14 @@ except Exception as _tt_import_err:
     _TOOL_TRACE_AVAILABLE = False
     legacy_log('workspace', f'[tool-trace] import failed: {_tt_import_err}', file=sys.stderr)
 
+try:
+    import task_outcome as to
+    _TASK_OUTCOME_AVAILABLE = True
+except Exception as _to_import_err:
+    to = None  # type: ignore
+    _TASK_OUTCOME_AVAILABLE = False
+    legacy_log('workspace', f'[task-outcome] import failed: {_to_import_err}', file=sys.stderr)
+
 # gateway: the Conversation Gateway (issue #306) — chat with the Hypervisor from
 # outside the app over a channel (WhatsApp first). Channel-agnostic core here;
 # the WhatsApp adapter lives in adapters/whatsapp.py. Same colocated-package
@@ -1742,6 +1750,16 @@ class PrometheusMetricsCollector:
             'costs no tmux calls. Statuses outside the known set fold into '
             '"unknown" rather than minting a series.',
             [({'status': s}, n) for s, n in counts.items()])
+        if _TASK_OUTCOME_AVAILABLE:
+            outcomes, failures = to.outcome_metrics(metas)
+            exp.gauge(
+                cls.PREFIX + 'task_outcomes',
+                'Build tasks by deterministic verification outcome label (#951).',
+                [({'label': k}, n) for k, n in outcomes.items()])
+            exp.gauge(
+                cls.PREFIX + 'task_failures',
+                'Failed Build tasks by classified failure cause (#951).',
+                [({'class': k}, n) for k, n in failures.items()])
         return True
 
     # ── completion hooks ──────────────────────────────────────────────────
@@ -3985,6 +4003,12 @@ class ClaudeTaskManager:
                     'trace': (tt.trace_view(meta, tu.is_instrumented)
                               if (_TOOL_TRACE_AVAILABLE and _TOKEN_USAGE_AVAILABLE) else None),
                     'privileged_ops': list(meta.get('privileged_ops') or []),
+                    'outcome': (to.evaluate_outcome(meta, tt.load_trace(task_dir) if _TOOL_TRACE_AVAILABLE else None)
+                                if _TASK_OUTCOME_AVAILABLE else meta.get('outcome')),
+                    'failure_class': (meta.get('failure_class')
+                                      or (to.classify_server_failure(meta)
+                                          if (_TASK_OUTCOME_AVAILABLE and meta.get('status') in task_status.FAILED_STATUSES)
+                                          else None)),
                 }
                 # Waiting Builds only, so every other row is unchanged.
                 if meta.get('waiting_reason'):
@@ -4160,7 +4184,8 @@ class ClaudeTaskManager:
 
         _, moved = ClaudeTaskManager._transition(
             task_dir, 'error', guard=still_undelivered, at=failed_at,
-            fields={'error': reason, 'prompt_undelivered_reaped_at': failed_at},
+            fields={'error': reason, 'prompt_undelivered_reaped_at': failed_at,
+                    'failure_class': 'harness'},
             end_session=True)
         if not moved:
             return False
@@ -4637,6 +4662,11 @@ class ClaudeTaskManager:
             meta['trace'] = tt.trace_view(meta, tu.is_instrumented)
         meta['auto_approve'] = bool(meta.get('auto_approve'))
         meta['privileged_ops'] = list(meta.get('privileged_ops') or [])
+        if _TASK_OUTCOME_AVAILABLE:
+            meta['outcome'] = to.evaluate_outcome(
+                meta, tt.load_trace(task_dir) if _TOOL_TRACE_AVAILABLE else None)
+            if not meta.get('failure_class') and meta.get('status') in task_status.FAILED_STATUSES:
+                meta['failure_class'] = to.classify_server_failure(meta)
 
         # Get recent output from live tmux pane or fallback to log file
         recent_output = ''
@@ -5109,7 +5139,8 @@ class ClaudeTaskManager:
             return None
 
         updated, moved = ClaudeTaskManager._transition(
-            task_dir, 'killed', end_session=True)
+            task_dir, 'killed', end_session=True,
+            fields={'failure_class': 'intervention'})
         if updated is not None and not moved:
             # Already finished: nothing about the record changes. The kill is
             # still attempted, because status is written first and a crash
@@ -5292,10 +5323,29 @@ class ClaudeTaskManager:
     def _fail_launch(task_dir, meta, error):
         """tmux refused the session. Returns the task as it now stands."""
         updated, _ = ClaudeTaskManager._transition(
-            task_dir, 'error', fields={'error': error})
+            task_dir, 'error', fields={'error': error, 'failure_class': 'tool'})
         if updated is None:   # the task dir went away under the launch
-            return {**meta, 'status': 'error', 'error': error}
+            return {**meta, 'status': 'error', 'error': error, 'failure_class': 'tool'}
         return updated
+
+    @staticmethod
+    def record_outcome(task_id, payload):
+        if not _TASK_OUTCOME_AVAILABLE:
+            return None, 'task_outcome unavailable', 503
+        return to.record_outcome_on_disk(
+            ClaudeTaskManager.TASKS_DIR, task_id, payload,
+            atomic_update_meta=ClaudeTaskManager._atomic_update_meta,
+            ingest_fn=ClaudeTaskManager.ingest_usage,
+            load_trace_fn=tt.load_trace if _TOOL_TRACE_AVAILABLE else None)
+
+    @staticmethod
+    def override_outcome(task_id, actor='human', reason=''):
+        if not _TASK_OUTCOME_AVAILABLE:
+            return None, 'task_outcome unavailable', 503
+        return to.override_outcome_on_disk(
+            ClaudeTaskManager.TASKS_DIR, task_id, actor=actor, reason=reason,
+            atomic_update_meta=ClaudeTaskManager._atomic_update_meta,
+            load_trace_fn=tt.load_trace if _TOOL_TRACE_AVAILABLE else None)
 
     @staticmethod
     def _api_key_to_reject():
@@ -6829,24 +6879,21 @@ class ClaudeTaskManager:
             wiped = bool(boot) and bool(task_boot) and task_boot != boot
             fields = {}
             if exit_code is not None and exit_code != 0:
-                to = 'error'
+                to_status = 'error'
                 fields['error'] = f'agent exited with code {exit_code}'
+                fields['failure_class'] = 'tool'
             elif exit_code is None and wiped:
-                to = 'terminated'
-                # `termination_reason` is why it ended, for an orchestrator
-                # deciding whether to recover. Its `terminated_at` is separate from
-                # `finished_at` in meaning because a terminated task did not finish
-                # -- this is when we NOTICED, which is boot time, not the moment
-                # the work stopped.
+                to_status = 'terminated'
                 fields['termination_reason'] = 'pod_restart'
+                fields['failure_class'] = 'infra'
             else:
-                to = 'completed'
+                to_status = 'completed'
                 if exit_code is None:
                     fields['exit_code_missing'] = True
             if exit_code is not None:
                 fields['exit_code'] = exit_code
             updated, _ = ClaudeTaskManager._transition(
-                task_dir, to, fields=fields or None)
+                task_dir, to_status, fields=fields or None)
             ClaudeTaskManager._adopt_meta(meta, updated)
             return
 
@@ -11903,6 +11950,12 @@ class BoardReviewManager:
         # make an auto-settled item (nothing staged, so no human ever saw it)
         # look like an approval and inflate the rate.
         cls._log_decision(cfg['id'], record, state='reported')
+        if _TASK_OUTCOME_AVAILABLE and task_id:
+            to.record_disposition_outcome(
+                ClaudeTaskManager.TASKS_DIR, task_id, disposition,
+                reason=reason, evidence=evidence,
+                atomic_update_meta=ClaudeTaskManager._atomic_update_meta,
+                load_trace_fn=tt.load_trace if _TOOL_TRACE_AVAILABLE else None)
         record = cls._maybe_ask_on_source(cfg, item, record,
                                           run_id=run_id, task_id=task_id)
         cls._notify_if_waiting(cfg, record)
@@ -16727,34 +16780,14 @@ def _mc_evidence_from_log(text):
 
 
 def _mc_is_reviewable(card):
-    """True when a finished card is work waiting for a human to merge it.
-
-    A build that succeeded AND left a pull request behind is not 'done' in any
-    sense the user cares about — the agent is finished, the work is not. It
-    gets its own column so it stops being buried among the genuinely closed.
-
-    Derived purely from the evidence chips `_mc_evidence_from_log` already
-    parsed off the output tail, so this costs nothing in a queue polled every
-    ten seconds. That cheapness has a price, and it is worth stating plainly:
-
-      * The tail is bounded (_MC_TAIL_BYTES). A build that opens its PR early
-        and then runs a chatty test suite pushes the URL out of the window,
-        and the card stays in Done. A miss, never a wrong answer.
-      * _MC_EV_PR_RE matches github.com pull URLs only.
-      * A worktree branch with commits but no PR never reaches Review.
-
-    If those misses start to bite, widen the tail for the PR scan specifically
-    before reaching for a git call — `git rev-list` against every finished
-    task's base is a per-poll cost this endpoint should not take on.
-    """
+    """True when a finished card has a PR chip and a verified outcome (or human
+    override), with no red log evidence (#951)."""
+    if _TASK_OUTCOME_AVAILABLE:
+        return to.is_reviewable_outcome(card)
     outcome = card.get('outcome') or {}
-    if not outcome.get('ok'):
-        # A failed or killed build needs a look, not a merge. It stays in Done.
-        return False
-    return any(
+    return bool(outcome.get('ok')) and any(
         chip.get('link') and str(chip.get('label', '')).startswith('PR #')
-        for chip in card.get('evidence') or ()
-    )
+        for chip in card.get('evidence') or ())
 
 
 def _mc_headline_from_events(events_path, fallback=''):
@@ -16889,21 +16922,11 @@ def _mc_task_card(meta, task_dir, now):
         except (OSError, subprocess.SubprocessError):
             pass
     elif state == 'done':
-        if status == 'completed':
+        if _TASK_OUTCOME_AVAILABLE:
+            rows = tt.load_trace(task_dir) if _TOOL_TRACE_AVAILABLE else None
+            card['outcome'] = to.evaluate_outcome(meta, rows)
+        elif status == 'completed':
             card['outcome'] = {'ok': True, 'detail': 'completed'}
-        elif status == 'killed':
-            card['outcome'] = {'ok': False, 'detail': 'killed'}
-        elif status == 'terminated':
-            card['outcome'] = {'ok': False, 'detail': 'terminated by restart'}
-        elif status == task_status.PARKED:
-            # Its idle session was closed and it can be resumed (#928):
-            # neither a result nor a failure, so no outcome line at all.
-            card['outcome'] = None
-        else:
-            exit_code = meta.get('exit_code')
-            detail = ('error' if exit_code in (None, '')
-                      else f'error · exit {exit_code}')
-            card['outcome'] = {'ok': False, 'detail': detail}
         if _mc_is_reviewable(card):
             card['state'] = 'review'
     return card

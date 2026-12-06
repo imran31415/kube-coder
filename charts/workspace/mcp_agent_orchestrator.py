@@ -54,6 +54,16 @@ try:
 except ImportError:  # pragma: no cover - ships beside this file
     devcontainer = None
 
+try:
+    import task_outcome
+except ImportError:  # pragma: no cover - ships beside this file
+    task_outcome = None
+
+try:
+    import tool_trace
+except ImportError:  # pragma: no cover - ships beside this file
+    tool_trace = None
+
 # ───────────────────────────────────────────────────────────────────────────
 # Constants
 # ───────────────────────────────────────────────────────────────────────────
@@ -890,6 +900,48 @@ def _tool_kill_agent(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _tool_report_outcome(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Record a Build's structured outcome report and cross-check it against
+    the Build's tool trace (#951)."""
+    if task_outcome is None:
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'task_outcome module unavailable'}]}
+    if not isinstance(args, dict):
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'arguments must be an object'}]}
+    task_id = str(args.get('task_id') or os.environ.get('KC_TASK_ID') or '').strip()
+    if not task_id or '/' in task_id or '\\' in task_id or '..' in task_id:
+        return {'isError': True, 'content': [{'type': 'text', 'text': 'task_id is required (or run inside a Build with KC_TASK_ID set)'}]}
+    task_dir = os.path.join(TASKS_DIR, task_id)
+    if not os.path.isfile(_meta_path(task_dir)):
+        return {'isError': True, 'content': [{'type': 'text', 'text': f'Task not found: {task_id}'}]}
+    try:
+        report = task_outcome.validate_report(args)
+    except task_outcome.OutcomeError as e:
+        return {'isError': True, 'content': [{'type': 'text', 'text': e.detail}]}
+
+    rows = tool_trace.load_trace(task_dir) if tool_trace is not None else []
+    evaluated: Dict[str, Any] = {}
+
+    def mutate(m):
+        m['outcome_report'] = report
+        if report.get('failure_class'):
+            m['failure_class'] = report['failure_class']
+        out = task_outcome.evaluate_outcome(m, rows)
+        if out is not None:
+            m['outcome'] = out
+            evaluated.update(out)
+
+    updated = _update_meta(task_dir, mutate)
+    if updated is None:
+        return {'isError': True, 'content': [{'type': 'text', 'text': f'Failed to update task {task_id}'}]}
+    return {
+        'content': [{'type': 'text', 'text': json.dumps({
+            'task_id': task_id,
+            'outcome': updated.get('outcome') or evaluated,
+            'outcome_report': report,
+        })}],
+    }
+
+
 # ───────────────────────────────────────────────────────────────────────────
 # Tool registry
 # ───────────────────────────────────────────────────────────────────────────
@@ -1044,6 +1096,55 @@ TOOLS: Dict[str, Any] = {
                     'task_id': {'type': 'string', 'description': 'The task ID from spawn_agent'},
                 },
                 'required': ['task_id'],
+            },
+        },
+    },
+    'report_outcome': {
+        'handler': _tool_report_outcome,
+        'schema': {
+            'name': 'report_outcome',
+            'description': 'Report the structured verification outcome of this Build '
+                           '(defaults to $KC_TASK_ID). The server deterministically '
+                           'cross-checks claimed checks against tool_trace.jsonl after '
+                           'the last edit. failure_class and attribution are required '
+                           'whenever claim != "done".',
+            'inputSchema': {
+                'type': 'object',
+                'properties': {
+                    'task_id': {'type': 'string', 'description': 'Build task ID (defaults to $KC_TASK_ID)'},
+                    'claim': {'type': 'string', 'enum': ['done', 'partial', 'blocked', 'failed']},
+                    'requirements': {
+                        'type': 'array',
+                        'items': {
+                            'type': 'object',
+                            'properties': {
+                                'text': {'type': 'string'},
+                                'evidence': {'type': 'array', 'items': {'type': 'string'}},
+                                'status': {'type': 'string', 'enum': ['met', 'unmet', 'unverified']},
+                            },
+                            'required': ['text', 'status'],
+                        },
+                    },
+                    'checks': {
+                        'type': 'array',
+                        'items': {
+                            'type': 'object',
+                            'properties': {
+                                'cmd': {'type': 'string'},
+                                'exit_code': {'type': ['integer', 'null']},
+                                'timed_out': {'type': 'boolean'},
+                            },
+                            'required': ['cmd'],
+                        },
+                    },
+                    'limitations': {'type': 'array', 'items': {'type': 'string'}},
+                    'failure_class': {
+                        'type': 'string',
+                        'enum': ['context', 'tool', 'feedback', 'verify', 'recovery', 'entropy', 'model', 'unknown'],
+                    },
+                    'attribution': {'type': 'string', 'description': 'Required when claim != done: observed X, expected Y, because Z'},
+                },
+                'required': ['claim'],
             },
         },
     },

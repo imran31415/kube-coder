@@ -136,12 +136,18 @@ class MissionControlQueueTests(unittest.TestCase):
         self.assertEqual(len(card['waiting_prompt']['options']), 3)
         self.assertIsNotNone(card['waiting_since'])
 
-    def test_completed_build_goes_to_done_with_ok_outcome(self):
+    def _verified_override(self):
+        return {'by': 'tester', 'at': time.time() - 60, 'reason': 'verified'}
+
+    def test_completed_build_goes_to_done_with_unverified_outcome(self):
+        """A Build that ended without report_outcome is unverified (#951)."""
         self._write_task('t_ok', status='completed',
                          finished_at=time.time() - 300)
         card = self._card(self._queue(), 'build:t_ok')
         self.assertEqual(card['state'], 'done')
-        self.assertEqual(card['outcome'], {'ok': True, 'detail': 'completed'})
+        self.assertEqual(card['outcome']['label'], 'unverified_success')
+        self.assertFalse(card['outcome']['ok'])
+        self.assertEqual(card['outcome']['detail'], 'unverified')
 
     def test_error_and_killed_go_to_done_with_bad_outcome(self):
         self._write_task('t_err', status='error', exit_code=1,
@@ -151,26 +157,31 @@ class MissionControlQueueTests(unittest.TestCase):
         result = self._queue()
         err = self._card(result, 'build:t_err')
         self.assertEqual(err['state'], 'done')
-        self.assertEqual(err['outcome'], {'ok': False, 'detail': 'error · exit 1'})
+        self.assertEqual(err['outcome']['label'], 'failed')
+        self.assertEqual(err['outcome']['failure_class'], 'tool')
+        self.assertEqual(err['outcome']['detail'], 'failed · tool · exit 1')
+        self.assertFalse(err['outcome']['ok'])
         kill = self._card(result, 'build:t_kill')
         self.assertEqual(kill['state'], 'done')
         self.assertFalse(kill['outcome']['ok'])
+        self.assertEqual(kill['outcome']['failure_class'], 'intervention')
 
     # ── review column ────────────────────────────────────────────────────
 
     def test_completed_build_with_a_pr_goes_to_review(self):
-        """Succeeded and left a PR behind: done for the agent, not for you."""
+        """Verified (or human-overridden) Build that left a PR goes to Review (#951)."""
         self._write_task('t_pr', status='completed',
                          finished_at=time.time() - 300,
+                         outcome_override=self._verified_override(),
                          output='opened https://github.com/o/r/pull/431\n')
         card = self._card(self._queue(), 'build:t_pr')
         self.assertEqual(card['state'], 'review')
-        # The outcome is untouched — Review is a bucket, not a verdict.
-        self.assertEqual(card['outcome'], {'ok': True, 'detail': 'completed'})
+        self.assertEqual(card['outcome']['label'], 'unverified_success')
 
     def test_completed_build_without_a_pr_stays_done(self):
         self._write_task('t_nopr', status='completed',
                          finished_at=time.time() - 300,
+                         outcome_override=self._verified_override(),
                          output=' Tests  449 passed (449)\n')
         self.assertEqual(self._card(self._queue(), 'build:t_nopr')['state'],
                          'done')
@@ -194,6 +205,7 @@ class MissionControlQueueTests(unittest.TestCase):
         """Only a PR chip counts — an issue or commit URL is not a merge."""
         self._write_task('t_issue', status='completed',
                          finished_at=time.time() - 300,
+                         outcome_override=self._verified_override(),
                          output='see https://github.com/o/r/issues/431\n')
         self.assertEqual(self._card(self._queue(), 'build:t_issue')['state'],
                          'done')
@@ -203,6 +215,7 @@ class MissionControlQueueTests(unittest.TestCase):
         self._write_task('t_s_wait', status='waiting-for-input')
         self._write_task('t_s_rev', status='completed',
                          finished_at=time.time() - 300,
+                         outcome_override=self._verified_override(),
                          output='https://github.com/o/r/pull/1\n')
         self._write_task('t_s_done', status='completed',
                          finished_at=time.time() - 300)
@@ -213,6 +226,7 @@ class MissionControlQueueTests(unittest.TestCase):
         """Promoting a card to Review must not make the day's tally drop."""
         self._write_task('t_p_rev', status='completed',
                          finished_at=time.time() - 300,
+                         outcome_override=self._verified_override(),
                          output='https://github.com/o/r/pull/2\n')
         self._write_task('t_p_done', status='completed',
                          finished_at=time.time() - 300)
@@ -442,8 +456,8 @@ class MissionControlCardDetailTests(MissionControlQueueTests):
         start, spawn, end = detail['timeline']
         self.assertEqual(start['detail'], 'prompt for t_par')
         self.assertEqual(spawn['link'], 'subagent:t_kid')
-        self.assertEqual(end['text'], 'completed')
-        self.assertEqual(end['status'], 'ok')
+        self.assertEqual(end['text'], 'unverified')
+        self.assertEqual(end['status'], 'error')
         self.assertIn('All tests green', detail['output_tail'])
 
     def test_waiting_task_detail_surfaces_question_on_timeline(self):
