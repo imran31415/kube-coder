@@ -4,6 +4,7 @@ from observability_http import ObservedHTTP
 from observability_metrics import ProcessCounters, REGISTRY
 from observability_logging import problem
 import metrics_listener
+import poll_cache
 import http.server
 import html
 import subprocess
@@ -1081,33 +1082,14 @@ _check_safety_invariants()
 class MetricsCollector:
     """Collects system metrics from /proc filesystem and os.statvfs"""
 
+    # CPU % as the delta since the last poll, no 500 ms sleep per request.
+    _cpu = poll_cache.CpuSampler(lambda: poll_cache.read_proc_cpu_times())
+
     @staticmethod
     def get_cpu_usage():
         """Get CPU usage percentage using /proc/stat"""
         try:
-            def read_cpu_times():
-                with open('/proc/stat', 'r') as f:
-                    line = f.readline()
-                    parts = line.split()
-                    # cpu user nice system idle iowait irq softirq steal guest guest_nice
-                    if parts[0] == 'cpu':
-                        times = [int(x) for x in parts[1:]]
-                        idle = times[3] + times[4]  # idle + iowait
-                        total = sum(times)
-                        return idle, total
-                return 0, 0
-
-            idle1, total1 = read_cpu_times()
-            time.sleep(0.5)
-            idle2, total2 = read_cpu_times()
-
-            idle_delta = idle2 - idle1
-            total_delta = total2 - total1
-
-            if total_delta == 0:
-                usage_percent = 0.0
-            else:
-                usage_percent = ((total_delta - idle_delta) / total_delta) * 100
+            usage_percent = MetricsCollector._cpu.percent()
 
             # Count CPU cores
             cores = 0
@@ -1248,7 +1230,8 @@ class MetricsCollector:
             # Product-usage metrics (#363) — a SEPARATE section from the system
             # cpu/memory/disk above. NB: this 'product.memory' is the knowledge
             # store's recall counts, NOT RAM (which is the top-level 'memory').
-            'product': ProductMetricsCollector.get_product_metrics(),
+            'product': ProductMetricsCollector._poll_cache.get_or_compute(
+                lambda: ProductMetricsCollector.get_product_metrics()),
         }
 
 
@@ -1263,6 +1246,8 @@ class ProductMetricsCollector:
     section to zeros/empty rather than failing the whole /metrics response."""
 
     RECALL_TOP_N = 10
+    # The /metrics poll re-read ~600 task/thread files per call; reuse for 5 s.
+    _poll_cache = poll_cache.StampedCache('KC_PRODUCT_METRICS_TTL', 5)
 
     @staticmethod
     def _with_build_tokens(tokens, task_metas=None):
@@ -1376,8 +1361,8 @@ class PrometheusMetricsCollector:
     hypervisor thread, and one indexed `COUNT(*)` on the embedding queue. That
     is the same work the JSON `/metrics` already does on every dashboard poll,
     as is the walk of the managed upload dirs, and the task scan is shared between the token and task sections rather than
-    run twice. Deliberately excluded: CPU utilisation (`get_cpu_usage` sleeps
-    500 ms to difference /proc/stat — unacceptable in a scrape) and RAM/disk
+    run twice. Deliberately excluded: CPU utilisation (`get_cpu_usage` diffs
+    /proc/stat against the last poll, or sleeps 100 ms for one) and RAM/disk
     (kubelet and cAdvisor already export both, per container and per PVC).
     Also excluded: memory recall counts and skill invocations, whose natural
     label is a key/skill name — unbounded.
@@ -1844,6 +1829,7 @@ class GitHubManager:
             f.write(mode + '\n')
         os.chmod(GitHubManager.AUTH_MODE_FILE, 0o600)
         GitHubManager._apply_auth_mode(mode)
+        GitHubManager._gh_cache.invalidate()
         return GitHubManager.get_full_status()
 
     # ── Browser-less "Connect GitHub" web login (issue #303) ──────────────
@@ -1875,8 +1861,9 @@ class GitHubManager:
 
     @staticmethod
     def cancel_web_login():
-        """Tear down the background login session (idempotent)."""
+        """Tear down the login session (idempotent); drops the gh status cache."""
         GitHubManager._tmux('kill-session', '-t', GitHubManager.WEB_LOGIN_SESSION)
+        GitHubManager._gh_cache.invalidate()
 
     @staticmethod
     def _capture_web_login_pane():
@@ -2051,8 +2038,21 @@ Host github.com
 
         return GitHubManager.get_ssh_status()
 
+    # `gh auth status` (~0.4 s) is reused for KC_GH_STATUS_TTL s, keyed on the
+    # files its answer depends on: mode file, App token (rewritten by the
+    # refresh daemon) and gh's hosts.yml (any `gh auth login`/`logout`).
+    _gh_cache = poll_cache.StampedCache('KC_GH_STATUS_TTL', 30)
+
     @staticmethod
-    def get_gh_cli_status():
+    def get_gh_cli_status(use_cache=False):
+        """`gh auth status`; only the polled full status passes use_cache."""
+        GM = GitHubManager
+        fp = poll_cache.file_fingerprint((GM.AUTH_MODE_FILE, GM.TOKEN_FILE,
+                                          os.path.join(GM.GH_CONFIG_DIR, 'hosts.yml')))
+        return GM._gh_cache.get_or_compute(GM._run_gh_cli_status, fp, use_cache)
+
+    @staticmethod
+    def _run_gh_cli_status():
         """Check gh CLI authentication status"""
         try:
             result = subprocess.run(
@@ -2137,7 +2137,7 @@ Host github.com
         """Get combined GitHub status"""
         return {
             'ssh': GitHubManager.get_ssh_status(),
-            'gh_cli': GitHubManager.get_gh_cli_status(),
+            'gh_cli': GitHubManager.get_gh_cli_status(use_cache=True),
             'git_config': GitHubManager.get_git_config(),
             'auth_mode': GitHubManager.get_auth_mode(),
             'app_available': GitHubManager.app_available(),
@@ -2739,7 +2739,7 @@ class WorktreeManager:
                 since = ClaudeTaskManager._idle_since(meta)
                 if since:
                     idle_seconds = max(0, int(now - since))
-            size_bytes = worktrees.dir_size_bytes(m['path'])
+            size_bytes = worktrees.dir_size_bytes(m['path'], stale_ok=True)
             if isinstance(size_bytes, int):
                 total_bytes += size_bytes
             kept_info = kept_by_path.get(m['path']) or {}
@@ -2762,7 +2762,7 @@ class WorktreeManager:
             })
         leftovers = []
         for o in worktrees.list_leftovers(cls.root(), min_age_s=cls.grace_s()):
-            lsize = worktrees.dir_size_bytes(o['path'])
+            lsize = worktrees.dir_size_bytes(o['path'], stale_ok=True)
             if isinstance(lsize, int):
                 total_bytes += lsize
             leftovers.append({

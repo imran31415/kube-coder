@@ -967,7 +967,10 @@ _STATUS_CACHE_MAX = 64
 
 _SIZE_CACHE = {}
 _SIZE_CACHE_LOCK = threading.Lock()
-_SIZE_CACHE_MAX = 256
+# Room for every worktree plus leftover on a busy PVC (a live pod had 238):
+# the stale-while-revalidate listing relies on entries surviving, and an
+# evicted entry would read as "size unknown". Each entry is a few dozen bytes.
+_SIZE_CACHE_MAX = 4096
 
 
 def _status_ttl():
@@ -1008,23 +1011,11 @@ def _walk_size_bytes(path):
     return total
 
 
-def dir_size_bytes(path, *, use_cache=True):
-    """Disk usage in bytes of directory `path`, or None if unavailable.
-
-    Uses `du -sk` with a short timeout and falls back to `os.scandir`. Cached
-    for KC_WT_SIZE_TTL (60s) so Settings polling does not repeatedly walk
-    large trees like `node_modules`.
-    """
-    real = _real(path)
+def _measure_size_bytes(real):
+    """Blocking measurement: `du -sk` with a short timeout, else a scandir
+    walk. None only when `real` is no longer a directory."""
     if not os.path.isdir(real):
         return None
-    ttl = _size_ttl()
-    now = time.monotonic()
-    if use_cache and ttl:
-        with _SIZE_CACHE_LOCK:
-            hit = _SIZE_CACHE.get(real)
-        if hit and now - hit[0] < ttl:
-            return hit[1]
     size = None
     try:
         proc = _RUN(['du', '-sk', real], capture_output=True, text=True,
@@ -1036,11 +1027,104 @@ def dir_size_bytes(path, *, use_cache=True):
         size = None
     if size is None:
         size = _walk_size_bytes(real)
+    return size
+
+
+def _store_size(real, now, size):
+    with _SIZE_CACHE_LOCK:
+        if real not in _SIZE_CACHE and len(_SIZE_CACHE) >= _SIZE_CACHE_MAX:
+            _SIZE_CACHE.pop(next(iter(_SIZE_CACHE)), None)
+        _SIZE_CACHE[real] = (now, size)
+
+
+# Stale-while-revalidate for `dir_size_bytes(..., stale_ok=True)`: paths whose
+# size is missing or expired are queued here and measured one at a time by a
+# single daemon thread, so a polled listing never waits on `du` and the refresh
+# never fans out across the pod's few cores. The thread exits when the queue
+# drains and is restarted by the next miss.
+_SIZE_REFRESH_QUEUE = []
+_SIZE_REFRESH_PENDING = set()
+_SIZE_REFRESH_THREAD = None
+
+
+def _size_refresh_worker():
+    global _SIZE_REFRESH_THREAD
+    while True:
+        with _SIZE_CACHE_LOCK:
+            if not _SIZE_REFRESH_QUEUE:
+                _SIZE_REFRESH_THREAD = None
+                return
+            real = _SIZE_REFRESH_QUEUE.pop(0)
+        try:
+            size = _measure_size_bytes(real)
+            if size is not None:
+                _store_size(real, time.monotonic(), size)
+        except Exception as e:  # pragma: no cover - never kill the worker
+            print(f'[worktrees] size refresh failed for {real}: {e}',
+                  file=sys.stderr)
+        finally:
+            with _SIZE_CACHE_LOCK:
+                _SIZE_REFRESH_PENDING.discard(real)
+
+
+def _schedule_size_refresh(real):
+    global _SIZE_REFRESH_THREAD
+    with _SIZE_CACHE_LOCK:
+        if real in _SIZE_REFRESH_PENDING:
+            return
+        _SIZE_REFRESH_PENDING.add(real)
+        _SIZE_REFRESH_QUEUE.append(real)
+        if _SIZE_REFRESH_THREAD is None:
+            t = threading.Thread(target=_size_refresh_worker,
+                                 name='kc-wt-size-refresh', daemon=True)
+            _SIZE_REFRESH_THREAD = t
+            t.start()
+
+
+def _wait_size_refresh(timeout=10.0):
+    """Block until queued size refreshes finish (tests and benchmarks)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with _SIZE_CACHE_LOCK:
+            t = _SIZE_REFRESH_THREAD
+        if t is None:
+            return True
+        t.join(max(0.0, deadline - time.monotonic()))
+    with _SIZE_CACHE_LOCK:
+        return _SIZE_REFRESH_THREAD is None
+
+
+def dir_size_bytes(path, *, use_cache=True, stale_ok=False):
+    """Disk usage in bytes of directory `path`, or None if unavailable.
+
+    Uses `du -sk` with a short timeout and falls back to `os.scandir`. Cached
+    for KC_WT_SIZE_TTL (60s) so Settings polling does not repeatedly walk
+    large trees like `node_modules`.
+
+    `stale_ok=True` never blocks: a fresh hit is returned as usual, an expired
+    one is returned as-is and re-measured in the background, and a path never
+    measured yet returns None (size unknown) while its first measurement runs
+    in the background. The cost is disk walking, not process spawn, so batching
+    or parallelising `du` barely helps; taking it off the request path does.
+    """
+    real = _real(path)
+    if not os.path.isdir(real):
+        return None
+    ttl = _size_ttl()
+    now = time.monotonic()
     if use_cache and ttl:
         with _SIZE_CACHE_LOCK:
-            if len(_SIZE_CACHE) >= _SIZE_CACHE_MAX:
-                _SIZE_CACHE.pop(next(iter(_SIZE_CACHE)), None)
-            _SIZE_CACHE[real] = (now, size)
+            hit = _SIZE_CACHE.get(real)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+        if stale_ok:
+            _schedule_size_refresh(real)
+            return hit[1] if hit else None
+    size = _measure_size_bytes(real)
+    if size is None:
+        return None
+    if use_cache and ttl:
+        _store_size(real, now, size)
     return size
 
 

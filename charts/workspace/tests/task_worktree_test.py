@@ -647,6 +647,11 @@ class WorktreeRouteTests(_IsolatedBase):
         self.live.add(active_task['tmux_session'])
 
         # GET /api/worktrees reports size_bytes, total_bytes, disk, and idle_seconds.
+        # Sizes are stale-while-revalidate: the first listing may report a
+        # size as unknown (None) while it is measured in the background.
+        status, listed = self.call('GET', '/api/worktrees')
+        self.assertEqual(status, 200)
+        worktrees._wait_size_refresh(10)
         status, listed = self.call('GET', '/api/worktrees')
         self.assertEqual(status, 200)
         self.assertGreater(listed['total_bytes'], 0)
