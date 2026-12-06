@@ -418,6 +418,10 @@ export const vncUrl = () =>
 export const vscodeUrl = (folder = '/home/dev') =>
   `${authPrefix()}/vscode/?folder=${encodeURIComponent(folder)}`;
 
+/** URL that opens T3 Code via server.py's authenticated /api/t3-proxy/ route
+ *  (auto-bootstraps a browser session cookie on first open). */
+export const t3Url = () => `${authPrefix()}/api/t3-proxy/`;
+
 /**
  * Tell the in-pod kiosk Chrome to navigate to localhost:<port>. The dashboard
  * never touches port-forwarding — the in-pod browser is already on the X

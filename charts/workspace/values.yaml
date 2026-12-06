@@ -627,6 +627,15 @@ ssh:
 codeServer:
   enabled: true
 
+# T3 Code (web UI & control plane for coding agents, MIT) is on by default.
+# Binds to 127.0.0.1:<port> only and is served through server.py's
+# authenticated /api/t3-proxy/ reverse proxy (never exposed on a raw pod
+# port), with automatic one-time session bootstrap. Set enabled=false to
+# skip the launch and hide the T3 tab from the dashboard.
+t3:
+  enabled: true
+  port: 3773
+
 # In-pod virtual-desktop browser stack (Xvfb + fluxbox + x11vnc + websockify)
 # is on by default. It backs the dashboard's "Launch browser" button and the
 # Preview pane's *Browser* mode (noVNC), plus any GUI app on DISPLAY=:99.

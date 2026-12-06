@@ -92,13 +92,20 @@ class SystemRoutes:
         terminal_status = self.check_service_health('localhost', 7681)
         browser_status = self.check_service_health('localhost', 6081)
         
+        services = {
+            'vscode': {'status': 'up' if vscode_status else 'down', 'port': 8080},
+            'terminal': {'status': 'up' if terminal_status else 'down', 'port': 7681},
+            'browser': {'status': 'up' if browser_status else 'down', 'port': 6081},
+        }
+        if handlers.server.T3_ENABLED and not handlers.server.READONLY_MODE:
+            t3_status = self.check_service_health('localhost', handlers.server.T3_PORT)
+            services['t3'] = {
+                'status': 'up' if t3_status else 'down',
+                'port': handlers.server.T3_PORT,
+            }
         health_data = {
             'status': 'healthy' if (terminal_status and browser_status) else 'degraded',
-            'services': {
-                'vscode': {'status': 'up' if vscode_status else 'down', 'port': 8080},
-                'terminal': {'status': 'up' if terminal_status else 'down', 'port': 7681},
-                'browser': {'status': 'up' if browser_status else 'down', 'port': 6081}
-            },
+            'services': services,
             'timestamp': time.time()
         }
         
@@ -114,6 +121,23 @@ class SystemRoutes:
         status = self.check_service_health('localhost', 8080)
         response = {'service': 'vscode', 'status': 'up' if status else 'down', 'port': 8080}
         
+        self.send_response(200)
+        self.send_header('Content-type', 'application/json')
+        self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
+        self.end_headers()
+        self.wfile.write(json.dumps(response).encode())
+
+    def send_t3_health(self):
+        """T3 Code health check - always returns 200"""
+        port = handlers.server.T3_PORT
+        enabled = handlers.server.T3_ENABLED and not handlers.server.READONLY_MODE
+        status = self.check_service_health('localhost', port) if enabled else False
+        response = {
+            'service': 't3',
+            'enabled': enabled,
+            'status': 'up' if status else ('disabled' if not enabled else 'down'),
+            'port': port,
+        }
         self.send_response(200)
         self.send_header('Content-type', 'application/json')
         self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
@@ -646,6 +670,7 @@ ROUTES = RouteTable()
 ROUTES.add('GET', '/livez', 'send_livez', raw_path=True)
 ROUTES.add('GET', '/health', 'send_health_check', raw_path=True)
 ROUTES.add('GET', '/health/vscode', 'send_vscode_health', raw_path=True)
+ROUTES.add('GET', '/health/t3', 'send_t3_health', raw_path=True)
 ROUTES.add('GET', '/health/terminal', 'send_terminal_health', raw_path=True)
 ROUTES.add('GET', '/health/browser', 'send_browser_health', raw_path=True)
 ROUTES.add('GET', '/metrics', 'send_metrics', raw_path=True)

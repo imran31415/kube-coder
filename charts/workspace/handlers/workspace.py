@@ -62,6 +62,9 @@ class WorkspaceRoutes:
             # needs a container sandbox rather than an assistant, so a
             # workspace can have every other capability and not this one.
             'scansEnabled': handlers.server.SCANS_ENABLED,
+            # T3 Code web UI & agent control plane. Hidden in read-only mode
+            # or when t3.enabled=false in Helm values.
+            't3Enabled': handlers.server.T3_ENABLED and not handlers.server.READONLY_MODE,
         })
 
     def handle_missioncontrol_queue(self):

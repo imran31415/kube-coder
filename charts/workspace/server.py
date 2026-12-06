@@ -424,6 +424,15 @@ def cto_available():
 # run — see charts/workspace/templates/deployment.yaml.
 SCANS_ENABLED = os.environ.get('STRIX_ENABLED', 'false').lower() == 'true'
 
+# T3 Code (web UI & control plane for AI coding agents, MIT). Runs bound to
+# 127.0.0.1:<T3_PORT> and is served via /api/t3-proxy/ behind kube-coder auth.
+T3_ENABLED = os.environ.get('T3_ENABLED', 'false').lower() == 'true'
+try:
+    T3_PORT = int(os.environ.get('T3_PORT', '3773'))
+except ValueError:
+    T3_PORT = 3773
+T3_BASE_DIR = os.environ.get('T3CODE_HOME', '/home/dev/.t3')
+
 
 def _is_first_cto_thread():
     """True when the workspace has no CTO thread yet — i.e. the one being created
@@ -15153,7 +15162,8 @@ class AppsManager:
     # Ports the workspace itself owns. Hidden from the auto-list and
     # refused by the proxy even if the user tries to pin them.
     INTERNAL_PORTS = frozenset({22, 2376, 5900, 6080, 6081, 7681, 8080}
-                               | {p for p in [metrics_listener.configured_port()] if p})
+                               | {p for p in [metrics_listener.configured_port()] if p}
+                               | ({T3_PORT} if T3_ENABLED else set()))
 
     # Bind addresses we accept as "on loopback". 0.0.0.0 / :: are
     # "all interfaces" which includes loopback, so anything bound that
@@ -17686,7 +17696,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
 
     # Only ever bounce the WebView into the app proxy or the terminal proxy —
     # anything else would be an open redirect on an authenticated endpoint.
-    _APP_SESSION_NEXT_RE = re.compile(r'^/api/(app-proxy/\d+|terminal-proxy)(/.*)?$')
+    _APP_SESSION_NEXT_RE = re.compile(r'^/api/(app-proxy/\d+|terminal-proxy|t3-proxy)(/.*)?$')
 
 
 
@@ -17764,19 +17774,22 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
     # app's deferred module scripts, so the patches are in place first.
     _APP_PROXY_SHIM = (
         b'<script>(function(){'
-        b'var p=location.pathname,k="/api/app-proxy/",ix=p.indexOf(k);if(ix<0)return;'
-        b'var r=p.slice(ix+k.length),j=r.indexOf("/"),port=j<0?r:r.slice(0,j);'
-        b'if(!port)return;'
-        b'var P=p.slice(0,ix+k.length+port.length);'   # this app: /…/api-app-proxy/<port>
-        b'var root=p.slice(0,ix+k.length-1);'          # proxy root: /…/api-app-proxy
-        b'function pp(pt,pa){return root+"/"+pt+(pa||"/");}'
+        b'var p=location.pathname,k="/api/app-proxy/",tk="/api/t3-proxy",ix=p.indexOf(k),tix=p.indexOf(tk);'
+        b'var P,root,port="";'
+        b'if(ix>=0){'
+        b'var r=p.slice(ix+k.length),j=r.indexOf("/");port=j<0?r:r.slice(0,j);if(!port)return;'
+        b'P=p.slice(0,ix+k.length+port.length);root=p.slice(0,ix+k.length-1);'
+        b'}else if(tix>=0){'
+        b'P=p.slice(0,tix+tk.length);root=p.slice(0,tix)+"/api/app-proxy";window.__KC_T3_BASE__=P;'
+        b'}else{return;}'
+        b'function pp(pt,pa){return pt?root+"/"+pt+(pa||"/"):P+(pa||"/");}'
         b'function wsx(pt,pa){return (location.protocol==="https:"?"wss://":"ws://")+location.host+pp(pt,pa);}'
         b'var LH=/^https?:\\/\\/(?:localhost|127\\.0\\.0\\.1):(\\d+)(\\/[^\\s]*)?$/i;'
         b'var LW=/^wss?:\\/\\/(?:localhost|127\\.0\\.0\\.1):(\\d+)(\\/[^\\s]*)?$/i;'
         b'function fix(u){if(typeof u!=="string"||!u)return u;'
         b'var m=u.match(LH);if(m)return pp(m[1],m[2]);'                       # localhost:<port> → that port
         b'var o=location.origin+"/";if(u.indexOf(o)===0)u=u.slice(location.origin.length);'  # same-origin abs → path
-        b'if(u.charAt(0)==="/"&&u.charAt(1)!=="/"&&u.indexOf(P+"/")!==0&&u.indexOf("/api/app-proxy/")!==0)return P+u;'
+        b'if(u.charAt(0)==="/"&&u.charAt(1)!=="/"&&u.indexOf(P+"/")!==0&&u.indexOf("/api/app-proxy/")!==0&&u.indexOf("/api/t3-proxy/")!==0)return P+u;'
         b'return u;}'
         # fetch must be invoked with this===window; a bare call on a saved
         # reference throws "Illegal invocation", so bind it.
@@ -17855,6 +17868,16 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         ref = self.headers.get('Referer') or ''
         m = re.search(r'(/(?:oauth/|browser/)?api/app-proxy/(\d+))', ref)
         if not m:
+            tm = re.search(r'(/(?:oauth/|browser/)?api/t3-proxy)(?:/|$)', ref)
+            if tm and T3_ENABLED and not READONLY_MODE:
+                norm = self._strip_route_prefix(self.path.split('?', 1)[0])
+                if not norm.startswith('/api/t3-proxy'):
+                    target = tm.group(1) + (self.path if self.path.startswith('/') else '/' + self.path)
+                    self.send_response(302)
+                    self.send_header('Location', target)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return True
             # TEMP diagnostic: an escaped navigation/sub-resource with no
             # usable app-proxy Referer would fall through to a 404. Log what
             # we got so we can see why (only for likely-escaped requests).
@@ -17916,7 +17939,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         """Match /api/terminal-proxy/... and forward to ttyd (HTTP + WS)."""
         m = re.match(r'^/api/terminal-proxy(/.*)?$', claude_path)
         if not m:
-            return False
+            return self._dispatch_t3_proxy(claude_path, method)
         upstream_path = m.group(1) or '/'
         qs = self.path.split('?', 1)
         if len(qs) == 2:
@@ -17926,6 +17949,78 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
             return True
         self._proxy_app_request(self.TTYD_PORT, upstream_path, method=method,
                                 prefix='/api/terminal-proxy', allow_internal=True)
+        return True
+
+    @staticmethod
+    def _bootstrap_t3_session(port=None, base_dir=None):
+        """Mint a one-time T3 pairing token and exchange it for a browser
+        session Set-Cookie header so an already-authenticated kube-coder user
+        lands directly in T3 Code without manual pairing.
+
+        Returns the Set-Cookie header string on success, or None if T3 is
+        unavailable / CLI fails (caller falls back to proxying without it).
+        """
+        port = port or T3_PORT
+        base_dir = base_dir or T3_BASE_DIR
+        try:
+            proc = subprocess.run(
+                ['t3', 'auth', 'pairing', 'create',
+                 '--base-dir', base_dir, '--ttl', '2m',
+                 '--label', 'kube-coder', '--json'],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            if proc.returncode != 0:
+                return None
+            payload = json.loads(proc.stdout)
+            credential = payload.get('credential')
+            if not credential:
+                return None
+            body = json.dumps({'credential': credential}).encode('utf-8')
+            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+            try:
+                conn.request(
+                    'POST', '/api/auth/browser-session', body=body,
+                    headers={
+                        'Host': f'127.0.0.1:{port}',
+                        'Content-Type': 'application/json',
+                        'Content-Length': str(len(body)),
+                    },
+                )
+                resp = conn.getresponse()
+                resp.read()
+                if resp.status == 200:
+                    return resp.getheader('Set-Cookie')
+            finally:
+                conn.close()
+        except Exception as e:
+            legacy_log(f'[t3-proxy] session bootstrap skipped: {e}')
+        return None
+
+    def _dispatch_t3_proxy(self, claude_path, method):
+        """Match /api/t3-proxy/... and forward to T3 Code (HTTP + WS)."""
+        m = re.match(r'^/api/t3-proxy(/.*)?$', claude_path)
+        if not m:
+            return False
+        if not T3_ENABLED or READONLY_MODE:
+            self.send_json({'error': 'T3 Code is disabled'}, 404)
+            return True
+        upstream_path = m.group(1) or '/'
+        qs = self.path.split('?', 1)
+        if len(qs) == 2:
+            upstream_path = upstream_path + '?' + qs[1]
+        if method == 'GET' and self.headers.get('Upgrade', '').lower() == 'websocket':
+            self._proxy_app_websocket(T3_PORT, upstream_path, allow_internal=True)
+            return True
+        extra_cookies = []
+        if (method == 'GET' and m.group(1) == '/'
+                and 't3_session_' not in (self.headers.get('Cookie') or '')
+                and self.check_app_proxy_auth()):
+            cookie = self._bootstrap_t3_session(port=T3_PORT, base_dir=T3_BASE_DIR)
+            if cookie:
+                extra_cookies.append(cookie)
+        self._proxy_app_request(T3_PORT, upstream_path, method=method,
+                                prefix='/api/t3-proxy', allow_internal=True,
+                                rewrite_spa=True, extra_set_cookies=extra_cookies)
         return True
 
     def _proxy_app_websocket(self, port, upstream_path, allow_internal=False):
@@ -18093,7 +18188,8 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
             pass
 
     def _proxy_app_request(self, port, upstream_path, method='GET', prefix=None,
-                           allow_internal=False):
+                           allow_internal=False, rewrite_spa=False,
+                           extra_set_cookies=None):
         """Reverse-proxy a request to http://127.0.0.1:<port><upstream_path>.
 
         Streams the response body via read1+flush so SSE/chunked responses
@@ -18214,15 +18310,34 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         # request dropped Accept-Encoding, so this body is identity-encoded
         # and rewritable.
         ctype = resp.getheader('Content-Type', '') or ''
-        rewrite_body = (
+        ctype_lower = ctype.lower()
+        rewrite_html = (
             method != 'HEAD'
             and resp.status == 200
-            and 'text/html' in ctype.lower()
-            # Internal routes (ttyd) serve relative assets; the rewriter
-            # would re-prefix them onto /api/app-proxy/<port> — wrong route.
-            and not internal_route
+            and 'text/html' in ctype_lower
+            # Internal routes (ttyd) serve relative assets unless they opt in
+            # with rewrite_spa=True (e.g. /api/t3-proxy for T3 Code's Vite SPA).
+            and (not internal_route or rewrite_spa)
         )
-        rewritten = self._rewrite_proxied_html(resp.read(), port) if rewrite_body else None
+        rewrite_t3_js = (
+            method != 'HEAD'
+            and resp.status == 200
+            and prefix == '/api/t3-proxy'
+            and 'javascript' in ctype_lower
+        )
+        rewritten = None
+        if rewrite_html:
+            rewritten = self._rewrite_proxied_html(resp.read(), port)
+        elif rewrite_t3_js:
+            raw_js = resp.read()
+            if b'{routeTree:' in raw_js and b'{basepath:' not in raw_js:
+                rewritten = raw_js.replace(
+                    b'{routeTree:',
+                    b'{basepath:window.__KC_T3_BASE__||"/",routeTree:',
+                    1,
+                )
+            else:
+                rewritten = raw_js
 
         # Forward status + filtered headers.
         self.send_response(resp.status, resp.reason)
@@ -18256,10 +18371,13 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                     if not has_script_src:
                         parts.append("script-src 'self' 'unsafe-inline'")
                     v = '; '.join(parts)
-            if kl == 'location' and not internal_route:
+            if kl == 'location' and (not internal_route or rewrite_spa):
                 v = self._rewrite_location_header(
-                    v, port, self._strip_route_prefix(self.path.split('?', 1)[0]))
+                    v, port, self._strip_route_prefix(self.path.split('?', 1)[0]),
+                    prefix=prefix if rewrite_spa else None)
             self.send_header(k, v)
+        for c in (extra_set_cookies or ()):
+            self.send_header('Set-Cookie', c)
         if rewritten is not None:
             # Body length changed; the upstream's framing headers were already
             # dropped (hop-by-hop), so declare our own so the client doesn't
@@ -18398,6 +18516,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
             # the Referer's /oauth prefix so they re-authenticate).
             if (url.startswith(b'//')
                     or url.startswith(b'/api/app-proxy/')
+                    or url.startswith(b'/api/t3-proxy/')
                     or url.startswith(b'/_next/')):
                 return mo.group(0)
             rel = url[1:]  # drop the single leading '/'
@@ -18421,14 +18540,14 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         return body
 
     @staticmethod
-    def _rewrite_location_header(value, port, request_path=None):
+    def _rewrite_location_header(value, port, request_path=None, prefix=None):
         """Map upstream-absolute Locations back to the proxy-prefixed path.
 
         With `request_path` (the server-visible path of the request being
         proxied), a proxy-path result is made relative to it so the browser
         keeps the external /oauth route prefix — see _relative_location.
         """
-        prefix = f'/api/app-proxy/{port}'
+        prefix = prefix or f'/api/app-proxy/{port}'
         out = value
         for host_form in (f'http://127.0.0.1:{port}', f'http://localhost:{port}'):
             if value.startswith(host_form):

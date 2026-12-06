@@ -432,6 +432,14 @@ spec:
           value: {{ dig "autoApplyOnBoot" true (.Values.devcontainer | default dict) | quote }}
         - name: DEVCONTAINER_TIMEOUT
           value: {{ dig "commandTimeoutSeconds" 900 (.Values.devcontainer | default dict) | quote }}
+        # T3 Code (web UI & control plane for coding agents, MIT). Runs bound
+        # to 127.0.0.1:<port> and is served via /api/t3-proxy/ on server.py
+        # (never exposed directly on the pod's network interface). Same
+        # `dig`-not-`default` rule so an explicit `t3.enabled: false` stays false.
+        - name: T3_ENABLED
+          value: {{ dig "enabled" true (.Values.t3 | default dict) | quote }}
+        - name: T3_PORT
+          value: {{ dig "port" 3773 (.Values.t3 | default dict) | quote }}
         {{- if (.Values.gateway).enabled }}
         {{- if (.Values.gateway).allowUnsigned }}
         {{- /*

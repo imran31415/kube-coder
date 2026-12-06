@@ -1,0 +1,56 @@
+suite: T3 Code workspace integration
+templates:
+  - templates/deployment.yaml
+  - templates/workspace-entrypoint-configmap.yaml
+values:
+  - test-values.yaml
+tests:
+  - it: exports T3_ENABLED=true and T3_PORT=3773 by default in deployment
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: T3_ENABLED
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: T3_PORT
+            value: "3773"
+
+  - it: respects t3.enabled=false without falling back to true
+    template: templates/deployment.yaml
+    set:
+      t3.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: T3_ENABLED
+            value: "false"
+
+  - it: links /home/ubuntu/.t3 onto /home/dev/.t3 and binds t3 serve to loopback
+    template: templates/workspace-entrypoint-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'link_cred_dir /home/ubuntu/\.t3 /home/dev/\.t3'
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 't3 serve --mode web --host 127\.0\.0\.1'
+      - notMatchRegex:
+          path: data["start.sh"]
+          pattern: 't3 serve[^\n]*0\.0\.0\.0'
+
+  - it: skips launching t3 serve when t3.enabled=false
+    template: templates/workspace-entrypoint-configmap.yaml
+    set:
+      t3.enabled: false
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'T3 Code disabled \(t3\.enabled=false\)'
+      - notMatchRegex:
+          path: data["start.sh"]
+          pattern: 't3 serve --mode web'
