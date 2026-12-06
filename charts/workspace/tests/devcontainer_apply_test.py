@@ -33,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import devcontainer as dc  # noqa: E402
 import server  # noqa: E402
+import devcontainer_manager  # noqa: E402
 
 DM = server.DevcontainerManager
 
@@ -607,7 +608,7 @@ class BootPassTests(_Base):
     def test_noop_in_readonly_mode(self):
         self._consented({'postStartCommand': ['sh', '-c', 'echo start']})
         DM.AUTO_APPLY = True
-        with mock.patch.object(server, 'READONLY_MODE', True):
+        with mock.patch.object(devcontainer_manager, 'READONLY_MODE', True):
             self.assertEqual(DM.boot_pass()['ran'], [])
 
     def test_runs_once_per_boot(self):
