@@ -52,6 +52,57 @@
   .apps-row { gap: var(--size-2); }
 }
 
+/* --- sections (#988) --- */
+.apps-section { display: flex; flex-direction: column; gap: var(--size-2); }
+.apps-section-title {
+  margin: 0; font-size: var(--text-md); font-weight: var(--weight-medium);
+  color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em;
+}
+.apps-section-hint { margin: 0; font-size: var(--text-sm); }
+
+.apps-internals {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--size-2) var(--size-3);
+  background: var(--surface);
+}
+.apps-internals[open] { gap: var(--size-2); }
+.apps-internals-summary {
+  cursor: pointer; font-size: var(--text-md); font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+/* Other services / internals: a compact table, no Open buttons. */
+.apps-svc {
+  width: 100%; border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+.apps-internals .apps-svc { border: 0; background: transparent; }
+.apps-svc th {
+  text-align: left; font-weight: var(--weight-medium); color: var(--text-muted);
+  padding: 6px var(--size-3); border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.apps-svc td {
+  padding: 6px var(--size-3); border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.apps-svc tbody tr:last-child td { border-bottom: 0; }
+.apps-svc-port, .apps-svc-bind { font-family: var(--font-mono); white-space: nowrap; }
+.apps-svc-proc { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.apps-svc-kind { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.apps-svc-reason { font-size: var(--text-sm); }
+.apps-svc-actions { text-align: right; white-space: nowrap; width: 1%; }
+
+@media (max-width: 600px) {
+  .apps-svc th, .apps-svc td { padding: 6px var(--size-2); }
+  .apps-svc-bind { display: none; }
+  .apps-svc-name { display: none; }
+}
+
 /* --- pin dialog --- */
 /* Chrome (backdrop + box) now comes from the shared <Modal> primitive; only
    the pin-form's inner layout classes live here. */
