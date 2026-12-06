@@ -596,6 +596,63 @@ class AppProbeTests(unittest.TestCase):
             self.assertTrue({'port', 'name', 'pinned', 'status', 'strip_prefix',
                              'addr', 'kind', 'owner'} <= set(row))
 
+    # --- port watcher source (#997) ---
+
+    def _watch_ports(self, listeners, owner_pids):
+        real_info = app_probe.process_info
+        probe = mock.Mock(side_effect=AssertionError('watch_ports must not probe'))
+        with mock.patch.object(server.AppsManager, 'parse_listen_ports',
+                               staticmethod(lambda: listeners)), \
+                mock.patch.object(server.AppsManager, 'socket_owner_pids',
+                                  staticmethod(owner_pids)), \
+                mock.patch.object(app_probe, 'probe', probe), \
+                mock.patch.object(app_probe, 'process_info',
+                                  lambda pid, proc_root='/proc':
+                                  real_info(pid, self.proc)):
+            ports = server.AppsManager.watch_ports()
+        probe.assert_not_called()
+        return ports
+
+    def test_watch_ports_drop_an_agent_cli_port_without_probing(self):
+        """A Claude Code agent's own loopback port (404 text/plain) must not
+        look like a new dev server to a `port` watcher."""
+        self._process(4300, 'claude')
+        self._process(4301, 'node', ['node', '/w/node_modules/.bin/vite'])
+        ports = self._watch_ports(
+            [{'port': 34143, 'addr': '127.0.0.1', 'inode': 21},
+             {'port': 5173, 'addr': '127.0.0.1', 'inode': 22},
+             {'port': 6080, 'addr': '127.0.0.1', 'inode': 23}],
+            lambda inodes: {21: 4300, 22: 4301})
+        self.assertEqual(ports, [5173])  # agent and infrastructure ports gone
+
+    def test_watch_ports_keep_non_agent_and_unowned_ports(self):
+        self._process(4302, 'python3', ['python3', '-m', 'http.server'])
+        ports = self._watch_ports(
+            [{'port': 8000, 'addr': '127.0.0.1', 'inode': 31},
+             {'port': 3000, 'addr': '::1', 'inode': 32},
+             {'port': 9000, 'addr': '127.0.0.1', 'inode': 0}],
+            lambda inodes: {31: 4302})
+        self.assertEqual(ports, [3000, 8000, 9000])
+
+    def test_watch_ports_survive_a_failing_owner_lookup(self):
+        def boom(inodes):
+            raise OSError('proc unreadable')
+        ports = self._watch_ports(
+            [{'port': 5173, 'addr': '127.0.0.1', 'inode': 41}], boom)
+        self.assertEqual(ports, [5173])
+
+    def test_page_kind_probes_the_listening_address_uncached(self):
+        listeners = staticmethod(lambda: [
+            {'port': 5173, 'addr': '::1', 'inode': 51}])
+        probe = mock.Mock(side_effect=['tcp', 'web'])
+        with mock.patch.object(server.AppsManager, 'parse_listen_ports', listeners), \
+                mock.patch.object(app_probe, 'probe', probe):
+            self.assertEqual(server.AppsManager.page_kind(5173), 'tcp')
+            self.assertEqual(server.AppsManager.page_kind(5173), 'web')
+            self.assertIsNone(server.AppsManager.page_kind(3000))
+        probe.assert_called_with(5173, '::1')
+        self.assertEqual(probe.call_count, 2)
+
 
 #: `docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}'`, in the shapes
 #: the runtime prints: published on v4 and v6, a published range, a port

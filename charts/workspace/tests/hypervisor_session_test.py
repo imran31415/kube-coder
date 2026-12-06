@@ -2263,6 +2263,71 @@ class WatcherPortTest(WatcherTestBase):
             e['tool']['name'] == 'mcp__dashboard__show_app_preview'
             and e['tool']['input']['port'] == 8000 for e in calls))
 
+    def test_waits_for_the_new_port_to_serve_a_page(self):
+        # #997: a dev server listening before it serves HTML (Vite/Next
+        # warm-up) fires once it answers with a page, on that port.
+        ports = set()
+        kinds = {5173: 'tcp'}
+        self.mgr.set_ports_provider(lambda: sorted(ports))
+        self.mgr.set_port_kind_provider(kinds.get)
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.add(5173)
+        self.mgr.tick(now=self.now + w['interval'])
+        self.assertEqual(self._states(), ['armed'])  # not a page yet
+        kinds[5173] = 'web'
+        self.mgr.tick(now=self.now + 2 * w['interval'])
+        self.assertEqual(self._states(), ['delivered'])
+        self.assertEqual(got, [5173])
+
+    def test_prefers_a_larger_new_port_that_serves_a_page(self):
+        ports = set()
+        kinds = {3000: 'http', 5173: 'web'}
+        self.mgr.set_ports_provider(lambda: sorted(ports))
+        self.mgr.set_port_kind_provider(kinds.get)
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.update({3000, 5173})
+        self.mgr.tick(now=self.now + w['interval'])
+        self.assertEqual(got, [5173])
+
+    def test_falls_back_to_smallest_new_port_after_the_settle_window(self):
+        # An API-only Build never serves a page: it still gets its preview,
+        # WATCH_PORT_SETTLE after the port first appeared.
+        ports = set()
+        self.mgr.set_ports_provider(lambda: sorted(ports))
+        self.mgr.set_port_kind_provider(lambda p: 'http')
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.update({8000, 9000})
+        first = self.now + w['interval']
+        self.mgr.tick(now=first)
+        self.mgr.tick(now=first + hs.WATCH_PORT_SETTLE - 1)
+        self.assertEqual(self._states(), ['armed'])
+        self.mgr.tick(now=first + hs.WATCH_PORT_SETTLE + w['interval'])
+        self.assertEqual(self._states(), ['delivered'])
+        self.assertEqual(got, [8000])
+
+    def test_a_failing_page_check_still_fires_after_the_settle_window(self):
+        ports = set()
+        self.mgr.set_ports_provider(lambda: sorted(ports))
+        self.mgr.set_port_kind_provider(mock.Mock(side_effect=OSError('boom')))
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.add(4000)
+        self.mgr.tick(now=self.now + w['interval'])
+        self.assertEqual(self._states(), ['armed'])
+        self.mgr.tick(now=self.now + w['interval'] + hs.WATCH_PORT_SETTLE)
+        self.assertEqual(got, [4000])
+
     def test_missing_provider_never_fires(self):
         # Provider unwired → empty snapshot, no false fire.
         self.mgr._deliver_embed = lambda tid, w: self.fail('should not fire')
