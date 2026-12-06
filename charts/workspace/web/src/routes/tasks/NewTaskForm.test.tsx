@@ -166,6 +166,9 @@ describe('NewTaskForm — isolated worktree (#701)', () => {
     fireEvent.click(screen.getByLabelText('Isolated worktree'));
     fireEvent.click(screen.getByText(/Start build/));
     expect(await screen.findByRole('alert')).toHaveTextContent(/worktree limit reached/);
+    // At the cap, the fix is one click away (#977).
+    expect(screen.getByRole('link', { name: 'Manage worktrees' }).getAttribute('href'))
+      .toMatch(/\/settings\/workspace\/worktrees$/);
   });
 
   it('links to the in-app guide', async () => {

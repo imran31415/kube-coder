@@ -15,6 +15,7 @@ import {
 } from '../../api/worktrees';
 import { serverMode } from '../../store/server-mode';
 import { currentPath } from '../../store/router';
+import { toasts } from '../../store/ui';
 
 vi.mock('../../api/worktrees', () => ({
   listWorktrees: vi.fn(),
@@ -220,6 +221,49 @@ describe('Worktrees page (#977)', () => {
     await waitFor(() => expect(drawer).toHaveAttribute('aria-hidden', 'true'));
   });
 
+  it('bulk-removes selected rows through the approved cleanup, reporting what it skipped', async () => {
+    listMock.mockResolvedValue(mixed());
+    cleanupMock.mockResolvedValue({
+      removed: [{ repo: 'app', slug: 'small', path: '/p/small', branch: 'kc/small', task_id: 't1', action: 'remove_worktree', size_bytes: 2 * MB }],
+      skipped: [{ repo: 'app', slug: 'big', reason: 'not_eligible' }],
+      freed_bytes: 2 * MB,
+    });
+    render(<WorktreesPage />);
+    await screen.findByText('kc/big');
+    // Running rows can never be picked.
+    fireEvent.click(screen.getByRole('button', { name: /Running and idle Builds/ }));
+    expect(screen.queryByRole('checkbox', { name: 'Select kc/run' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove selected' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select kc/big' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select kc/small' }));
+    expect(screen.getByText('2 selected (11 MB)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove selected' }));
+    expect(await screen.findByText('Remove 2 items (11 MB)?')).toBeInTheDocument();
+    expect(cleanupMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve and remove' }));
+    await waitFor(() => expect(cleanupMock).toHaveBeenCalledWith(
+      [{ repo: 'app', slug: 'big' }, { repo: 'app', slug: 'small' }], true,
+    ));
+    await waitFor(() => expect(toasts.value.at(-1)).toMatchObject({
+      kind: 'warn',
+      message: expect.stringMatching(/^Removed 1 item \(2\.0 MB freed\)\. Skipped 1 item: kc\/big \(cleanup cannot confirm it is safe/),
+    }));
+  });
+
+  it('selects every removable row in view, and only those', async () => {
+    listMock.mockResolvedValue(mixed());
+    render(<WorktreesPage />);
+    await screen.findByText('kc/big');
+    fireEvent.click(screen.getByRole('button', { name: 'Finished 2' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all 2 that can be removed' }));
+    expect(screen.getByText('2 selected (11 MB)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Leftovers/ }));
+    // The finished picks are off screen now, so they are not counted.
+    expect(screen.getByText('Select all 1 that can be removed')).toBeInTheDocument();
+  });
+
   it('runs the safe sweep from the toolbar', async () => {
     listMock.mockResolvedValue(list([row()]));
     sweepMock.mockResolvedValue({ removed: [], kept: [], at: 1, dry_run: false });
@@ -237,6 +281,8 @@ describe('Worktrees page (#977)', () => {
     expect(screen.queryByRole('button', { name: /^Remove/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Suggest cleanup' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Clean up now' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove selected' })).not.toBeInTheDocument();
   });
 
   it('links back to Settings → Workspace', async () => {

@@ -649,7 +649,7 @@
 }
 .wt-row-flag { color: var(--warn); }
 .wt-row-actions { flex: 0 0 auto; margin-left: auto; }
-.wt-row-details { padding: 0 0 var(--size-3) 50px; }
+.wt-row-details { padding: 0 0 var(--size-3) 58px; }
 .wt-details {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -667,7 +667,7 @@
   /* Rows stack: the Remove button drops under the text. */
   .wt-row-main { flex-wrap: wrap; align-items: flex-start; }
   .wt-row-text { flex-basis: calc(100% - 60px); }
-  .wt-row-actions { margin-left: 50px; }
+  .wt-row-actions { margin-left: 58px; }
   .wt-row-details { padding-left: 0; }
   .wt-details { grid-template-columns: 1fr; gap: 0; }
   .wt-details dt { margin-top: var(--size-2); }

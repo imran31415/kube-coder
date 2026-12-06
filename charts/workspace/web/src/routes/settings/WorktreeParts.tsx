@@ -152,7 +152,8 @@ export function lastSweepLabel(wt: WorktreesController): string {
 
 /** Every confirm step the hook can raise. Mount once per surface. */
 export function WorktreeDialogs({ wt }: { wt: WorktreesController }) {
-  const { removeTarget: target, leftoverTarget: leftover, chosenCandidates } = wt;
+  const { removeTarget: target, leftoverTarget: leftover, chosenCandidates, bulkTargets: bulk } = wt;
+  const bulkBytes = formatBytes((bulk ?? []).reduce((a, t) => a + (t.size_bytes ?? 0), 0) || null);
   return (
     <>
       <ConfirmDialog
@@ -192,6 +193,17 @@ export function WorktreeDialogs({ wt }: { wt: WorktreesController }) {
         destructive
         onConfirm={() => void wt.executeCleanup()}
         onCancel={wt.cancelCleanup}
+      />
+      <ConfirmDialog
+        open={bulk !== null}
+        title={`Remove ${bulk?.length ?? 0} item${bulk?.length === 1 ? '' : 's'}${bulkBytes ? ` (${bulkBytes})` : ''}?`}
+        body={bulk
+          ? `${bulk.map((t) => t.name).join(', ')}. Each folder is deleted; branches and their commits are kept. Only what the cleanup check confirms is safe is removed — anything with uncommitted or unpushed work is skipped and listed.`
+          : ''}
+        confirmLabel="Approve and remove"
+        destructive
+        onConfirm={() => bulk && void wt.removeMany(bulk)}
+        onCancel={wt.cancelRemoveMany}
       />
     </>
   );

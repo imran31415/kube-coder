@@ -119,6 +119,27 @@ describe('useWorktrees (#977)', () => {
     expect(listMock).toHaveBeenCalledTimes(2);
   });
 
+  it('bulk removal confirms first, then reports a total failure as danger', async () => {
+    listMock.mockResolvedValue(list([row()]));
+    cleanupMock.mockResolvedValue({ removed: [], skipped: [{ repo: 'app', slug: 't-1', reason: 'not_eligible' }], freed_bytes: 0 });
+    const { result } = renderHook(() => useWorktrees());
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    const target = { repo: 'app', slug: 't-1', name: 'kc/t-1', size_bytes: null };
+
+    act(() => result.current.askRemoveMany([]));
+    expect(result.current.bulkTargets).toBeNull();
+    act(() => result.current.askRemoveMany([target]));
+    expect(result.current.bulkTargets).toEqual([target]);
+    expect(cleanupMock).not.toHaveBeenCalled();
+
+    let ok = true;
+    await act(async () => { ok = await result.current.removeMany([target]); });
+    expect(ok).toBe(false);
+    expect(cleanupMock).toHaveBeenCalledWith([{ repo: 'app', slug: 't-1' }], true);
+    expect(result.current.bulkTargets).toBeNull();
+    expect(lastToast()).toMatchObject({ kind: 'danger', message: expect.stringMatching(/^Skipped 1 item: kc\/t-1/) });
+  });
+
   it('says so when the sweep finds nothing to take', async () => {
     listMock.mockResolvedValue(list([]));
     sweepMock.mockResolvedValue({ removed: [], kept: [], at: 1, dry_run: false });

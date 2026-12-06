@@ -18,6 +18,20 @@ import { formatBytes } from '../../util/worktree';
 /** `repo/slug` — how a worktree or leftover is keyed for selection. */
 export const worktreeKey = (item: { repo: string; slug: string }) => `${item.repo}/${item.slug}`;
 
+/** One item picked for bulk removal on the Worktrees page. */
+export interface BulkTarget {
+  repo: string;
+  slug: string;
+  /** Branch (or folder name) as the user sees it. */
+  name: string;
+  size_bytes: number | null;
+}
+
+/** How a skipped bulk item is explained, by the server's reason code. */
+const SKIP_REASON: Record<string, string> = {
+  not_eligible: 'cleanup cannot confirm it is safe — remove it on its own',
+};
+
 /** What `busy` names while a request is in flight: a row's path, or an action. */
 export type WorktreesBusy = string | null;
 
@@ -43,6 +57,7 @@ export function useWorktrees() {
   const [suggestions, setSuggestions] = useState<CleanupSuggestions | null>(null);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [confirmCleanup, setConfirmCleanup] = useState(false);
+  const [bulkTargets, setBulkTargets] = useState<BulkTarget[] | null>(null);
 
   async function refresh() {
     try {
@@ -167,6 +182,45 @@ export function useWorktrees() {
     }
   }
 
+  /**
+   * Remove several worktrees / leftovers at once through the approved
+   * cleanup (POST /api/worktrees/cleanup). The server only takes what its
+   * own cleanup check calls safe, so anything with uncommitted or unpushed
+   * work comes back skipped — reported, never forced.
+   */
+  async function removeMany(targets: BulkTarget[]): Promise<boolean> {
+    setBulkTargets(null);
+    if (targets.length === 0) return false;
+    setBusy('bulk');
+    try {
+      const res = await cleanupWorktrees(targets.map((t) => ({ repo: t.repo, slug: t.slug })), true);
+      const freed = formatBytes(res.freed_bytes);
+      const parts: string[] = [];
+      if (res.removed.length) {
+        parts.push(`Removed ${plural(res.removed.length, 'item')}${freed ? ` (${freed} freed)` : ''}.`);
+      }
+      if (res.skipped.length) {
+        const nameOf = (r: { repo: string; slug: string }) =>
+          targets.find((t) => t.repo === r.repo && t.slug === r.slug)?.name ?? r.slug;
+        const why = res.skipped
+          .map((r) => `${nameOf(r)} (${SKIP_REASON[r.reason] ?? r.error ?? r.reason})`)
+          .join('; ');
+        parts.push(`Skipped ${plural(res.skipped.length, 'item')}: ${why}.`);
+      }
+      pushToast(parts.join(' ') || 'No items were removed.', {
+        kind: res.skipped.length ? (res.removed.length ? 'warn' : 'danger') : 'success',
+        ttl: res.skipped.length ? 8000 : undefined,
+      });
+      await refresh();
+      return res.removed.length > 0;
+    } catch (err) {
+      pushToast(errorText(err), { kind: 'danger' });
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return {
     data,
     /** True once the first list request has settled, success or not. */
@@ -197,6 +251,11 @@ export function useWorktrees() {
     askCleanup: () => setConfirmCleanup(true),
     cancelCleanup: () => setConfirmCleanup(false),
     executeCleanup,
+    // Bulk removal from the Worktrees page.
+    bulkTargets,
+    askRemoveMany: (targets: BulkTarget[]) => setBulkTargets(targets.length ? targets : null),
+    cancelRemoveMany: () => setBulkTargets(null),
+    removeMany,
   };
 }
 

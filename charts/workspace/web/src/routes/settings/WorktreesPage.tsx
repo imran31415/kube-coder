@@ -31,6 +31,8 @@ import {
   filterItems,
   groupItems,
   itemIdle,
+  itemLive,
+  itemName,
   itemSize,
   sortItems,
   summarize,
@@ -84,12 +86,15 @@ interface ItemRowProps {
   wt: WorktreesController;
   expanded: boolean;
   onToggle: () => void;
+  /** Present when the row can be picked for bulk removal. */
+  checked?: boolean;
+  onCheck?: () => void;
 }
 
 /** A compact row that expands to its path, port, keep reason and dirty files. */
-function ItemRow({ it, wt, expanded, onToggle }: ItemRowProps) {
+function ItemRow({ it, wt, expanded, onToggle, checked, onCheck }: ItemRowProps) {
   const size = formatBytes(itemSize(it) || null);
-  const name = it.kind === 'worktree' ? it.row.branch || it.row.slug : it.item.slug;
+  const name = itemName(it);
   const pill = it.kind === 'worktree'
     ? STATE_PILL[it.state as keyof typeof STATE_PILL]
     : { tone: 'warn' as const, label: it.item.live ? 'in use' : 'leftover' };
@@ -98,6 +103,18 @@ function ItemRow({ it, wt, expanded, onToggle }: ItemRowProps) {
   return (
     <li class={`wt-row ${expanded ? 'wt-row-open' : ''}`} data-state={it.state}>
       <div class="wt-row-main">
+        <MutatorOnly>
+          <span class="wt-row-check">
+            {onCheck && (
+              <input
+                type="checkbox"
+                checked={Boolean(checked)}
+                aria-label={`Select ${name}`}
+                onChange={onCheck}
+              />
+            )}
+          </span>
+        </MutatorOnly>
         <button
           type="button"
           class="wt-row-toggle"
@@ -152,6 +169,7 @@ export function WorktreesPage() {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const [drawer, setDrawer] = useState(false);
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
 
   const { data } = wt;
   const items = toItems(data);
@@ -163,11 +181,36 @@ export function WorktreesPage() {
   // cleanup has run (or the request failed), with nothing left to show.
   const drawerOpen = drawer && (wt.busy === 'suggest' || wt.busy === 'cleanup' || wt.suggestions !== null);
 
+  // Bulk selection: only what no live task is in, and only what is on screen
+  // (a filter change never leaves hidden rows silently selected).
+  const selectable = visible.filter((it) => !itemLive(it));
+  const chosen = selectable.filter((it) => picked[it.key]);
+  const chosenBytes = formatBytes(chosen.reduce((a, it) => a + itemSize(it), 0) || null);
+  const allChosen = selectable.length > 0 && chosen.length === selectable.length;
+
   const toggleRow = (key: string) => setOpen((p) => ({ ...p, [key]: !p[key] }));
+  const togglePick = (key: string) => setPicked((p) => ({ ...p, [key]: !p[key] }));
+  const pickAll = () => setPicked(allChosen ? {} : Object.fromEntries(selectable.map((it) => [it.key, true])));
+  function removeChosen() {
+    wt.askRemoveMany(chosen.map((it) => ({
+      repo: it.kind === 'worktree' ? it.row.repo : it.item.repo,
+      slug: it.kind === 'worktree' ? it.row.slug : it.item.slug,
+      name: itemName(it),
+      size_bytes: itemSize(it) || null,
+    })));
+  }
   const renderRows = (list: WorktreeItem[]) => (
     <ul class="wt-list">
       {list.map((it) => (
-        <ItemRow key={it.key} it={it} wt={wt} expanded={Boolean(open[it.key])} onToggle={() => toggleRow(it.key)} />
+        <ItemRow
+          key={it.key}
+          it={it}
+          wt={wt}
+          expanded={Boolean(open[it.key])}
+          onToggle={() => toggleRow(it.key)}
+          checked={Boolean(picked[it.key])}
+          onCheck={itemLive(it) ? undefined : () => togglePick(it.key)}
+        />
       ))}
     </ul>
   );
@@ -266,6 +309,33 @@ export function WorktreesPage() {
               </MutatorOnly>
             </div>
           </div>
+
+          {selectable.length > 0 && (
+            <MutatorOnly>
+              <div class="wt-bulk">
+                <label class="wt-bulk-label">
+                  <input
+                    type="checkbox"
+                    checked={allChosen}
+                    ref={(el) => { if (el) el.indeterminate = chosen.length > 0 && !allChosen; }}
+                    onChange={pickAll}
+                  />{' '}
+                  {chosen.length
+                    ? `${chosen.length} selected${chosenBytes ? ` (${chosenBytes})` : ''}`
+                    : `Select all ${selectable.length} that can be removed`}
+                </label>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  disabled={chosen.length === 0 || wt.busy === 'bulk'}
+                  onClick={removeChosen}
+                >
+                  <Icon name="trash" size={14} /> {wt.busy === 'bulk' ? 'Removing…' : 'Remove selected'}
+                </Button>
+              </div>
+            </MutatorOnly>
+          )}
 
           {items.length === 0 ? (
             <p class="settings-row-hint muted wt-empty">No worktrees yet.</p>
