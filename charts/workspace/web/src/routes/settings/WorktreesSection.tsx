@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
+  cleanupWorktrees,
   listWorktrees,
   removeWorktree,
+  suggestWorktreeCleanup,
   sweepWorktrees,
+  type CleanupCandidate,
+  type CleanupSuggestions,
   type WorktreeLeftover,
   type WorktreeList,
   type WorktreeRow,
@@ -15,10 +19,17 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { pushToast } from '../../store/ui';
 import { navigate, routeHref } from '../../store/router';
-import { KEEP_REASON_LABEL, diffStatLabel, worktreeStateOf } from '../../util/worktree';
+import {
+  KEEP_REASON_LABEL,
+  diffStatLabel,
+  formatBytes,
+  formatDuration,
+  worktreeStateOf,
+} from '../../util/worktree';
 
 const STATE_PILL = {
   live: { tone: 'success', label: 'running' },
+  idle: { tone: 'info', label: 'idle' },
   finished: { tone: 'neutral', label: 'finished' },
   orphaned: { tone: 'warn', label: 'no Build' },
   manual: { tone: 'info', label: 'made by hand' },
@@ -35,6 +46,9 @@ export function WorktreesSection() {
   const [target, setTarget] = useState<{ row: WorktreeRow; force: boolean } | null>(null);
   const [leftover, setLeftover] = useState<WorktreeLeftover | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<CleanupSuggestions | null>(null);
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
 
   async function refresh() {
     try {
@@ -96,16 +110,81 @@ export function WorktreesSection() {
     }
   }
 
+  async function onLoadSuggestions() {
+    setBusy('suggest');
+    try {
+      const sug = await suggestWorktreeCleanup();
+      setSuggestions(sug);
+      const nextSel: Record<string, boolean> = {};
+      for (const c of sug.candidates) {
+        nextSel[`${c.repo}/${c.slug}`] = true;
+      }
+      setSelected(nextSel);
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : String(err), { kind: 'danger' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function toggleCandidate(c: CleanupCandidate) {
+    const key = `${c.repo}/${c.slug}`;
+    setSelected((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  async function onExecuteCleanup() {
+    if (!suggestions) return;
+    setConfirmCleanup(false);
+    const chosen = suggestions.candidates
+      .filter((c) => selected[`${c.repo}/${c.slug}`])
+      .map((c) => ({ repo: c.repo, slug: c.slug }));
+    if (chosen.length === 0) return;
+    setBusy('cleanup');
+    try {
+      const res = await cleanupWorktrees(chosen, true);
+      const freed = formatBytes(res.freed_bytes);
+      pushToast(
+        res.removed.length
+          ? `Cleaned up ${res.removed.length} item${res.removed.length === 1 ? '' : 's'}${freed ? ` (${freed} freed)` : ''}.`
+          : 'No items were removed.',
+        { kind: res.removed.length ? 'success' : 'info' },
+      );
+      setSuggestions(null);
+      setSelected({});
+      await refresh();
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : String(err), { kind: 'danger' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const rows = data?.worktrees ?? [];
   const leftovers = data?.leftovers ?? [];
+  const totalSizeLabel = formatBytes(data?.total_bytes);
+  const freeDiskLabel = formatBytes(data?.disk?.free_bytes);
+  const chosenCandidates = (suggestions?.candidates ?? []).filter(
+    (c) => selected[`${c.repo}/${c.slug}`],
+  );
+  const chosenBytes = chosenCandidates.reduce(
+    (acc, c) => acc + (typeof c.size_bytes === 'number' ? c.size_bytes : 0),
+    0,
+  );
   return (
     <section class="settings-section">
       <h2 class="settings-section-title">
         Worktrees
         {data && (
-          <Pill tone={data.count >= data.max ? 'warn' : 'neutral'} mono title="In use of KC_MAX_WORKTREES">
-            {data.count} / {data.max}
-          </Pill>
+          <>
+            <Pill tone={data.count >= data.max ? 'warn' : 'neutral'} mono title="In use of KC_MAX_WORKTREES">
+              {data.count} / {data.max}
+            </Pill>
+            {totalSizeLabel && (
+              <Pill tone="neutral" mono title={freeDiskLabel ? `${freeDiskLabel} free on disk` : 'Total worktree disk usage'}>
+                {totalSizeLabel}
+              </Pill>
+            )}
+          </>
         )}
       </h2>
       <p class="settings-row-hint muted">
@@ -131,12 +210,19 @@ export function WorktreesSection() {
       {rows.length > 0 && (
         <div class="settings-subs">
           {rows.map((row) => {
-            const state = STATE_PILL[worktreeStateOf(row)];
+            const stateKey = worktreeStateOf(row);
+            const state = STATE_PILL[stateKey];
+            const sizeLabel = formatBytes(row.size_bytes);
+            const idleLabel = stateKey === 'idle' ? formatDuration(row.idle_seconds) : '';
+            const dirtyPreview = row.keep_reason === 'dirty' && row.dirty_files?.length
+              ? ` (${row.dirty_files.slice(0, 3).join(', ')}${row.dirty_files.length > 3 ? `, +${row.dirty_files.length - 3} more` : ''})`
+              : '';
             return (
               <div class="settings-sub-row" key={row.path}>
                 <div class="settings-sub-label">
                   <span class="settings-sub-name mono">{row.branch}</span>
                   <Pill tone={state.tone} mono>{state.label}</Pill>
+                  {sizeLabel && <span class="muted mono">{sizeLabel}</span>}
                   {row.stat && row.stat.files_changed > 0 && (
                     <span class="muted">{diffStatLabel(row.stat)}</span>
                   )}
@@ -157,6 +243,7 @@ export function WorktreesSection() {
                 <div class="settings-sub-note settings-radio-hint muted">
                   <span class="mono">{row.path}</span>
                   {row.port ? <> · port <span class="mono">{row.port}</span></> : null}
+                  {idleLabel ? <> · idle {idleLabel}</> : null}
                   {row.task_id && (
                     <>
                       {' · '}
@@ -172,7 +259,7 @@ export function WorktreesSection() {
                     </>
                   )}
                   {row.keep_reason && KEEP_REASON_LABEL[row.keep_reason] && (
-                    <> · kept: {KEEP_REASON_LABEL[row.keep_reason]}</>
+                    <> · kept: {KEEP_REASON_LABEL[row.keep_reason]}{dirtyPreview}</>
                   )}
                 </div>
               </div>
@@ -194,6 +281,9 @@ export function WorktreesSection() {
                 <div class="settings-sub-label">
                   <span class="settings-sub-name mono">{item.slug}</span>
                   <Pill tone="warn" mono>{item.live ? 'in use' : 'leftover'}</Pill>
+                  {formatBytes(item.size_bytes) && (
+                    <span class="muted mono">{formatBytes(item.size_bytes)}</span>
+                  )}
                 </div>
                 <div class="settings-sub-control">
                   <MutatorOnly>
@@ -219,6 +309,84 @@ export function WorktreesSection() {
 
       {data?.available && (
         <MutatorOnly>
+          <div class="settings-row">
+            <div class="settings-row-label">
+              Review cleanup suggestions
+              <div class="settings-radio-hint muted">
+                Preview idle Builds, merged worktrees and leftover folders that are safe to remove,
+                with disk space and reasons, before you approve anything.
+              </div>
+            </div>
+            <div class="settings-row-control">
+              <Button
+                variant="secondary"
+                type="button"
+                disabled={busy === 'suggest' || busy === 'cleanup'}
+                onClick={() => void onLoadSuggestions()}
+              >
+                {busy === 'suggest' ? 'Checking…' : 'Suggest cleanup'}
+              </Button>
+            </div>
+          </div>
+
+          {suggestions && (
+            <div class="settings-subs">
+              {suggestions.candidates.length === 0 ? (
+                <p class="settings-row-hint muted">
+                  No cleanup candidates right now — every worktree is active, dirty, unpushed, or
+                  holds secrets.
+                </p>
+              ) : (
+                <>
+                  <p class="settings-row-hint muted">
+                    {suggestions.candidates.length} candidate{suggestions.candidates.length === 1 ? '' : 's'}
+                    {formatBytes(suggestions.reclaimable_bytes) ? ` (${formatBytes(suggestions.reclaimable_bytes)} reclaimable)` : ''}.
+                    Uncheck anything you want to keep.
+                  </p>
+                  {suggestions.candidates.map((c) => {
+                    const key = `${c.repo}/${c.slug}`;
+                    const sz = formatBytes(c.size_bytes);
+                    return (
+                      <div class="settings-sub-row" key={key}>
+                        <div class="settings-sub-label">
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(selected[key])}
+                              onChange={() => toggleCandidate(c)}
+                            />{' '}
+                            <span class="settings-sub-name mono">{c.branch || c.slug}</span>
+                          </label>
+                          <Pill tone={c.state === 'idle' ? 'info' : 'neutral'} mono>{c.state}</Pill>
+                          {sz && <span class="muted mono">{sz}</span>}
+                        </div>
+                        <div class="settings-sub-note settings-radio-hint muted">
+                          {c.reasons.join(' · ')} — {c.what}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div class="settings-row">
+                    <div class="settings-row-label">
+                      Approve selected cleanup
+                    </div>
+                    <div class="settings-row-control">
+                      <Button
+                        type="button"
+                        disabled={chosenCandidates.length === 0 || busy === 'cleanup'}
+                        onClick={() => setConfirmCleanup(true)}
+                      >
+                        {busy === 'cleanup'
+                          ? 'Cleaning…'
+                          : `Clean up ${chosenCandidates.length} selected${formatBytes(chosenBytes) ? ` (${formatBytes(chosenBytes)})` : ''}`}
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           <div class="settings-row">
             <div class="settings-row-label">
               Clean up now
@@ -267,6 +435,15 @@ export function WorktreesSection() {
         destructive
         onConfirm={() => leftover && void onRemoveLeftover(leftover)}
         onCancel={() => setLeftover(null)}
+      />
+      <ConfirmDialog
+        open={confirmCleanup}
+        title={`Clean up ${chosenCandidates.length} worktree${chosenCandidates.length === 1 ? '' : 's'}?`}
+        body={chosenCandidates.map((c) => `${c.slug}${formatBytes(c.size_bytes) ? ` (${formatBytes(c.size_bytes)})` : ''}: ${c.what}`).join('\n')}
+        confirmLabel="Approve and clean up"
+        destructive
+        onConfirm={() => void onExecuteCleanup()}
+        onCancel={() => setConfirmCleanup(false)}
       />
     </section>
   );

@@ -7346,7 +7346,7 @@ class WorktreeManager:
                     os.path.join(ClaudeTaskManager.TASKS_DIR, tid), mutate)
 
     @classmethod
-    def _remove_path(cls, path, *, force, requester=''):
+    def _remove_path(cls, path, *, force, requester='', allow_owner=''):
         """Remove a managed worktree and tell every Build that used it.
         `(payload, http_status)`."""
         manifest = worktrees.read_manifest(path) or {}
@@ -7359,6 +7359,7 @@ class WorktreeManager:
         try:
             out = worktrees.remove(path, wt_root=cls.root(), force=force,
                                    is_owner_live=cls.liveness(),
+                                   allow_owner=allow_owner,
                                    occupied_by=cls.occupancy())
         except worktrees.WorktreeError as e:
             status = {'live': 409, 'dirty': 409, 'repo_missing': 409,
@@ -7383,6 +7384,18 @@ class WorktreeManager:
 
     # ── the registry (Settings → Worktrees) ────────────────────────────────
 
+    @staticmethod
+    def _disk_stats(root):
+        target = root if os.path.isdir(root) else WorktreeManager.HOME_ROOT
+        try:
+            st = os.statvfs(target)
+        except OSError:
+            return None
+        total = st.f_blocks * st.f_frsize
+        free = st.f_bavail * st.f_frsize
+        return {'total_bytes': total, 'free_bytes': free,
+                'used_bytes': max(0, total - free)}
+
     @classmethod
     def list_view(cls):
         """Every worktree on the PVC, with its owner's state. File reads and
@@ -7391,12 +7404,16 @@ class WorktreeManager:
             return {'worktrees': [], 'leftovers': [], 'count': 0,
                     'max': cls.max_worktrees(),
                     'root': cls.root(), 'available': False,
+                    'total_bytes': 0, 'disk': None,
                     'sweep': WorktreeSweeper.status()}
         sessions = cls.live_sessions()
         live = cls.liveness(sessions)
         occupied_by = cls.occupancy(sessions)
-        reasons = {k.get('path'): k.get('reason')
-                   for k in (WorktreeSweeper.last_report() or {}).get('kept', [])}
+        kept_by_path = {
+            k.get('path'): k
+            for k in (WorktreeSweeper.last_report() or {}).get('kept', [])}
+        now = time.time()
+        total_bytes = 0
         rows = []
         for m in worktrees.list_all(cls.root()):
             owner = m.get('task_id') or ''
@@ -7410,6 +7427,17 @@ class WorktreeManager:
             meta = ClaudeTaskManager.read_meta(owner) if owner else None
             owned = (meta or {}).get('worktree') or {}
             stat = owned.get('stat') if owned.get('path') == m['path'] else None
+            owner_status = (meta or {}).get('status') or ''
+            is_live = bool(tenant) or (live(owner) if owner else False)
+            idle_seconds = None
+            if is_live and owner_status == task_status.WAITING and meta:
+                since = ClaudeTaskManager._idle_since(meta)
+                if since:
+                    idle_seconds = max(0, int(now - since))
+            size_bytes = worktrees.dir_size_bytes(m['path'])
+            if isinstance(size_bytes, int):
+                total_bytes += size_bytes
+            kept_info = kept_by_path.get(m['path']) or {}
             rows.append({
                 'repo': m.get('repo_key'), 'slug': m.get('slug'),
                 'path': m['path'], 'branch': m.get('branch'),
@@ -7417,23 +7445,120 @@ class WorktreeManager:
                 'task_id': owner,
                 'owner_name': ((meta or {}).get('name')
                                or ((meta or {}).get('prompt') or '')[:80]),
-                'owner_status': (meta or {}).get('status') or '',
-                'live': bool(tenant) or (live(owner) if owner else False),
+                'owner_status': owner_status,
+                'waiting_reason': (meta or {}).get('waiting_reason') or '',
+                'idle_seconds': idle_seconds,
+                'live': is_live,
                 'created_by': m.get('created_by') or '',
                 'created_at': m.get('created_at'), 'stat': stat,
-                'keep_reason': reasons.get(m['path'], ''),
+                'size_bytes': size_bytes,
+                'keep_reason': kept_info.get('reason', ''),
+                'dirty_files': kept_info.get('dirty_files') or [],
             })
-        leftovers = [{
-            'repo': o['repo_key'], 'slug': o['slug'], 'path': o['path'],
-            'has_git': o['has_git'], 'modified_at': o['modified_at'],
-            'live': bool(occupied_by(o['path'])),
-        } for o in worktrees.list_leftovers(cls.root(), min_age_s=cls.grace_s())]
+        leftovers = []
+        for o in worktrees.list_leftovers(cls.root(), min_age_s=cls.grace_s()):
+            lsize = worktrees.dir_size_bytes(o['path'])
+            if isinstance(lsize, int):
+                total_bytes += lsize
+            leftovers.append({
+                'repo': o['repo_key'], 'slug': o['slug'], 'path': o['path'],
+                'has_git': o['has_git'], 'modified_at': o['modified_at'],
+                'live': bool(occupied_by(o['path'])),
+                'size_bytes': lsize,
+            })
         return {'worktrees': rows, 'leftovers': leftovers, 'count': len(rows),
                 'max': cls.max_worktrees(), 'root': cls.root(),
-                'available': True, 'sweep': WorktreeSweeper.status()}
+                'available': True, 'total_bytes': total_bytes,
+                'disk': cls._disk_stats(cls.root()),
+                'sweep': WorktreeSweeper.status()}
 
     @classmethod
-    def remove_by_key(cls, key, slug, *, force=False):
+    def suggest_cleanup(cls):
+        """Dry-run preview of worktrees and idle sessions safe to clean up
+        with explicit user approval (#853)."""
+        if not cls.available():
+            return {'candidates': [], 'kept': [], 'reclaimable_bytes': 0,
+                    'total_bytes': 0, 'at': time.time()}
+        sessions = cls.live_sessions()
+
+        def is_attached(owner, meta):
+            sname = (meta or {}).get('tmux_session') or f'kube-coder-{owner}'
+            return ClaudeTaskManager._session_attached(sname)
+
+        return worktrees.suggest_cleanup(
+            wt_root=cls.root(),
+            is_owner_live=cls.liveness(sessions),
+            owner_meta=ClaudeTaskManager.read_meta,
+            gc_days=cls.gc_days(),
+            grace_s=cls.grace_s(),
+            occupied_by=cls.occupancy(sessions),
+            idle_since=ClaudeTaskManager._idle_since,
+            is_session_attached=is_attached,
+            is_board_item=lambda meta: bool(meta.get('board_id')),
+        )
+
+    @classmethod
+    def cleanup_approved(cls, targets, *, approved=False):
+        """Remove explicitly user-approved cleanup candidates (#853)."""
+        if not cls.available():
+            return {'error': 'worktrees are not available',
+                    'code': 'unavailable'}, 503
+        if not approved:
+            return {
+                'error': 'explicit user approval is required before removing worktrees or idle sessions',
+                'code': 'approval_required',
+                'preview': cls.suggest_cleanup(),
+            }, 400
+        if not isinstance(targets, list) or not targets:
+            return {'error': 'targets must be a non-empty list of {repo, slug}',
+                    'code': 'invalid'}, 400
+        preview = cls.suggest_cleanup()
+        by_key = {(c['repo'], c['slug']): c for c in preview['candidates']}
+        removed, skipped = [], []
+        freed_bytes = 0
+        seen = set()
+        for item in targets:
+            if not isinstance(item, dict):
+                continue
+            repo = (item.get('repo') or '').strip()
+            slug = (item.get('slug') or '').strip()
+            key = (repo, slug)
+            if not repo or not slug or key in seen:
+                continue
+            seen.add(key)
+            cand = by_key.get(key)
+            if cand is None:
+                skipped.append({'repo': repo, 'slug': slug,
+                                'reason': 'not_eligible'})
+                continue
+            requester = ''
+            if cand.get('action') == 'stop_and_remove' and cand.get('task_id'):
+                requester = cand['task_id']
+                ClaudeTaskManager.delete_task(requester)
+            body, status = cls.remove_by_key(
+                repo, slug, force=bool(cand.get('leftover')),
+                requester=requester, allow_owner=requester)
+            if status >= 400:
+                skipped.append({'repo': repo, 'slug': slug,
+                                'reason': body.get('code') or 'error',
+                                'error': body.get('error') or ''})
+                continue
+            sz = cand.get('size_bytes')
+            if isinstance(sz, int):
+                freed_bytes += sz
+            removed.append({
+                'repo': repo, 'slug': slug, 'path': cand['path'],
+                'branch': cand.get('branch') or '',
+                'task_id': cand.get('task_id') or '',
+                'action': cand['action'],
+                'size_bytes': sz,
+            })
+        return {'removed': removed, 'skipped': skipped,
+                'freed_bytes': freed_bytes}, 200
+
+    @classmethod
+    def remove_by_key(cls, key, slug, *, force=False, requester='',
+                      allow_owner=''):
         if not cls.available():
             return {'error': 'worktrees are not available',
                     'code': 'unavailable'}, 503
@@ -7443,7 +7568,8 @@ class WorktreeManager:
         path = os.path.join(cls.root(), key, slug)
         if not os.path.exists(path) and worktrees.read_manifest(path) is None:
             return {'error': 'no such worktree', 'code': 'not_worktree'}, 404
-        return cls._remove_path(os.path.realpath(path), force=force)
+        return cls._remove_path(os.path.realpath(path), force=force,
+                                requester=requester, allow_owner=allow_owner)
 
     @classmethod
     def sweep(cls, *, dry_run=False):

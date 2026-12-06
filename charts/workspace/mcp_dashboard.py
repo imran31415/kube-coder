@@ -1011,6 +1011,54 @@ def _t_delete_memory(a):
                  f'/api/memory/{urllib.parse.quote(ns)}/{urllib.parse.quote(key)}')
 
 
+def _fmt_bytes_short(n):
+    if not isinstance(n, (int, float)) or n < 0:
+        return 'unknown size'
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return f'{n:.1f} {unit}' if unit != 'B' else f'{int(n)} B'
+        n /= 1024
+    return f'{n:.1f} GB'
+
+
+def _t_list_worktrees(_a):
+    st, wt = _api('GET', '/api/worktrees')
+    if st != 200 or not isinstance(wt, dict):
+        return _err(f'Failed to list worktrees ({st}): {_pretty(wt)}')
+    sst, sug = _api('GET', '/api/worktrees/cleanup-suggestions')
+    suggestions = sug if sst == 200 and isinstance(sug, dict) else {}
+    return _ok(_pretty({'worktrees': wt, 'cleanup_suggestions': suggestions}))
+
+
+def _t_cleanup_worktrees(a):
+    targets = a.get('targets')
+    if not isinstance(targets, list) or not targets:
+        return _err('targets is required (non-empty list of {repo, slug})')
+    if _needs_confirm(a):
+        sst, sug = _api('GET', '/api/worktrees/cleanup-suggestions')
+        by_key = {}
+        if sst == 200 and isinstance(sug, dict):
+            by_key = {(c.get('repo'), c.get('slug')): c
+                      for c in sug.get('candidates') or []}
+        lines = []
+        for t in targets:
+            if not isinstance(t, dict):
+                continue
+            repo, slug = (t.get('repo') or '').strip(), (t.get('slug') or '').strip()
+            c = by_key.get((repo, slug))
+            if c:
+                reasons = ', '.join(c.get('reasons') or [])
+                lines.append(
+                    f"- {repo}/{slug} ({_fmt_bytes_short(c.get('size_bytes'))}): "
+                    f"{c.get('what')} [reasons: {reasons}]")
+            else:
+                lines.append(f"- {repo}/{slug}: NOT eligible (protected or missing)")
+        detail = '\n'.join(lines) if lines else '(no valid targets)'
+        return _err(f'{_CONFIRM_HINT}\nAction: clean up worktrees:\n{detail}')
+    return _call('POST', '/api/worktrees/cleanup',
+                 body={'targets': targets, 'approved': True})
+
+
 # ───────────────────────────────────────────────────────────────────────────
 # Tool registry
 # ───────────────────────────────────────────────────────────────────────────
@@ -1396,6 +1444,35 @@ TOOLS: Dict[str, Any] = {
             'confirm': {'type': 'boolean',
                         'description': 'Must be true to actually delete.'},
         }, required=['namespace', 'key'], kind='destructive'),
+    'list_worktrees': _tool(
+        'list_worktrees',
+        'List isolated git worktrees, disk usage, idle Builds, keep reasons '
+        '(including dirty files), and safe cleanup candidates (#853).',
+        _t_list_worktrees,
+        properties={}),
+    'cleanup_worktrees': _tool(
+        'cleanup_worktrees',
+        'Clean up explicitly user-approved worktrees and/or idle Build '
+        'sessions. DESTRUCTIVE: first call returns CONFIRMATION_REQUIRED with '
+        'exact sizes, reasons, and what will be removed; get the user\'s '
+        'explicit approval, then call again with confirm=true.',
+        _t_cleanup_worktrees,
+        properties={
+            'targets': {
+                'type': 'array',
+                'description': 'List of {repo, slug} worktrees to clean up.',
+                'items': {
+                    'type': 'object',
+                    'properties': {
+                        'repo': {'type': 'string'},
+                        'slug': {'type': 'string'},
+                    },
+                    'required': ['repo', 'slug'],
+                },
+            },
+            'confirm': {'type': 'boolean',
+                        'description': 'Must be true to actually remove.'},
+        }, required=['targets'], kind='destructive'),
 
     # ── Board Processor (#588/#589) ────────────────────────────────────────
     'request_board_run': _tool(
