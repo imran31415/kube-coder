@@ -48,13 +48,14 @@ import approval_auth
 import runtimes
 import safe_http
 import task_status
+from devcontainer_manager import DevcontainerManager
 
 
 #: What server.py hands over in bind(): sibling managers, settings it reads
 #: from the environment, and the results of its guarded imports.
 _FROM_SERVER = (
     # managers
-    'DevcontainerManager', 'EventBroker', 'FeedManager', 'ProjectsManager',
+    'EventBroker', 'FeedManager', 'ProjectsManager',
     'PrometheusMetricsCollector', 'ProviderKeysManager',
     'SubscriptionStatusManager', 'UserPreferencesManager', 'WorktreeManager',
     # helpers and settings
@@ -68,7 +69,7 @@ _FROM_SERVER = (
     'devcontainer', '_DEVCONTAINER_AVAILABLE', 'worktrees',
 )
 
-DevcontainerManager = EventBroker = FeedManager = ProjectsManager = None
+EventBroker = FeedManager = ProjectsManager = None
 PrometheusMetricsCollector = ProviderKeysManager = None
 SubscriptionStatusManager = UserPreferencesManager = WorktreeManager = None
 chat_owner_of_task = _hook_public_ip = WORKSPACE_DEFAULT_ASSISTANT = None

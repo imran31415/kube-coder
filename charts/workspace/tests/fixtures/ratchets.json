@@ -8,7 +8,9 @@
     "charts/workspace/adapters/internal.py": 1,
     "charts/workspace/boards/store.py": 2,
     "charts/workspace/boards/zendesk_oauth.py": 1,
+    "charts/workspace/desktop_manager.py": 1,
     "charts/workspace/devcontainer.py": 1,
+    "charts/workspace/devcontainer_manager.py": 4,
     "charts/workspace/gateway.py": 5,
     "charts/workspace/gateway_review.py": 1,
     "charts/workspace/handlers/docs.py": 1,
@@ -30,10 +32,11 @@
     "charts/workspace/observability_http.py": 1,
     "charts/workspace/page_watch.py": 1,
     "charts/workspace/playwright_reaper.py": 3,
+    "charts/workspace/projects_manager.py": 2,
     "charts/workspace/push_notify.py": 1,
     "charts/workspace/scans.py": 1,
     "charts/workspace/seed_claude_config.py": 1,
-    "charts/workspace/server.py": 31,
+    "charts/workspace/server.py": 24,
     "charts/workspace/skills/providers/__init__.py": 1,
     "charts/workspace/strix_connection.py": 2,
     "charts/workspace/task_manager.py": 6,
@@ -61,7 +64,7 @@
   "god_file_lines": {
     "charts/workspace-controller/controller.py": 3311,
     "charts/workspace/hypervisor_session.py": 3777,
-    "charts/workspace/server.py": 14622,
+    "charts/workspace/server.py": 12796,
     "mobile/src/screens/HypervisorScreen.tsx": 2499
   },
   "innerhtml": {
