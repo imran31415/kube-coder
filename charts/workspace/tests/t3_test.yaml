@@ -47,7 +47,7 @@ tests:
           pattern: 't3 serve --mode web --host 127\.0\.0\.1'
       - matchRegex:
           path: data["start.sh"]
-          pattern: 'env_cmd\+=\(-u ANTHROPIC_API_KEY\)'
+          pattern: 'env_opts\+=\(-u ANTHROPIC_API_KEY\)'
       - notMatchRegex:
           path: data["start.sh"]
           pattern: 't3 serve[^\n]*0\.0\.0\.0'
@@ -63,7 +63,17 @@ tests:
           pattern: 'unshare -Ur true'
       - matchRegex:
           path: data["start.sh"]
-          pattern: 'env_cmd\+=\(T3CODE_SERVER_BROWSER_SANDBOX=0\)'
+          pattern: 'env_vars\+=\(T3CODE_SERVER_BROWSER_SANDBOX=0\)'
+
+  - it: passes env options before any VAR=value so `env -u` is not run as the command
+    template: templates/workspace-entrypoint-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'local -a env_cmd=\(env "\$\{env_opts\[@\]\}" "\$\{env_vars\[@\]\}"\)'
+      - notMatchRegex:
+          path: data["start.sh"]
+          pattern: 'env_cmd\+=\(-u'
 
   - it: exports CODE_SERVER_ENABLED and BROWSER_ENABLED for System Apps menu (#976)
     template: templates/deployment.yaml

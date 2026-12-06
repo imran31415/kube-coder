@@ -648,7 +648,10 @@ log_stage "code-server disabled (codeServer.enabled=false); skipping launch"
 start_t3_serve() {
   local port="$1"
   local log_mode="$2"
-  local -a env_cmd=(env T3CODE_HOME=/home/dev/.t3)
+  # `env` reads its options (-u) only BEFORE the first VAR=value; one after it
+  # is taken as the command ("env: '-u': No such file or directory" and T3
+  # never starts). Collect them apart and assemble options-first below.
+  local -a env_opts=() env_vars=(T3CODE_HOME=/home/dev/.t3)
   if [ -s /home/dev/.claude/.credentials.json ]; then
     local has_user_key=0
     if [ -r /home/dev/.claude-tasks/provider-keys.json ] \
@@ -656,7 +659,7 @@ start_t3_serve() {
       has_user_key=1
     fi
     if [ "$has_user_key" -eq 0 ]; then
-      env_cmd+=(-u ANTHROPIC_API_KEY)
+      env_opts+=(-u ANTHROPIC_API_KEY)
     fi
   fi
   # T3's built-in browser (tabs, HTML previews) runs Chrome, whose sandbox needs
@@ -668,8 +671,9 @@ start_t3_serve() {
   # supported switch -- only when it cannot start. An operator-set value wins.
   if [ -z "${T3CODE_SERVER_BROWSER_SANDBOX:-}" ] \
      && ! { command -v unshare >/dev/null 2>&1 && unshare -Ur true >/dev/null 2>&1; }; then
-    env_cmd+=(T3CODE_SERVER_BROWSER_SANDBOX=0)
+    env_vars+=(T3CODE_SERVER_BROWSER_SANDBOX=0)
   fi
+  local -a env_cmd=(env "${env_opts[@]}" "${env_vars[@]}")
   if [ "$log_mode" = "append" ]; then
     "${env_cmd[@]}" t3 serve --mode web --host 127.0.0.1 \
       --port "$port" --base-dir /home/dev/.t3 /home/dev >> /tmp/t3.log 2>&1 &
