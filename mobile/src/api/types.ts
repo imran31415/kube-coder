@@ -208,6 +208,21 @@ export interface AppEntry {
   strip_prefix: boolean;
   /** Bind address from /proc/net/tcp, e.g. "127.0.0.1". */
   addr: string;
+  /** What is behind a listening port (#988): `web` serves a page, `http`
+   *  speaks HTTP but serves no page, `tcp` gave no HTTP answer, `agent` is an
+   *  agent CLI's own port. null when the row is not listening; absent from
+   *  servers older than #988, which the Apps screen treats as a web app. */
+  kind?: AppKind | null;
+  /** The process holding the socket, when the server can see it. */
+  owner?: AppOwner | null;
+}
+
+export type AppKind = 'web' | 'http' | 'tcp' | 'agent';
+
+export interface AppOwner {
+  pid: number;
+  /** /proc/<pid>/comm, e.g. "node", "python3", "claude". */
+  comm: string;
 }
 
 // ---- Security scans (#726) --------------------------------------------------
