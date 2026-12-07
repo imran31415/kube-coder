@@ -201,6 +201,7 @@ except ImportError:      # pragma: no cover - module always ships beside server.
 # is the server's side of it (task.json, liveness, routes, the sweep).
 try:
     import worktrees
+    import worktree_conflicts
     _WORKTREES_AVAILABLE = True
 except ImportError:      # pragma: no cover - module always ships beside server.py
     worktrees = None
@@ -2627,6 +2628,7 @@ class WorktreeManager:
             'push_command': (worktrees.push_command(path, branch, remote)
                              if exists and branch_exists else None),
             'remove_blocked': blocked,
+            'overlaps': (worktree_conflicts.safe_for_task(task_id, ClaudeTaskManager.TASKS_DIR, fresh=fresh) if exists else None),
         }, 200
 
     @classmethod
@@ -10333,6 +10335,7 @@ def missioncontrol_queue():
                 cards.append(card)
         except (json.JSONDecodeError, OSError):
             continue
+    worktree_conflicts.attach_to_cards(cards, ClaudeTaskManager.TASKS_DIR)
 
     # Hypervisor chats.
     if _HYPERVISOR_AVAILABLE:

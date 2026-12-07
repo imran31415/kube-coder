@@ -4,6 +4,7 @@ import {
   getTaskWorktree,
   getTaskWorktreeDiff,
   removeTaskWorktree,
+  type BuildOverlapPeer,
   type TaskWorktreeView,
   type WorktreeDiff,
   type WorktreeFile,
@@ -14,6 +15,7 @@ import { Pill } from '../../components/primitives/Pill';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { Icon } from '../../components/Icon';
+import { navigate } from '../../store/router';
 import { pushToast } from '../../store/ui';
 import { diffStatLabel, sha7 } from '../../util/worktree';
 import './changes.css';
@@ -136,6 +138,22 @@ export function ChangesTab({ taskId, live }: { taskId: string; live: boolean }) 
   const st = view.status;
   const blocked = view.remove_blocked;
   const uncommitted = st ? st.dirty + st.untracked : 0;
+  const overlaps = view.overlaps;
+  const overlapPeers: BuildOverlapPeer[] = overlaps?.peers ?? [];
+  const fileConflictPeers = new Map<string, string[]>();
+  const fileOverlapPeers = new Map<string, string[]>();
+  for (const peer of overlapPeers) {
+    for (const p of peer.conflicting_files) {
+      const list = fileConflictPeers.get(p) ?? [];
+      list.push(peer.title);
+      fileConflictPeers.set(p, list);
+    }
+    for (const p of peer.files) {
+      const list = fileOverlapPeers.get(p) ?? [];
+      list.push(peer.title);
+      fileOverlapPeers.set(p, list);
+    }
+  }
 
   return (
     <div class="wt-tab">
@@ -164,10 +182,74 @@ export function ChangesTab({ taskId, live }: { taskId: string; live: boolean }) 
             </Pill>
           )}
           {w.port && <Pill mono title="This Build's dev server port ($PORT)">:{w.port}</Pill>}
+          {overlapPeers.length > 0 && (
+            <Pill
+              tone={overlaps?.has_conflict ? 'danger' : 'warn'}
+              title={overlaps?.has_conflict
+                ? 'Predicted merge conflict with another parallel isolated Build'
+                : 'Files in this Build are also edited by another isolated Build'}
+            >
+              {overlaps?.has_conflict
+                ? `will conflict (${overlaps.conflict_count})`
+                : `overlaps ${overlapPeers.length} build${overlapPeers.length === 1 ? '' : 's'}`}
+            </Pill>
+          )}
           {view.live && <Pill tone="success">running</Pill>}
         </div>
       </header>
       <MutatorOnly><PublishPanel taskId={taskId} /></MutatorOnly>
+
+      {overlapPeers.length > 0 && (
+        <section
+          class={`wt-overlaps ${overlaps?.has_conflict ? 'wt-overlaps-conflict' : ''}`}
+          aria-label="Parallel Build overlaps"
+        >
+          <ul class="wt-overlap-list">
+            {overlapPeers.map((peer) => {
+              const shown = peer.conflict && peer.conflicting_files.length > 0
+                ? peer.conflicting_files
+                : peer.files;
+              return (
+                <li key={peer.task_id} class="wt-overlap-item">
+                  <span class={peer.conflict ? 'wt-overlap-conflict-label' : 'wt-overlap-warn-label'}>
+                    {peer.conflict ? '⚠ will conflict with' : 'also edited by'}
+                  </span>{' '}
+                  <button
+                    type="button"
+                    class="wt-overlap-peer-link"
+                    onClick={() => navigate(`/tasks/${peer.task_id}/changes`)}
+                  >
+                    {peer.title}
+                  </button>
+                  {peer.branch && <span class="muted mono"> ({peer.branch})</span>}
+                  {shown.length > 0 && (
+                    <>
+                      :{' '}
+                      <span class="mono wt-overlap-files">{shown.join(', ')}</span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {overlaps && overlaps.merge_order.length >= 2 && (
+            <div class="wt-merge-order">
+              <span class="wt-merge-order-label">Suggested merge order:</span>{' '}
+              <ol class="wt-merge-order-list">
+                {overlaps.merge_order.map((step) => (
+                  <li key={step.task_id} class={step.task_id === taskId ? 'wt-merge-order-self' : ''}>
+                    <span class="mono">{step.branch || step.title}</span>
+                    {step.task_id === taskId && <span class="muted"> (this)</span>}
+                    {step.conflicts === 0
+                      ? <span class="muted"> — clean</span>
+                      : <span class="wt-overlap-conflict-label"> — {step.conflicts} conflict{step.conflicts === 1 ? '' : 's'}</span>}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </section>
+      )}
 
       {!view.exists ? (
         <p class="wt-note" role="status">
@@ -214,6 +296,21 @@ export function ChangesTab({ taskId, live }: { taskId: string; live: boolean }) 
                             </span>
                           )}
                         {f.uncommitted && <Pill tone="warn">uncommitted</Pill>}
+                        {fileConflictPeers.has(f.path) ? (
+                          <Pill
+                            tone="danger"
+                            title={`Will conflict with ${fileConflictPeers.get(f.path)!.join(', ')}`}
+                          >
+                            will conflict
+                          </Pill>
+                        ) : fileOverlapPeers.has(f.path) ? (
+                          <Pill
+                            tone="warn"
+                            title={`Also edited by ${fileOverlapPeers.get(f.path)!.join(', ')}`}
+                          >
+                            also edited
+                          </Pill>
+                        ) : null}
                       </button>
                       {openFile === f.path && (
                         <div class="wt-diff-wrap">

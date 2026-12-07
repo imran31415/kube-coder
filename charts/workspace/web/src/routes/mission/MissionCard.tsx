@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { MissionCard as Card, MissionPromptOption, PrivilegedOp } from '../../api/mission';
-import { WAITING_REASON_LABEL } from '../../api/tasks';
+import { WAITING_REASON_LABEL, type BuildOverlaps } from '../../api/tasks';
 import { stopThread } from '../../api/hypervisor';
 import { killTask, sendFollowup } from '../../store/tasks';
 import { refreshMission } from '../../store/mission';
@@ -135,6 +135,48 @@ export function PrivilegedOpsSummary({
   );
 }
 
+/** Short file-list preview like "server.py, worktrees.py +2" with full paths in tooltip. */
+function formatOverlapFiles(files: string[], maxShown = 2): string {
+  const short = files.slice(0, maxShown).map((p) => p.split('/').pop() || p);
+  const extra = files.length - short.length;
+  return extra > 0 ? `${short.join(', ')} +${extra}` : short.join(', ');
+}
+
+/** Parallel isolated Build file-overlap & predicted merge-conflict badges (#945). */
+export function OverlapBadges({ overlaps }: { overlaps?: BuildOverlaps | null }) {
+  if (!overlaps || !overlaps.peers || overlaps.peers.length === 0) return null;
+  return (
+    <div
+      class={`mission-overlap ${overlaps.has_conflict ? 'mission-overlap-conflict' : ''}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {overlaps.peers.map((peer) => {
+        const shownFiles = peer.conflict && peer.conflicting_files.length > 0
+          ? peer.conflicting_files
+          : peer.files;
+        const label = peer.conflict ? 'will conflict with' : 'also edited by';
+        return (
+          <button
+            key={peer.task_id}
+            type="button"
+            class={`mission-overlap-row ${peer.conflict ? 'mission-overlap-row-conflict' : 'mission-overlap-row-warn'}`}
+            title={`${label} ${peer.title}${peer.branch ? ` (${peer.branch})` : ''}: ${shownFiles.join(', ')}`}
+            onClick={() => navigate(`/tasks/${peer.task_id}/changes`)}
+          >
+            <span class="mission-overlap-kind">{peer.conflict ? '⚠ will conflict with' : 'also edited by'}</span>{' '}
+            <span class="mission-overlap-peer">{peer.title}</span>
+            {shownFiles.length > 0 && (
+              <>
+                : <span class="mission-overlap-files">{formatOverlapFiles(shownFiles)}</span>
+              </>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function outcomeTone(outcome: NonNullable<Card['outcome']>): { cls: string; glyph: string } {
   if (outcome.label === 'unverified_success') {
     return { cls: 'mission-outcome-warn', glyph: '○' };
@@ -240,6 +282,7 @@ export function MissionCard({
 
       <EvidenceChips evidence={card.evidence} />
       <PrivilegedOpsSummary ops={card.privileged_ops} autoApprove={card.auto_approve} />
+      <OverlapBadges overlaps={card.overlaps} />
 
       <div class="mission-card-title">{card.title}</div>
       {card.headline && <div class="mission-card-headline muted">{card.headline}</div>}

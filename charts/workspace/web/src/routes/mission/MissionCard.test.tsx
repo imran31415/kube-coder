@@ -139,4 +139,54 @@ describe('MissionCard privileged_ops (#950)', () => {
     );
     expect(c3.querySelector('.mission-outcome-bad')?.textContent).toContain('✕ failed · tool · exit 1');
   });
+
+  it('shows overlap vs predicted merge-conflict badges on parallel isolated Builds (#945)', () => {
+    const { container: c1 } = render(
+      <MissionCard card={baseCard({
+        overlaps: {
+          peers: [{
+            task_id: 't-b',
+            title: 'Build B',
+            branch: 'kc/b',
+            status: 'running',
+            files: ['charts/workspace/server.py'],
+            conflicting_files: [],
+            conflict: false,
+            severity: 'overlap',
+          }],
+          has_conflict: false,
+          conflict_count: 0,
+          overlap_count: 1,
+          merge_order: [],
+          computed_at: 1000,
+        },
+      })} />,
+    );
+    expect(c1.querySelector('.mission-overlap-row-warn')?.textContent).toContain('also edited by Build B: server.py');
+    expect(c1.querySelector('.mission-overlap-conflict')).toBeNull();
+
+    const { container: c2 } = render(
+      <MissionCard card={baseCard({
+        overlaps: {
+          peers: [{
+            task_id: 't-c',
+            title: 'Build C',
+            branch: 'kc/c',
+            status: 'running',
+            files: ['charts/workspace/server.py'],
+            conflicting_files: ['charts/workspace/server.py'],
+            conflict: true,
+            severity: 'conflict',
+          }],
+          has_conflict: true,
+          conflict_count: 1,
+          overlap_count: 1,
+          merge_order: [],
+          computed_at: 1000,
+        },
+      })} />,
+    );
+    expect(c2.querySelector('.mission-overlap-conflict')).not.toBeNull();
+    expect(c2.querySelector('.mission-overlap-row-conflict')?.textContent).toContain('will conflict with Build C: server.py');
+  });
 });

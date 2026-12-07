@@ -377,6 +377,52 @@
   color: var(--text-subtle);
 }
 
+/* Parallel isolated Build overlap / predicted conflict badges (#945). */
+.mission-overlap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--warn);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  padding: 5px 8px;
+  margin-bottom: var(--size-2);
+  cursor: default;
+}
+.mission-overlap-conflict {
+  border-left-color: var(--danger);
+}
+.mission-overlap-row {
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mission-overlap-row:hover {
+  text-decoration: underline;
+}
+.mission-overlap-row-warn .mission-overlap-kind {
+  color: var(--warn);
+  font-weight: var(--weight-semibold);
+}
+.mission-overlap-row-conflict .mission-overlap-kind {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+}
+.mission-overlap-peer {
+  font-weight: var(--weight-semibold);
+}
+.mission-overlap-files {
+  color: var(--text-muted);
+}
+
 /* ---- waiting prompt + quick replies ---- */
 .mission-prompt {
   border: 1px solid var(--border);
