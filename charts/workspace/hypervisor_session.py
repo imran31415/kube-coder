@@ -78,6 +78,7 @@ import task_status
 # Runtime catalog (#604): Antigravity's per-model effort ceiling (#958) lives
 # there so the chat adapter and the Build launch clamp it identically.
 import runtimes
+import hypervisor_ports
 
 # Explicit provider failures only. A generic exit, timeout, or failing tool
 # does not establish that this agent needs credentials. Do not probe files:
@@ -3199,10 +3200,10 @@ class WatcherManager:
         # Returns a task's status string, or None when the task doesn't exist.
         self._task_status: Optional[Callable[[str], Optional[str]]] = None
         self._board_run: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None
-        # Returns the set/list of loopback dev-server ports currently listening
-        # (workspace-internal ports already filtered out). Powers `port`
-        # watchers; None when unwired (outside a real pod).
+        # `port` watchers' providers; None when unwired (outside a real pod).
+        # See set_ports_provider.
         self._ports: Optional[Callable[[], Any]] = None
+        self._port_kind: Optional[Callable[[int], Optional[str]]] = None
         # Delivery seams — tests replace these to observe/steer injection.
         # `_deliver` injects a follow-up text turn (task/command/file watchers);
         # `_deliver_embed` appends a live-preview embed straight into the
@@ -3224,11 +3225,11 @@ class WatcherManager:
     def set_board_run_provider(self, fn) -> None:
         self._board_run = fn
 
-    def set_ports_provider(self, fn: Callable[[], Any]) -> None:
-        """Wire the live-port lister used by `port` watchers. `fn()` returns the
-        currently-listening loopback dev-server ports (ints), with workspace
-        infrastructure ports already filtered out."""
-        self._ports = fn
+    def set_ports_provider(self, fn: Callable[[], Any], kind: Optional[Callable] = None) -> None:
+        """Wire `port` watchers. `fn()` returns the listening loopback dev-server
+        ports (ints), infrastructure and agent CLI ports already filtered out;
+        `kind(port)` says whether one serves a page yet (hypervisor_ports)."""
+        self._ports, self._port_kind = fn, kind
 
     def set_task_notifier(self, on_reply: Optional[Callable[[str, str, str], Any]] = None,
                           on_release: Optional[Callable[[str, str], Any]] = None) -> None:
@@ -3521,7 +3522,7 @@ class WatcherManager:
                 continue
             w['last_check_at'] = now
             changed = True
-            fired, outcome = self._evaluate(w)
+            fired, outcome = self._evaluate(w, now)
             if fired:
                 w['state'] = 'fired'
                 w['fired_at'] = now
@@ -3640,7 +3641,7 @@ class WatcherManager:
             changed = True
         return changed, effects
 
-    def _evaluate(self, w: Dict[str, Any]) -> tuple:
+    def _evaluate(self, w: Dict[str, Any], now: Optional[float] = None) -> tuple:
         """(fired, outcome) for one armed watcher. Exceptions bubble to the
         per-thread guard in tick() — a transient error skips the pass rather
         than mis-firing."""
@@ -3691,10 +3692,9 @@ class WatcherManager:
                 return False, ''  # provider not wired (shouldn't happen in-pod)
             baseline = set(w.get('baseline_ports') or [])
             new = sorted(p for p in self._current_ports() if p not in baseline)
-            if new:
-                # Smallest new port — deterministic, and the common dev-server
-                # ports (3000, 5173, 8000…) sort ahead of ephemeral helpers.
-                port = new[0]
+            port = hypervisor_ports.pick_new_port(
+                w, new, _now() if now is None else now, self._port_kind)
+            if port is not None:
                 w['detected_port'] = port
                 return True, f'a dev server is now listening on port {port}'
             return False, ''

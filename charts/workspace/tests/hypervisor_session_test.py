@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import hypervisor_session as hs  # noqa: E402
+import hypervisor_ports  # noqa: E402
 import wait_guard  # noqa: E402
 from envassert import assert_env_lacks  # noqa: E402
 
@@ -2262,6 +2263,67 @@ class WatcherPortTest(WatcherTestBase):
         self.assertTrue(any(
             e['tool']['name'] == 'mcp__dashboard__show_app_preview'
             and e['tool']['input']['port'] == 8000 for e in calls))
+
+    def test_waits_for_the_new_port_to_serve_a_page(self):
+        # #997: a dev server listening before it serves HTML (Vite/Next
+        # warm-up) fires once it answers with a page, on that port.
+        ports = set()
+        kinds = {5173: 'tcp'}
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=kinds.get)
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.add(5173)
+        self.mgr.tick(now=self.now + w['interval'])
+        self.assertEqual(self._states(), ['armed'])  # not a page yet
+        kinds[5173] = 'web'
+        self.mgr.tick(now=self.now + 2 * w['interval'])
+        self.assertEqual(self._states(), ['delivered'])
+        self.assertEqual(got, [5173])
+
+    def test_prefers_a_larger_new_port_that_serves_a_page(self):
+        ports = set()
+        kinds = {3000: 'http', 5173: 'web'}
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=kinds.get)
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.update({3000, 5173})
+        self.mgr.tick(now=self.now + w['interval'])
+        self.assertEqual(got, [5173])
+
+    def test_falls_back_to_smallest_new_port_after_the_settle_window(self):
+        # An API-only Build never serves a page: it still gets its preview,
+        # WATCH_PORT_SETTLE after the port first appeared.
+        ports = set()
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=lambda p: 'http')
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.update({8000, 9000})
+        first = self.now + w['interval']
+        self.mgr.tick(now=first)
+        self.mgr.tick(now=first + hypervisor_ports.WATCH_PORT_SETTLE - 1)
+        self.assertEqual(self._states(), ['armed'])
+        self.mgr.tick(now=first + hypervisor_ports.WATCH_PORT_SETTLE + w['interval'])
+        self.assertEqual(self._states(), ['delivered'])
+        self.assertEqual(got, [8000])
+
+    def test_a_failing_page_check_still_fires_after_the_settle_window(self):
+        ports = set()
+        self.mgr.set_ports_provider(lambda: sorted(ports), kind=mock.Mock(side_effect=OSError('boom')))
+        got = []
+        self.mgr._deliver_embed = lambda tid, w: (
+            got.append(w.get('detected_port')) or True)
+        w = self._arm(kind='port', target='task-abc')
+        ports.add(4000)
+        self.mgr.tick(now=self.now + w['interval'])
+        self.assertEqual(self._states(), ['armed'])
+        self.mgr.tick(now=self.now + w['interval'] + hypervisor_ports.WATCH_PORT_SETTLE)
+        self.assertEqual(got, [4000])
 
     def test_missing_provider_never_fires(self):
         # Provider unwired → empty snapshot, no false fire.

@@ -12601,20 +12601,16 @@ if __name__ == "__main__":
             # watcher target can never traverse out of TASKS_DIR).
             return ClaudeTaskManager.task_status(task_id)
 
-        def _hv_watch_listening_ports():
-            # Loopback dev-server ports currently listening, with the workspace's
-            # own infrastructure ports filtered out — the baseline/diff source
-            # for `port` watchers (first-win auto-preview, #484).
-            try:
-                ports = {e['port'] for e in AppsManager.parse_listen_ports()}
-            except Exception:
-                return []
-            return sorted(ports - AppsManager.INTERNAL_PORTS)
-
         try:
             hv_watchers.set_task_status_provider(_hv_watch_task_status)
             hv_watchers.set_board_run_provider(BoardRunsManager.get)
-            hv_watchers.set_ports_provider(_hv_watch_listening_ports)
+            # `port` watchers (first-win preview #484): new loopback listeners,
+            # minus infrastructure and agent CLIs' own ports (#997).
+            hv_watchers.set_ports_provider(
+                lambda: app_probe.watch_ports(AppsManager.parse_listen_ports(),
+                                              AppsManager.socket_owner_pids,
+                                              AppsManager.INTERNAL_PORTS),
+                kind=lambda p: app_probe.page_kind(p, AppsManager.parse_listen_ports()))
             hv_watchers.set_task_notifier(on_reply=hv_watch_reply_notify,
                                           on_release=hv_watch_release)
             hv_watchers.start()

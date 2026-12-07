@@ -141,6 +141,29 @@ def owners(inodes, owner_pids, proc_root='/proc'):
         return {i: (_owners.get(i) if i else None) for i in inodes}
 
 
+def watch_ports(listeners, owner_pids, internal=(), proc_root='/proc'):
+    """Sorted ports of `listeners` (`[{port, inode}]`) a Hypervisor `port`
+    watcher may fire on (#997): all but the `internal` ones and those held
+    by an agent CLI.
+
+    The watcher polls this, so it only looks up owners (cached per inode)
+    and never probes a port. A probe here would be wrong as well as slow: a
+    dev server still warming up would read as no page and be left out, and
+    once a port is in the baseline it is never new again. A port whose
+    owner cannot be seen (another user's process, an app in a container) is
+    kept, as it was before agents were told apart.
+    """
+    entries = [e for e in listeners
+               if e.get('port') and e['port'] not in internal]
+    try:
+        found = owners([e.get('inode') for e in entries], owner_pids,
+                       proc_root=proc_root)
+    except Exception:
+        found = {}
+    return sorted(e['port'] for e in entries
+                  if not (found.get(e.get('inode')) or {}).get('agent'))
+
+
 # --- probe ---------------------------------------------------------------
 
 def probe_host(addr):
@@ -204,6 +227,15 @@ def probe(port, addr='127.0.0.1', timeout=PROBE_TIMEOUT):
         # nothing) is all there is to classify.
         return parse_response_head(data) if data else KIND_TCP
     return parse_response_head(data) if data else KIND_TCP
+
+
+def page_kind(port, listeners):
+    """Kind of whatever listens on loopback `port` among `listeners`
+    (`[{port, addr}]`), or None when nothing does. Uncached, unlike
+    classify(): a `port` watcher asks again each poll until a dev server
+    warming up serves its first page (#997)."""
+    entry = next((e for e in listeners if e.get('port') == port), None)
+    return probe(port, entry.get('addr', '')) if entry else None
 
 
 # --- classify ------------------------------------------------------------
