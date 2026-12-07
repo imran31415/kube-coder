@@ -113,6 +113,7 @@ import type {
   FileListing,
   FilePreview,
   Health,
+  WorkspaceMode,
   HypervisorConfig,
   HypervisorThread,
   HypervisorThreadDetail,
@@ -978,6 +979,41 @@ export function appBrowserUrl(port: number): string {
  *  dashboard's relative routes. */
 export function dashboardUrl(route: string): string {
   return `${getConfig().host.replace(/\/+$/, '')}/oauth${route.startsWith('/') ? route : `/${route}`}`;
+}
+
+/**
+ * URL + headers for embedding T3 Code in a WebView — uses the same
+ * Bearer-authenticated session-cookie bootstrap as appEmbedSource/terminalEmbedSource,
+ * landing on /api/t3-proxy/ where server.py auto-bootstraps T3's browser session.
+ */
+export function t3EmbedSource(): { uri: string; headers: Record<string, string> } {
+  const { host, token } = getConfig();
+  const next = encodeURIComponent('/api/t3-proxy/');
+  return {
+    uri: `${host.replace(/\/+$/, '')}/api/claude/apps/session?next=${next}`,
+    headers: { Authorization: `Bearer ${token}` },
+  };
+}
+
+/** Browser-facing URL for opening T3 Code in the system browser (OAuth2 route). */
+export function t3BrowserUrl(): string {
+  return `${getConfig().host.replace(/\/+$/, '')}/oauth/api/t3-proxy/`;
+}
+
+/** Fetch workspace deployment capabilities (GET /api/mode). */
+export async function getWorkspaceMode(): Promise<WorkspaceMode> {
+  if (getConfig().mock) {
+    await delay(60);
+    return {
+      readOnly: false,
+      authed: true,
+      authMode: 'demo',
+      t3Enabled: true,
+      codeServerEnabled: true,
+      browserEnabled: true,
+    };
+  }
+  return request<WorkspaceMode>('/api/mode');
 }
 
 // ---- Metrics / health ------------------------------------------------------

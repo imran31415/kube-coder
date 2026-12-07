@@ -114,6 +114,8 @@ function inAppTarget(url: string): { tab: string; params?: object } | null {
       return { tab: 'Memory' };
     case 'apps':
       return { tab: 'Apps', params: { screen: 'AppList' } };
+    case 'api':
+      return sub === 't3-proxy' ? { tab: 'T3' } : null;
     case 'desktop':
       return { tab: 'Desktop' };
     case 'mission':

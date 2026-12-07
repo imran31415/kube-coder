@@ -159,6 +159,16 @@ export interface Health {
   ok?: boolean;
 }
 
+/** Workspace deployment capabilities (mirrors GET /api/mode). */
+export interface WorkspaceMode {
+  readOnly?: boolean;
+  authed?: boolean;
+  authMode?: string;
+  t3Enabled?: boolean;
+  codeServerEnabled?: boolean;
+  browserEnabled?: boolean;
+}
+
 /** Desktop launcher (mirrors /api/desktop — the web dashboard's Desktop tab). */
 export type DesktopActionType = 'task' | 'url' | 'shell';
 

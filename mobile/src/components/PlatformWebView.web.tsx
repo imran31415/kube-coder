@@ -20,6 +20,9 @@ export interface WebViewProps {
   onMessage?: (e: { nativeEvent: { data: string } }) => void;
   sharedCookiesEnabled?: boolean;
   thirdPartyCookiesEnabled?: boolean;
+  domStorageEnabled?: boolean;
+  allowsInlineMediaPlayback?: boolean;
+  keyboardDisplayRequiresUserAction?: boolean;
   originWhitelist?: string[];
   allowsBackForwardNavigationGestures?: boolean;
   pullToRefreshEnabled?: boolean;

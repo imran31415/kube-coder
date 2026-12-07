@@ -142,7 +142,7 @@ async function assertEscape(page, tag, shotName) {
   // nothing here ever noticed that Board was unreachable from a notification
   // (#692). A dead-end check that skips a screen cannot report on it. The AI
   // CTO has no entry of its own since #683 folded it into Chat.
-  for (const item of ['Overview', 'Feed', 'Board', 'Chat', 'Walkie-Talkie', 'Builds', 'Triggers', 'Apps', 'Memory', 'Files', 'Skills', 'Docs', 'Metrics', 'Controller', 'Settings', 'Desktop']) {
+  for (const item of ['Overview', 'Feed', 'Board', 'Chat', 'Walkie-Talkie', 'Builds', 'Triggers', 'Apps', 'T3 Code', 'Memory', 'Files', 'Skills', 'Docs', 'Metrics', 'Controller', 'Settings', 'Desktop']) {
     await openDrawerAndGo(page, item);
     await assertEscape(page, `Top-level: ${item}`, `05-top-${item.toLowerCase()}.png`);
   }

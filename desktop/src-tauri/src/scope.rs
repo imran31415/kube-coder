@@ -138,6 +138,9 @@ pub fn is_embed_path(next: &str) -> bool {
     if let Some(tail) = rest.strip_prefix("terminal-proxy") {
         return tail.is_empty() || tail.starts_with('/');
     }
+    if let Some(tail) = rest.strip_prefix("t3-proxy") {
+        return tail.is_empty() || tail.starts_with('/');
+    }
     false
 }
 
@@ -218,12 +221,13 @@ mod tests {
     #[test]
     fn embed_paths_match_the_server_allowlist() {
         for p in ["/api/app-proxy/3000/", "/api/app-proxy/3000", "/api/app-proxy/8080/x?y=1",
-                  "/api/terminal-proxy/", "/api/terminal-proxy/?t=1"] {
+                  "/api/terminal-proxy/", "/api/terminal-proxy/?t=1",
+                  "/api/t3-proxy", "/api/t3-proxy/", "/api/t3-proxy/threads/1"] {
             assert!(is_embed_path(p), "{p} should be allowed");
         }
         for p in ["/api/app-proxy/", "/api/app-proxy/abc/", "/api/app-proxy/123456/",
                   "/api/feed", "https://evil.com/api/app-proxy/1/", "/api/app-proxy/1/../../x",
-                  "/api/terminal-proxyx", "//api/app-proxy/1/"] {
+                  "/api/terminal-proxyx", "/api/t3-proxyx", "//api/app-proxy/1/"] {
             assert!(!is_embed_path(p), "{p} should be refused");
         }
     }

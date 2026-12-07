@@ -17,7 +17,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { listApps } from '../api/client';
+import { getWorkspaceMode, listApps } from '../api/client';
 import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
 import type { AppsNav } from '../navigation';
 import type { AppEntry } from '../api/types';
@@ -47,6 +47,7 @@ interface Section {
 export default function AppsScreen() {
   const nav = useNavigation<AppsNav>();
   const [apps, setApps] = useState<AppEntry[] | null>(null);
+  const [t3Enabled, setT3Enabled] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Agent ports are noise to most people: collapsed until asked for.
@@ -59,6 +60,12 @@ export default function AppsScreen() {
     } catch (e) {
       setError((e as Error).message);
       setApps((prev) => prev ?? []);
+    }
+    try {
+      const mode = await getWorkspaceMode();
+      setT3Enabled(Boolean(mode.t3Enabled));
+    } catch {
+      /* keep last-known capability state */
     }
   }, []);
 
@@ -228,7 +235,7 @@ export default function AppsScreen() {
 
       {apps === null ? (
         <Loading label="Finding running apps…" />
-      ) : apps.length === 0 ? (
+      ) : apps.length === 0 && !t3Enabled ? (
         error ? (
           <EmptyState
             icon="cloud-offline-outline"
@@ -251,6 +258,39 @@ export default function AppsScreen() {
           stickySectionHeadersEnabled={false}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
+          }
+          ListHeaderComponent={
+            t3Enabled ? (
+              <View>
+                <View style={styles.sectionHead}>
+                  <Text style={styles.sectionTitle}>System apps</Text>
+                </View>
+                <Card
+                  style={styles.row}
+                  onPress={() => nav.getParent()?.navigate('T3' as never)}
+                >
+                  <View style={styles.appIcon}>
+                    <Ionicons name="code-slash-outline" size={20} color={colors.accent} />
+                  </View>
+                  <View style={styles.rowMain}>
+                    <View style={styles.rowTitle}>
+                      <Text style={styles.name} numberOfLines={1}>
+                        T3 Code
+                      </Text>
+                    </View>
+                    <View style={styles.rowMeta}>
+                      <View style={[styles.dot, { backgroundColor: colors.success }]} />
+                      <Text style={[styles.metaText, { color: colors.success }]}>built-in</Text>
+                      <Text style={styles.metaDim}>·</Text>
+                      <Text style={styles.metaDim} numberOfLines={1}>
+                        Multi-agent coding UI
+                      </Text>
+                    </View>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textFaint} />
+                </Card>
+              </View>
+            ) : undefined
           }
           renderSectionHeader={renderSectionHeader}
           renderSectionFooter={({ section }) =>
