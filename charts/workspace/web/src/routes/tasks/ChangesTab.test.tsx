@@ -215,4 +215,23 @@ describe('ChangesTab (#701)', () => {
     expect(screen.getByText('will conflict')).toBeInTheDocument();
     expect(screen.getByText('also edited')).toBeInTheDocument();
   });
+
+  it('renders entropy audit findings and header pill on ChangesTab (#953)', async () => {
+    getMock.mockResolvedValueOnce(view({
+      entropy_audit: {
+        max_severity: 2,
+        scores: { test_weakening: 0, file_residue: 2, dependency_churn: 0, workflow: 0, docs_drift: 0, code_residue: 0 },
+        findings: [
+          { category: 'file_residue', severity: 2, path: 'debug.log', summary: 'Stray file debug.log (matches residue pattern)', excludable: true },
+        ],
+        test_weakening: false,
+        unsafe: false,
+        acknowledged: false,
+      },
+    }));
+    render(<ChangesTab taskId="t1" live={false} />);
+    const audit = await screen.findByLabelText('Change audit findings');
+    expect(audit).toHaveTextContent(/Stray file debug\.log/);
+    expect(screen.getByText('audit: 1 warning')).toBeInTheDocument();
+  });
 });

@@ -164,6 +164,44 @@
   font-weight: var(--weight-semibold);
 }
 
+/* Deterministic entropy audit summary on Changes tab (#953). */
+.wt-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-2);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+.wt-audit-warn { border-left-color: var(--warn); }
+.wt-audit-danger { border-left-color: var(--danger); }
+.wt-audit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+  flex-wrap: wrap;
+}
+.wt-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wt-audit-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 600px) {
   .wt-tab { padding: var(--size-2); }
   .wt-file-row { min-height: 44px; }

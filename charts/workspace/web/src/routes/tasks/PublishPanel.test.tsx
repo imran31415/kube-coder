@@ -115,4 +115,37 @@ describe('Build publication', () => {
     await waitFor(() => expect(publishAction).toHaveBeenCalledTimes(1));
     expect(vi.mocked(publishAction).mock.calls[0][2]).toMatchObject({ override_checks: true });
   });
+
+  it('lists severity-2+ entropy findings, drops residue files, and gates publish on severity-3 ack (#953)', async () => {
+    const s = prepared();
+    s.preparation!.entropy_audit = {
+      max_severity: 3,
+      scores: { test_weakening: 3, file_residue: 2, dependency_churn: 0, workflow: 0, docs_drift: 0, code_residue: 0 },
+      findings: [
+        { category: 'test_weakening', severity: 3, path: 'src/app.test.ts', summary: 'Test skip/only added in src/app.test.ts: it.skip', excludable: false },
+        { category: 'file_residue', severity: 2, path: 'debug.log', summary: 'Stray file debug.log (matches residue pattern)', excludable: true },
+      ],
+      test_weakening: true,
+      unsafe: true,
+      acknowledged: false,
+    };
+    vi.mocked(getPublish).mockResolvedValue(s);
+    vi.mocked(publishAction).mockResolvedValue(s);
+    render(<PublishPanel taskId="t1" />);
+
+    expect(await screen.findByText(/Stray file debug\.log/)).toBeInTheDocument();
+    const pushBtn = screen.getByRole('button', { name: 'Push & Open PR' });
+    expect(pushBtn).toBeDisabled();
+
+    // Dropping a residue file calls the exclude endpoint.
+    fireEvent.click(screen.getByRole('button', { name: 'Drop from snapshot' }));
+    await waitFor(() => expect(publishAction).toHaveBeenCalledWith('t1', 'exclude', { path: 'debug.log' }));
+
+    // Acknowledging test weakening enables Push & Open PR and sends acknowledge_entropy: true.
+    fireEvent.click(screen.getByLabelText(/Acknowledge severity-3 test weakening/));
+    expect(pushBtn).toBeEnabled();
+    fireEvent.click(pushBtn);
+    await waitFor(() => expect(publishAction).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(publishAction).mock.calls[1][2]).toMatchObject({ acknowledge_entropy: true });
+  });
 });

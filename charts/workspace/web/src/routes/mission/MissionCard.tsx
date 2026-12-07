@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { MissionCard as Card, MissionPromptOption, PrivilegedOp } from '../../api/mission';
-import { WAITING_REASON_LABEL, type BuildOverlaps } from '../../api/tasks';
+import { WAITING_REASON_LABEL, type BuildOverlaps, type EntropyAudit } from '../../api/tasks';
 import { stopThread } from '../../api/hypervisor';
 import { killTask, sendFollowup } from '../../store/tasks';
 import { refreshMission } from '../../store/mission';
@@ -177,6 +177,30 @@ export function OverlapBadges({ overlaps }: { overlaps?: BuildOverlaps | null })
   );
 }
 
+/** Entropy audit badge on a Build card (#953): surfaces severity-2+ findings at a glance. */
+export function EntropyAuditBadge({ audit }: { audit?: EntropyAudit | null }) {
+  if (!audit || audit.max_severity < 2 || !audit.findings?.length) return null;
+  const high = audit.findings.filter((f) => f.severity >= 2);
+  if (high.length === 0) return null;
+  const cats = Array.from(new Set(high.map((f) => f.category.replaceAll('_', ' '))));
+  const danger = audit.test_weakening && !audit.acknowledged;
+  return (
+    <div
+      class={`mission-audit ${danger ? 'mission-audit-danger' : 'mission-audit-warn'}`}
+      title={high.map((f) => `[sev ${f.severity}] ${f.summary}`).join('\n')}
+    >
+      <span class="mission-audit-label">
+        {danger
+          ? '⚠ test weakening'
+          : audit.test_weakening
+            ? 'test weakening (ack)'
+            : `⚠ audit: ${cats.join(', ')}`}
+      </span>
+      <span class="mission-audit-count">{high.length}</span>
+    </div>
+  );
+}
+
 function outcomeTone(outcome: NonNullable<Card['outcome']>): { cls: string; glyph: string } {
   if (outcome.label === 'unverified_success') {
     return { cls: 'mission-outcome-warn', glyph: '○' };
@@ -282,6 +306,7 @@ export function MissionCard({
 
       <EvidenceChips evidence={card.evidence} />
       <PrivilegedOpsSummary ops={card.privileged_ops} autoApprove={card.auto_approve} />
+      <EntropyAuditBadge audit={card.entropy_audit} />
       <OverlapBadges overlaps={card.overlaps} />
 
       <div class="mission-card-title">{card.title}</div>

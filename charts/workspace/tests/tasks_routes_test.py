@@ -258,6 +258,8 @@ class TaskCaptureArgumentTests(unittest.TestCase):
                  'handle_build_publish', ('t1', 'prepare')),
                 ('POST', '/api/claude/tasks/t1/publish/draft',
                  'handle_build_publish', ('t1', 'draft')),
+                ('POST', '/api/claude/tasks/t1/publish/exclude',
+                 'handle_build_publish', ('t1', 'exclude')),
                 ('PATCH', '/api/claude/tasks/t1/publish/draft',
                  'handle_build_publish', ('t1', 'draft')),
                 ('POST', '/api/claude/tasks/t1/publish/pub-0a1b/retry',

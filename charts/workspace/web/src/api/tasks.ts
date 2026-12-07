@@ -179,6 +179,7 @@ export interface PendingPrompt {
 export interface TaskDetail extends TaskSummary {
   workdir?: string;
   overlaps?: BuildOverlaps | null;
+  entropy_audit?: EntropyAudit | null;
   session_id?: string;
   tmux_session?: string;
   assistant?: string;
@@ -330,6 +331,31 @@ export interface BuildOverlaps {
   computed_at: number;
 }
 
+/** One deterministic entropy audit finding (#953). */
+export interface EntropyFinding {
+  category: 'test_weakening' | 'file_residue' | 'dependency_churn' | 'workflow' | 'docs_drift' | 'code_residue' | string;
+  severity: number;
+  path: string;
+  summary: string;
+  detail?: string;
+  excludable?: boolean;
+  packages?: { added: string[]; removed: string[]; bumped: string[] };
+}
+
+/** Deterministic entropy audit report for a Build diff / snapshot (#953). */
+export interface EntropyAudit {
+  version?: number;
+  max_severity: number;
+  scores: Record<string, number>;
+  findings: EntropyFinding[];
+  test_weakening: boolean;
+  unsafe: boolean;
+  acknowledged: boolean;
+  excluded_files?: string[];
+  fingerprint?: string;
+  computed_at?: number;
+}
+
 export interface TaskWorktreeView {
   task_id: string;
   worktree: TaskWorktree;
@@ -346,6 +372,8 @@ export interface TaskWorktreeView {
   remove_blocked: WorktreeRemoveBlock;
   /** Parallel isolated Builds touching the same files (#945). */
   overlaps?: BuildOverlaps | null;
+  /** Deterministic entropy audit of this Build's changes (#953). */
+  entropy_audit?: EntropyAudit | null;
 }
 
 export interface WorktreeDiff {

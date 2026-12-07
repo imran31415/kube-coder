@@ -10596,6 +10596,7 @@ def build_publisher():
                 _PUBLISHER = Publisher(
                     os.environ.get('KC_PUBLISH_DIR') or os.path.join(ClaudeTaskManager.TASKS_DIR, 'publishing'),
                     ClaudeTaskManager.read_meta, _publish_idle, wt_root=WorktreeManager.root(),
+                    tasks_dir=ClaudeTaskManager.TASKS_DIR,
                     github=GitHub(GitHubManager.AUTH_MODE_FILE, GitHubManager.TOKEN_FILE),
                     emit=_publish_event, checks=_publish_checks,
                     run_checks=(None if cr is None else lambda m, p, r: cr.publish_run_checks(
