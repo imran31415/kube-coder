@@ -1599,6 +1599,8 @@ class PrometheusMetricsCollector:
                 cls.PREFIX + 'task_failures',
                 'Failed Build tasks by classified failure cause (#951).',
                 [({'class': k}, n) for k, n in failures.items()])
+        import task_interventions as _ti
+        _ti.add_prometheus_metrics(exp, metas, tasks_dir=ClaudeTaskManager.TASKS_DIR, prefix=cls.PREFIX)
         return True
 
     # ── completion hooks ──────────────────────────────────────────────────
@@ -10494,9 +10496,13 @@ def missioncontrol_card_detail(card_id):
             })
         tail = strip_ansi(_mc_tail(os.path.join(task_dir, 'output.log')))
         tail = '\n'.join(tail.splitlines()[-_MC_DETAIL_TAIL_LINES:])
+        import task_interventions as _ti
+        interventions = _ti.load_events(task_dir)
+        card['interventions_count'] = len(interventions)
         return {
             'card': card,
             'timeline': _mc_task_timeline(meta, card, children, task_dir=task_dir),
+            'interventions': interventions,
             'output_tail': tail,
         }
 

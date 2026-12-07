@@ -1236,6 +1236,10 @@ def task_timeline(
         act = build_activity(rows, meta.get('trace'))
         middle.extend(activity_to_mc_entries(act['timeline'], make_entry, primary_arg))
 
+    if task_dir:
+        import task_interventions as _ti
+        middle.extend(_ti.timeline_entries(task_dir, make_entry))
+
     for child_id, child in children:
         middle.append(make_entry(
             child.get('created_at'), 'subagent',

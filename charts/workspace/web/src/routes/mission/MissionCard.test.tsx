@@ -205,4 +205,9 @@ describe('MissionCard privileged_ops (#950)', () => {
     );
     expect(container.querySelector('.mission-audit-danger')?.textContent).toContain('⚠ test weakening');
   });
+
+  it('shows interventions count chip on Build cards when > 0 (#954)', () => {
+    render(<MissionCard card={baseCard({ interventions_count: 2 })} />);
+    expect(screen.getByText('2 interventions')).toBeInTheDocument();
+  });
 });

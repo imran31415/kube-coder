@@ -73,6 +73,13 @@ ledgers were pruned under-reports rather than going negative.
 | `kubecoder_agent_tokens_unclassified` | gauge | `scope` | Pre-#574 tokens whose input classes were summed before being recorded and cannot be split apart again. |
 | `kubecoder_agent_runs` | gauge | `scope`, `coverage` | Agent runs by how measurable their spend is. |
 | `kubecoder_tasks` | gauge | `status` | Tasks on this workspace by status. |
+| `kubecoder_task_outcomes` | gauge | `label` | Build tasks by deterministic verification outcome label (#951). |
+| `kubecoder_task_failures` | gauge | `class` | Failed Build tasks by classified failure cause (#951). |
+| `kubecoder_task_interventions` | gauge | `kind`, `actor` | Build interventions recorded in per-task `events.jsonl`, split by kind and actor (#954). Counter-as-gauge because deleting a task removes its log. |
+| `kubecoder_task_interventions_per_build` | **summary** | `quantile` | Distribution of recorded interventions per Build task on disk (`0.5`, `0.9`, `_sum`, `_count`) (#954). |
+| `kubecoder_task_mhir` | gauge | `window` | Missing-Harness Intervention Rate: avoidable interventions ÷ finished Builds that have at least one labelled intervention (`window="7d"` / `"all"`, computed strictly over labelled Builds) (#954). |
+| `kubecoder_task_mhir_labelled_builds` | gauge | `window` | Denominator of `kubecoder_task_mhir` — finished Builds with ≥1 labelled intervention in that window (#954). Pair with `kubecoder_task_mhir` so 0 is distinguishable from no labelled data. |
+| `kubecoder_task_interventions_avoidable` | gauge | `gap` | Interventions labelled `avoidable="yes"`, grouped by harness gap category (#954). |
 | `kubecoder_hook_deliveries_total` | **counter** | `outcome` | Completion-hook deliveries that reached a terminal outcome since this process started. |
 | `kubecoder_hook_dead_letters` | gauge | — | Tasks whose completion hook exhausted its retries. |
 | `kubecoder_memory_embeddings_pending` | gauge | — | Memories written but not yet vectorised. |
@@ -97,6 +104,13 @@ Label vocabularies:
 * `model` — the model id from the ledger, capped at 20 values per scope with the
   remainder folded into `model="other"`, plus `unknown` (a ledger entry with no
   model) and `unattributed` (see below).
+* `kind` (interventions) — `followup`, `approval`, `key`, `interrupt`, `kill`,
+  `resume`, `send_back`.
+* `actor` — `user`, `hypervisor`, `orchestrator`, `board`, `webhook`, `cron`.
+* `window` — `7d`, `all`.
+* `gap` — `missing context`, `missing tool/permission`, `no feedback`,
+  `unclear verification`, `flaky env`, `model error`, `preference`,
+  `unclassified`.
 
 ## Reading the token metrics correctly
 

@@ -57,6 +57,13 @@ except ImportError:      # pragma: no cover - module always ships beside task_ma
     worktree_conflicts = None
     _WORKTREE_CONFLICTS_AVAILABLE = False
 
+try:
+    import task_interventions as ti
+    _INTERVENTIONS_AVAILABLE = True
+except ImportError:      # pragma: no cover - module always ships beside task_manager.py
+    ti = None
+    _INTERVENTIONS_AVAILABLE = False
+
 
 #: What server.py hands over in bind(): sibling managers, settings it reads
 #: from the environment, and the results of its guarded imports.
@@ -2450,7 +2457,7 @@ class ClaudeTaskManager:
         return out
 
     @staticmethod
-    def resume_task(task_id, prompt=None):
+    def resume_task(task_id, prompt=None, actor='user'):
         """Reopen a parked Build's session in place. Returns `(meta, error)`.
 
         The Build keeps its id, folder, worktree and transcript: the CLI is
@@ -2491,14 +2498,14 @@ class ClaudeTaskManager:
         cls._launching.add(task_id)
         try:
             return cls._relaunch_parked(task_id, task_dir, meta, sid, wt,
-                                        workdir, prompt)
+                                        workdir, prompt, actor=actor)
         finally:
             cls._launching.discard(task_id)
             with cls._resuming_lock:
                 cls._resuming.discard(task_id)
 
     @staticmethod
-    def _relaunch_parked(task_id, task_dir, meta, sid, wt, workdir, prompt):
+    def _relaunch_parked(task_id, task_dir, meta, sid, wt, workdir, prompt, actor='user'):
         cls = ClaudeTaskManager
         session_name = meta.get('tmux_session') or f'kube-coder-{task_id}'
         effort = meta.get('effort') or ''
@@ -2553,14 +2560,28 @@ class ClaudeTaskManager:
                 m['boot_id'] = boot   # a restart after this is detectable (#792)
             if prompt:
                 m.setdefault('followups', []).append(
-                    {'prompt': prompt, 'sent_at': now, 'resumed': True})
+                    {'prompt': prompt, 'sent_at': now, 'resumed': True, 'actor': actor})
 
+        prev_status = meta.get('status') or 'parked'
+        prev_parked_reason = meta.get('parked_reason') or ''
+        prev_term_reason = meta.get('termination_reason') or ''
         updated, moved = cls._transition(task_dir, task_status.RUNNING,
                                          record=claim)
         if not moved:
             # Deleted (or resumed by someone else) while we launched.
             cls._end_session({'tmux_session': session_name}, task_id)
             return None, 'not_parked'
+        if _INTERVENTIONS_AVAILABLE:
+            ti.record_event(
+                task_dir, 'resume', actor=actor,
+                detail={
+                    'from_status': prev_status,
+                    'parked_reason': prev_parked_reason,
+                    'termination_reason': prev_term_reason,
+                    'has_prompt': bool(prompt),
+                },
+                now=now,
+            )
         legacy_log('workspace', f'[idle-reaper] {task_id}: resumed session {sid} (#928)',
               file=sys.stderr)
         if prompt:
@@ -2925,18 +2946,18 @@ class ClaudeTaskManager:
                     del cls._active_deliveries[task_id]
 
     @staticmethod
-    def send_followup(task_id, prompt, submit=True):
+    def send_followup(task_id, prompt, submit=True, actor='user'):
         """Deliver a follow-up and wait for it. Returns `(task, error)`.
 
         The original contract, kept for in-process callers (Board runs);
         `followup` is the full one."""
-        res = ClaudeTaskManager.followup(task_id, prompt, submit=submit)
+        res = ClaudeTaskManager.followup(task_id, prompt, submit=submit, actor=actor)
         if res['kind'] in ('sent', 'duplicate'):
             return res['task'], None
         return None, res['error']
 
     @staticmethod
-    def followup(task_id, prompt, submit=True, key=None, wait=True):
+    def followup(task_id, prompt, submit=True, key=None, wait=True, actor='user'):
         """Deliver a follow-up prompt into a live Build (#927).
 
         submit=False pastes the text into the input box WITHOUT pressing Enter
@@ -3008,7 +3029,8 @@ class ClaudeTaskManager:
 
         def run():
             return cls._run_followup(task_id, task_dir, delivery['id'],
-                                     prompt, submit, parked, session_name)
+                                     prompt, submit, parked, session_name,
+                                     actor=actor, pre_meta=meta)
 
         if not wait:
             def background():
@@ -3027,7 +3049,7 @@ class ClaudeTaskManager:
 
     @staticmethod
     def _run_followup(task_id, task_dir, delivery_id, prompt, submit, parked,
-                      session_name):
+                      session_name, actor='user', pre_meta=None):
         """The delivery itself, recorded whatever happens. See `followup`."""
         cls = ClaudeTaskManager
         finished = []
@@ -3048,13 +3070,24 @@ class ClaudeTaskManager:
 
         try:
             if parked:
-                resumed, err = cls.resume_task(task_id, prompt=prompt)
+                resumed, err = cls.resume_task(task_id, prompt=prompt, actor=actor)
                 if resumed is None or err:
                     text = cls.resume_error_text(err, resumed)
                     return finish('failed', cls.NOT_DELIVERED, text,
                                   error=text)
                 return finish('sent', cls.RESUMED, 'the parked Build was '
                               'resumed with this message as its prompt')
+
+            # Capture pending_prompt before pasting so permission-prompt replies
+            # are logged as kind='approval' with answers_prompt (#954).
+            pre_snapshot = dict(pre_meta) if isinstance(pre_meta, dict) else {}
+            if pre_snapshot.get('status') == 'waiting-for-input' and not pre_snapshot.get('pending_prompt'):
+                cap = subprocess.run(
+                    ['tmux', 'capture-pane', '-J', '-t', session_name, '-p', '-S', '-50'],
+                    capture_output=True, text=True,
+                )
+                if cap.returncode == 0 and cap.stdout:
+                    pre_snapshot['pending_prompt'] = parse_screen_prompt(cap.stdout)
 
             # load-buffer + paste-buffer for clean multi-line handling. One
             # delivery per Build at a time, so the file is never shared.
@@ -3073,9 +3106,14 @@ class ClaudeTaskManager:
                 return finish('failed', got['state'], got['reason'])
 
             # A paste (no submit) leaves the text sitting in the input box --
-            # nothing was actually sent, so don't record a followup or flip
-            # status.
+            # nothing was actually sent, so don't flip status, but DO log the
+            # intervention in events.jsonl (#954).
             if not submit:
+                if _INTERVENTIONS_AVAILABLE:
+                    ti.record_event(
+                        task_dir, 'followup', actor=actor,
+                        detail={'prompt': prompt[:240], 'submit': False, 'delivery_id': delivery_id},
+                    )
                 return finish('sent', cls.PASTED,
                               'pasted into the input box; not submitted')
 
@@ -3094,7 +3132,7 @@ class ClaudeTaskManager:
                     return False
                 m.setdefault('followups', []).append(
                     {'prompt': prompt, 'sent_at': sent_at,
-                     'delivery_id': delivery_id})
+                     'delivery_id': delivery_id, 'actor': actor})
 
             updated, _ = cls._transition(
                 task_dir, 'running', record=record_followup)
@@ -3111,6 +3149,14 @@ class ClaudeTaskManager:
                 return finish('failed', cls.NOT_DELIVERED,
                               'the idle session was closed as it was sent',
                               error=text)
+            if _INTERVENTIONS_AVAILABLE:
+                ev_kind, ans_prompt = ti.classify_followup(pre_snapshot, prompt, submit=True)
+                ti.record_event(
+                    task_dir, ev_kind, actor=actor,
+                    detail={'prompt': prompt[:240], 'submit': True, 'delivery_id': delivery_id},
+                    answers_prompt=ans_prompt,
+                    now=sent_at,
+                )
             return finish('sent', cls.DELIVERED, 'submitted')
         except Exception as e:
             if not finished:
@@ -3140,11 +3186,13 @@ class ClaudeTaskManager:
         )
 
     @staticmethod
-    def delete_task(task_id):
+    def delete_task(task_id, actor='user', reason=''):
         task_dir = os.path.join(ClaudeTaskManager.TASKS_DIR, task_id)
         if not os.path.isfile(os.path.join(task_dir, 'task.json')):
             return None
 
+        prev = ClaudeTaskManager.read_meta(task_id) or {}
+        prev_status = prev.get('status') or 'unknown'
         updated, moved = ClaudeTaskManager._transition(
             task_dir, 'killed', end_session=True,
             fields={'failure_class': 'intervention'})
@@ -3153,6 +3201,12 @@ class ClaudeTaskManager:
             # still attempted, because status is written first and a crash
             # between the two leaves a session only this retry can clean up.
             ClaudeTaskManager._end_session(updated, task_id)
+        if _INTERVENTIONS_AVAILABLE and updated is not None:
+            ti.record_event(
+                task_dir, 'kill', actor=actor,
+                detail={'prev_status': prev_status, 'reason': str(reason or '')[:200]},
+            )
+            updated = ClaudeTaskManager.read_meta(task_id) or updated
         return updated
 
     @staticmethod

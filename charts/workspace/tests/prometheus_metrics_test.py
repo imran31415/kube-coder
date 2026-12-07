@@ -681,7 +681,8 @@ class CardinalityTests(unittest.TestCase):
     #: and `decision` come from boards.review.DISPOSITIONS and
     #: BoardMetricsManager.DECISION_STATES, both fixed tuples.
     ALLOWED = {'scope', 'class', 'model', 'coverage', 'status', 'outcome',
-               'section', 'board', 'disposition', 'decision', 'label'}
+               'section', 'board', 'disposition', 'decision', 'label',
+               'kind', 'actor', 'quantile', 'window', 'gap'}
 
     def setUp(self):
         self.p = _parsed()
@@ -723,11 +724,16 @@ class MetricTypeTests(unittest.TestCase):
                     'board_dispositions', 'board_decisions',
                     'board_approval_rate', 'board_review_open',
                     'task_outcomes', 'task_failures',
+                    'task_interventions', 'task_mhir',
+                    'task_mhir_labelled_builds',
                     'upload_storage_used_bytes', 'upload_storage_quota_bytes')
 
     #: Incremented in memory as the event happens, so monotonic for the life of
     #: the process. A restart resets it, which Prometheus models correctly.
     IN_PROCESS = ('hook_deliveries_total',)
+
+    #: Disk-derived distribution summaries (quantiles + _sum + _count).
+    SUMMARIES = ('task_interventions_per_build',)
 
     def setUp(self):
         self.p = _parsed()
@@ -740,11 +746,15 @@ class MetricTypeTests(unittest.TestCase):
         for name in self.IN_PROCESS:
             self.assertEqual(self.p.types[PREFIX + name], 'counter', name)
 
+    def test_summaries_are_summaries(self):
+        for name in self.SUMMARIES:
+            self.assertEqual(self.p.types[PREFIX + name], 'summary', name)
+
     def test_every_family_is_accounted_for_by_this_file(self):
         # So a new metric cannot be added without a deliberate type decision.
         self.assertEqual(
             set(self.p.types),
-            {PREFIX + n for n in self.DISK_DERIVED + self.IN_PROCESS})
+            {PREFIX + n for n in self.DISK_DERIVED + self.IN_PROCESS + self.SUMMARIES})
 
     def test_a_disk_derived_total_falls_when_a_task_is_pruned(self):
         # The concrete reason DISK_DERIVED cannot be counters: delete the task

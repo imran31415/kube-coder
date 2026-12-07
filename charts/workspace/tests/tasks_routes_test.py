@@ -148,6 +148,7 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                 ('/api/claude/tasks/t1', 'handle_claude_get_task'),
                 ('/api/claude/tasks/t1/output', 'handle_claude_get_output'),
                 ('/api/claude/tasks/t1/activity', 'handle_claude_get_activity'),
+                ('/api/claude/tasks/t1/interventions', 'handle_claude_get_interventions'),
                 ('/api/claude/tasks/t1/stream', 'handle_claude_stream_output'),
                 ('/api/worktrees', 'handle_worktrees_list')):
             self.assertEqual(self.resolve('GET', path), expected, path)
@@ -174,6 +175,8 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                 ('/api/claude/tasks/t1/outcome', 'handle_claude_report_outcome'),
                 ('/api/claude/tasks/t1/outcome/override',
                  'handle_claude_override_outcome'),
+                ('/api/claude/tasks/t1/interventions/int-1/label',
+                 'handle_claude_label_intervention'),
                 ('/api/claude/tasks/t1/checks/run', 'handle_claude_run_checks')):
             self.assertEqual(self.resolve('POST', path), expected, path)
 
@@ -314,6 +317,7 @@ class TaskEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
         # 401 rather than 404 is also the proof the route matched at all.
         for path in ('/api/claude/tasks', '/api/claude/tasks/t1',
                      '/api/claude/tasks/t1/output',
+                     '/api/claude/tasks/t1/interventions',
                      '/api/claude/tasks/t1/worktree',
                      '/api/claude/tasks/t1/worktree/diff',
                      '/api/claude/assistants', '/api/worktrees'):
@@ -327,6 +331,7 @@ class TaskEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
                      '/api/claude/tasks/t1/redeliver-hook',
                      '/api/claude/tasks/t1/prepare-terminal',
                      '/api/claude/tasks/t1/scroll-mode',
+                     '/api/claude/tasks/t1/interventions/int-1/label',
                      '/api/claude/tasks/t1/key'):
             self.assertEqual(self.post(path)[0], 401, path)
 

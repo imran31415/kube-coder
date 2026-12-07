@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
+  AVOIDABLE_VALUES,
+  HARNESS_GAPS,
   getMissionCardDetail,
+  labelTaskIntervention,
+  type AvoidableValue,
+  type InterventionEvent,
   type MissionDetail,
   type MissionTimelineEntry,
 } from '../../api/mission';
@@ -42,6 +47,7 @@ export function MissionDrawer({
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [savingLabelId, setSavingLabelId] = useState<string | null>(null);
 
   useEffect(() => {
     setDetail(null);
@@ -69,10 +75,37 @@ export function MissionDrawer({
 
   const card = detail?.card ?? null;
   const live = card != null && (card.state === 'running' || card.state === 'waiting');
+  const finished = card != null && (card.state === 'done' || card.state === 'review');
   // Follow-ups reach a task's tmux session only while it's alive; idle chats
   // stay messageable — sending resumes the thread.
   const canCompose = card != null && (card.kind === 'chat' || live);
   const now = Date.now() / 1000;
+
+  async function onLabelIntervention(
+    ev: InterventionEvent,
+    patch: { avoidable?: AvoidableValue | null; harness_gap?: string | null },
+  ) {
+    if (!card || savingLabelId === ev.id) return;
+    setSavingLabelId(ev.id);
+    const next = {
+      avoidable: patch.avoidable !== undefined ? patch.avoidable : (ev.avoidable ?? null),
+      harness_gap: patch.harness_gap !== undefined ? patch.harness_gap : (ev.harness_gap ?? null),
+    };
+    try {
+      const res = await labelTaskIntervention(card.ref_id, ev.id, next);
+      const updated = res?.event ?? { ...ev, ...next };
+      setDetail((prev) => prev ? {
+        ...prev,
+        interventions: (prev.interventions ?? []).map((item) =>
+          item.id === ev.id ? updated : item,
+        ),
+      } : prev);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not save label', { kind: 'danger' });
+    } finally {
+      setSavingLabelId(null);
+    }
+  }
 
   async function onSend() {
     const text = message.trim();
@@ -215,6 +248,66 @@ export function MissionDrawer({
               </li>
             ))}
           </ol>
+
+          {finished && card.kind !== 'chat' && (detail.interventions?.length ?? 0) > 0 && (
+            <section class="mission-interventions" aria-label="Build interventions">
+              <div class="mission-drawer-h-row">
+                <h3 class="mission-drawer-h">
+                  Interventions ({detail.interventions!.length})
+                </h3>
+              </div>
+              <p class="mission-int-note muted">
+                Optional labels — M-HIR is computed only over labelled finished Builds.
+              </p>
+              <ul class="mission-int-list">
+                {detail.interventions!.map((ev) => (
+                  <li key={ev.id} class="mission-int-item">
+                    <div class="mission-int-head">
+                      <span class="mission-int-kind">{ev.kind}</span>
+                      <span class="mission-int-actor muted">by {ev.actor}</span>
+                      {ev.answers_prompt && (
+                        <span class="mission-int-ans muted">re: {ev.answers_prompt}</span>
+                      )}
+                    </div>
+                    <MutatorOnly>
+                      <div class="mission-int-pickers">
+                        <select
+                          aria-label={`Avoidable for ${ev.kind} by ${ev.actor}`}
+                          value={ev.avoidable ?? ''}
+                          disabled={savingLabelId === ev.id}
+                          onChange={(e) => {
+                            const v = (e.currentTarget as HTMLSelectElement).value;
+                            void onLabelIntervention(ev, {
+                              avoidable: (v || null) as AvoidableValue | null,
+                            });
+                          }}
+                        >
+                          <option value="">Avoidable? (unlabelled)</option>
+                          {AVOIDABLE_VALUES.map((v) => (
+                            <option key={v} value={v}>Avoidable: {v}</option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label={`Harness gap for ${ev.kind} by ${ev.actor}`}
+                          value={ev.harness_gap ?? ''}
+                          disabled={savingLabelId === ev.id}
+                          onChange={(e) => {
+                            const v = (e.currentTarget as HTMLSelectElement).value;
+                            void onLabelIntervention(ev, { harness_gap: v || null });
+                          }}
+                        >
+                          <option value="">Harness gap (optional)</option>
+                          {HARNESS_GAPS.map((g) => (
+                            <option key={g} value={g}>{g}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </MutatorOnly>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {detail.output_tail && (
             <>

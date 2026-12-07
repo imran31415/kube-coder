@@ -366,16 +366,24 @@ def _trace_row_matches_check(
 
 
 def _has_human_intervention(meta: Dict[str, Any]) -> bool:
-    """True when a human intervened during the Build (follow-ups or #954
-    intervention log)."""
+    """True when a human (`user`-actor) intervened substantively during the Build
+    (follow-up, approval, resume, or send_back — #954). Automated interventions
+    from `hypervisor`, `orchestrator`, etc. do not turn verified into assisted."""
+    summary = meta.get('interventions_summary')
+    if isinstance(summary, dict) and 'user_substantive' in summary:
+        return bool(summary.get('user_substantive'))
     interventions = meta.get('interventions')
     if isinstance(interventions, list):
         for entry in interventions:
             if isinstance(entry, dict) and entry.get('actor') in ('human', 'user', None):
                 return True
+        return False
     followups = meta.get('followups')
     if isinstance(followups, list) and len(followups) > 0:
-        return True
+        for fu in followups:
+            if isinstance(fu, dict) and fu.get('actor') not in (None, 'user', 'human'):
+                continue
+            return True
     return False
 
 

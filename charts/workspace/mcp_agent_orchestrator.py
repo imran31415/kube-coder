@@ -50,6 +50,11 @@ try:
 except ImportError:  # pragma: no cover - ships beside this file
     worktree_conflicts = None
 
+try:
+    import task_interventions as _ti
+except ImportError:  # pragma: no cover - ships beside this file
+    _ti = None
+
 # Pod-boot identity (#792) — the same read-or-create /tmp marker the dashboard
 # server stamps into task.json, so a sub-agent killed by a pod restart is
 # reported `terminated` instead of `completed`. A sibling module like the two
@@ -929,11 +934,17 @@ def _tool_kill_agent(args: Dict[str, Any]) -> Dict[str, Any]:
     # Status first, so a reconcile can't mistake the session vanishing for a
     # finish. The kill is attempted even when the status could not move: a
     # crash between these two steps leaves a session only a retry can clean up.
+    prev_status = meta.get('status') or 'unknown'
     updated, _ = _transition(task_dir, 'killed',
                              fields={'killed_at': time.time()})
     session_name = (updated or meta).get('tmux_session', f'claude-{task_id}')
     subprocess.run(['tmux', 'kill-session', '-t', session_name],
                    capture_output=True, text=True)
+    if _ti is not None:
+        _ti.record_event(
+            task_dir, 'kill', actor='orchestrator',
+            detail={'prev_status': prev_status, 'reason': str(args.get('reason') or '')[:200]},
+        )
     status = updated.get('status', 'unknown') if updated else 'killed'
     return {
         'content': [{'type': 'text', 'text': json.dumps({

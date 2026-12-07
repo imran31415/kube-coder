@@ -312,10 +312,16 @@ export function MissionCard({
       <div class="mission-card-title">{card.title}</div>
       {card.headline && <div class="mission-card-headline muted">{card.headline}</div>}
 
-      {(card.repo || card.branch) && (
+      {(card.repo || card.branch || (card.interventions_count ?? 0) > 0) && (
         <div class="mission-card-meta">
           {card.repo && <span>{card.repo}</span>}
           {card.branch && <span class="mission-branch">⎇ {card.branch}</span>}
+          {(card.interventions_count ?? 0) > 0 && (
+            <span class="mission-int-chip">
+              {card.interventions_count}{' '}
+              {card.interventions_count === 1 ? 'intervention' : 'interventions'}
+            </span>
+          )}
         </div>
       )}
 
