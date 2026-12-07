@@ -19,7 +19,7 @@ That is protection against one failure mode out of five. It does nothing for:
 For those you need a copy somewhere else. That is what these two scripts are.
 
 ```bash
-make backup-user  USER=<name>                       # -> backups/<name>/…tar.gz
+make backup-user  USER=<name>                       # -> ~/.kube-coder/backups/<name>/…tar.gz
 make restore-user USER=<name> ARCHIVE=<path|s3://…>
 ```
 
@@ -66,8 +66,14 @@ private key inside it.
 
 What the scripts do for you:
 
-- the archive is written `0600`, inside a `0700` directory,
-- `backups/` is in `.gitignore` and `.dockerignore`, so a backup cannot be
+- the default sink lives outside the git checkout under
+  `${KC_BACKUP_DIR:-$HOME/.kube-coder/backups}/<user>/`, so credential archives
+  are never swept up by repo copies, search-and-sync tools, or Docker build
+  contexts,
+- the archive is written `0600`, inside `0700` directories (including
+  `~/.kube-coder` if created by the script),
+- `backups/` stays in `.gitignore` and `.dockerignore`, so any archive left in
+  an older checkout (or written there explicitly with `--out`) cannot be
   committed by accident or swept into an image build's context,
 - a `.sha256` sidecar is written next to it, also `0600`,
 - `--encrypt-to <gpg-id>` pipes the archive through `gpg --encrypt` and
@@ -75,11 +81,11 @@ What the scripts do for you:
   transparently, so this costs you nothing at restore time.
 
 What they cannot do for you: decide where the file is allowed to live. **The
-default sink is deliberately local and boring** — `backups/<user>/` inside this
-checkout — because a local file is the one destination that can't quietly
-replicate your users' SSH keys somewhere you didn't intend. It is also, by
-itself, a poor backup: it is on the operator's machine, unencrypted, and it
-dies with that machine.
+default sink is deliberately local and boring** — `~/.kube-coder/backups/<user>/`
+(override with `KC_BACKUP_DIR` or `OUT=`) — because a local file outside the
+repo is the one destination that can't quietly replicate your users' SSH keys
+somewhere you didn't intend. It is also, by itself, a poor backup: it is on the
+operator's machine, unencrypted, and it dies with that machine.
 
 For anything durable, pick one and make it a habit:
 
@@ -126,7 +132,7 @@ which never routes the data through your machine.
 file end-to-end (`gzip -t` plus a full `tar -t`, which only pass on a complete
 stream with its EOF blocks), and only then moves it into place and writes the
 checksum. If anything fails, the partial file is deleted. There is never a
-truncated file sitting in `backups/` that looks like a backup. The S3 path
+truncated file sitting in the backup directory that looks like a backup. The S3 path
 gates on `set -o pipefail` plus an explicit `BACKUP_SENT_OK` marker for the
 same reason.
 
@@ -139,7 +145,7 @@ damage the data it exists to protect.
 ## Restoring
 
 ```bash
-make restore-user USER=alice ARCHIVE=backups/alice/ws-alice-home-20260801T120000Z.tar.gz
+make restore-user USER=alice ARCHIVE=~/.kube-coder/backups/alice/ws-alice-home-20260801T120000Z.tar.gz
 ```
 
 In order, the script:
@@ -185,7 +191,7 @@ workspace image or the entrypoint changes materially.
 ```bash
 # 1. Back up a real workspace, consistently.
 make backup-user USER=alice QUIESCE=1
-ARCHIVE=$(ls -t backups/alice/*.tar.gz | head -1)
+ARCHIVE=$(ls -t ~/.kube-coder/backups/alice/*.tar.gz | head -1)
 
 # 2. Restore into a THROWAWAY workspace, never over the real one.
 make new-user USER=alice-drill

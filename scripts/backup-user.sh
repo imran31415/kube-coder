@@ -11,7 +11,7 @@
 # Usage:
 #   scripts/backup-user.sh <user> [flags]
 #     --out PATH          write the archive here (default:
-#                         backups/<user>/ws-<user>-home-<UTC-timestamp>.tar.gz)
+#                         ${KC_BACKUP_DIR:-$HOME/.kube-coder/backups}/<user>/ws-<user>-home-<UTC-timestamp>.tar.gz)
 #     --s3 s3://B/PREFIX  stream straight to an S3-compatible target from
 #                         inside the cluster (bytes never touch this machine)
 #     --s3-secret NAME    k8s Secret in the workspace namespace holding
@@ -27,8 +27,10 @@
 #                         then coder)
 #     --dry-run           print every action, touch nothing
 #
-# THE ARCHIVE CONTAINS LIVE CREDENTIALS. It is written 0600 inside a 0700
-# directory, and `backups/` is gitignored and dockerignored, but that is the
+# THE ARCHIVE CONTAINS LIVE CREDENTIALS. By default it lands outside this git
+# checkout under ${KC_BACKUP_DIR:-$HOME/.kube-coder/backups}/<user>/ (0600
+# archive inside 0700 directories; `backups/` also stays gitignored and
+# dockerignored for older checkouts or explicit --out paths), but that is the
 # floor and not a story: treat the file exactly like the SSH private key that is
 # inside it, and prefer --encrypt-to (or an encrypted-at-rest bucket) for
 # anything that leaves this machine. docs/BACKUP_RESTORE.md spells out what is
@@ -73,7 +75,7 @@ while [ $# -gt 0 ]; do
     --encrypt-to) GPG_RECIPIENT="${2:-}"; shift 2 ;;
     --namespace) NS="${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) sed -n '2,45p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,51p' "$0"; exit 0 ;;
     -*) die "unknown flag: $1" ;;
     *) [ -z "$USER_SLUG" ] && USER_SLUG="$1" && shift || die "unexpected arg: $1" ;;
   esac
@@ -220,13 +222,25 @@ fi
 
 # -------------------------------------------------------------- local sink ---
 if [ -z "$OUT" ]; then
-  OUT="${ROOT}/backups/${USER_SLUG}/${PVC}-${STAMP}.tar.gz"
+  if [ -n "${KC_BACKUP_DIR:-}" ]; then
+    BACKUP_BASE="$KC_BACKUP_DIR"
+  elif [ -n "${HOME:-}" ]; then
+    BACKUP_BASE="${HOME}/.kube-coder/backups"
+  else
+    die "cannot determine backup directory (HOME and KC_BACKUP_DIR are both unset/empty) — pass --out PATH"
+  fi
+  BACKUP_BASE="${BACKUP_BASE%/}"
+  [ -n "$BACKUP_BASE" ] || die "KC_BACKUP_DIR cannot be '/'"
+  OUT="${BACKUP_BASE}/${USER_SLUG}/${PVC}-${STAMP}.tar.gz"
+  if [ -d "${ROOT}/backups" ]; then
+    echo "note: default backup location moved to ${BACKUP_BASE}/; existing archives under ${ROOT}/backups/ were left untouched."
+  fi
 fi
 OUT_DIR="$(dirname "$OUT")"
 PART="${OUT}.part"
 
 if [ "$DRY_RUN" = 1 ]; then
-  echo "DRY-RUN> mkdir -p -m 700 $OUT_DIR   (0700 only if it does not exist yet)"
+  echo "DRY-RUN> mkdir -p -m 700 $OUT_DIR   (0700 for any directory created)"
   echo "DRY-RUN> apply helper pod $HELPER in $NS ($HELPER_IMAGE, home mounted read-only${WS_NODE:+, pinned to node $WS_NODE})"
   echo "DRY-RUN> kubectl exec $HELPER -- tar -C /home/dev -czf - .   > $PART"
   echo "DRY-RUN> verify the stream (gzip -t + tar -t), write ${OUT}.sha256, chmod 600, mv -> $OUT"
@@ -235,12 +249,21 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
-# 0700 applies only to a directory we create. `--out /tmp/x.tar.gz` must not
+# 0700 applies only to directories we create (including parents like
+# ~/.kube-coder if they did not exist yet). `--out /tmp/x.tar.gz` must not
 # silently re-permission the operator's existing directory — but it is worth
 # saying out loud when the archive is about to land somewhere others can read.
 if [ ! -d "$OUT_DIR" ]; then
-  mkdir -p "$OUT_DIR"
-  chmod 700 "$OUT_DIR" 2>/dev/null || true
+  created_dirs=()
+  cur="$OUT_DIR"
+  while [ ! -d "$cur" ] && [ "$cur" != "/" ] && [ "$cur" != "." ]; do
+    created_dirs+=("$cur")
+    cur="$(dirname "$cur")"
+  done
+  ( umask 077 && mkdir -p "$OUT_DIR" )
+  for d in "${created_dirs[@]}"; do
+    chmod 700 "$d" 2>/dev/null || true
+  done
 else
   dir_mode="$(stat -c %a "$OUT_DIR" 2>/dev/null || stat -f %Lp "$OUT_DIR" 2>/dev/null || echo "")"
   case "$dir_mode" in
