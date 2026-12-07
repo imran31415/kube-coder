@@ -45,7 +45,7 @@ const DEMO_BUTTON = 'Try the demo — no account needed';
 // is present because demo mode includes a mock controller connection.
 const SCREENS = [
   'Overview', 'Feed', 'Board', 'Builds', 'Security', 'Walkie-Talkie', 'Triggers',
-  'Desktop', 'Apps', 'Files', 'Metrics',
+  'Desktop', 'Apps', 'T3 Code', 'Files', 'Metrics',
   'Memory', 'Skills', 'Docs',
   'Controller', 'Settings',
 ];

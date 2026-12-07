@@ -39,7 +39,7 @@ pub fn session_cookie(set_cookie: &str) -> Option<String> {
 
 pub async fn open(app: &AppHandle, core: &Core, next: &str, title: &str) -> Result<(), String> {
     if !scope::is_embed_path(next) {
-        return Err("not an app or terminal path".into());
+        return Err("not an app, terminal, or T3 path".into());
     }
     let conn = core.conn().ok_or("Not configured")?;
     let mut mint = scope::workspace_url(&conn.base, "/api/claude/apps/session")?;

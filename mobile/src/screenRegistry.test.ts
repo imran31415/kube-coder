@@ -19,7 +19,7 @@ const SCREEN_FILES = [
   'DesktopScreen', 'WalkieScreen', 'MissionControlScreen', 'FeedScreen', 'BoardScreen',
   'MemoryScreen', 'FilesScreen', 'SkillsScreen', 'TriggersScreen', 'MetricsScreen',
   'ControllerScreen', 'SettingsScreen', 'TasksScreen', 'TaskDetailScreen', 'NewTaskScreen',
-  'AppsScreen', 'AppViewScreen', 'SecurityScreen', 'ScanDetailScreen', 'DocsScreen',
+  'AppsScreen', 'AppViewScreen', 'T3Screen', 'SecurityScreen', 'ScanDetailScreen', 'DocsScreen',
   'DocsArticleScreen',
 ];
 
@@ -45,6 +45,7 @@ const EXPECTED_FILE: Record<LazyScreenName, string> = {
   Feed: 'FeedScreen',
   Board: 'BoardScreen',
   Memory: 'MemoryScreen',
+  T3: 'T3Screen',
   Files: 'FilesScreen',
   Skills: 'SkillsScreen',
   Triggers: 'TriggersScreen',

@@ -78,6 +78,7 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { name: 'Desktop', label: 'Desktop', icon: 'grid-outline' },
       { name: 'Apps', label: 'Apps', icon: 'globe-outline' },
+      { name: 'T3', label: 'T3 Code', icon: 'code-slash-outline' },
       { name: 'Files', label: 'Files', icon: 'folder-outline' },
       { name: 'Metrics', label: 'Metrics', icon: 'stats-chart-outline' },
     ],

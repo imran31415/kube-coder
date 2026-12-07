@@ -11401,47 +11401,10 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
     @staticmethod
     def _bootstrap_t3_session(port=None, base_dir=None):
         """Mint a one-time T3 pairing token and exchange it for a browser
-        session Set-Cookie header so an already-authenticated kube-coder user
-        lands directly in T3 Code without manual pairing.
-
-        Returns the Set-Cookie header string on success, or None if T3 is
-        unavailable / CLI fails (caller falls back to proxying without it).
-        """
-        port = port or T3_PORT
-        base_dir = base_dir or T3_BASE_DIR
-        try:
-            proc = subprocess.run(
-                ['t3', 'auth', 'pairing', 'create',
-                 '--base-dir', base_dir, '--ttl', '2m',
-                 '--label', 'kube-coder', '--json'],
-                capture_output=True, text=True, timeout=5, check=False,
-            )
-            if proc.returncode != 0:
-                return None
-            payload = json.loads(proc.stdout)
-            credential = payload.get('credential')
-            if not credential:
-                return None
-            body = json.dumps({'credential': credential}).encode('utf-8')
-            conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
-            try:
-                conn.request(
-                    'POST', '/api/auth/browser-session', body=body,
-                    headers={
-                        'Host': f'127.0.0.1:{port}',
-                        'Content-Type': 'application/json',
-                        'Content-Length': str(len(body)),
-                    },
-                )
-                resp = conn.getresponse()
-                resp.read()
-                if resp.status == 200:
-                    return resp.getheader('Set-Cookie')
-            finally:
-                conn.close()
-        except Exception as e:
-            legacy_log(f'[t3-proxy] session bootstrap skipped: {e}')
-        return None
+        session Set-Cookie header (implementation in app_proxy_shim.py)."""
+        return app_proxy_shim.bootstrap_t3_session(
+            port or T3_PORT, base_dir or T3_BASE_DIR, log=legacy_log,
+        )
 
     def _dispatch_t3_proxy(self, claude_path, method):
         """Match /api/t3-proxy/... and forward to T3 Code (HTTP + WS)."""
@@ -11455,22 +11418,28 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         qs = self.path.split('?', 1)
         if len(qs) == 2:
             upstream_path = upstream_path + '?' + qs[1]
+        t3_origin = f'http://127.0.0.1:{T3_PORT}'
         if method == 'GET' and self.headers.get('Upgrade', '').lower() == 'websocket':
             # T3 refuses a socket whose Origin doesn't match the Host it gets
             # (401 invalid_credential even with a valid session), so match it.
             self._proxy_app_websocket(T3_PORT, upstream_path, allow_internal=True,
-                                      origin=f'http://127.0.0.1:{T3_PORT}')
+                                      origin=t3_origin)
             return True
         extra_cookies = []
-        if (method == 'GET' and m.group(1) == '/'
-                and 't3_session_' not in (self.headers.get('Cookie') or '')
-                and self.check_app_proxy_auth()):
+        if (method == 'GET'
+                and app_proxy_shim.is_t3_doc_request(m.group(1), self.headers.get('Accept'))
+                and self.check_app_proxy_auth()
+                and not app_proxy_shim.t3_session_valid(self.headers.get('Cookie') or '', T3_PORT)):
             cookie = self._bootstrap_t3_session(port=T3_PORT, base_dir=T3_BASE_DIR)
             if cookie:
+                if (self.headers.get('X-Forwarded-Proto', '') == 'https'
+                        and 'secure' not in cookie.lower()):
+                    cookie = f'{cookie}; Secure'
                 extra_cookies.append(cookie)
         self._proxy_app_request(T3_PORT, upstream_path, method=method,
                                 prefix='/api/t3-proxy', allow_internal=True,
-                                rewrite_spa=True, extra_set_cookies=extra_cookies)
+                                rewrite_spa=True, extra_set_cookies=extra_cookies,
+                                origin=t3_origin)
         return True
 
     def _proxy_app_websocket(self, port, upstream_path, allow_internal=False,
@@ -11640,7 +11609,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
 
     def _proxy_app_request(self, port, upstream_path, method='GET', prefix=None,
                            allow_internal=False, rewrite_spa=False,
-                           extra_set_cookies=None):
+                           extra_set_cookies=None, origin=None):
         """Reverse-proxy a request to http://127.0.0.1:<port><upstream_path>.
 
         Streams the response body via read1+flush so SSE/chunked responses
@@ -11732,7 +11701,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
             # this icon fonts 500 and many API calls fail. Mirrors the
             # WebSocket proxy, which already rewrites Origin the same way.
             if kl == 'origin':
-                v = f'http://localhost:{port}'
+                v = origin or f'http://localhost:{port}'
             fwd_headers[k] = v
         fwd_headers['Host'] = f'127.0.0.1:{port}'
         fwd_headers['X-Forwarded-Prefix'] = prefix

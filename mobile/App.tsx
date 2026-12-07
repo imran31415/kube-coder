@@ -50,6 +50,7 @@ const TaskDetailScreen = lazyScreen('TaskDetail');
 const NewTaskScreen = lazyScreen('NewTask');
 const AppsScreen = lazyScreen('AppList');
 const AppViewScreen = lazyScreen('AppView');
+const T3Screen = lazyScreen('T3');
 const WalkieScreen = lazyScreen('Walkie');
 const MissionControlScreen = lazyScreen('MissionControl');
 const FeedScreen = lazyScreen('Feed');
@@ -199,6 +200,7 @@ function MainTabs() {
           <Tab.Screen name="Tasks" component={TasksStack} />
           <Tab.Screen name="Security" component={SecurityStack} />
           <Tab.Screen name="Apps" component={AppsStack} />
+          <Tab.Screen name="T3" component={T3Screen} />
           <Tab.Screen name="Memory" component={MemoryScreen} />
           <Tab.Screen name="Files" component={FilesScreen} />
           <Tab.Screen name="Skills" component={SkillsScreen} />

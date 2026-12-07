@@ -40,7 +40,7 @@ class _FakeT3Upstream(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             self.close_connection = True
-        elif self.path == '/' or self.path.startswith('/?'):
+        elif self.path == '/' or self.path.startswith('/?') or self.path.startswith('/threads/'):
             body = (
                 b'<!doctype html><html><head>'
                 b'<script type="module" src="/assets/main-abc.js"></script>'
@@ -62,7 +62,11 @@ class _FakeT3Upstream(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif self.path == '/api/auth/session':
             cookie = self.headers.get('Cookie', '')
-            body = json.dumps({'authenticated': 't3_session_' in cookie}).encode()
+            body = json.dumps({
+                'authenticated': 't3_session_test=tok123' in cookie,
+                'origin': self.headers.get('Origin'),
+                'host': self.headers.get('Host'),
+            }).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
@@ -198,6 +202,59 @@ class T3IntegrationTest(unittest.TestCase):
             data = json.loads(body)
             self.assertEqual(data['status'], 'up')
             self.assertEqual(data['port'], self.upstream_port)
+
+    def test_stale_t3_cookie_rebootstraps_and_sets_secure_over_https(self):
+        """A mobile WebView retains old t3_session_* cookies across pod restarts.
+        When T3 reports authenticated=false for that cookie, server.py must mint
+        a fresh session instead of landing the phone on T3's pairing prompt."""
+        fake_proc = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({'credential': 'TESTCRED1234'}),
+        )
+        with mock.patch.object(srv, 'T3_ENABLED', True), \
+             mock.patch.object(srv, 'T3_PORT', self.upstream_port), \
+             mock.patch.object(srv, 'READONLY_MODE', False), \
+             mock.patch.object(srv.BrowserHandler, 'check_app_proxy_auth', return_value=True), \
+             mock.patch.object(srv.subprocess, 'run', return_value=fake_proc) as run_mock:
+            status, hdrs, _ = self._req(
+                'GET', '/api/t3-proxy/',
+                headers={
+                    'Cookie': 't3_session_test=expired_old_tok',
+                    'X-Forwarded-Proto': 'https',
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(run_mock.call_count, 1)
+            set_cookies = [v for k, v in hdrs if k.lower() == 'set-cookie']
+            self.assertTrue(
+                any('t3_session_test=tok123' in c and '; Secure' in c for c in set_cookies),
+                set_cookies,
+            )
+
+            # Deep-link/reload on a SPA subpath with Accept: text/html also
+            # bootstraps when no valid T3 session cookie is present.
+            status, hdrs, _ = self._req(
+                'GET', '/api/t3-proxy/threads/abc',
+                headers={'Accept': 'text/html,application/xhtml+xml'},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(run_mock.call_count, 2)
+            set_cookies = [v for k, v in hdrs if k.lower() == 'set-cookie']
+            self.assertTrue(any('t3_session_test=tok123' in c for c in set_cookies))
+
+    def test_http_origin_matches_the_host_t3_is_sent(self):
+        with mock.patch.object(srv, 'T3_ENABLED', True), \
+             mock.patch.object(srv, 'T3_PORT', self.upstream_port), \
+             mock.patch.object(srv, 'READONLY_MODE', False), \
+             mock.patch.object(srv.BrowserHandler, 'check_app_proxy_auth', return_value=True):
+            status, _, body = self._req(
+                'GET', '/api/t3-proxy/api/auth/session',
+                headers={'Origin': 'https://ws.example.com'},
+            )
+            self.assertEqual(status, 200)
+            data = json.loads(body)
+            self.assertEqual(data['origin'], f'http://127.0.0.1:{self.upstream_port}')
+            self.assertEqual(data['host'], f'127.0.0.1:{self.upstream_port}')
 
     def test_websocket_origin_matches_the_host_t3_is_sent(self):
         """The browser's Origin (the public host) must not reach T3, and

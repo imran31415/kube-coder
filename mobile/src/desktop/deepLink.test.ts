@@ -86,6 +86,9 @@ describe('embedNext', () => {
     expect(
       embedNext('https://me.example.com/api/claude/apps/session?next=%2Fapi%2Fterminal-proxy%2F%3Ft%3D1'),
     ).toBe('/api/terminal-proxy/?t=1');
+    expect(
+      embedNext('https://me.example.com/api/claude/apps/session?next=%2Fapi%2Ft3-proxy%2F'),
+    ).toBe('/api/t3-proxy/');
   });
 
   it('is null for anything that is not a bootstrap', () => {

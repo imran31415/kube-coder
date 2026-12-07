@@ -20,17 +20,23 @@ export function DesktopEmbed({ uri }: { uri: string }) {
   const [state, setState] = useState<'opening' | 'open' | 'error'>('opening');
   const [msg, setMsg] = useState('');
   const terminal = next?.startsWith('/api/terminal-proxy') ?? false;
+  const t3 = next?.startsWith('/api/t3-proxy') ?? false;
+  const title = terminal
+    ? 'kube-coder terminal'
+    : t3
+      ? 'kube-coder — T3 Code'
+      : 'kube-coder app';
 
   const open = useCallback(() => {
     if (!next) return;
     setState('opening');
-    invoke('kc_open_embed', { next, title: terminal ? 'kube-coder terminal' : 'kube-coder app' })
+    invoke('kc_open_embed', { next, title })
       .then(() => setState('open'))
       .catch((e: unknown) => {
         setMsg(typeof e === 'string' ? e : (e as Error)?.message ?? 'Could not open it.');
         setState('error');
       });
-  }, [next, terminal]);
+  }, [next, title]);
 
   useEffect(open, [open]);
 
@@ -45,7 +51,11 @@ export function DesktopEmbed({ uri }: { uri: string }) {
   return (
     <View style={styles.wrap}>
       <View style={styles.icon}>
-        <Ionicons name={terminal ? 'terminal-outline' : 'open-outline'} size={26} color={colors.accent} />
+        <Ionicons
+          name={terminal ? 'terminal-outline' : t3 ? 'code-slash-outline' : 'open-outline'}
+          size={26}
+          color={colors.accent}
+        />
       </View>
       <Text style={styles.title}>
         {state === 'error' ? "Couldn't open it" : `Opened in its own window`}

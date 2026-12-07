@@ -81,6 +81,7 @@ describe('NAV_GROUPS (#267)', () => {
         'Security',
         'Settings',
         'Skills',
+        'T3',
         'Tasks',
         'Triggers',
         'Walkie',

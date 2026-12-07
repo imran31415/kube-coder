@@ -1,8 +1,12 @@
-"""Runtime base-path shim injected into proxied app / T3 Code HTML.
+"""Runtime base-path shim and T3 Code session helpers for the app proxy.
 
-Moved out of server.py (debt ratchet, #943); server.py re-exports it as
+Moved out of server.py (debt ratchet, #943); server.py re-exports SHIM as
 BrowserHandler._APP_PROXY_SHIM.
 """
+
+import http.client
+import json
+import subprocess
 
 # Injected into proxied HTML so an app's *runtime* requests (built in JS,
 # not in the HTML we rewrite) reach the right service through the proxy.
@@ -94,3 +98,89 @@ SHIM = (
     b'var _ib=Node.prototype.insertBefore;Node.prototype.insertBefore=function(n,r){fxn(n);return _ib.call(this,n,r)};'
     b'})();</script>'
 )
+
+
+def bootstrap_t3_session(port, base_dir, log=None):
+    """Mint a one-time T3 pairing token and exchange it for a browser
+    session Set-Cookie header so an already-authenticated kube-coder user
+    lands directly in T3 Code without manual pairing.
+
+    Returns the Set-Cookie header string on success, or None if T3 is
+    unavailable / CLI fails (caller falls back to proxying without it).
+    """
+    try:
+        proc = subprocess.run(
+            ['t3', 'auth', 'pairing', 'create',
+             '--base-dir', base_dir, '--ttl', '2m',
+             '--label', 'kube-coder', '--json'],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        if proc.returncode != 0:
+            return None
+        payload = json.loads(proc.stdout)
+        credential = payload.get('credential')
+        if not credential:
+            return None
+        body = json.dumps({'credential': credential}).encode('utf-8')
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        try:
+            conn.request(
+                'POST', '/api/auth/browser-session', body=body,
+                headers={
+                    'Host': f'127.0.0.1:{port}',
+                    'Content-Type': 'application/json',
+                    'Content-Length': str(len(body)),
+                },
+            )
+            resp = conn.getresponse()
+            resp.read()
+            if resp.status == 200:
+                return resp.getheader('Set-Cookie')
+        finally:
+            conn.close()
+    except Exception as e:
+        if log:
+            log(f'[t3-proxy] session bootstrap skipped: {e}')
+    return None
+
+
+def t3_session_valid(cookie_header, port):
+    """Return True if cookie_header carries a live T3 browser session.
+
+    Checks T3's loopback /api/auth/session when a t3_session_* cookie is
+    present so stale cookies retained in a mobile WebView jar across pod
+    restarts trigger a fresh bootstrap instead of T3's manual pairing prompt.
+    """
+    if 't3_session_' not in (cookie_header or ''):
+        return False
+    try:
+        conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+        try:
+            conn.request(
+                'GET', '/api/auth/session',
+                headers={
+                    'Host': f'127.0.0.1:{port}',
+                    'Cookie': cookie_header,
+                },
+            )
+            resp = conn.getresponse()
+            body = resp.read()
+            if resp.status == 200:
+                return bool(json.loads(body).get('authenticated'))
+        finally:
+            conn.close()
+    except Exception:
+        # Upstream unreachable: skip spawning pairing CLI; proxy will 502.
+        return True
+    return False
+
+
+def is_t3_doc_request(subpath, accept_header):
+    """True for top-level or SPA HTML navigations under /api/t3-proxy/."""
+    if subpath == '/':
+        return True
+    return (
+        bool(subpath)
+        and not subpath.startswith(('/api/', '/assets/'))
+        and 'text/html' in (accept_header or '').lower()
+    )

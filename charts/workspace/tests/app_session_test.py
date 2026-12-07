@@ -110,10 +110,15 @@ class NextPathGuardUnit(unittest.TestCase):
         for p in ('/api/terminal-proxy', '/api/terminal-proxy/', '/api/terminal-proxy/?t=1'):
             self.assertIsNotNone(self.RE.match(p), p)
 
+    def test_accepts_t3_proxy_paths(self):
+        for p in ('/api/t3-proxy', '/api/t3-proxy/', '/api/t3-proxy/threads/1'):
+            self.assertIsNotNone(self.RE.match(p), p)
+
     def test_rejects_everything_else(self):
         for p in ('/', '/api/claude/tasks', '//evil.com/', 'https://evil.com',
                   '/api/app-proxy/notaport/', '', '/api/app-proxyx/1/',
-                  '/api/terminal-proxyx/', '/api/terminal-proxy-evil/'):
+                  '/api/terminal-proxyx/', '/api/terminal-proxy-evil/',
+                  '/api/t3-proxyx/', '/api/t3-proxy-evil/'):
             self.assertIsNone(self.RE.match(p), p)
 
 
