@@ -100,11 +100,13 @@ persistent-memory subsystem, not these files.
 ## Validation loop (always run before pushing)
 
 ```bash
-# 1. Shell syntax — a broken start.sh breaks boot for every workspace.
-bash -n charts/workspace/start.sh
+# 1. Shell syntax — a broken start.sh breaks boot for every workspace. It is a
+#    Helm template ({{- if … }} directives), so raw `bash -n` on it always fails;
+#    this renders it for both sides of the conditionals and bash -n's each (#1001).
+export PATH="/home/dev/.local/bin:$PATH"   # absolute: $HOME varies here
+bash scripts/check-start-sh.sh
 
 # 2. Render through Helm (catches tpl + YAML indent errors, proves it ships).
-export PATH="/home/dev/.local/bin:$PATH"   # absolute: $HOME varies here
 helm template test-ws charts/workspace/ -f charts/workspace/tests/test-values.yaml >/tmp/r.yaml
 grep -n "<a string from your change>" /tmp/r.yaml    # confirm it rendered
 # sidecar is gated — render it with ssh on:
