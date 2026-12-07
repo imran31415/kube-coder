@@ -3201,7 +3201,7 @@ class ClaudeTaskManager:
             # still attempted, because status is written first and a crash
             # between the two leaves a session only this retry can clean up.
             ClaudeTaskManager._end_session(updated, task_id)
-        if _INTERVENTIONS_AVAILABLE and updated is not None:
+        if _INTERVENTIONS_AVAILABLE and moved and updated is not None:
             ti.record_event(
                 task_dir, 'kill', actor=actor,
                 detail={'prev_status': prev_status, 'reason': str(reason or '')[:200]},

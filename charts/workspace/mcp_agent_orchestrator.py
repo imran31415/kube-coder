@@ -935,12 +935,12 @@ def _tool_kill_agent(args: Dict[str, Any]) -> Dict[str, Any]:
     # finish. The kill is attempted even when the status could not move: a
     # crash between these two steps leaves a session only a retry can clean up.
     prev_status = meta.get('status') or 'unknown'
-    updated, _ = _transition(task_dir, 'killed',
-                             fields={'killed_at': time.time()})
+    updated, moved = _transition(task_dir, 'killed',
+                                 fields={'killed_at': time.time()})
     session_name = (updated or meta).get('tmux_session', f'claude-{task_id}')
     subprocess.run(['tmux', 'kill-session', '-t', session_name],
                    capture_output=True, text=True)
-    if _ti is not None:
+    if _ti is not None and moved:
         _ti.record_event(
             task_dir, 'kill', actor='orchestrator',
             detail={'prev_status': prev_status, 'reason': str(args.get('reason') or '')[:200]},
