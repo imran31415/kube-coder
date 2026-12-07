@@ -35,6 +35,7 @@ export function ItemList() {
           type="search"
           class="board-filter"
           placeholder="Filter items…"
+          aria-label="Filter board items"
           value={itemFilter.value}
           onInput={(e) => {
             itemFilter.value = (e.target as HTMLInputElement).value;

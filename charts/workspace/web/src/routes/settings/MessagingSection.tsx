@@ -247,10 +247,11 @@ export function MessagingSection() {
     // Non-secret drafts are seeded from the stored value, so this also flags a
     // bad sender saved before validation existed — not just fresh typing.
     const problem = f.format === 'wa_sender' ? waSenderProblem(drafts[f.key] ?? '') : null;
+    const fieldId = `messaging-field-${providerId}-${f.key}`;
     return (
       <div class="settings-row" key={f.key}>
         <div class="settings-row-label">
-          {f.label}{' '}
+          <label for={fieldId}>{f.label}</label>{' '}
           {f.secret ? (
             <Pill tone={state?.set ? 'success' : 'warn'} mono>
               {state?.set ? `set · ${state.hint || '••••'}` : 'not set'}
@@ -265,6 +266,7 @@ export function MessagingSection() {
         <div class="settings-row-control" style={{ gap: 'var(--size-2)' }}>
           <div style={{ flex: 1 }}>
             <Input
+              id={fieldId}
               fullWidth
               type={f.secret ? 'password' : 'text'}
               value={drafts[f.key] ?? ''}
@@ -380,9 +382,9 @@ export function MessagingSection() {
 
               {/* Webhook helper */}
               <div class="settings-row">
-                <div class="settings-row-label">Webhook URL</div>
+                <label class="settings-row-label" for="messaging-webhook-url">Webhook URL</label>
                 <div class="settings-row-control settings-copy-row">
-                  <Input fullWidth readOnly value={webhookUrl} />
+                  <Input id="messaging-webhook-url" fullWidth readOnly value={webhookUrl} />
                   <Button onClick={() => copy(webhookUrl, 'Webhook URL')}>
                     <Icon name="link" size={14} /> Copy
                   </Button>
@@ -390,9 +392,9 @@ export function MessagingSection() {
               </div>
               {verifyToken ? (
                 <div class="settings-row">
-                  <div class="settings-row-label">Verify token</div>
+                  <label class="settings-row-label" for="messaging-verify-token">Verify token</label>
                   <div class="settings-row-control settings-copy-row">
-                    <Input fullWidth readOnly value={verifyToken} />
+                    <Input id="messaging-verify-token" fullWidth readOnly value={verifyToken} />
                     <Button onClick={() => copy(verifyToken, 'Verify token')}>
                       <Icon name="link" size={14} /> Copy
                     </Button>
@@ -417,11 +419,11 @@ export function MessagingSection() {
               {code ? (
                 <div class="settings-row">
                   <div class="settings-row-label">
-                    Pairing code
+                    <label for="messaging-pairing-code">Pairing code</label>
                     <div class="settings-radio-hint muted">expires in {fmtCountdown(remaining)}</div>
                   </div>
                   <div class="settings-row-control settings-copy-row">
-                    <Input fullWidth readOnly value={code.code} />
+                    <Input id="messaging-pairing-code" fullWidth readOnly value={code.code} />
                     <Button onClick={() => copy(code.code, 'Code')}>
                       <Icon name="link" size={14} /> Copy
                     </Button>
