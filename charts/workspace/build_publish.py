@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 
+import entropy_audit as ea
 import publish_git as pg
 from publish_git import PublishError
 from publish_github import GitHub
@@ -77,10 +78,11 @@ def write(path, value):
 class Publisher:
     def __init__(self, root, task, assert_idle, *, wt_root=None, github=None,
                  summary=generate, emit=None, checks=None, run_checks=None,
-                 background=True):
+                 background=True, tasks_dir=None):
         self.root = Path(root)
         self.task, self.assert_idle = task, assert_idle
         self.wt_root = wt_root
+        self.tasks_dir = tasks_dir
         self.github, self.summary = github or GitHub(), summary
         self.emit = emit or (lambda task, event, data: None)
         self.checks = checks or (lambda meta: {'state': 'unknown', 'source': 'build_log', 'revision_match': False})
@@ -129,7 +131,8 @@ class Publisher:
         public = None
         if prepared:
             public = {k: prepared.get(k) for k in ('id', 'fingerprint', 'files', 'title', 'body',
-                      'draft', 'draft_revision', 'summary_status', 'summary_error', 'checks', 'author')}
+                      'draft', 'draft_revision', 'summary_status', 'summary_error', 'checks', 'author',
+                      'entropy_audit', 'excluded_files')}
             public['destination'] = {k: v for k, v in prepared['destination'].items() if k != 'push_url'}
         operation = state.get('operation')
         op = {k: operation.get(k) for k in ('id', 'stage', 'commit_sha', 'error', 'checks', 'created_at', 'updated_at')} if operation else None
@@ -141,8 +144,25 @@ class Publisher:
                 'preparing': state.get('preparing'), 'preparation_error': state.get('preparation_error'),
                 'pr': state.get('pr')}
 
-    def prepare(self, task_id, selection=None):
+    @staticmethod
+    def _clean_excluded(raw):
+        if raw is None:
+            return None
+        if not isinstance(raw, list):
+            raise PublishError('invalid', 'excluded_files must be a list of relative file paths.', 400)
+        out = []
+        for item in raw[:200]:
+            if not isinstance(item, str):
+                raise PublishError('invalid', 'Each excluded path must be a string.', 400)
+            p = item.strip()
+            if not p or p.startswith('/') or '..' in p.split('/'):
+                raise PublishError('invalid', f'Invalid excluded path: {item!r}', 400)
+            out.append(p)
+        return sorted(set(out))
+
+    def prepare(self, task_id, selection=None, excluded_files=None):
         self.ready(task_id)
+        cleaned_ex = self._clean_excluded(excluded_files)
         if not self._summary_slots.acquire(blocking=False):
             raise PublishError('busy', 'Another review is being prepared. Try again shortly.', 429)
         prep_id = 'prep-' + secrets.token_hex(12)
@@ -157,6 +177,11 @@ class Publisher:
             with self.record(task_id) as state:
                 if (state.get('operation') or {}).get('stage') in ACTIVE:
                     raise PublishError('busy', 'Publishing is already in progress.')
+                if cleaned_ex is not None:
+                    state['excluded_files'] = cleaned_ex
+                effective_ex = list(state.get('excluded_files') or [])
+                if selection is not None:
+                    state['last_selection'] = selection
                 state['preparing'] = prep_id
                 state['preparation_error'] = None
         except BaseException:
@@ -165,18 +190,34 @@ class Publisher:
             self._summary_slots.release()
             raise
         if self.background:
-            threading.Thread(target=self._prepare, args=(task_id, prep_id, selection, lease), daemon=True).start()
+            threading.Thread(target=self._prepare, args=(task_id, prep_id, selection, lease, effective_ex), daemon=True).start()
         else:
-            self._prepare(task_id, prep_id, selection, lease)
+            self._prepare(task_id, prep_id, selection, lease, effective_ex)
         return self.status(task_id)
 
-    def _prepare(self, task_id, prep_id, selection, lease):
+    def exclude(self, task_id, body):
+        """Drop one or more residue files from the publish snapshot and re-prepare (#953)."""
+        paths = []
+        if isinstance(body.get('path'), str):
+            paths.append(body['path'])
+        if isinstance(body.get('paths'), list):
+            paths.extend(body['paths'])
+        cleaned = self._clean_excluded(paths)
+        if not cleaned:
+            raise PublishError('invalid', 'Provide at least one relative path to exclude.', 400)
+        state = read(self.path(task_id))
+        prior = [] if body.get('replace') is True else list(state.get('excluded_files') or [])
+        merged = sorted(set(prior) | set(cleaned))
+        selection = body.get('destination') if isinstance(body.get('destination'), dict) else state.get('last_selection')
+        return self.prepare(task_id, selection=selection, excluded_files=merged)
+
+    def _prepare(self, task_id, prep_id, selection, lease, excluded_files=None):
         try:
             meta = self.ready(task_id)
             directory = self.path(task_id).parent / prep_id
             destination = self.github.resolve(meta, selection)
-            p = pg.snapshot(meta, destination, directory, prep_id)
-            again = pg.snapshot(self.ready(task_id), destination, directory)
+            p = pg.snapshot(meta, destination, directory, prep_id, exclude=excluded_files)
+            again = pg.snapshot(self.ready(task_id), destination, directory, exclude=excluded_files)
             if p['fingerprint'] != again['fingerprint']:
                 raise PublishError('stale_preparation', 'Files changed during review preparation. Try again.')
             existing = self.github.find(destination)
@@ -184,7 +225,13 @@ class Publisher:
                 raise PublishError('no_changes', 'There are no changes to propose against this base.')
             generated = self.summary(p, meta.get('prompt') or '')
             p.update(generated)
-            p.update(id=prep_id, draft=False, draft_revision=1, checks=self.checks(meta))
+            audit = ea.audit_snapshot(p, untracked_paths=p.get('untracked'), excluded_files=excluded_files)
+            if self.tasks_dir:
+                audit = ea.record_on_task(self.tasks_dir, task_id, audit)
+            p.update(
+                id=prep_id, draft=False, draft_revision=1, checks=self.checks(meta),
+                entropy_audit=audit, excluded_files=list(excluded_files or []),
+            )
             try:
                 import task_outcome as _to
                 p['body'] += _to.render_testing_section(meta, checks_summary=p['checks'])
@@ -192,6 +239,7 @@ class Publisher:
                 p['body'] += '\n\n## Testing\n\nCheck results for this exact revision have not been verified. Review the Build log.'
                 if p['checks'].get('details'):
                     p['body'] += '\n\nBuild log reports (may refer to an earlier revision):\n' + '\n'.join('- ' + s for s in p['checks']['details'])
+            p['body'] += ea.render_pr_section(audit)
             with self.record(task_id) as state:
                 if state.get('preparing') != prep_id:
                     return
@@ -265,6 +313,22 @@ class Publisher:
             p = self.expected(state, body)
             if body.get('fingerprint') != p['fingerprint'] or state.get('preparing'):
                 raise PublishError('stale_preparation', 'Review the refreshed changes first.')
+            audit = p.get('entropy_audit')
+            if isinstance(audit, dict) and audit.get('test_weakening') and not audit.get('acknowledged'):
+                if body.get('acknowledge_entropy') is True:
+                    audit['acknowledged'] = True
+                    audit['acknowledged_at'] = time.time()
+                    ack_reason = str(body.get('acknowledge_reason') or '').strip()[:300]
+                    if ack_reason:
+                        audit['acknowledge_reason'] = ack_reason
+                    if self.tasks_dir:
+                        ea.record_on_task(self.tasks_dir, task_id, audit)
+                else:
+                    raise PublishError(
+                        'entropy_ack_required',
+                        'Test weakening was detected (severity 3). Acknowledge the finding before publishing.',
+                        409,
+                    )
             current = state.get('operation') or {}
             if current.get('stage') in ACTIVE:
                 if current['prepared']['fingerprint'] != p['fingerprint']:

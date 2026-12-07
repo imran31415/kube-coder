@@ -711,7 +711,7 @@ def safe_for_task(task_id, tasks_dir, *, fresh=False, on_error=None):
 
 
 def attach_to_cards(cards, tasks_dir_or_metas, *, on_error=None):
-    """Attach overlap reports to Build/subagent Mission Control cards in place."""
+    """Attach overlap reports (and stored entropy_audit summaries) to Mission Control cards in place."""
     if not cards or not tasks_dir_or_metas:
         return
     try:
@@ -725,7 +725,17 @@ def attach_to_cards(cards, tasks_dir_or_metas, *, on_error=None):
         if on_error is not None:
             on_error(e)
         return
+    audits_by_task = {
+        m['task_id']: m['entropy_audit']
+        for m in metas
+        if isinstance(m, dict) and m.get('task_id') and isinstance(m.get('entropy_audit'), dict)
+    }
     for card in cards:
-        if card.get('kind') != 'chat' and card.get('ref_id') in overlaps_by_task:
-            card['overlaps'] = overlaps_by_task[card['ref_id']]
+        if card.get('kind') == 'chat':
+            continue
+        ref_id = card.get('ref_id')
+        if ref_id in overlaps_by_task:
+            card['overlaps'] = overlaps_by_task[ref_id]
+        if ref_id in audits_by_task:
+            card['entropy_audit'] = audits_by_task[ref_id]
 

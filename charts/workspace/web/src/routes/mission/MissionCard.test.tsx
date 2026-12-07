@@ -189,4 +189,20 @@ describe('MissionCard privileged_ops (#950)', () => {
     expect(c2.querySelector('.mission-overlap-conflict')).not.toBeNull();
     expect(c2.querySelector('.mission-overlap-row-conflict')?.textContent).toContain('will conflict with Build C: server.py');
   });
+
+  it('shows entropy audit badge for severity-2+ findings on Build cards (#953)', () => {
+    const { container } = render(
+      <MissionCard card={baseCard({
+        entropy_audit: {
+          max_severity: 3,
+          scores: { test_weakening: 3, file_residue: 0, dependency_churn: 0, workflow: 0, docs_drift: 0, code_residue: 0 },
+          findings: [{ category: 'test_weakening', severity: 3, path: 'tests/a_test.py', summary: 'Deleted test file: tests/a_test.py' }],
+          test_weakening: true,
+          unsafe: true,
+          acknowledged: false,
+        },
+      })} />,
+    );
+    expect(container.querySelector('.mission-audit-danger')?.textContent).toContain('⚠ test weakening');
+  });
 });

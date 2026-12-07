@@ -139,6 +139,9 @@ export function ChangesTab({ taskId, live }: { taskId: string; live: boolean }) 
   const blocked = view.remove_blocked;
   const uncommitted = st ? st.dirty + st.untracked : 0;
   const overlaps = view.overlaps;
+  const audit = view.entropy_audit ?? null;
+  const auditFindings = audit?.findings ?? [];
+  const highAuditCount = auditFindings.filter((f) => f.severity >= 2).length;
   const overlapPeers: BuildOverlapPeer[] = overlaps?.peers ?? [];
   const fileConflictPeers = new Map<string, string[]>();
   const fileOverlapPeers = new Map<string, string[]>();
@@ -194,10 +197,44 @@ export function ChangesTab({ taskId, live }: { taskId: string; live: boolean }) 
                 : `overlaps ${overlapPeers.length} build${overlapPeers.length === 1 ? '' : 's'}`}
             </Pill>
           )}
+          {audit && audit.max_severity >= 2 && (
+            <Pill
+              tone={audit.test_weakening ? 'danger' : 'warn'}
+              title={`Change audit max severity ${audit.max_severity}/3 (${auditFindings.length} findings)`}
+            >
+              {audit.test_weakening
+                ? (audit.acknowledged ? 'test weakening (ack)' : 'test weakening')
+                : `audit: ${highAuditCount} warning${highAuditCount === 1 ? '' : 's'}`}
+            </Pill>
+          )}
           {view.live && <Pill tone="success">running</Pill>}
         </div>
       </header>
       <MutatorOnly><PublishPanel taskId={taskId} /></MutatorOnly>
+
+      {audit && auditFindings.length > 0 && (
+        <section
+          class={`wt-audit ${audit.test_weakening ? 'wt-audit-danger' : audit.max_severity >= 2 ? 'wt-audit-warn' : ''}`}
+          aria-label="Change audit findings"
+        >
+          <div class="wt-audit-head">
+            <strong>Change audit · max severity {audit.max_severity}/3</strong>
+            <span class="muted">
+              {auditFindings.length} finding{auditFindings.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <ul class="wt-audit-list">
+            {auditFindings.map((f, i) => (
+              <li key={`${f.category}-${f.path}-${i}`} class="wt-audit-item">
+                <Pill tone={f.severity >= 3 ? 'danger' : f.severity === 2 ? 'warn' : 'neutral'} mono>
+                  sev {f.severity} · {f.category.replaceAll('_', ' ')}
+                </Pill>{' '}
+                <span>{f.summary}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {overlapPeers.length > 0 && (
         <section

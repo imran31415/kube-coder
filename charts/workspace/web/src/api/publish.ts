@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from './client';
+import type { EntropyAudit } from './tasks';
 export interface PublishCheckResult {
   name: string;
   run?: string;
@@ -30,6 +31,8 @@ export interface PublishStatus {
     id: string; fingerprint: string; draft_revision: number;
     title: string; body: string; draft: boolean; summary_status: string; summary_error?: string;
     author: { name: string; email: string }; checks: PublishChecks;
+    entropy_audit?: EntropyAudit | null;
+    excluded_files?: string[];
     files: { path: string; added: number | null; deleted: number | null; binary: boolean }[];
     destination: { head_repo: string; head_branch: string; base_repo: string; base_branch: string; identity: string };
   };

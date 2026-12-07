@@ -96,7 +96,7 @@ def identity(meta):
             'head': text(path, 'rev-parse', 'HEAD')}
 
 
-def snapshot(meta, destination, directory, pin=''):
+def snapshot(meta, destination, directory, pin='', exclude=None):
     ident = identity(meta)
     path = ident['path']
     index_before = git(path, 'ls-files', '--stage', '-z').stdout
@@ -110,10 +110,14 @@ def snapshot(meta, destination, directory, pin=''):
         raise PublishError('unsupported_git_feature', 'LFS or custom Git filters need manual publishing.')
     if text(path, 'config', '--bool', 'core.sparseCheckout', check=False) == 'true':
         raise PublishError('unsupported_git_feature', 'Sparse checkouts need manual publishing.')
+    excluded_bytes = {os.fsencode(p) for p in (exclude or ()) if isinstance(p, str) and p}
+    own_bytes = {os.fsencode(p) for p in worktrees.OWN_FILES}
+    untracked_set = {p for p in untracked.split(b'\0') if p} - own_bytes - excluded_bytes
     paths = set(git(path, 'diff', '--name-only', '--no-ext-diff', '--no-textconv', '-z', 'HEAD', '--').stdout.split(b'\0'))
-    paths.update(untracked.split(b'\0'))
+    paths.update(untracked_set)
     paths.discard(b'')
-    paths.difference_update(os.fsencode(p) for p in worktrees.OWN_FILES)
+    paths.difference_update(own_bytes)
+    paths.difference_update(excluded_bytes)
     if len(paths) > MAX_FILES:
         raise PublishError('too_large', 'More than 1,000 changed files; reduce the change first.', 413)
     total = 0
@@ -166,7 +170,9 @@ def snapshot(meta, destination, directory, pin=''):
     if pin:
         git(path, 'update-ref', 'refs/kube-coder/publish/' + pin, tree)
     return {**fields, 'fingerprint': fingerprint(fields), 'merge_base': merge_base,
-            'files': files, 'pin': pin}
+            'files': files, 'pin': pin,
+            'untracked': sorted(os.fsdecode(p) for p in untracked_set),
+            'excluded_files': sorted(os.fsdecode(p) for p in excluded_bytes)}
 
 
 def diff(prepared, file=None, limit=256 * 1024):

@@ -1,5 +1,5 @@
 import { apiGet } from './client';
-import type { BuildOverlaps, WaitingReason } from './tasks';
+import type { BuildOverlaps, EntropyAudit, WaitingReason } from './tasks';
 
 /**
  * Client for the Mission Control queue (issue #425): one normalized feed of
@@ -139,6 +139,8 @@ export interface MissionCard {
   privileged_ops?: PrivilegedOp[];
   /** Parallel isolated Builds editing the same files / predicted conflicts (#945). */
   overlaps?: BuildOverlaps | null;
+  /** Deterministic entropy audit summary (#953). */
+  entropy_audit?: EntropyAudit | null;
 }
 
 export interface MissionPulse {

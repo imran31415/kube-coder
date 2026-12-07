@@ -432,6 +432,15 @@ class TaskRoutes:
             return
         body, status = handlers.server.WorktreeManager.status_for_task(
             self._claude_task_id, fresh=self._query_flag('fresh'))
+        if status == 200 and body.get('exists') and isinstance(body.get('worktree'), dict):
+            import entropy_audit as _ea
+            wt = body['worktree']
+            body['entropy_audit'] = _ea.safe_audit_worktree_for_task(
+                self._claude_task_id,
+                handlers.server.ClaudeTaskManager.TASKS_DIR,
+                wt.get('path') or '',
+                wt.get('base_sha') or '',
+            )
         self.send_json(body, status)
 
     def handle_task_worktree_diff(self):
@@ -1001,7 +1010,9 @@ class TaskRoutes:
                 selection = body.get('destination') or {}
                 if not isinstance(selection, dict) or any(not isinstance(v, str) or len(v) > 200 for v in selection.values()):
                     raise ValueError('destination')
-                result = manager.prepare(task_id, selection)
+                result = manager.prepare(task_id, selection, excluded_files=body.get('excluded_files'))
+            elif action == 'exclude':
+                result = manager.exclude(task_id, body)
             elif action == 'draft':
                 result = manager.draft(task_id, body)
             elif action.endswith('/retry'):
@@ -1100,7 +1111,7 @@ ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/checks/run$'),
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish$'),
            'handle_build_publish_root')
 ROUTES.add('POST',
-           re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish/(prepare|draft)$'),
+           re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish/(prepare|draft|exclude)$'),
            'handle_build_publish')
 ROUTES.add('POST',
            re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish/(pub-[a-f0-9]+/retry)$'),

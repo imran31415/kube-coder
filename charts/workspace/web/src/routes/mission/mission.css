@@ -423,6 +423,24 @@
   color: var(--text-muted);
 }
 
+/* Entropy audit chip on Build cards (#953). */
+.mission-audit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  margin-bottom: var(--size-2);
+}
+.mission-audit-warn { border-left: 2px solid var(--warn); color: var(--warn); }
+.mission-audit-danger { border-left: 2px solid var(--danger); color: var(--danger); }
+.mission-audit-label { font-weight: var(--weight-semibold); }
+.mission-audit-count { color: var(--text-muted); }
+
 /* ---- waiting prompt + quick replies ---- */
 .mission-prompt {
   border: 1px solid var(--border);
