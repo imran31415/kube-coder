@@ -78,7 +78,13 @@ CLK_TCK = os.sysconf('SC_CLK_TCK') if hasattr(os, 'sysconf') else 100
 # (they show up as "Web Content", "Isolated Web Co", etc.), so matching on
 # comm selects exactly the session roots; the children are then gathered by
 # walking the process tree.
-_BROWSER_ROOT_COMMS = {'firefox', 'chrome', 'chromium', 'headless_shell'}
+#
+# 'chrome-headless' is the kernel-truncated comm of Chrome for Testing's
+# `chrome-headless-shell` binary (Playwright's chromium_headless_shell-* since
+# ~1.49, and OpenBrowser). Older Playwright shipped it as `headless_shell`.
+# Without it, a crash-orphaned headless shell was never reaped.
+_BROWSER_ROOT_COMMS = {'firefox', 'chrome', 'chromium', 'headless_shell',
+                       'chrome-headless'}
 
 # A Playwright-managed browser binary lives under the ms-playwright browser
 # cache. This is what distinguishes it from a user's system Firefox.
@@ -88,7 +94,8 @@ _PLAYWRIGHT_PATH_RE = re.compile(r'ms-playwright/[^\0 ]*'
 # Legacy generic orphan match (non-Playwright): a chromium-family browser or
 # anything exposing a remote-debugging port. Firefox is intentionally absent
 # here so a user's VNC Firefox is never reaped generically.
-_GENERIC_CHROMIUM_COMMS = {'chrome', 'chromium', 'headless_shell'}
+_GENERIC_CHROMIUM_COMMS = {'chrome', 'chromium', 'headless_shell',
+                           'chrome-headless'}
 
 
 class Proc:

@@ -31,6 +31,16 @@ FF_CHILD_ARGS = ('/home/dev/.cache/ms-playwright/firefox-1489/firefox/firefox '
                  '-contentproc -childID 2 -isForBrowser')
 CHROMIUM_ROOT_ARGS = ('/home/dev/.cache/ms-playwright/chromium-1140/chrome-linux/'
                       'chrome --remote-debugging-port=0 --headless')
+# Chrome for Testing's headless shell (Playwright chromium_headless_shell-*,
+# also used by OpenBrowser). Its comm is the kernel-truncated
+# 'chrome-headless', and its renderer children carry the same comm.
+HS_ROOT_ARGS = ('/home/dev/.cache/ms-playwright/chromium_headless_shell-1255/'
+                'chrome-headless-shell-linux64/chrome-headless-shell '
+                '--no-sandbox --user-data-dir=/home/dev/.config/openbrowser/'
+                'profiles/mcp-abc')
+HS_CHILD_ARGS = ('/home/dev/.cache/ms-playwright/chromium_headless_shell-1255/'
+                 'chrome-headless-shell-linux64/chrome-headless-shell '
+                 '--type=renderer')
 # A user's system Firefox launched on the VNC display — must be ignored.
 USER_FF_ARGS = '/usr/lib/firefox/firefox'
 
@@ -93,6 +103,18 @@ class ClassificationTests(unittest.TestCase):
         p = Proc(2000, 1, 200, 0, 'chrome', CHROMIUM_ROOT_ARGS)
         self.assertFalse(pr.is_generic_chromium_orphan(p))
         self.assertTrue(pr.is_playwright_root(p))
+
+
+    def test_identifies_chrome_headless_shell_root(self):
+        p = Proc(2000, 900, 200, 0, 'chrome-headless', HS_ROOT_ARGS)
+        self.assertTrue(pr.is_playwright_root(p))
+
+    def test_non_playwright_headless_shell_orphan_is_generic(self):
+        args = '/opt/cft/chrome-headless-shell --headless'
+        child = Proc(2000, 1500, 200, 0, 'chrome-headless', args)
+        orphan = Proc(2000, 1, 200, 0, 'chrome-headless', args)
+        self.assertFalse(pr.is_generic_chromium_orphan(child))
+        self.assertTrue(pr.is_generic_chromium_orphan(orphan))
 
 
 class SessionTests(unittest.TestCase):
@@ -210,6 +232,22 @@ class OrphanReapTests(unittest.TestCase):
         killed = fk.killed()
         self.assertEqual(killed.get(1000), signal.SIGTERM)
         self.assertEqual(killed.get(1001), signal.SIGTERM)
+
+    def test_orphan_chrome_headless_shell_tree_reaped(self):
+        """A SIGTERM/SIGHUP-killed MCP server leaves its headless shell at
+        ppid=1 with same-comm renderer children; the whole tree goes."""
+        fk = FakeKill()
+        procs = [
+            Proc(5000, 1, 500, 100, 'chrome-headless', HS_ROOT_ARGS),
+            Proc(5001, 5000, 501, 100, 'chrome-headless', HS_CHILD_ARGS),
+            Proc(5002, 5000, 502, 100, 'chrome-headless', HS_CHILD_ARGS),
+        ]
+        sessions = pr.build_sessions(procs)
+        self.assertEqual(len(sessions), 1)  # children are not extra roots
+        pr.sweep(procs, {'sessions': {}}, 1000.0, kill=fk)
+        killed = fk.killed()
+        for pid in (5000, 5001, 5002):
+            self.assertEqual(killed.get(pid), signal.SIGTERM)
 
     def test_generic_chromium_orphan_still_reaped(self):
         fk = FakeKill()
