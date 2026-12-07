@@ -1,5 +1,5 @@
 import { apiGet } from './client';
-import type { WaitingReason } from './tasks';
+import type { BuildOverlaps, WaitingReason } from './tasks';
 
 /**
  * Client for the Mission Control queue (issue #425): one normalized feed of
@@ -137,6 +137,8 @@ export interface MissionCard {
   trace?: TraceSummary | null;
   /** High-risk operations detected in the Build's transcript (#950). */
   privileged_ops?: PrivilegedOp[];
+  /** Parallel isolated Builds editing the same files / predicted conflicts (#945). */
+  overlaps?: BuildOverlaps | null;
 }
 
 export interface MissionPulse {

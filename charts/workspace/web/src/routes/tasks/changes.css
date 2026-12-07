@@ -98,6 +98,72 @@
 }
 .wt-error { margin: 0; color: var(--danger); }
 
+/* Parallel isolated Build overlap / predicted merge-conflict banner (#945). */
+.wt-overlaps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2);
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+.wt-overlaps-conflict {
+  border-left-color: var(--danger);
+}
+.wt-overlap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wt-overlap-item {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wt-overlap-warn-label {
+  color: var(--warn);
+  font-weight: var(--weight-semibold);
+}
+.wt-overlap-conflict-label {
+  color: var(--danger);
+  font-weight: var(--weight-semibold);
+}
+.wt-overlap-peer-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.wt-overlap-peer-link:hover { text-decoration: underline; }
+.wt-overlap-files { font-size: var(--text-xs); color: var(--text-muted); }
+.wt-merge-order {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-xs);
+}
+.wt-merge-order-label {
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+}
+.wt-merge-order-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wt-merge-order-self {
+  font-weight: var(--weight-semibold);
+}
+
 @media (max-width: 600px) {
   .wt-tab { padding: var(--size-2); }
   .wt-file-row { min-height: 44px; }

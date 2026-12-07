@@ -150,4 +150,69 @@ describe('ChangesTab (#701)', () => {
     expect(await screen.findByText('⎇ kc/t-1')).toBeInTheDocument();
     expect(getMock).toHaveBeenLastCalledWith('t1', true);
   });
+
+  it('shows overlap/conflict banners, per-file pills, and suggested merge order (#945)', async () => {
+    getMock.mockResolvedValueOnce(view({
+      overlaps: {
+        peers: [
+          {
+            task_id: 't2',
+            title: 'Build Two',
+            branch: 'kc/t-2',
+            status: 'running',
+            files: ['src/app.ts'],
+            conflicting_files: ['src/app.ts'],
+            conflict: true,
+            severity: 'conflict',
+          },
+          {
+            task_id: 't3',
+            title: 'Build Three',
+            branch: 'kc/t-3',
+            status: 'completed',
+            files: ['notes.md'],
+            conflicting_files: [],
+            conflict: false,
+            severity: 'overlap',
+          },
+        ],
+        has_conflict: true,
+        conflict_count: 1,
+        overlap_count: 2,
+        merge_order: [
+          {
+            task_id: 't3',
+            title: 'Build Three',
+            branch: 'kc/t-3',
+            status: 'completed',
+            ready: true,
+            conflicts: 0,
+            overlaps: 1,
+            files_changed: 1,
+            reason: 'clean merge',
+          },
+          {
+            task_id: 't1',
+            title: 'Build One',
+            branch: 'kc/t-1',
+            status: 'running',
+            ready: false,
+            conflicts: 1,
+            overlaps: 2,
+            files_changed: 2,
+            reason: 'conflicts with 1 build',
+          },
+        ],
+        computed_at: 1000,
+      },
+    }));
+    render(<ChangesTab taskId="t1" live={false} />);
+    const banner = await screen.findByLabelText('Parallel Build overlaps');
+    expect(banner).toHaveTextContent(/will conflict with Build Two.*src\/app\.ts/);
+    expect(banner).toHaveTextContent(/also edited by Build Three.*notes\.md/);
+    expect(banner).toHaveTextContent(/Suggested merge order:/);
+    expect(banner).toHaveTextContent(/kc\/t-3/);
+    expect(screen.getByText('will conflict')).toBeInTheDocument();
+    expect(screen.getByText('also edited')).toBeInTheDocument();
+  });
 });

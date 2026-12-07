@@ -178,6 +178,7 @@ export interface PendingPrompt {
 
 export interface TaskDetail extends TaskSummary {
   workdir?: string;
+  overlaps?: BuildOverlaps | null;
   session_id?: string;
   tmux_session?: string;
   assistant?: string;
@@ -294,6 +295,41 @@ export interface TaskWorktree {
 /** Why Remove is unavailable, or '' when it is. `dirty` means "only with force". */
 export type WorktreeRemoveBlock = '' | 'live' | 'dirty' | 'repo_missing' | 'removed';
 
+/** One parallel isolated Build editing overlapping files on the same repo (#945). */
+export interface BuildOverlapPeer {
+  task_id: string;
+  title: string;
+  branch: string;
+  status: string;
+  files: string[];
+  conflicting_files: string[];
+  conflict: boolean;
+  severity: 'overlap' | 'conflict';
+}
+
+/** One entry in the suggested merge order across parallel isolated Builds (#945). */
+export interface MergeOrderEntry {
+  task_id: string;
+  title: string;
+  branch: string;
+  status: string;
+  ready: boolean;
+  conflicts: number;
+  overlaps: number;
+  files_changed: number;
+  reason: string;
+}
+
+/** Overlap and predicted merge-conflict summary for an isolated Build (#945). */
+export interface BuildOverlaps {
+  peers: BuildOverlapPeer[];
+  has_conflict: boolean;
+  conflict_count: number;
+  overlap_count: number;
+  merge_order: MergeOrderEntry[];
+  computed_at: number;
+}
+
 export interface TaskWorktreeView {
   task_id: string;
   worktree: TaskWorktree;
@@ -308,6 +344,8 @@ export interface TaskWorktreeView {
   push_remote: string | null;
   push_command: string | null;
   remove_blocked: WorktreeRemoveBlock;
+  /** Parallel isolated Builds touching the same files (#945). */
+  overlaps?: BuildOverlaps | null;
 }
 
 export interface WorktreeDiff {

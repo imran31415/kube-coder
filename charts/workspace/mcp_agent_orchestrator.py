@@ -45,6 +45,11 @@ try:
 except ImportError:  # pragma: no cover - ships beside this file
     worktrees = None
 
+try:
+    import worktree_conflicts
+except ImportError:  # pragma: no cover - ships beside this file
+    worktree_conflicts = None
+
 # Pod-boot identity (#792) — the same read-or-create /tmp marker the dashboard
 # server stamps into task.json, so a sub-agent killed by a pod restart is
 # reported `terminated` instead of `completed`. A sibling module like the two
@@ -700,24 +705,32 @@ def _tool_get_agent_status(args: Dict[str, Any]) -> Dict[str, Any]:
     if meta is None:
         return {'isError': True, 'content': [{'type': 'text', 'text': f'Task {task_id} not found'}]}
     _reconcile_status(meta, task_dir)
+    payload: Dict[str, Any] = {
+        'task_id': meta['task_id'],
+        'status': meta.get('status', 'unknown'),
+        'assistant': meta.get('assistant', 'claude'),
+        'mode': meta.get('mode', 'interactive'),
+        'exit_code': meta.get('exit_code'),
+        'created_at': meta.get('created_at'),
+        'finished_at': meta.get('finished_at'),
+        # Set only on 'terminated' (#792), so a recovering orchestrator
+        # does not have to infer the cause from the status alone.
+        'termination_reason': meta.get('termination_reason'),
+        # Set only on 'waiting-for-input': question | trust_dialog |
+        # undelivered | idle. `idle` means no question was detected, not
+        # that the agent is done.
+        'waiting_reason': meta.get('waiting_reason'),
+        'prompt': (meta.get('prompt', '') or '')[:200],
+    }
+    if worktree_conflicts is not None and isinstance(meta.get('worktree'), dict):
+        ov = worktree_conflicts.safe_for_task(
+            task_id, TASKS_DIR,
+            on_error=lambda e: _log(f'overlap check failed for {task_id}: {e}'),
+        )
+        if ov is not None:
+            payload['overlaps'] = ov
     return {
-        'content': [{'type': 'text', 'text': json.dumps({
-            'task_id': meta['task_id'],
-            'status': meta.get('status', 'unknown'),
-            'assistant': meta.get('assistant', 'claude'),
-            'mode': meta.get('mode', 'interactive'),
-            'exit_code': meta.get('exit_code'),
-            'created_at': meta.get('created_at'),
-            'finished_at': meta.get('finished_at'),
-            # Set only on 'terminated' (#792), so a recovering orchestrator
-            # does not have to infer the cause from the status alone.
-            'termination_reason': meta.get('termination_reason'),
-            # Set only on 'waiting-for-input': question | trust_dialog |
-            # undelivered | idle. `idle` means no question was detected, not
-            # that the agent is done.
-            'waiting_reason': meta.get('waiting_reason'),
-            'prompt': (meta.get('prompt', '') or '')[:200],
-        })}],
+        'content': [{'type': 'text', 'text': json.dumps(payload)}],
     }
 
 
@@ -728,6 +741,7 @@ def _tool_list_subagents(args: Dict[str, Any]) -> Dict[str, Any]:
         return {'isError': True, 'content': [{'type': 'text', 'text': 'parent_task_id is required'}]}
 
     sub_tasks: List[Dict[str, Any]] = []
+    all_metas: List[Dict[str, Any]] = []
     try:
         entries = sorted(os.listdir(TASKS_DIR), reverse=True)
     except OSError:
@@ -741,10 +755,12 @@ def _tool_list_subagents(args: Dict[str, Any]) -> Dict[str, Any]:
         meta = _read_meta(task_dir)
         if meta is None:
             continue
+        meta.setdefault('task_id', entry)
+        all_metas.append(meta)
         if meta.get('parent_task_id') != parent_task_id:
             continue
         _reconcile_status(meta, task_dir)
-        sub_tasks.append({
+        row: Dict[str, Any] = {
             'task_id': meta['task_id'],
             'status': meta.get('status', 'unknown'),
             'assistant': meta.get('assistant', 'claude'),
@@ -752,13 +768,35 @@ def _tool_list_subagents(args: Dict[str, Any]) -> Dict[str, Any]:
             'finished_at': meta.get('finished_at'),
             'waiting_reason': meta.get('waiting_reason'),
             'prompt': (meta.get('prompt', '') or '')[:200],
-        })
+        }
+        if isinstance(meta.get('worktree'), dict):
+            row['worktree_branch'] = meta['worktree'].get('branch')
+        sub_tasks.append(row)
+
+    overlaps_by_task: Dict[str, Any] = {}
+    if worktree_conflicts is not None and all_metas:
+        try:
+            overlaps_by_task = worktree_conflicts.for_tasks(all_metas, include_empty=True)
+        except Exception:
+            overlaps_by_task = {}
+
+    merge_order: List[Dict[str, Any]] = []
+    for row in sub_tasks:
+        ov = overlaps_by_task.get(row['task_id'])
+        if ov is not None:
+            row['overlaps'] = ov
+            if not merge_order and ov.get('merge_order'):
+                merge_order = ov['merge_order']
+
+    result: Dict[str, Any] = {
+        'sub_tasks': sub_tasks,
+        'count': len(sub_tasks),
+    }
+    if merge_order:
+        result['merge_order'] = merge_order
 
     return {
-        'content': [{'type': 'text', 'text': json.dumps({
-            'sub_tasks': sub_tasks,
-            'count': len(sub_tasks),
-        })}],
+        'content': [{'type': 'text', 'text': json.dumps(result)}],
     }
 
 

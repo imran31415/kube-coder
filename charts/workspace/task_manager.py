@@ -50,6 +50,13 @@ import safe_http
 import task_status
 from devcontainer_manager import DevcontainerManager
 
+try:
+    import worktree_conflicts
+    _WORKTREE_CONFLICTS_AVAILABLE = True
+except ImportError:      # pragma: no cover - module always ships beside task_manager.py
+    worktree_conflicts = None
+    _WORKTREE_CONFLICTS_AVAILABLE = False
+
 
 #: What server.py hands over in bind(): sibling managers, settings it reads
 #: from the environment, and the results of its guarded imports.
@@ -2641,6 +2648,17 @@ class ClaudeTaskManager:
         ClaudeTaskManager._reconcile_status(meta, task_dir)
         ClaudeTaskManager._deliveries_view(task_id, meta)
 
+        # Parallel isolated Build overlap / merge-conflict prediction (#945).
+        if _WORKTREE_CONFLICTS_AVAILABLE and isinstance(meta.get('worktree'), dict):
+            ov = worktree_conflicts.safe_for_task(
+                task_id, ClaudeTaskManager.TASKS_DIR,
+                on_error=lambda e: legacy_log(
+                    'workspace', f'[task_manager] overlap check failed for {task_id}: {e}',
+                    file=sys.stderr),
+            )
+            if ov is not None:
+                meta['overlaps'] = ov
+
         # Token spend (#574): the public ledger replaces the stored one, and the
         # private resume state (byte offsets, dedupe ring) never goes on the wire.
         meta.pop('usage_ingest', None)
@@ -3301,6 +3319,10 @@ class ClaudeTaskManager:
         if (terminal or to in ('waiting-for-input', task_status.PARKED)) \
                 and meta.get('worktree'):
             effects.append(lambda: WorktreeManager.snapshot_async(task_id))
+        if _WORKTREE_CONFLICTS_AVAILABLE and isinstance(meta.get('worktree'), dict):
+            wt_path = meta['worktree'].get('path')
+            if wt_path:
+                effects.append(lambda p=wt_path: worktree_conflicts.invalidate_path(p))
         for effect in effects:
             try:
                 effect()
