@@ -406,7 +406,7 @@ migrate-all: ## Migrate every workspace in SRC (default $(NAMESPACE)) to its own
 # from deleting it; it does nothing for storage failure, node loss or a stray
 # `kubectl delete pvc`. These wrap scripts/backup-user.sh / restore-user.sh.
 #
-#   make backup-user USER=<name>                      # -> backups/<name>/
+#   make backup-user USER=<name>                      # -> ~/.kube-coder/backups/<name>/ (override: KC_BACKUP_DIR)
 #   make backup-user USER=<name> QUIESCE=1            # consistent (stops the pod)
 #   make backup-user USER=<name> S3=s3://b/p S3_SECRET=aws-backup
 #   make backup-user USER=<name> ENCRYPT_TO=<gpg-id>  # never store it plaintext
@@ -440,7 +440,7 @@ backup-user: ## Archive a workspace's home volume (USER=<name> [QUIESCE=1] [OUT=
 
 restore-user: ## Restore a home volume from an archive (USER=<name> ARCHIVE=<path|s3://…> [FORCE=1] [DRY_RUN=1])
 	@if [ -z "$(USER)" ]; then echo "ERROR: pass USER=<name> (e.g. make restore-user USER=chase ARCHIVE=…)"; exit 1; fi
-	@if [ -z "$(ARCHIVE)" ]; then echo "ERROR: pass ARCHIVE=<path|s3://…> (e.g. make restore-user USER=$(USER) ARCHIVE=backups/$(USER)/ws-$(USER)-home-20260801T120000Z.tar.gz)"; exit 1; fi
+	@if [ -z "$(ARCHIVE)" ]; then echo "ERROR: pass ARCHIVE=<path|s3://…> (e.g. make restore-user USER=$(USER) ARCHIVE=~/.kube-coder/backups/$(USER)/ws-$(USER)-home-20260801T120000Z.tar.gz)"; exit 1; fi
 	@./scripts/restore-user.sh "$(USER)" "$(ARCHIVE)" $(RESTORE_FLAGS)
 
 # =============================================================================

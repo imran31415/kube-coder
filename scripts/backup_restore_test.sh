@@ -187,12 +187,62 @@ reset_env
 if grep -qE 'delete pod backup-alice-' "$KC_KUBECTL_LOG"; then ok "helper pod is deleted afterwards"
 else bad "helper cleanup" "$(cat "$KC_KUBECTL_LOG")"; fi
 
-# 10. --dry-run is genuinely read-only, and shows the default sink.
+# 10. --dry-run is genuinely read-only, and shows the default sink outside the repo (#680).
 reset_env
-out="$("$BACKUP" alice --dry-run 2>&1)"; rc=$?
-if [ "$rc" = 0 ] && [ "$(mutations)" = 0 ] && printf '%s' "$out" | grep -q 'backups/alice/ws-alice-home-'; then
-  ok "--dry-run mutates nothing and names the default backups/<user>/ sink"
+FAKE_HOME="$WORK/home-dryrun"; mkdir -p "$FAKE_HOME"
+out="$(HOME="$FAKE_HOME" KC_BACKUP_DIR="" "$BACKUP" alice --dry-run 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && [ "$(mutations)" = 0 ] \
+   && printf '%s' "$out" | grep -qF "${FAKE_HOME}/.kube-coder/backups/alice/ws-alice-home-"; then
+  ok "--dry-run mutates nothing and names the default ~/.kube-coder/backups/<user>/ sink"
 else bad "--dry-run" "rc=$rc mutations=$(mutations) out=$out"; fi
+
+# 10a. Default sink writes under ~/.kube-coder/backups/<user>/ with 0700 on
+#      every directory it creates (including ~/.kube-coder) and 0600 on the
+#      archive and .sha256 sidecar (#680).
+reset_env
+DEF_HOME="$WORK/home-default"; mkdir -p "$DEF_HOME"
+out="$(HOME="$DEF_HOME" KC_BACKUP_DIR="" "$BACKUP" alice 2>&1)"; rc=$?
+def_arch="$(ls "$DEF_HOME/.kube-coder/backups/alice"/ws-alice-home-*.tar.gz 2>/dev/null | head -1)"
+if [ "$rc" = 0 ] && [ -f "$def_arch" ] && [ -f "${def_arch}.sha256" ]; then
+  m_dot="$(stat -c %a "$DEF_HOME/.kube-coder" 2>/dev/null || stat -f %Lp "$DEF_HOME/.kube-coder")"
+  m_bkp="$(stat -c %a "$DEF_HOME/.kube-coder/backups" 2>/dev/null || stat -f %Lp "$DEF_HOME/.kube-coder/backups")"
+  m_usr="$(stat -c %a "$DEF_HOME/.kube-coder/backups/alice" 2>/dev/null || stat -f %Lp "$DEF_HOME/.kube-coder/backups/alice")"
+  m_arc="$(stat -c %a "$def_arch" 2>/dev/null || stat -f %Lp "$def_arch")"
+  m_sum="$(stat -c %a "${def_arch}.sha256" 2>/dev/null || stat -f %Lp "${def_arch}.sha256")"
+  if [ "$m_dot" = 700 ] && [ "$m_bkp" = 700 ] && [ "$m_usr" = 700 ] && [ "$m_arc" = 600 ] && [ "$m_sum" = 600 ]; then
+    ok "default sink creates ~/.kube-coder{,/backups,/backups/<user>} 0700 and archive/.sha256 0600"
+  else bad "default sink perms" "dot=$m_dot backups=$m_bkp user=$m_usr archive=$m_arc sha256=$m_sum"; fi
+else bad "default sink write" "rc=$rc arch=$def_arch out=$out"; fi
+
+# 10b. KC_BACKUP_DIR overrides the default base directory and keeps 0700/0600 (#680).
+reset_env
+CUSTOM_BASE="$WORK/custom-backups"
+out="$(HOME="$DEF_HOME" KC_BACKUP_DIR="${CUSTOM_BASE}/" "$BACKUP" alice 2>&1)"; rc=$?
+cust_arch="$(ls "$CUSTOM_BASE/alice"/ws-alice-home-*.tar.gz 2>/dev/null | head -1)"
+if [ "$rc" = 0 ] && [ -f "$cust_arch" ] && [ -f "${cust_arch}.sha256" ]; then
+  m_base="$(stat -c %a "$CUSTOM_BASE" 2>/dev/null || stat -f %Lp "$CUSTOM_BASE")"
+  m_usr="$(stat -c %a "$CUSTOM_BASE/alice" 2>/dev/null || stat -f %Lp "$CUSTOM_BASE/alice")"
+  m_arc="$(stat -c %a "$cust_arch" 2>/dev/null || stat -f %Lp "$cust_arch")"
+  m_sum="$(stat -c %a "${cust_arch}.sha256" 2>/dev/null || stat -f %Lp "${cust_arch}.sha256")"
+  if [ "$m_base" = 700 ] && [ "$m_usr" = 700 ] && [ "$m_arc" = 600 ] && [ "$m_sum" = 600 ]; then
+    ok "KC_BACKUP_DIR override writes <dir>/<user>/ 0700 with archive/.sha256 0600"
+  else bad "KC_BACKUP_DIR perms" "base=$m_base user=$m_usr archive=$m_arc sha256=$m_sum"; fi
+else bad "KC_BACKUP_DIR override" "rc=$rc arch=$cust_arch out=$out"; fi
+
+# 10c. Legacy in-repo backups/ folder triggers a one-line notice without moving or deleting old archives (#680).
+reset_env
+LEGACY_REPO="$WORK/legacy-repo"
+mkdir -p "$LEGACY_REPO/scripts" "$LEGACY_REPO/backups/alice"
+cp "$BACKUP" "$LEGACY_REPO/scripts/backup-user.sh"
+chmod +x "$LEGACY_REPO/scripts/backup-user.sh"
+echo "legacy-archive" > "$LEGACY_REPO/backups/alice/old.tar.gz"
+out="$(HOME="$FAKE_HOME" KC_BACKUP_DIR="" "$LEGACY_REPO/scripts/backup-user.sh" alice --dry-run 2>&1)"; rc=$?
+if [ "$rc" = 0 ] \
+   && printf '%s' "$out" | grep -qF "default backup location moved" \
+   && printf '%s' "$out" | grep -qF "${LEGACY_REPO}/backups/" \
+   && [ -f "$LEGACY_REPO/backups/alice/old.tar.gz" ]; then
+  ok "existing in-repo backups/ prints a notice and leaves old archives untouched"
+else bad "legacy backups/ notice" "rc=$rc exists=$([ -f "$LEGACY_REPO/backups/alice/old.tar.gz" ] && echo y || echo n) out=$out"; fi
 
 # 11. Flag validation that would otherwise surface as a broken pod.
 reset_env
