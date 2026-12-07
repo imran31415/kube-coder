@@ -233,9 +233,11 @@ def assert_valid(text: str, prefix: Optional[str] = None) -> Parsed:
     for sample_name in parsed.names():
         name = sample_name
         for suffix in ('_bucket', '_sum', '_count'):
-            if name.endswith(suffix) and parsed.types.get(name[:-len(suffix)]) == 'histogram':
-                name = name[:-len(suffix)]
-                break
+            if name.endswith(suffix):
+                base_type = parsed.types.get(name[:-len(suffix)])
+                if base_type == 'histogram' or (base_type == 'summary' and suffix in ('_sum', '_count')):
+                    name = name[:-len(suffix)]
+                    break
         if name not in parsed.types:
             raise ParseError(f'{name!r} has samples but no # TYPE')
         if name not in parsed.helps:

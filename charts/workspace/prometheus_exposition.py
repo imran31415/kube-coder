@@ -149,6 +149,7 @@ class Exposition:
         self._families: List[Tuple[str, str, str, List[Tuple[str, str]]]] = []
         self._names: set = set()
         self._histograms = []
+        self._summaries = []
 
     def add(self, name: str, metric_type: str, help_text: str,
             samples: Iterable[Tuple[Optional[Mapping[str, Any]], Any]]) -> 'Exposition':
@@ -207,7 +208,36 @@ class Exposition:
         for name, help_text, samples in self._histograms:
             out.extend((f'# HELP {name} {help_text}', f'# TYPE {name} histogram'))
             out.extend(samples)
+        for name, help_text, samples in self._summaries:
+            out.extend((f'# HELP {name} {help_text}', f'# TYPE {name} summary'))
+            out.extend(samples)
         return ('\n'.join(out) + '\n') if out else ''
+
+    def summary(self, name, help_text, samples):
+        """Render summary snapshots of `(labels, [(quantile, value)], total_sum, total_count)`.
+
+        Reserves `_sum` and `_count` names so another family cannot collide.
+        """
+        names = {name, name + '_sum', name + '_count'}
+        if not METRIC_NAME_RE.fullmatch(name) or names & self._names:
+            raise ExpositionError('invalid or duplicate summary family')
+        rendered, seen = [], set()
+        for labels, quantiles, total_sum, total_count in samples:
+            labels = dict(labels or {})
+            key = render_labels(labels)
+            if 'quantile' in labels or key in seen:
+                raise ExpositionError('duplicate summary labels or reserved quantile label')
+            seen.add(key)
+            for q, val in quantiles:
+                if not (0.0 <= float(q) <= 1.0):
+                    raise ExpositionError(f'summary quantile must be in [0, 1]: {q!r}')
+                q_labels = render_labels({**labels, 'quantile': format_value(float(q))})
+                rendered.append(f'{name}{q_labels} {format_value(val)}')
+            rendered.append(f'{name}_sum{key} {format_value(total_sum)}')
+            rendered.append(f'{name}_count{key} {format_value(int(total_count))}')
+        self._names.update(names)
+        self._summaries.append((name, escape_help(help_text), rendered))
+        return self
 
     def histogram(self, name, help_text, samples):
         """Render snapshots of (labels, [(upper_bound, cumulative_count)], sum).

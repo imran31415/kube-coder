@@ -63,6 +63,7 @@ import urllib.parse
 
 import handlers
 import mobile_pairing
+import task_interventions as ti
 import task_status
 from handlers.routing import RouteTable
 
@@ -666,6 +667,56 @@ class TaskRoutes:
                 pass
         self.send_json(task, 201)
 
+    def _intervention_actor(self):
+        return ti.resolve_http_actor(getattr(self, 'headers', None))
+
+    def handle_claude_get_interventions(self):
+        """GET /api/claude/tasks/{id}/interventions — per-task intervention log (#954)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        task_id = self._claude_task_id
+        task_dir = os.path.join(handlers.server.ClaudeTaskManager.TASKS_DIR, task_id)
+        if not os.path.isfile(os.path.join(task_dir, 'task.json')):
+            self.send_json({'error': 'Task not found'}, 404)
+            return
+        events = ti.load_events(task_dir)
+        summary = ti.summarize_events(events)
+        self.send_json({
+            'task_id': task_id,
+            'events': events,
+            'summary': summary,
+            'avoidable_values': list(ti.AVOIDABLE_VALUES),
+            'harness_gaps': list(ti.HARNESS_GAPS),
+            'mhir_basis': 'M-HIR is computed strictly over finished Builds with at least one labelled intervention.',
+        })
+
+    def handle_claude_label_intervention(self, task_id, event_id):
+        """POST /api/claude/tasks/{id}/interventions/{event_id}/label — optional human label (#954)."""
+        if self._readonly_block():
+            return
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        if not isinstance(data, dict):
+            self.send_json({'error': 'Body must be a JSON object'}, 400)
+            return
+        task_dir = os.path.join(handlers.server.ClaudeTaskManager.TASKS_DIR, task_id)
+        ev, summary, err, code = ti.label_event(
+            task_dir, event_id,
+            avoidable=data.get('avoidable'),
+            harness_gap=data.get('harness_gap'),
+        )
+        if err:
+            self.send_json({'error': err}, code)
+            return
+        self.send_json({'task_id': task_id, 'event': ev, 'summary': summary})
+
     def handle_claude_followup(self):
         """POST /api/claude/tasks/{id}/message — deliver a follow-up.
 
@@ -701,7 +752,8 @@ class TaskRoutes:
         wait = data.get('wait', True) is not False
         mgr = handlers.server.ClaudeTaskManager
         res = mgr.followup(self._claude_task_id, prompt, submit=submit,
-                           key=key.strip() if key else None, wait=wait)
+                           key=key.strip() if key else None, wait=wait,
+                           actor=self._intervention_actor())
         kind, delivery, err = res['kind'], res['delivery'], res['error']
         if kind in ('sent', 'accepted', 'duplicate'):
             body = dict(res['task'] or {'task_id': self._claude_task_id})
@@ -757,7 +809,8 @@ class TaskRoutes:
         except (json.JSONDecodeError, ValueError):
             pass
         mgr = handlers.server.ClaudeTaskManager
-        task, err = mgr.resume_task(self._claude_task_id, prompt=prompt)
+        task, err = mgr.resume_task(self._claude_task_id, prompt=prompt,
+                                    actor=self._intervention_actor())
         if err == 'at_capacity':
             self.send_json(mgr.rejection_body(task), 429)
             return
@@ -792,7 +845,8 @@ class TaskRoutes:
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
-        task = handlers.server.ClaudeTaskManager.delete_task(self._claude_task_id)
+        task = handlers.server.ClaudeTaskManager.delete_task(
+            self._claude_task_id, actor=self._intervention_actor())
         if task is None:
             self.send_json({'error': 'Task not found'}, 404)
             return
@@ -968,6 +1022,11 @@ class TaskRoutes:
             self.send_json(
                 {'error': result.stderr.strip() or 'tmux send-keys failed'}, 502)
             return
+        task_dir = os.path.join(handlers.server.ClaudeTaskManager.TASKS_DIR, self._claude_task_id)
+        ti.record_event(
+            task_dir, ti.classify_key(key), actor=self._intervention_actor(),
+            detail={'key': key, 'delivered': True},
+        )
         self.send_json({'ok': True, 'key': key, 'delivered': True})
 
     def handle_build_publish_root(self, task_id):
@@ -1052,6 +1111,8 @@ ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/output$'),
            'handle_claude_get_output', sets='_claude_task_id')
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/activity$'),
            'handle_claude_get_activity', sets='_claude_task_id')
+ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/interventions$'),
+           'handle_claude_get_interventions', sets='_claude_task_id')
 # Was one pattern with an optional `(/diff)?` group the handler branched on.
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/worktree/diff$'),
            'handle_task_worktree_diff', sets='_claude_task_id')
@@ -1106,6 +1167,9 @@ ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/outcome$'),
            'handle_claude_report_outcome', sets='_claude_task_id')
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/checks/run$'),
            'handle_claude_run_checks', sets='_claude_task_id')
+ROUTES.add('POST',
+           re.compile(rf'^/api/claude/tasks/{_TASK_ID}/interventions/([A-Za-z0-9_-]+)/label$'),
+           'handle_claude_label_intervention')
 # Build publishing (#710): publish, prepare a review, save the draft, retry an
 # operation. PATCH saves the draft too, below.
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/publish$'),

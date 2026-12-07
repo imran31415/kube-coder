@@ -441,6 +441,71 @@
 .mission-audit-label { font-weight: var(--weight-semibold); }
 .mission-audit-count { color: var(--text-muted); }
 
+/* Intervention chip & drawer label pickers (#954). */
+.mission-int-chip {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+.mission-interventions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--size-2);
+}
+.mission-int-note {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.mission-int-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mission-int-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.mission-int-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.mission-int-kind {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+.mission-int-ans {
+  overflow-wrap: anywhere;
+}
+.mission-int-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mission-int-pickers select {
+  font-family: inherit;
+  font-size: var(--text-xs);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 3px 6px;
+}
+
 /* ---- waiting prompt + quick replies ---- */
 .mission-prompt {
   border: 1px solid var(--border);

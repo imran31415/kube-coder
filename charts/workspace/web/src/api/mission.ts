@@ -1,4 +1,4 @@
-import { apiGet } from './client';
+import { apiGet, apiPost } from './client';
 import type { BuildOverlaps, EntropyAudit, WaitingReason } from './tasks';
 
 /**
@@ -141,6 +141,35 @@ export interface MissionCard {
   overlaps?: BuildOverlaps | null;
   /** Deterministic entropy audit summary (#953). */
   entropy_audit?: EntropyAudit | null;
+  /** Recorded intervention count from per-task events.jsonl (#954). */
+  interventions_count?: number;
+}
+
+export type AvoidableValue = 'yes' | 'no' | 'unsure';
+
+export const AVOIDABLE_VALUES: AvoidableValue[] = ['yes', 'no', 'unsure'];
+
+export const HARNESS_GAPS: string[] = [
+  'missing context',
+  'missing tool/permission',
+  'no feedback',
+  'unclear verification',
+  'flaky env',
+  'model error',
+  'preference',
+];
+
+export interface InterventionEvent {
+  id: string;
+  ts: string;
+  ts_epoch?: number | null;
+  kind: 'followup' | 'approval' | 'key' | 'interrupt' | 'kill' | 'resume' | 'send_back' | string;
+  actor: 'user' | 'hypervisor' | 'orchestrator' | 'board' | 'webhook' | 'cron' | string;
+  detail?: Record<string, unknown>;
+  answers_prompt?: string | null;
+  avoidable?: AvoidableValue | null;
+  harness_gap?: string | null;
+  labelled_at?: string | null;
 }
 
 export interface MissionPulse {
@@ -173,7 +202,7 @@ export const getMissionQueue = () => apiGet<MissionQueue>('/api/missioncontrol/q
  *  their metadata (start, sub-agent spawns, waiting, terminal transition). */
 export interface MissionTimelineEntry {
   at: number | null;
-  kind: 'start' | 'tool' | 'subagent' | 'waiting' | 'status' | 'error' | 'end';
+  kind: 'start' | 'tool' | 'subagent' | 'waiting' | 'status' | 'error' | 'end' | 'intervention';
   text: string;
   detail: string;
   /** Namespaced card id to cross-link (spawned sub-agent / sub-build). */
@@ -185,11 +214,18 @@ export interface MissionTimelineEntry {
   interrupted?: boolean;
   error?: string | null;
   privileged?: { rule: string; rules?: string[]; label: string } | null;
+  intervention_id?: string;
+  intervention_kind?: string;
+  actor?: string;
+  avoidable?: AvoidableValue | null;
+  harness_gap?: string | null;
 }
 
 export interface MissionDetail {
   card: MissionCard;
   timeline: MissionTimelineEntry[];
+  /** Per-Build intervention events from events.jsonl (#954). */
+  interventions?: InterventionEvent[];
   /** Bounded ANSI-stripped tail of the task's output.log; '' for chats. */
   output_tail: string;
 }
@@ -197,3 +233,14 @@ export interface MissionDetail {
 /** Drawer payload for one board card. 404s once a card ages off the board. */
 export const getMissionCardDetail = (id: string) =>
   apiGet<MissionDetail>(`/api/missioncontrol/cards/${id}`);
+
+/** Persist optional human labels (avoidable + harness_gap) on a Build intervention (#954). */
+export const labelTaskIntervention = (
+  taskId: string,
+  eventId: string,
+  body: { avoidable?: AvoidableValue | null; harness_gap?: string | null },
+) =>
+  apiPost<{ task_id: string; event: InterventionEvent }>(
+    `/api/claude/tasks/${encodeURIComponent(taskId)}/interventions/${encodeURIComponent(eventId)}/label`,
+    body,
+  );

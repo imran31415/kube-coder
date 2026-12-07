@@ -730,6 +730,11 @@ def attach_to_cards(cards, tasks_dir_or_metas, *, on_error=None):
         for m in metas
         if isinstance(m, dict) and m.get('task_id') and isinstance(m.get('entropy_audit'), dict)
     }
+    interventions_by_task = {
+        m['task_id']: m['interventions_summary']
+        for m in metas
+        if isinstance(m, dict) and m.get('task_id') and isinstance(m.get('interventions_summary'), dict)
+    }
     for card in cards:
         if card.get('kind') == 'chat':
             continue
@@ -738,4 +743,8 @@ def attach_to_cards(cards, tasks_dir_or_metas, *, on_error=None):
             card['overlaps'] = overlaps_by_task[ref_id]
         if ref_id in audits_by_task:
             card['entropy_audit'] = audits_by_task[ref_id]
+        if ref_id in interventions_by_task:
+            s = interventions_by_task[ref_id]
+            card['interventions_count'] = int(s.get('total') or 0)
+            card['interventions_summary'] = s
 

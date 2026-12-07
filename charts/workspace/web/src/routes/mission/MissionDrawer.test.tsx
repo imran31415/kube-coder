@@ -229,4 +229,53 @@ describe('MissionDrawer', () => {
     });
     expect(screen.getByText('observed 500, expected 200, because auth header missing')).toBeInTheDocument();
   });
+
+  it('shows intervention log with Avoidable? and Harness gap pickers on finished Builds (#954)', async () => {
+    const doneCard = card({ state: 'done', finished_at: now - 10, interventions_count: 1 });
+    const calls = stubFetch(detail({
+      card: doneCard,
+      interventions: [
+        {
+          id: 'int-1',
+          ts: '2026-12-07T00:00:00Z',
+          ts_epoch: now - 40,
+          kind: 'approval',
+          actor: 'user',
+          detail: { prompt: '1' },
+          answers_prompt: 'Allow Bash?',
+          avoidable: null,
+          harness_gap: null,
+          labelled_at: null,
+        },
+      ],
+    }));
+    render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText(/Interventions \(1\)/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/M-HIR is computed only over labelled finished Builds/i)).toBeInTheDocument();
+    expect(screen.getByText(/Allow Bash\?/)).toBeInTheDocument();
+
+    const avoidSelect = screen.getByLabelText('Avoidable for approval by user') as HTMLSelectElement;
+    const gapSelect = screen.getByLabelText('Harness gap for approval by user') as HTMLSelectElement;
+    fireEvent.change(avoidSelect, { target: { value: 'yes' } });
+    await waitFor(() => {
+      const post = calls.find((c) => c.url.includes('/api/claude/tasks/t1/interventions/int-1/label'));
+      expect(post).toBeTruthy();
+      expect(post?.init?.method).toBe('POST');
+      expect(JSON.parse(String(post?.init?.body))).toEqual({ avoidable: 'yes', harness_gap: null });
+      expect(avoidSelect.value).toBe('yes');
+      expect(gapSelect.disabled).toBe(false);
+    });
+
+    fireEvent.change(gapSelect, { target: { value: 'missing tool/permission' } });
+    await waitFor(() => {
+      const posts = calls.filter((c) => c.url.includes('/api/claude/tasks/t1/interventions/int-1/label'));
+      expect(posts.length).toBe(2);
+      expect(JSON.parse(String(posts[1]?.init?.body))).toEqual({
+        avoidable: 'yes',
+        harness_gap: 'missing tool/permission',
+      });
+    });
+  });
 });

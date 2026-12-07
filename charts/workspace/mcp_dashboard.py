@@ -166,6 +166,8 @@ def _api(method: str, path: str, body: Optional[Dict[str, Any]] = None,
     headers = {'Authorization': f'Bearer {_token()}'}
     if os.environ.get('KC_RUNNER_CONTEXT'):
         headers['X-KC-Runner-Context'] = os.environ['KC_RUNNER_CONTEXT']
+    if os.environ.get('KC_HYPERVISOR_THREAD_ID'):
+        headers['X-KC-Hypervisor-Thread'] = os.environ['KC_HYPERVISOR_THREAD_ID']
     if os.environ.get('KC_BOARD_WORKER_CONTEXT'):
         headers['X-KC-Board-Worker'] = os.environ['KC_BOARD_WORKER_CONTEXT']
     if body is not None:
