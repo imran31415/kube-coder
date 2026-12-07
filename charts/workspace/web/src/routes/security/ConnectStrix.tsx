@@ -286,6 +286,7 @@ function SubscriptionSignIn({ signedIn }: { signedIn: boolean }) {
       <Input
         value={pasted}
         placeholder="Paste the address you landed on"
+        aria-label="Redirect URL from sign-in"
         autocomplete="off"
         onInput={(e) => setPasted((e.target as HTMLInputElement).value)}
       />

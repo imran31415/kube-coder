@@ -258,6 +258,7 @@ export function McpServersSection() {
           <Input
             fullWidth
             value={name}
+            aria-label="Server name"
             placeholder={remote ? 'Name (e.g. canva)' : 'Name (e.g. github)'}
             onInput={(e) => setName((e.target as HTMLInputElement).value)}
           />
@@ -266,6 +267,7 @@ export function McpServersSection() {
               <Input
                 fullWidth
                 value={url}
+                aria-label="Server URL"
                 placeholder="URL (e.g. https://mcp.canva.com/mcp)"
                 onInput={(e) => setUrl((e.target as HTMLInputElement).value)}
               />
@@ -273,6 +275,7 @@ export function McpServersSection() {
                 class="input input-full"
                 rows={2}
                 value={headerText}
+                aria-label="HTTP headers"
                 placeholder={'Headers, one per line (optional, e.g. Authorization: Bearer …)'}
                 onInput={(e) => setHeaderText((e.target as HTMLTextAreaElement).value)}
               />
@@ -282,12 +285,14 @@ export function McpServersSection() {
               <Input
                 fullWidth
                 value={command}
+                aria-label="Command"
                 placeholder="Command (e.g. npx)"
                 onInput={(e) => setCommand((e.target as HTMLInputElement).value)}
               />
               <Input
                 fullWidth
                 value={args}
+                aria-label="Arguments"
                 placeholder="Arguments (e.g. -y @modelcontextprotocol/server-github)"
                 onInput={(e) => setArgs((e.target as HTMLInputElement).value)}
               />
@@ -295,6 +300,7 @@ export function McpServersSection() {
                 class="input input-full"
                 rows={2}
                 value={envText}
+                aria-label="Environment variables"
                 placeholder={'Env vars, one per line (e.g. GITHUB_TOKEN=ghp_…)'}
                 onInput={(e) => setEnvText((e.target as HTMLTextAreaElement).value)}
               />
