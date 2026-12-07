@@ -77,11 +77,20 @@ harmless and pre-existing. Only the final `Test Files … / Tests …` tally mat
 ## `shell` — validate the entrypoint scripts
 
 `start.sh` ships via `{{ tpl (.Files.Get "start.sh") . }}`, so a syntax error
-there breaks every pod. Always:
+there breaks every pod. It is a **Helm template**, not plain bash — it carries
+`{{- if .Values.codeServer.enabled }}`, the T3 block and other directives — so a
+raw `bash -n charts/workspace/start.sh` **always fails** on those lines and
+proves nothing. Check the *rendered* script instead (needs helm; same check CI
+runs):
 
 ```bash
-bash -n charts/workspace/start.sh
+export PATH="$HOME/.local/bin:$PATH"
+bash scripts/check-start-sh.sh
 ```
+
+It renders the entrypoint configmap for two value sets (chart defaults, and
+`codeServer.enabled=false t3.enabled=false`) so both sides of each conditional
+are parsed, then runs `bash -n` on each. A failure names the value set.
 
 For the SSH sidecar (embedded in YAML), rendering it through helm already
 covers syntax; `helm template … | grep` to eyeball the script if you edited it.
@@ -104,6 +113,6 @@ End with a table:
 | server.py tests | ✅ / ❌ |
 | dashboard SPA build + vitest | ✅ / ❌ |
 | controller SPA build + vitest | ✅ / ❌ |
-| shell `bash -n` | ✅ / ❌ |
+| shell: rendered `start.sh` (`scripts/check-start-sh.sh`) | ✅ / ❌ |
 
 If everything passes, tell the user it's safe to run **kc-ship-pr**.

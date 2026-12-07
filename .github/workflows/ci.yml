@@ -137,6 +137,14 @@ jobs:
           python -m pip install --quiet 'PyYAML==6.0.3'
           cd charts/workspace && python -m unittest -v tests.keeper_app_wake_route_test
 
+      # start.sh is a Helm template, so plain `bash -n` can't parse it and
+      # `helm template` alone never checks the bash inside it (#1001). Render it
+      # for both sides of the codeServer/t3 conditionals and bash -n each.
+      - name: Syntax-check rendered start.sh (#1001)
+        run: |
+          bash scripts/check-start-sh.sh
+          python -m unittest -v charts/workspace/tests/check_start_sh_test.py
+
       - name: Lint workspace-controller chart
         run: helm lint charts/workspace-controller/ -f charts/workspace-controller/tests/test-values.yaml
 
@@ -225,6 +233,10 @@ jobs:
         # Behaviour is covered by tests.memory_db_path_test (it runs the script
         # against a throwaway DB); this just fails fast with a clear message.
         run: bash -n scripts/memory-db-copy.sh
+
+      - name: Syntax-check check-start-sh.sh
+        # The rendered start.sh check itself runs in the helm-lint job (needs helm).
+        run: bash -n scripts/check-start-sh.sh
 
       - name: retry.sh tests
         # devlaptop/retry.sh wraps every registry install in the image build,
