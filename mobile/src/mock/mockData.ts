@@ -143,6 +143,16 @@ export const mockTasks: TaskSummary[] = [
     created_at: NOW - 10800,
     updated_at: NOW - 10500,
   },
+  {
+    // Stopped by a workspace restart (#957), so the demo shows Continue.
+    id: 'r5s6t7',
+    prompt: 'Move the settings page onto the shared form components',
+    status: 'terminated',
+    assistant: 'claude',
+    workdir: '/home/dev/kube-coder',
+    created_at: NOW - 5400,
+    updated_at: NOW - 4800,
+  },
 ];
 
 const mockOutputs: Record<string, string> = {
@@ -289,6 +299,7 @@ export function mockTaskDetail(id: string): TaskDetail | null {
     output: live ?? mockOutputs[id] ?? `● ${t.prompt}\n\n  (no recent output captured)`,
     tmux_session: `claude-${id}`,
     usage: { context_gauge: MOCK_BUILD_GAUGE },
+    can_continue: t.status === 'terminated' && !t.continued_by,
   };
 }
 

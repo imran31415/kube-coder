@@ -552,6 +552,48 @@ launch leaves the task `parked` and still resumable.
 
 ---
 
+### Continue a Terminated Task
+
+**`POST /api/claude/tasks/{task_id}/continue`**
+
+Picks up a Build that a pod restart stopped (`terminated`, #957). The old
+Build stays `terminated`, which is a terminal status. A **new** Build starts in the
+same folder: the same worktree, branch and commits for an isolated Build. Its
+prompt carries:
+
+- the original task (kept as `original_prompt`, so a second Continue never nests prompts);
+- the last messages sent to the old Build;
+- the old Build's progress note (`$KC_PROGRESS_FILE`);
+- the folder's branch, recent commits and uncommitted files.
+
+It is always a fresh agent, never `claude --resume`. A resumed session would
+record no session of its own, so its tokens, tool trace and outcome would go
+unrecorded. The old Build's webhook (`response_url`) is not carried over,
+because it was already told `terminated`.
+
+No body. Returns `201` with the new task. The two Builds are linked:
+`continued_by` on the old one, `continued_from` on the new one. The new
+Build is named "<old title> (continued)". `GET /api/claude/tasks/{task_id}` and
+the Mission Control card report `can_continue`, which is the only rule clients
+use to show the button.
+
+Errors are `{"error", "code"}`, where `error` is one short sentence meant to
+be shown as is:
+
+| Status | `code` | Meaning |
+|---|---|---|
+| `404` | `not_found` | No such task. |
+| `409` | `not_terminated` | Only a `terminated` Build can be continued. |
+| `409` | `already_continued` | Continued before; `task_id` names the continuation. |
+| `409` | `busy`, `folder_in_use` | A Continue of it is in flight, or another live Build holds its worktree. |
+| `422` | `not_supported` | A board item (its run re-dispatches it), a terminal session or an orchestrator sub-agent. |
+| `422` | `folder_missing` | Its folder (or the repo its worktree came from) no longer exists. |
+| `422` | `agent_not_ready` | Its agent CLI needs an API key first. |
+| `429` | `at_capacity`, `worktree_cap` | The busy-task cap or `KC_MAX_WORKTREES` is full. |
+| `500` | `launch_failed` | The new Build did not start; `task_id` names it when one was created. |
+
+---
+
 ### Kill a Task
 
 **`DELETE /api/claude/tasks/{task_id}`**

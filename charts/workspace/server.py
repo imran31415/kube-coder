@@ -83,6 +83,8 @@ import app_proxy_shim
 # The Build status vocabulary and the task.json lock, shared with every other
 # process that reads or writes a task. A sibling module like runtimes.
 import task_status
+# Who may be continued after a restart (#957), shared with the task API.
+import task_continue
 # The Build lifecycle lives in task_manager.py now. Re-exported so
 # `server.ClaudeTaskManager` (and `handlers.server.…`, the tests, the MCP
 # servers) keep resolving to the same objects. The managers and settings it
@@ -10174,7 +10176,8 @@ def _mc_task_card(meta, task_dir, now):
 
     task_id = meta.get('task_id') or os.path.basename(task_dir)
     kind = 'subagent' if meta.get('parent_task_id') else 'build'
-    prompt = meta.get('prompt', '')
+    # The task as asked: a continuation's `prompt` is generated (#957).
+    prompt = meta.get('original_prompt') or meta.get('prompt', '')
     workdir = meta.get('workdir') or ''
     # One bounded tail read feeds both the headline and (for finished tasks)
     # the evidence chips.
@@ -10208,6 +10211,10 @@ def _mc_task_card(meta, task_dir, now):
         'trace': (tt.trace_view(meta, tu.is_instrumented)
                   if (_TOOL_TRACE_AVAILABLE and _TOKEN_USAGE_AVAILABLE) else None),
         'privileged_ops': list(meta.get('privileged_ops') or []),
+        # #957: a restart-stopped Build offers Continue; its continuation
+        # links back to it.
+        'can_continue': task_continue.refusal(meta) is None,
+        'continued_from': meta.get('continued_from') or None,
     }
 
     if meta.get('worktree'):

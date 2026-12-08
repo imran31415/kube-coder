@@ -9,7 +9,9 @@ import {
   taskCounts,
   refreshTasks,
   selectTask,
+  continueTask,
 } from './tasks';
+import { toasts } from './ui';
 import type { TaskSummary } from '../api/tasks';
 
 const realFetch = globalThis.fetch;
@@ -110,5 +112,33 @@ describe('tasks store', () => {
     selectTask(null);
     expect(selectedTaskId.value).toBeNull();
     expect(selectedTask.value).toBeNull();
+  });
+});
+
+describe('continueTask (#957)', () => {
+  const reply = (body: unknown, status: number) => ({
+    ok: status < 400, status, statusText: '',
+    headers: { get: () => 'application/json' },
+    json: async () => body,
+  });
+  afterEach(() => { toasts.value = []; });
+
+  it('names the new Build, confirms it, and refreshes the list', async () => {
+    const fetchMock = vi.fn(async (url: string) =>
+      url.includes('/continue') ? reply({ task_id: 'new-1' }, 201) : reply({ tasks: [] }, 200));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    expect(await continueTask('old-1')).toEqual({ newId: 'new-1' });
+    expect(toasts.value.map((t) => t.message)).toEqual(['Continuing in a new build']);
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u]) => u.endsWith('/api/claude/tasks'))).toBe(true));
+  });
+
+  it('hands back the server sentence, or the existing continuation, never a toast', async () => {
+    const text = 'No free worktree slots. Remove an old one, then try again.';
+    globalThis.fetch = vi.fn(async () => reply({ error: text, code: 'worktree_cap' }, 429)) as unknown as typeof fetch;
+    expect(await continueTask('old-1')).toEqual({ error: text });
+    globalThis.fetch = vi.fn(async () => reply(
+      { error: 'x', code: 'already_continued', task_id: 'new-9' }, 409)) as unknown as typeof fetch;
+    expect(await continueTask('old-1')).toEqual({ existingId: 'new-9' });
+    expect(toasts.value).toEqual([]);
   });
 });

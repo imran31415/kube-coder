@@ -18,6 +18,8 @@ export function statusLabel(status: string): string {
     case 'done':
     case 'completed':
       return 'done';
+    case 'terminated':
+      return 'interrupted';
     default:
       return status;
   }

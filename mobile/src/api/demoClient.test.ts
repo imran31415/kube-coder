@@ -118,6 +118,18 @@ describe('demo mode — actions change state', () => {
     expect(done.output).toMatch(/> yes, go ahead/);
   });
 
+  it('a Build a restart stopped continues into a new one, once (#957)', async () => {
+    const old = (await api.listTasks()).find((t) => t.status === 'terminated')!;
+    expect((await api.getTask(old.id)).can_continue).toBe(true);
+    const next = await api.continueTask(old.id);
+    expect(next.status).toBe('running');
+    expect(next.continued_from).toBe(old.id);
+    const after = await api.getTask(old.id);
+    expect(after.can_continue).toBe(false);
+    expect(after.continued_by).toBe(next.id);
+    await expect(api.continueTask(old.id)).rejects.toMatchObject({ status: 409, code: 'already_continued' });
+  });
+
   it('Mission Control: answering a waiting card and Kill move the cards', async () => {
     const card = (q: Awaited<ReturnType<typeof api.getMissionQueue>>, id: string) =>
       q.cards.find((c) => c.id === id)!;

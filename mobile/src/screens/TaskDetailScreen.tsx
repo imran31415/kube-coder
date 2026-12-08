@@ -23,17 +23,26 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
-import { getTask, getTaskOutput, killTask, sendKey, sendMessage, uploadTaskImage } from '../api/client';
+import {
+  ApiError,
+  continueTask,
+  getTask,
+  getTaskOutput,
+  killTask,
+  sendKey,
+  sendMessage,
+  uploadTaskImage,
+} from '../api/client';
 import { AppEmbed } from '../components/AppEmbed';
 import { AppPickerSheet } from '../components/AppPickerSheet';
 import { KeyboardDoneBar } from '../components/KeyboardDoneBar';
 import { ContextGaugeChip } from '../components/ContextGaugeChip';
 import { WorktreeSheet } from '../components/WorktreeSheet';
-import { Loading, StatusPill } from '../components/ui';
+import { Button, Loading, StatusPill } from '../components/ui';
 import { TerminalView } from '../components/TerminalView';
 import { getItem, setItem } from '../store/storage';
 import type { TaskDetail } from '../api/types';
-import type { TasksStackParams } from '../navigation';
+import type { TasksNav, TasksStackParams } from '../navigation';
 import { colors, font, gradients, radius, space, statusColor } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { relativeTime } from '../util/format';
@@ -89,6 +98,8 @@ function finishedNote(status: string): { icon: keyof typeof Ionicons.glyphMap; t
       return { icon: 'alert-circle', text: 'This task ended with an error' };
     case 'killed':
       return { icon: 'stop-circle', text: 'This task was stopped' };
+    case 'terminated':
+      return { icon: 'refresh-circle', text: 'Stopped by a restart' };
     default:
       return { icon: 'checkmark-circle', text: 'This task has finished' };
   }
@@ -96,7 +107,7 @@ function finishedNote(status: string): { icon: keyof typeof Ionicons.glyphMap; t
 
 export default function TaskDetailScreen() {
   const route = useRoute<RouteProp<TasksStackParams, 'TaskDetail'>>();
-  const nav = useNavigation();
+  const nav = useNavigation<TasksNav>();
   const headerHeight = useHeaderHeight();
   const { id } = route.params;
   const [task, setTask] = useState<TaskDetail | null>(null);
@@ -178,6 +189,29 @@ export default function TaskDetailScreen() {
   }, [id]);
 
   usePolling(load, 3000);
+
+  // Continue a Build a restart stopped (#957): the server starts a new Build
+  // in the same folder and this screen swaps to it. A failure keeps the
+  // button (as "Try again") with one short line under it.
+  const [continuing, setContinuing] = useState(false);
+  const [continueErr, setContinueErr] = useState<string | null>(null);
+  const onContinue = useCallback(async () => {
+    setContinuing(true);
+    setContinueErr(null);
+    try {
+      const next = await continueTask(id);
+      nav.replace('TaskDetail', { id: next.id });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'already_continued') {
+        // Someone else got there first: the reload shows "Open new build".
+        await load();
+        return;
+      }
+      setContinueErr(e instanceof Error ? e.message : "Couldn't start the new build. Try again.");
+    } finally {
+      setContinuing(false);
+    }
+  }, [id, load, nav]);
 
   const active = isActiveStatus(task?.status);
 
@@ -410,7 +444,7 @@ export default function TaskDetailScreen() {
               accessibilityLabel={promptExpanded ? 'Collapse prompt' : 'Expand prompt'}
             >
               <Text style={styles.prompt} numberOfLines={promptExpanded ? undefined : 2}>
-                {task.prompt}
+                {task.original_prompt || task.prompt}
               </Text>
             </Pressable>
             <View style={styles.metaRow}>
@@ -577,8 +611,33 @@ export default function TaskDetailScreen() {
             <View
               style={[styles.finishedBar, { backgroundColor: statusColor(task.status) + '14' }]}
             >
-              <Ionicons name={note.icon} size={17} color={statusColor(task.status)} />
-              <Text style={styles.finishedText}>{note.text}</Text>
+              <View style={styles.finishedRow}>
+                <Ionicons name={note.icon} size={17} color={statusColor(task.status)} />
+                <Text style={styles.finishedText}>{note.text}</Text>
+              </View>
+              {task.continued_by ? (
+                <Button
+                  title="Open new build"
+                  variant="secondary"
+                  onPress={() => nav.push('TaskDetail', { id: task.continued_by as string })}
+                  style={styles.finishedBtn}
+                />
+              ) : task.can_continue ? (
+                <>
+                  <Button
+                    title={continuing ? 'Continuing…' : continueErr ? 'Try again' : 'Continue'}
+                    icon="play"
+                    disabled={continuing}
+                    onPress={() => void onContinue()}
+                    style={styles.finishedBtn}
+                  />
+                  {continueErr ? (
+                    <Text style={styles.continueErr} accessibilityRole="alert">
+                      {continueErr}
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
             </View>
           )}
         </View>
@@ -791,15 +850,17 @@ const styles = StyleSheet.create({
 
   // ---- finished ----
   finishedBar: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.sm,
+    gap: space.md,
     paddingVertical: space.lg,
+    paddingHorizontal: space.lg,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
+  finishedRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   finishedText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600' },
+  finishedBtn: { minWidth: 180 },
+  continueErr: { color: colors.danger, fontSize: font.size.xs, textAlign: 'center' },
 
   // ---- split view ----
   appPane: { borderTopWidth: 2, borderTopColor: colors.borderStrong },

@@ -11,6 +11,7 @@ import {
   killTask as apiKillTask,
   renameTask as apiRenameTask,
   resumeTask as apiResumeTask,
+  continueTask as apiContinueTask,
   sendMessage as apiSendMessage,
   needsUser,
   type TaskSummary,
@@ -177,6 +178,37 @@ export async function resumeTask(id: string): Promise<boolean> {
   } catch (err) {
     pushToast(err instanceof Error ? err.message : 'Resume failed', { kind: 'danger' });
     return false;
+  }
+}
+
+/**
+ * What a Continue click produced (#957): the new Build's id; or the one short
+ * sentence to show next to the button; or, when someone already continued
+ * it, the Build that did, so the caller can open that instead.
+ */
+export interface ContinueResult {
+  newId?: string;
+  error?: string;
+  existingId?: string;
+}
+
+/** Pick up a Build a restart stopped (#957). Never throws. */
+export async function continueTask(id: string): Promise<ContinueResult> {
+  try {
+    const created = await apiContinueTask(id);
+    pushToast('Continuing in a new build', { kind: 'success' });
+    void refreshTasks();
+    return { newId: created.task_id };
+  } catch (err) {
+    if (!(err instanceof ApiError)) {
+      return { error: "Couldn't reach the workspace. Try again." };
+    }
+    const body = err.body as { code?: string; task_id?: string } | null;
+    if (body?.code === 'already_continued' && body.task_id) {
+      return { existingId: body.task_id };
+    }
+    // The server's ERRORS map already wrote one short sentence for people.
+    return { error: err.message || "Couldn't start the new build. Try again." };
   }
 }
 

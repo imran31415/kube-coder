@@ -8,6 +8,10 @@ import { navigate } from '../../store/router';
 import { pushToast } from '../../store/ui';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { useContinue } from '../tasks/useContinue';
+
+/** A card has no room for an inline error line, so Continue toasts it. */
+const toastError = (message: string) => pushToast(message, { kind: 'danger' });
 
 const KIND_LABEL: Record<Card['kind'], string> = {
   build: 'BUILD',
@@ -226,6 +230,7 @@ export function MissionCard({
 }) {
   const [confirmKill, setConfirmKill] = useState(false);
   const [busy, setBusy] = useState(false);
+  const cont = useContinue(toastError);
 
   const live = card.state === 'running' || card.state === 'waiting';
   const isTask = card.kind !== 'chat';
@@ -360,6 +365,21 @@ export function MissionCard({
           </button>
         </div>
       )}
+      {card.continued_from && (
+        <div class="mission-lineage">
+          ↳{' '}
+          <button
+            type="button"
+            class="mission-lineage-link"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(`/tasks/${encodeURIComponent(card.continued_from as string)}`);
+            }}
+          >
+            continues an interrupted build
+          </button>
+        </div>
+      )}
 
       {card.state === 'waiting' && card.waiting_prompt && (
         <div class="mission-prompt" onClick={(e) => e.stopPropagation()}>
@@ -391,6 +411,18 @@ export function MissionCard({
           Open
         </button>
         <div class="mission-foot-right">
+          {card.can_continue && (
+            <MutatorOnly>
+              <button
+                type="button"
+                class="mission-foot-btn mission-foot-primary"
+                disabled={cont.isBusy(card.ref_id)}
+                onClick={() => void cont.run(card.ref_id)}
+              >
+                {cont.isBusy(card.ref_id) ? 'Continuing…' : 'Continue'}
+              </button>
+            </MutatorOnly>
+          )}
           {live && isTask && (
             <MutatorOnly>
               <button

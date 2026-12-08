@@ -18,6 +18,7 @@ import { Drawer } from '../../components/Drawer';
 import { Button } from '../../components/primitives/Button';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { rel, cardHref, EvidenceChips, PrivilegedOpsSummary } from './MissionCard';
+import { useContinue } from '../tasks/useContinue';
 import { fmtDuration } from '../hypervisor/activity';
 
 // Live cards keep moving while the drawer is open — refresh on this cadence.
@@ -48,6 +49,7 @@ export function MissionDrawer({
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [savingLabelId, setSavingLabelId] = useState<string | null>(null);
+  const cont = useContinue((m) => pushToast(m, { kind: 'danger' }));
 
   useEffect(() => {
     setDetail(null);
@@ -347,6 +349,18 @@ export function MissionDrawer({
             <Button size="sm" onClick={() => navigate(cardHref(card.id))}>
               Open full session
             </Button>
+            {card.can_continue && (
+              <MutatorOnly>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={cont.isBusy(card.ref_id)}
+                  onClick={() => void cont.run(card.ref_id)}
+                >
+                  {cont.isBusy(card.ref_id) ? 'Continuing…' : 'Continue'}
+                </Button>
+              </MutatorOnly>
+            )}
           </div>
         </div>
       )}

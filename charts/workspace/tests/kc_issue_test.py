@@ -142,6 +142,17 @@ class KcIssueTests(gf.GitTestCase):
         # KC_AUTO_PR=1 (the old opt-in, i.e. `--pr`) is the same prompt.
         self.assertEqual(self._prompt({'KC_AUTO_PR': '1'})[1], prompt)
 
+    def test_done_means_evidence_in_both_modes(self):
+        # #957: repro first, each requirement verified, then report_outcome
+        # with a Limitations line, so the Build can end `verified`.
+        for env in (None, {'KC_AUTO_PR': '0'}):
+            _out, prompt = self._prompt(env)
+            order = ['List its requirements', 'reproduce it first', 'kc-preflight',
+                     'Verify each requirement', '`report_outcome`', '**Limitations**']
+            at = [prompt.index(s) for s in order]
+            self.assertEqual(at, sorted(at), env)
+            self.assertIn('never a pass', prompt)
+
     def test_auto_pr_0_restores_stop(self):
         out, prompt = self._prompt({'KC_AUTO_PR': '0'})
         self.assertEqual(out['auto_pr'], '0')

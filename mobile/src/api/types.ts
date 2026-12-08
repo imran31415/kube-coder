@@ -15,6 +15,12 @@ export interface TaskSummary {
   waiting_reason?: WaitingReason;
   /** Present only for a Build running in an isolated worktree (#701). */
   worktree?: WorktreeBrief;
+  /** A restart stopped it and it can be continued (#957). Set on the detail. */
+  can_continue?: boolean;
+  /** The interrupted Build this one continues (#957). */
+  continued_from?: string;
+  /** The new Build that continued this one (#957). */
+  continued_by?: string;
 }
 
 /** What an isolated Build changed — recorded server-side, no git on a list. */
@@ -86,6 +92,8 @@ export interface TaskDetail extends TaskSummary {
   tmux_session?: string;
   /** The Build's token ledger (#574); only the gauge (#946) is read here. */
   usage?: { context_gauge?: ContextGauge | null } | null;
+  /** On a continuation (#957): the task as asked; `prompt` is the generated one. */
+  original_prompt?: string;
 }
 
 /** A candidate working directory from /api/workspace/dirs — the top-level
@@ -410,6 +418,10 @@ export interface MissionCard {
   evidence: MissionEvidence[];
   parent_id: string | null;
   children: MissionCardChild[];
+  /** A restart stopped this Build and it can be continued (#957). */
+  can_continue?: boolean;
+  /** The interrupted Build this one continues (#957). */
+  continued_from?: string | null;
 }
 
 /** Headline numbers for the summary row under the screen header. */

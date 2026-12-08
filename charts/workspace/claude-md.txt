@@ -216,6 +216,30 @@ committed AND never gets to report. Three habits, in order of value:
   If you are orchestrating: commit whatever its worktree holds as a labelled
   unvalidated checkpoint, push it, then launch a short "finish line" task to
   rebase, validate once and open the PR. Never read `terminated` as success.
+  In the dashboard a human can press **Continue** on it instead: a new Build
+  starts in the same folder with the original task, its progress note (see
+  the working protocol below) and the git state.
+
+## Working protocol (every task)
+
+Commit and push early still applies (above). On top of that:
+
+1. **Fixing a bug? Reproduce it first** with a failing test or command. Before
+   you edit, write down what you saw, what you expected and which layer you suspect.
+2. **A check failed? Say why before the next edit.** No blind retries.
+3. **Verify each requirement** with a targeted check. When your Build prompt
+   lists project checks, run them with the dashboard `run_checks` tool.
+4. **Bound long runs:** `timeout 600 <cmd>`. A timeout is a limitation to
+   report, never a pass.
+5. **Keep a progress note** when `$KC_PROGRESS_FILE` is set (dashboard Builds):
+   a few lines of plan / done / next / open questions, updated at each
+   milestone. If a restart stops you, Continue hands it to the next agent.
+   Writing that one file is normal use; leave the rest of `/home/dev/.claude-tasks/` alone.
+6. **Finish with the dashboard `report_outcome` tool** when `$KC_TASK_ID` is
+   set: each requirement with its evidence, plus what you could not verify.
+   A Build that skips it is marked unverified.
+7. **Leave it clean:** delete scratch files. Never skip, weaken or delete a
+   test to get green.
 
 ## Key Constraints
 

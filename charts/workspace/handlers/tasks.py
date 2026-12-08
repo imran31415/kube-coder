@@ -63,8 +63,10 @@ import urllib.parse
 
 import handlers
 import mobile_pairing
+import task_continue
 import task_interventions as ti
 import task_status
+from observability_logging import legacy_log
 from handlers.routing import RouteTable
 
 #: A chat thread id as `HypervisorSession.create` mints it, and as the thread
@@ -822,6 +824,34 @@ class TaskRoutes:
             return
         self.send_json(task)
 
+    def handle_claude_continue_task(self):
+        """POST /api/claude/tasks/{id}/continue: start a new Build that picks
+        up a `terminated` one (#957). No body.
+
+        201 with the new Build. Errors are `{error, code}` where `error` is
+        one short sentence for the user (task_continue.ERRORS); `task_id`
+        names the existing continuation (`already_continued`) or the new
+        Build that failed to launch (`launch_failed`).
+        """
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if self._readonly_block():
+            return
+        task_id = self._claude_task_id
+        try:
+            task, code = handlers.server.ClaudeTaskManager.continue_task(
+                task_id, actor=self._intervention_actor())
+        except Exception as e:
+            legacy_log('workspace', f'[continue] {task_id} failed with an exception: {e}')
+            task, code = None, 'launch_failed'
+        if code:
+            status, body = task_continue.error_response(
+                code, task_id=(task or {}).get('task_id'))
+            self.send_json(body, status)
+            return
+        self.send_json(task, 201)
+
     def handle_claude_rename_task(self):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
@@ -1149,6 +1179,8 @@ ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/message$'),
            'handle_claude_followup', sets='_claude_task_id')
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/resume$'),
            'handle_claude_resume_task', sets='_claude_task_id')
+ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/continue$'),
+           'handle_claude_continue_task', sets='_claude_task_id')
 ROUTES.add('POST', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/rename$'),
            'handle_claude_rename_task', sets='_claude_task_id')
 ROUTES.add('POST',
