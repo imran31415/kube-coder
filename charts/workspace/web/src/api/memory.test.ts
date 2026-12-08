@@ -5,10 +5,14 @@ import {
   getMemoryRelations,
   getMemoryUsedBy,
   memoryHref,
+  needsReview,
+  resolveMemoryReview,
   unlinkRelation,
+  upsertMemory,
   exportMemory,
   importMemory,
   type MemoryExport,
+  type MemoryRecord,
 } from './memory';
 
 const realFetch = globalThis.fetch;
@@ -119,5 +123,46 @@ describe('memory access trace api (#955)', () => {
 
   it('memoryHref links to one memory on the Memory tab', () => {
     expect(memoryHref('project.kc', 'a b')).toBe('/memory?namespace=project.kc&key=a%20b');
+  });
+});
+
+describe('saving and settling a memory (#956)', () => {
+  it('upsertMemory sends tags as one string and an absolute expiry, and unwraps the row', async () => {
+    const calls = capture({ memory: { id: 4, namespace: 'user.t', key: 'k', value: 'v',
+      review_verdict: null } });
+    const before = Date.now() / 1000;
+    const row = await upsertMemory({ namespace: 'user.t', key: 'k', value: 'v',
+      tags: ['failure', 'ci'], expires_in_days: 2 });
+    const body = JSON.parse(calls[0].body as string);
+    expect(calls[0].method).toBe('POST');
+    expect(body.tags).toBe('failure,ci');
+    expect(body.expires_in_days).toBeUndefined();
+    expect(body.expires_at).toBeGreaterThanOrEqual(before + 2 * 86400);
+    expect(row.id).toBe(4);
+    expect(row.review).toBeNull();
+  });
+
+  it('upsertMemory without tags or expiry sends an empty tag string and no expiry', async () => {
+    const calls = capture({ memory: { id: 5 } });
+    await upsertMemory({ namespace: 'user.t', key: 'k', value: 'v' });
+    const body = JSON.parse(calls[0].body as string);
+    expect(body.tags).toBe('');
+    expect('expires_at' in body).toBe(false);
+  });
+
+  it('resolveMemoryReview posts the resolve action and returns the updated row', async () => {
+    const calls = capture({ memory: { id: 7, namespace: 'p', key: 'k', confidence: 1 } });
+    const row = await resolveMemoryReview('p', 'a b');
+    expect(calls[0].url).toContain('/api/memory/p/a%20b/review');
+    expect(JSON.parse(calls[0].body as string)).toEqual({ action: 'resolve' });
+    expect(row.confidence).toBe(1);
+  });
+
+  it('needsReview: flagged, or naming missing files', () => {
+    const base = { review: null, stale_refs: [] } as unknown as MemoryRecord;
+    expect(needsReview(base)).toBe(false);
+    expect(needsReview({ ...base, stale_refs: ['/home/dev/x'] })).toBe(true);
+    expect(needsReview({ ...base, review: { verdict: 'stale', note: '', at: null, by: '' } }))
+      .toBe(true);
   });
 });

@@ -27,6 +27,20 @@ describe('coerceMemoryRecord', () => {
     expect(r.version).toBeUndefined();
     expect(r.access_count).toBeUndefined();
   });
+  it('folds the review columns into one review, or null (#956)', () => {
+    expect(coerceMemoryRecord({}).review).toBeNull();
+    expect(coerceMemoryRecord({ review_verdict: 'meh' }).review).toBeNull();
+    expect(coerceMemoryRecord({
+      review_verdict: 'wrong', review_note: 'moved', review_at: 5, review_by: 'task:b-1',
+    }).review).toEqual({ verdict: 'wrong', note: 'moved', at: 5, by: 'task:b-1' });
+    expect(coerceMemoryRecord({ review_verdict: 'stale' }).review)
+      .toEqual({ verdict: 'stale', note: '', at: null, by: '' });
+  });
+  it('keeps only string stale_refs, [] when absent (#956)', () => {
+    expect(coerceMemoryRecord({}).stale_refs).toEqual([]);
+    expect(coerceMemoryRecord({ stale_refs: ['/home/dev/a', 3, null] }).stale_refs)
+      .toEqual(['/home/dev/a']);
+  });
 });
 
 describe('coerceTaskDetail', () => {

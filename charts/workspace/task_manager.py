@@ -76,7 +76,7 @@ _FROM_SERVER = (
     'chat_owner_of_task', 'ALLOW_INTERNAL_HOOKS', 'WORKSPACE_DEFAULT_ASSISTANT',
     '_hook_public_ip',
     # guarded imports
-    'MemoryManager', '_MEMORY_AVAILABLE',
+    'MemoryManager', '_MEMORY_AVAILABLE', 'memory_stale_refs',
     'hv_claude_project_dir', 'hv_locate_session_log', '_HYPERVISOR_AVAILABLE',
     'tu', '_TOKEN_USAGE_AVAILABLE', 'cg', '_CONTEXT_GAUGE_AVAILABLE',
     'tt', '_TOOL_TRACE_AVAILABLE', 'to', '_TASK_OUTCOME_AVAILABLE', 'cr',
@@ -88,7 +88,8 @@ PrometheusMetricsCollector = ProviderKeysManager = None
 SubscriptionStatusManager = UserPreferencesManager = WorktreeManager = None
 chat_owner_of_task = _hook_public_ip = WORKSPACE_DEFAULT_ASSISTANT = None
 ALLOW_INTERNAL_HOOKS = False
-MemoryManager = hv_claude_project_dir = hv_locate_session_log = None
+MemoryManager = memory_stale_refs = None
+hv_claude_project_dir = hv_locate_session_log = None
 tu = cg = tt = to = cr = devcontainer = worktrees = None
 _MEMORY_AVAILABLE = _HYPERVISOR_AVAILABLE = _TOKEN_USAGE_AVAILABLE = False
 _CONTEXT_GAUGE_AVAILABLE = _TOOL_TRACE_AVAILABLE = False
@@ -1612,6 +1613,10 @@ class ClaudeTaskManager:
                 _scope = f'project.{project_id}' if project_id else None
                 injected_memories = MemoryManager.top_for_prompt(
                     prompt or '', namespace_scope=_scope)
+                # Warn inline about memories naming files that are gone
+                # (#956); repo-relative paths are checked in the Build's own
+                # folder.
+                memory_stale_refs.annotate(injected_memories, base_dir=workdir)
                 injection_block = MemoryManager.format_injection_block(injected_memories)
             except Exception as e:  # never fail task creation on memory errors
                 legacy_log('workspace', f'[memory] auto-inject failed: {e}', file=sys.stderr)

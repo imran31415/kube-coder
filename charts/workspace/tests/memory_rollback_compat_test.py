@@ -252,6 +252,8 @@ class ExistingMigrationsTests(_ScratchDBTestCase):
         (3, _store._migration_003),
         (4, _store._migration_004),
         (5, _store._migration_005),
+        (6, _store._migration_006),
+        (7, _store._migration_007),
     )
 
     def test_each_migration_is_rollback_compatible(self):

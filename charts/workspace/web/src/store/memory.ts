@@ -7,6 +7,8 @@ import {
 import {
   listMemories,
   getMemory,
+  needsReview,
+  resolveMemoryReview,
   upsertMemory as apiUpsert,
   deleteMemory as apiDelete,
   unlinkRelation as apiUnlinkRelation,
@@ -25,6 +27,12 @@ export const memoriesLoading = signal(false);
 export const memoriesError = signal<string | null>(null);
 export const memoryFilter = signal('');
 export const memoryNamespaceFacet = signal<string | null>(null);
+/** Show only memories that need a person's look (#956). */
+export const needsReviewOnly = signal(false);
+
+/** A New-memory form to open pre-filled, set by another page (e.g. Mission
+ *  Control's "Save as known failure", #956). The Memory tab takes it once. */
+export const memoryDraft = signal<MemoryUpsertInput | null>(null);
 
 export const selectedMemoryId = signal<number | null>(null);
 export const selectedMemory = signal<MemoryRecord | null>(null);
@@ -36,16 +44,28 @@ export const namespaces = computed(() => {
   return [...set].sort();
 });
 
+export const needsReviewCount = computed(() => memories.value.filter(needsReview).length);
+
 export const filteredMemories = computed(() => {
   const needle = memoryFilter.value.trim().toLowerCase();
   const ns = memoryNamespaceFacet.value;
+  const reviewOnly = needsReviewOnly.value;
   return memories.value.filter((m) => {
+    if (reviewOnly && !needsReview(m)) return false;
     if (ns && m.namespace !== ns) return false;
     if (!needle) return true;
     const hay = `${m.namespace}.${m.key} ${m.value} ${m.tags}`.toLowerCase();
     return hay.includes(needle);
   });
 });
+
+/** The newest page, plus every flagged memory beyond it: a rating does not
+ *  move a memory up the list, so an old flagged one would otherwise never
+ *  reach "Needs review" (#956). */
+function withFlagged(page: MemoryRecord[], flagged: MemoryRecord[]): MemoryRecord[] {
+  const seen = new Set(page.map((m) => m.id));
+  return [...page, ...flagged.filter((m) => !seen.has(m.id))];
+}
 
 // Dedupe in-flight list fetches so the poll tick + an explicit refresh
 // can't race and clobber each other (the slower response would win).
@@ -55,8 +75,11 @@ export async function refreshMemories(): Promise<void> {
   memoriesLoading.value = true;
   _refreshInFlight = (async () => {
     try {
-      const r = await listMemories({ limit: 200 });
-      memories.value = r.memories;
+      const [page, flagged] = await Promise.all([
+        listMemories({ limit: 200 }),
+        listMemories({ needs_review: 1, limit: 200 }),
+      ]);
+      memories.value = withFlagged(page.memories, flagged.memories);
       memoriesError.value = null;
     } catch (err) {
       memoriesError.value = err instanceof Error ? err.message : String(err);
@@ -117,6 +140,23 @@ export async function saveMemory(input: MemoryUpsertInput): Promise<MemoryRecord
   } catch (err) {
     pushToast(err instanceof Error ? err.message : 'Save failed', { kind: 'danger' });
     return null;
+  }
+}
+
+/** "Looks right" on a flagged memory (#956). Resolves to null on success,
+ *  else the one-line reason to show next to a Retry. */
+export async function confirmMemory(ns: string, key: string): Promise<string | null> {
+  try {
+    const m = await resolveMemoryReview(ns, key);
+    const cur = selectedMemory.value;
+    if (cur && cur.namespace === ns && cur.key === key) selectedMemory.value = m;
+    memories.value = memories.value.map((x) => (x.id === m.id ? m : x));
+    return null;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return 'This memory no longer exists.';
+    // eslint-disable-next-line no-console
+    console.warn('[memory] confirm failed', ns, key, err);
+    return "Couldn't save that.";
   }
 }
 

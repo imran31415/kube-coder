@@ -9,6 +9,8 @@ const GROUPS: { via: MemoryVia; label: string }[] = [
   { via: 'inject', label: 'Given at start' },
   { via: 'recall', label: 'Looked up' },
   { via: 'write', label: 'Saved' },
+  // Rated without being looked up first, e.g. a memory it was given (#956).
+  { via: 'feedback', label: 'Rated' },
   { via: 'read', label: 'Used before tracing' },
 ];
 

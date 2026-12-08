@@ -98,11 +98,16 @@ export interface ProjectBrief {
   };
   goals: BriefMemory[];
   decisions: BriefMemory[];
+  /** Known failures (#956): this project's plus the workspace-wide ones.
+   *  Absent from an older server. */
+  failures?: BriefMemory[];
   memories: BriefMemory[];
   git: BriefGit[];
   devcontainer?: BriefDevcontainer[];
   triggers: BriefTrigger[];
-  counts: { goals: number; decisions: number; memories: number; tasks: number };
+  counts: {
+    goals: number; decisions: number; failures?: number; memories: number; tasks: number;
+  };
   brief_markdown: string;
 }
 

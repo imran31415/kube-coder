@@ -75,7 +75,7 @@ def _log_brief_injection(thread_id, brief):
     if not getattr(handlers.server, '_MEMORY_AVAILABLE', False):
         return
     keys = [(m['namespace'], m['key'])
-            for section in ('goals', 'decisions', 'memories')
+            for section in ('goals', 'decisions', 'failures', 'memories')
             for m in (brief.get(section) or [])
             if isinstance(m, dict) and m.get('namespace') and m.get('key')]
     if keys:

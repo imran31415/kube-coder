@@ -163,6 +163,14 @@ class MemoryRoutes:
                        file=sys.stderr)
         return 'Unknown session', False
 
+    @staticmethod
+    def _with_stale_refs(rows):
+        """Mark rows whose value names files that are gone (#956). Absolute
+        workspace paths only: the dashboard has no working folder to resolve
+        a repo-relative path against. Never raises."""
+        checker = getattr(handlers.server, 'memory_stale_refs', None)
+        return checker.annotate(rows) if checker is not None else rows
+
     def send_memory_trace(self, ref_kind, ref_id):
         """Body of GET …/{id}/memory for a Build or chat the caller has
         already found: the memories it used, grouped by the client."""
@@ -196,6 +204,8 @@ class MemoryRoutes:
                 # project's memories — plus `user.*`, which a scoped read always
                 # includes (#593). Absent => workspace-global, as before.
                 namespace_scope=(query.get('namespace_scope') or [None])[0],
+                # Only memories an agent flagged stale or wrong (#956).
+                needs_review=(query.get('needs_review') or [''])[0] in ('1', 'true'),
             )
         except Exception as e:
             self._memory_error(e); return
@@ -207,7 +217,7 @@ class MemoryRoutes:
             handlers.server.MemoryManager.log_refs(
                 ref_kind=caller[0], ref_id=caller[1], via='search_hit',
                 keys=[(r['namespace'], r['key']) for r in rows[:5]], query=q)
-        self.send_json({'memories': rows, 'count': len(rows)})
+        self.send_json({'memories': self._with_stale_refs(rows), 'count': len(rows)})
 
     def handle_memory_get(self, namespace, key):
         if not self.check_claude_auth():
@@ -228,7 +238,7 @@ class MemoryRoutes:
         handlers.server.MemoryManager.log_ref(
             namespace=namespace, key=key, ref_kind=ref_kind, ref_id=ref_id,
             via='view')
-        self.send_json({'memory': row})
+        self.send_json({'memory': self._with_stale_refs([row])[0]})
 
     def handle_memory_history(self, namespace, key):
         if not self.check_claude_auth():
@@ -341,27 +351,37 @@ class MemoryRoutes:
         if not isinstance(data, dict):
             self.send_json({'error': 'body must be an object'}, 400)
             return
+        manager = handlers.server.MemoryManager
         try:
-            row = handlers.server.MemoryManager.upsert(
+            # `supersedes` (#956): this save replaces an older memory, which is
+            # retired and linked in the same transaction.
+            old = manager.parse_supersedes(data.get('supersedes'))
+            fields = dict(
                 namespace=data.get('namespace', ''),
                 key=data.get('key', ''),
                 value=data.get('value', ''),
                 kind=data.get('kind', 'semantic'),
                 tags=data.get('tags', '') or '',
                 importance=float(data.get('importance', 0.5)),
-                confidence=float(data.get('confidence', 1.0)),
                 source=self._memory_actor(),
                 expires_at=data.get('expires_at'),
             )
+            if old is None:
+                row = manager.upsert(
+                    confidence=float(data.get('confidence', 1.0)), **fields)
+            else:
+                row = manager.supersede(old_namespace=old[0], old_key=old[1], **fields)
         except Exception as e:
             self._memory_error(e); return
         # A save: attributed to the agent's Build or chat when there is one.
+        # A replacing save also wrote the memory it retired.
         ref_kind, ref_id = self._memory_caller() or self._person_ref()
-        handlers.server.MemoryManager.log_ref(
-            namespace=row['namespace'], key=row['key'], ref_kind=ref_kind,
-            ref_id=ref_id, via='write')
+        manager.log_refs(
+            ref_kind=ref_kind, ref_id=ref_id, via='write',
+            keys=[(row['namespace'], row['key'])] + ([old] if old else []))
         handlers.server.EventBroker.publish('memory.changed', {
-            'op': 'upsert', 'namespace': row['namespace'], 'key': row['key'],
+            'op': 'supersede' if old else 'upsert',
+            'namespace': row['namespace'], 'key': row['key'],
         })
         # Feed (#469): a recorded decision is feed-worthy. tags_list is on the
         # row; fall back to splitting the raw tags string.
@@ -371,6 +391,39 @@ class MemoryRoutes:
         if 'decision' in tags:
             handlers.server.FeedManager.emit_decision(row['namespace'], row['key'], row.get('value') or '')
         self.send_json({'memory': row}, 200)
+
+    def handle_memory_review(self, namespace, key):
+        """POST /api/memory/{ns}/{key}/review — a person settles an agent's
+        "needs review" flag (#956). Body {action: 'resolve'}: the memory is
+        still right, so the flag clears and full trust is restored. (To fix
+        it instead, the person edits it, which clears the flag too.)
+        Mutating; readonly-gated by the do_POST chokepoint."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if self._memory_unavailable():
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        if not isinstance(data, dict) or data.get('action') != 'resolve':
+            self.send_json({'error': 'Unknown action.', 'code': 'validation'}, 400)
+            return
+        try:
+            row = handlers.server.MemoryManager.resolve_review(
+                namespace=namespace, key=key, source=self._memory_actor())
+        except handlers.server.MemNotFound:
+            self.send_json({'error': 'This memory no longer exists.',
+                            'code': 'not_found'}, 404)
+            return
+        except Exception as e:
+            self._memory_error(e); return
+        handlers.server.EventBroker.publish('memory.changed', {
+            'op': 'review', 'namespace': namespace, 'key': key,
+        })
+        self.send_json({'memory': self._with_stale_refs([row])[0]})
 
     def handle_memory_delete(self, namespace, key):
         if not self.check_claude_auth():
@@ -491,9 +544,9 @@ class MemoryRoutes:
         self.send_json({'status': 'ok', 'result': res})
 
     def handle_memory_purge(self):
-        """POST /api/memory/_purge — hard-delete soft-deleted memories and
-        VACUUM. Body: {older_than_days?: number}. Mutating; readonly-gated by
-        the do_POST chokepoint (#107)."""
+        """POST /api/memory/_purge — hard-delete soft-deleted and (#956)
+        expired memories and VACUUM. Body: {older_than_days?: number}.
+        Mutating; readonly-gated by the do_POST chokepoint (#107)."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
@@ -559,6 +612,8 @@ ROUTES.add('POST', '/api/memory/_purge', 'handle_memory_purge')
 # Was in do_POST's regex block, ~160 lines below the five exact routes above.
 ROUTES.add('POST', re.compile(rf'^/api/memory/{_SEG}/{_SEG}/relations$'),
            'handle_memory_link')
+ROUTES.add('POST', re.compile(rf'^/api/memory/{_SEG}/{_SEG}/review$'),
+           'handle_memory_review')
 
 ROUTES.add('DELETE', re.compile(rf'^/api/memory/{_SEG}/{_SEG}/relations/(\d+)$'),
            'route_memory_unlink')

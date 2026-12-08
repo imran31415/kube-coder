@@ -172,6 +172,8 @@ class CreateThreadPersonaTest(unittest.TestCase):
         brief = {'brief_markdown': '# BRIEF',
                  'goals': [{'namespace': 'project.kc', 'key': 'goal-1'}],
                  'decisions': [{'namespace': 'project.kc', 'key': 'dec-1'}],
+                 # #956: known failures ride the brief too.
+                 'failures': [{'namespace': 'user.failures', 'key': 'gh-401'}],
                  'memories': [{'namespace': 'project.kc', 'key': 'mem-1'}, {'bad': 1}]}
         with mock.patch.object(server, '_MEMORY_AVAILABLE', True), \
                 mock.patch.object(server.MemoryManager, 'log_refs') as log_refs:
@@ -181,7 +183,7 @@ class CreateThreadPersonaTest(unittest.TestCase):
         log_refs.assert_called_once_with(
             ref_kind='thread', ref_id='th-9', via='inject',
             keys=[('project.kc', 'goal-1'), ('project.kc', 'dec-1'),
-                  ('project.kc', 'mem-1')])
+                  ('user.failures', 'gh-401'), ('project.kc', 'mem-1')])
 
     def test_cto_without_project_still_uses_cto_preamble(self):
         cap, _ = self._run({'message': 'hi', 'persona': 'cto'})

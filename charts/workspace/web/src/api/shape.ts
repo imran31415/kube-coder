@@ -17,7 +17,7 @@
  * api/*.ts wrappers (see api/memory.ts for the canonical usage).
  */
 
-import type { MemoryRecord } from './memory';
+import type { MemoryRecord, MemoryReview } from './memory';
 import type { TaskSummary, WaitingReason, TaskDetail, WorktreeBrief } from './tasks';
 
 /** Generic helpers — call when the server may omit array/string fields. */
@@ -58,7 +58,23 @@ export function coerceMemoryRecord(raw: unknown): MemoryRecord {
     version: typeof r.version === 'number' ? r.version : undefined,
     expires_at: typeof r.expires_at === 'number' ? r.expires_at : null,
     deleted_at: typeof r.deleted_at === 'number' ? r.deleted_at : null,
+    review: coerceMemoryReview(r),
+    stale_refs: safeArray(r.stale_refs as unknown[] | undefined)
+      .filter((p): p is string => typeof p === 'string'),
   } as MemoryRecord;
+}
+
+/** The open "needs review" flag an agent raised (#956), from the row's
+ *  review_* columns; null when nothing is flagged. */
+function coerceMemoryReview(r: Record<string, unknown>): MemoryReview | null {
+  const verdict = r.review_verdict;
+  if (verdict !== 'stale' && verdict !== 'wrong') return null;
+  return {
+    verdict,
+    note: typeof r.review_note === 'string' ? r.review_note : '',
+    at: typeof r.review_at === 'number' ? r.review_at : null,
+    by: typeof r.review_by === 'string' ? r.review_by : '',
+  };
 }
 
 export function coerceMemoryRecordList(raw: unknown): MemoryRecord[] {

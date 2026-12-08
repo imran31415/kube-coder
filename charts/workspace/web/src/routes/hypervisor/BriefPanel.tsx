@@ -3,6 +3,7 @@ import { navigate } from '../../store/router';
 import { brief, briefLoading, selectedProjectId } from '../../store/projects';
 import { serverMode } from '../../store/server-mode';
 import { DevcontainerPanel } from './DevcontainerPanel';
+import { memoryHref } from '../../api/memory';
 import type { BriefMemory } from '../../api/projects';
 import './brief.css';
 
@@ -33,10 +34,12 @@ function Section({
   );
 }
 
-function memoryHref(m: BriefMemory): string {
-  // Deep-link to the Memory tab, scoped to the record's namespace so the user
-  // lands near it. A record-precise anchor can come later.
-  return `/memory?namespace=${encodeURIComponent(m.namespace)}`;
+/** A known failure is listed by its `Symptom:` line when it follows the
+ *  Symptom/Cause/Fix convention (#956), else by its first line. */
+export function failureHeadline(value: string): string {
+  const lines = value.split('\n').map((l) => l.trim()).filter(Boolean);
+  const symptom = lines.find((l) => l.toLowerCase().startsWith('symptom:'));
+  return symptom ? symptom.slice('symptom:'.length).trim() || symptom : lines[0] ?? '';
 }
 
 /** Short absolute date (e.g. "Jul 26") for the decision-log timeline (#467). */
@@ -52,21 +55,28 @@ function shortDate(epochSeconds: number | null): string {
   }
 }
 
-function MemoryRow({ m, withDate = false }: { m: BriefMemory; withDate?: boolean }) {
+function MemoryRow({ m, withDate = false, text }: {
+  m: BriefMemory;
+  withDate?: boolean;
+  /** What to show instead of the whole value. */
+  text?: string;
+}) {
   const date = withDate ? shortDate(m.updated_at) : '';
+  // Opens this exact memory on the Memory tab (#955's deep link).
+  const href = memoryHref(m.namespace, m.key);
   return (
     <li class="cto-brief-item">
       {date && <span class="cto-brief-date">{date}</span>}
       <a
-        href={memoryHref(m)}
+        href={href}
         class="cto-brief-link"
         onClick={(e) => {
           e.preventDefault();
-          navigate('/memory');
+          navigate(href);
         }}
         title={`${m.namespace}/${m.key}`}
       >
-        {m.value}
+        {text ?? m.value}
       </a>
     </li>
   );
@@ -229,6 +239,16 @@ export function BriefPanel({ onCollapse }: { onCollapse?: () => void } = {}) {
           <ul class="cto-brief-list cto-brief-decisions">
             {b.decisions.map((d) => (
               <MemoryRow key={`${d.namespace}/${d.key}`} m={d} withDate />
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {(b.failures?.length ?? 0) > 0 && (
+        <Section title="Known failures" count={b.counts.failures}>
+          <ul class="cto-brief-list">
+            {b.failures!.map((f) => (
+              <MemoryRow key={`${f.namespace}/${f.key}`} m={f} text={failureHeadline(f.value)} />
             ))}
           </ul>
         </Section>

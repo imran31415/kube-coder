@@ -24,7 +24,27 @@ export interface MemoryRecord {
   version: number;
   expires_at: number | null;
   deleted_at: number | null;
+  /** An agent's open "stale" or "wrong" report (#956); null when none. */
+  review: MemoryReview | null;
+  /** Files the value names that no longer exist (#956); [] when none. */
+  stale_refs: string[];
 }
+
+/** An agent reported a memory stale or wrong (#956). It ranks lower until
+ *  a person confirms it ("Looks right") or it is rewritten. */
+export interface MemoryReview {
+  verdict: 'stale' | 'wrong';
+  /** The agent's one-line reason; '' when it gave none. */
+  note: string;
+  at: number | null;
+  /** '<ref_kind>:<ref_id>' of the Build or chat that reported it. */
+  by: string;
+}
+
+/** Whether a memory belongs under "Needs review": flagged by an agent, or
+ *  naming files that are gone. */
+export const needsReview = (m: MemoryRecord) =>
+  m.review != null || (m.stale_refs?.length ?? 0) > 0;
 
 export interface MemoryListQuery {
   namespaces?: string;       // comma-separated glob list, e.g. "user.*,project.*"
@@ -33,6 +53,8 @@ export interface MemoryListQuery {
   search?: string;           // free-text against value
   limit?: number;
   offset?: number;
+  /** Only memories an agent flagged (#956), however old. */
+  needs_review?: 1;
 }
 
 interface ListResponse {
@@ -69,9 +91,11 @@ export const getMemoryNeighbors = (ns: string, key: string, depth = 1) =>
 // ── Access trace (#955) ─────────────────────────────────────────────────────
 
 /** How a memory was used: handed over at the start, looked up by name,
- *  saved, listed in search results, opened in the dashboard, or `read`
- *  (recorded before the way was tracked). The server decides; never derive. */
-export type MemoryVia = 'inject' | 'recall' | 'write' | 'search_hit' | 'view' | 'read';
+ *  saved, rated by an agent (#956), listed in search results, opened in the
+ *  dashboard, or `read` (recorded before the way was tracked). The server
+ *  decides; never derive. */
+export type MemoryVia =
+  'inject' | 'recall' | 'write' | 'feedback' | 'search_hit' | 'view' | 'read';
 
 interface MemoryUses {
   /** The main way it was used, the one to list it under. */
@@ -133,8 +157,25 @@ export interface MemoryUpsertInput {
   expires_in_days?: number;
 }
 
-export const upsertMemory = (input: MemoryUpsertInput) =>
-  apiPost<MemoryRecord>('/api/memory', input).then(coerceMemoryRecord);
+/** Save a memory. The server takes tags as one comma-separated string and
+ *  an absolute `expires_at`, and answers {memory: row}. Sending the tag
+ *  array failed every save that had tags ("tags must be a string"). */
+export const upsertMemory = ({ tags, expires_in_days, ...rest }: MemoryUpsertInput) =>
+  apiPost<{ memory: unknown }>('/api/memory', {
+    ...rest,
+    tags: (tags ?? []).join(','),
+    ...(typeof expires_in_days === 'number'
+      ? { expires_at: Date.now() / 1000 + expires_in_days * 86400 }
+      : {}),
+  }).then((r) => coerceMemoryRecord(r.memory));
+
+/** "Looks right": clear an agent's stale/wrong flag and restore full trust
+ *  (#956). Answers the updated memory. */
+export const resolveMemoryReview = (ns: string, key: string) =>
+  apiPost<{ memory: unknown }>(
+    `/api/memory/${encodeURIComponent(ns)}/${encodeURIComponent(key)}/review`,
+    { action: 'resolve' },
+  ).then((r) => coerceMemoryRecord(r.memory));
 
 export const deleteMemory = (ns: string, key: string) =>
   apiDelete<{ ok: true }>(`/api/memory/${encodeURIComponent(ns)}/${encodeURIComponent(key)}`);
@@ -151,6 +192,9 @@ export interface MemoryRelation {
   direction: 'out' | 'in';
   other_namespace: string;
   other_key: string;
+  /** The other memory is deleted. Only `supersedes` edges keep showing one
+   *  (#956): the memory a newer one replaced is deleted by design. */
+  other_deleted?: boolean;
 }
 
 export const getMemoryRelations = (ns: string, key: string) =>

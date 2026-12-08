@@ -16,7 +16,11 @@ Design choices:
     has $KC_TASK_ID (exported by ClaudeTaskManager), a chat turn has
     $KC_HYPERVISOR_THREAD_ID (exported by HypervisorSession). Every access is
     recorded against that Build or chat with how it was used (#955): recall,
-    search_hit (top 5, with rank) or write. Neither set: 'mcp:unknown'.
+    search_hit (top 5, with rank), write or feedback. Neither set:
+    'mcp:unknown'.
+  - Read results carry `stale_refs` when a memory names files that no longer
+    exist (#956, memory/stale_refs.py). Repo-relative paths are checked
+    against this process's working folder, which the CLI sets to its own.
 
 Lifecycle: read a line → dispatch → write a response line. EOF on stdin
 exits cleanly. Errors are returned as JSON-RPC error responses or
@@ -44,6 +48,7 @@ from memory.manager import (  # noqa: E402
     ValidationError,
     Conflict,
 )
+from memory import stale_refs  # noqa: E402
 
 # ───────────────────────────────────────────────────────────────────────────
 # Identity / provenance
@@ -73,6 +78,32 @@ def _log_use(via: str, keys: List[Tuple[str, str]], q: Optional[str] = None) -> 
     """Record this Build's or chat's use of `keys`. Never raises."""
     kind, ident = _context()
     MemoryManager.log_refs(ref_kind=kind, ref_id=ident, via=via, keys=keys, query=q)
+
+
+def _work_dir() -> Optional[str]:
+    """The agent's working folder, for repo-relative paths in memories
+    (#956), or None. Only trusted inside the workspace home: anywhere else
+    it is not a repo the memories could be about."""
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        return None
+    root = stale_refs.WORKSPACE_ROOT
+    return cwd if cwd == root or cwd.startswith(root + '/') else None
+
+
+def _with_stale_refs(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Mark rows that name missing files. Never raises."""
+    return stale_refs.annotate(rows, base_dir=_work_dir())
+
+
+def _not_found(namespace: str, key: str) -> NotFound:
+    """A NotFound that points at the replacement when one superseded it."""
+    msg = f'no memory at {namespace}/{key}'
+    new = MemoryManager.replaced_by(namespace=namespace, key=key)
+    if new:
+        msg += f" (replaced by {new['namespace']}/{new['key']}; recall that instead)"
+    return NotFound(msg)
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -133,7 +164,9 @@ TOOLS: List[Dict[str, Any]] = [
             'user says "remember", "note that", "save this", or shares a '
             'stable preference. Pick a stable namespace.key '
             '(e.g. "user.preferences.editor"). Returns the stored row '
-            'including its new version.'
+            'including its new version. When this replaces an older memory '
+            'that is wrong or out of date, pass `supersedes` so the old one '
+            'is retired in the same step.'
         ),
         'inputSchema': {
             'type': 'object',
@@ -158,6 +191,37 @@ TOOLS: List[Dict[str, Any]] = [
                     'want surfaced more often.'},
                 'expires_in_days': {'type': 'number',
                     'description': 'Optional TTL for ephemeral notes.'},
+                'supersedes': {
+                    'type': 'object',
+                    'required': ['namespace', 'key'],
+                    'properties': {'namespace': {'type': 'string'},
+                                   'key': {'type': 'string'}},
+                    'description': (
+                        'Optional: the memory this one replaces. It is '
+                        'deleted and linked to the new one, all at once.')},
+            },
+        },
+    },
+    {
+        'name': 'memory_feedback',
+        'description': (
+            'Rate a memory you used. Say "wrong" or "stale" (with a short '
+            'note on what is wrong) when it misled you or is out of date: it '
+            'then ranks lower and a person is asked to review it. Say '
+            '"helpful" when it saved you work. To also fix it, use '
+            'memory_update, or memory_remember with `supersedes`.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'required': ['namespace', 'key', 'verdict'],
+            'properties': {
+                'namespace': {'type': 'string'},
+                'key': {'type': 'string'},
+                'verdict': {'type': 'string',
+                            'enum': ['helpful', 'stale', 'wrong']},
+                'note': {'type': 'string', 'description':
+                    'What is wrong or out of date, in one sentence '
+                    '(at most 500 characters).'},
             },
         },
     },
@@ -335,7 +399,8 @@ def _expires_at_from_days(days: Optional[float]) -> Optional[float]:
 
 
 def _tool_remember(args: Dict[str, Any]) -> Dict[str, Any]:
-    row = MemoryManager.upsert(
+    old = MemoryManager.parse_supersedes(args.get('supersedes'))
+    fields = dict(
         namespace=args['namespace'],
         key=args['key'],
         value=args['value'],
@@ -345,7 +410,14 @@ def _tool_remember(args: Dict[str, Any]) -> Dict[str, Any]:
         source=_actor(),
         expires_at=_expires_at_from_days(args.get('expires_in_days')),
     )
-    _log_use('write', [(row['namespace'], row['key'])])
+    if old is None:
+        row = MemoryManager.upsert(**fields)
+        _log_use('write', [(row['namespace'], row['key'])])
+        return row
+    row = MemoryManager.supersede(old_namespace=old[0], old_key=old[1], **fields)
+    # Both were written by this Build or chat: the new one, and the old one
+    # it retired.
+    _log_use('write', [(row['namespace'], row['key']), old])
     return row
 
 
@@ -363,11 +435,33 @@ def _tool_update(args: Dict[str, Any]) -> Dict[str, Any]:
     return row
 
 
+def _tool_feedback(args: Dict[str, Any]) -> Dict[str, Any]:
+    kind, ident = _context()
+    row = MemoryManager.feedback(
+        namespace=args.get('namespace'),
+        key=args.get('key'),
+        verdict=args.get('verdict'),
+        note=args.get('note'),
+        ref_kind=kind,
+        ref_id=ident,
+    )
+    return {
+        'namespace': row['namespace'],
+        'key': row['key'],
+        'verdict': args.get('verdict'),
+        'confidence': row['confidence'],
+        'needs_review': row.get('review_verdict') is not None,
+    }
+
+
 def _tool_recall(args: Dict[str, Any]) -> Dict[str, Any]:
     row = MemoryManager.get(namespace=args['namespace'], key=args['key'])
     if row is None:
-        raise NotFound(f"no memory at {args['namespace']}/{args['key']}")
+        raise _not_found(args['namespace'], args['key'])
     _log_use('recall', [(row['namespace'], row['key'])])
+    _with_stale_refs([row])
+    if row.get('stale_refs'):
+        row['warning'] = stale_refs.warning_line(row['stale_refs'])
     return row
 
 
@@ -382,7 +476,7 @@ def _tool_search(args: Dict[str, Any]) -> Dict[str, Any]:
     # Only the top few, with their rank: a hit is not a use (#955), so these
     # never move ranking, and logging every result would churn the table.
     _log_use('search_hit', [(r['namespace'], r['key']) for r in rows[:5]], q=q)
-    return {'results': rows, 'query': q, 'count': len(rows)}
+    return {'results': _with_stale_refs(rows), 'query': q, 'count': len(rows)}
 
 
 def _tool_list(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -391,7 +485,7 @@ def _tool_list(args: Dict[str, Any]) -> Dict[str, Any]:
         kind=args.get('kind'),
         limit=int(args.get('limit', 100)),
     )
-    return {'memories': rows, 'count': len(rows)}
+    return {'memories': _with_stale_refs(rows), 'count': len(rows)}
 
 
 def _tool_link(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -436,6 +530,7 @@ def _tool_stats(_args: Dict[str, Any]) -> Dict[str, Any]:
 
 _TOOL_IMPLS = {
     'memory_remember':  _tool_remember,
+    'memory_feedback':  _tool_feedback,
     'memory_update':    _tool_update,
     'memory_recall':    _tool_recall,
     'memory_search':    _tool_search,

@@ -249,11 +249,18 @@ class Migration004Tests(unittest.TestCase):
         finally:
             conn.close()
 
-    def _memories_digest(self):
+    def _memory_columns(self):
+        conn = sqlite3.connect(self.db)
+        try:
+            return ', '.join(r[1] for r in conn.execute('PRAGMA table_info(memories)'))
+        finally:
+            conn.close()
+
+    def _memories_digest(self, cols='*'):
         conn = sqlite3.connect(self.db)
         try:
             blob = repr(conn.execute(
-                'SELECT * FROM memories ORDER BY id').fetchall()).encode()
+                f'SELECT {cols} FROM memories ORDER BY id').fetchall()).encode()
         finally:
             conn.close()
         return hashlib.sha256(blob).hexdigest()
@@ -270,13 +277,16 @@ class Migration004Tests(unittest.TestCase):
         self.assertEqual({r[0]: r[1] for r in rows}, newest)  # newest survived
 
     def test_memories_table_is_untouched(self):
-        before = self._rows('memories')
-        digest = self._memories_digest()
+        # Compared on the columns the v3 table had: a later migration may ADD
+        # columns (006 does, #956), but no value already stored may change.
+        cols = self._memory_columns()
+        before = self._rows('memories', cols)
+        digest = self._memories_digest(cols)
         self._open()
-        self.assertEqual(self._rows('memories'), before)
-        self.assertEqual(self._memories_digest(), digest)
+        self.assertEqual(self._rows('memories', cols), before)
+        self.assertEqual(self._memories_digest(cols), digest)
         self._open()   # and still untouched after a second run
-        self.assertEqual(self._memories_digest(), digest)
+        self.assertEqual(self._memories_digest(cols), digest)
 
     def test_is_idempotent(self):
         self._open()

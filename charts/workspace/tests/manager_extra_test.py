@@ -143,6 +143,15 @@ class FormatInjectionBlockTests(unittest.TestCase):
         self.assertNotIn('tz] UTC (tags', block)  # no empty tag suffix
         self.assertTrue(block.endswith('</workspace_memories>\n\n'))
 
+    def test_warns_inline_about_missing_files(self):
+        # #956: stale_refs.annotate set the field; the line says so.
+        block = MemoryManager.format_injection_block([
+            {'namespace': 'p', 'key': 'cfg', 'value': 'see src/a.py', 'tags': '',
+             'stale_refs': ['src/a.py', '/home/dev/b.txt']},
+        ])
+        self.assertIn('[p.cfg] see src/a.py (warning: names missing files: '
+                      'src/a.py, /home/dev/b.txt)', block)
+
 
 class SearchLikeFallbackTests(ManagerTestCase):
     def test_search_like_matches_value_key_tags(self):

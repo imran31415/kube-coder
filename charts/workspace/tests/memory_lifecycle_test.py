@@ -162,6 +162,31 @@ class PurgeTests(LifecycleTestCase):
         self.assertEqual(res['purged_memories'], 0)
         self.assertEqual(self._count('memories'), 1)
 
+    def test_purge_removes_expired_memories_too(self):
+        # #956: a memory past expires_at is hidden from every read but was
+        # never removed. Live, deleted and not-yet-expired rows are counted
+        # apart so the GC log can say what it removed.
+        now = time.time()
+        MemoryManager.upsert(namespace='u', key='live', value='v')
+        MemoryManager.upsert(namespace='u', key='later', value='v',
+                             expires_at=now + 3600)
+        MemoryManager.upsert(namespace='u', key='expired', value='v',
+                             expires_at=now - 60)
+        MemoryManager.upsert(namespace='u', key='deleted', value='v')
+        MemoryManager.soft_delete(namespace='u', key='deleted')
+        res = MemoryManager.purge_deleted()
+        self.assertEqual((res['purged_memories'], res['purged_expired']), (2, 1))
+        with MemoryManager.store().conn() as c:
+            keys = sorted(r[0] for r in c.execute('SELECT key FROM memories'))
+        self.assertEqual(keys, ['later', 'live'])
+
+    def test_expired_purge_respects_older_than_cutoff(self):
+        MemoryManager.upsert(namespace='u', key='just-expired', value='v',
+                             expires_at=time.time() - 60)
+        res = MemoryManager.purge_deleted(older_than_days=1)
+        self.assertEqual((res['purged_memories'], res['purged_expired']), (0, 0))
+        self.assertEqual(self._count('memories'), 1)
+
     def test_purge_reports_bytes_reclaimed(self):
         for i in range(50):
             MemoryManager.upsert(namespace='u', key=f'k{i}', value='x' * 2000)

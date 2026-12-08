@@ -162,6 +162,83 @@ class TraceEndpointTests(TraceApiTestCase):
         self.assertIn('[memory] trace task:b-1 failed: disk', log.call_args.args[1])
 
 
+class ReviewApiTests(TraceApiTestCase):
+    """#956: the "needs review" flag over HTTP, and replacing on save."""
+
+    def flag(self, key='alpha'):
+        MemoryManager.feedback(namespace='user.t', key=key, verdict='wrong',
+                               note='moved', ref_kind='task', ref_id='b-1')
+
+    def review(self, key='alpha', body=None):
+        return self.call(f'/api/memory/user.t/{key}/review', 'POST',
+                         body={'action': 'resolve'} if body is None else body)
+
+    def test_list_and_get_carry_the_flag(self):
+        self.flag()
+        alpha = next(m for m in self.call('/api/memory')[1]['memories']
+                     if m['key'] == 'alpha')
+        self.assertEqual((alpha['review_verdict'], alpha['review_note'],
+                          alpha['review_by'], alpha['confidence']),
+                         ('wrong', 'moved', 'task:b-1', 0.5))
+        self.assertEqual(self.call('/api/memory/user.t/alpha')[1]['memory']['review_verdict'],
+                         'wrong')
+        flagged = self.call('/api/memory?needs_review=1')[1]['memories']
+        self.assertEqual([m['key'] for m in flagged], ['alpha'])
+
+    def test_rows_naming_missing_files_carry_stale_refs(self):
+        MemoryManager.upsert(namespace='user.t', key='gamma', value='see /x/gone.txt')
+
+        def fake(text, base_dir=None):     # the real check needs /home/dev
+            return ['/x/gone.txt'] if 'gone' in (text or '') else []
+        with mock.patch('memory.stale_refs.find_stale_refs', side_effect=fake):
+            rows = {m['key']: m for m in self.call('/api/memory')[1]['memories']}
+            one = self.call('/api/memory/user.t/gamma')[1]['memory']
+        self.assertEqual(rows['gamma']['stale_refs'], ['/x/gone.txt'])
+        self.assertNotIn('stale_refs', rows['alpha'])
+        self.assertEqual(one['stale_refs'], ['/x/gone.txt'])
+
+    def test_looks_right_clears_the_flag(self):
+        self.flag()
+        status, body = self.review()
+        self.assertEqual(status, 200)
+        self.assertIsNone(body['memory']['review_verdict'])
+        self.assertEqual(body['memory']['confidence'], 1.0)
+
+    def test_review_refusals_are_one_short_sentence(self):
+        self.assertEqual(self.review('ghost'), (404, {
+            'error': 'This memory no longer exists.', 'code': 'not_found'}))
+        self.assertEqual(self.review(body={'action': 'flag'}), (400, {
+            'error': 'Unknown action.', 'code': 'validation'}))
+        with mock.patch.object(server.BrowserHandler, 'check_claude_auth',
+                               lambda h, allow_none_mode=True: False):
+            self.assertEqual(self.review()[0], 401)
+        with mock.patch.object(server, 'READONLY_MODE', True):
+            self.assertEqual(self.review()[0], 403)
+
+    def test_a_save_with_supersedes_replaces_and_traces_both(self):
+        status, body = self.call('/api/memory', 'POST', headers=AGENT, body={
+            'namespace': 'user.t', 'key': 'gamma', 'value': 'beta, but newer',
+            'supersedes': {'namespace': 'user.t', 'key': 'beta'}})
+        self.assertEqual(status, 200)
+        self.assertEqual(body['memory']['superseded'], {'namespace': 'user.t', 'key': 'beta'})
+        self.assertIsNone(MemoryManager.get(namespace='user.t', key='beta'))
+        self.assertEqual([(r['ref_id'], r['via']) for r in self.refs('beta')],
+                         [('b-1', 'write')])
+        status, body = self.call('/api/memory/user.t/gamma/relations')
+        self.assertEqual([(r['kind'], r['other_key'], r['other_deleted'])
+                          for r in body['relations']], [('supersedes', 'beta', True)])
+
+    def test_a_bad_supersedes_is_refused(self):
+        status, body = self.call('/api/memory', 'POST', body={
+            'namespace': 'user.t', 'key': 'gamma', 'value': 'v', 'supersedes': 'user.t.beta'})
+        self.assertEqual((status, body['code']), (400, 'validation'))
+        status, body = self.call('/api/memory', 'POST', body={
+            'namespace': 'user.t', 'key': 'gamma', 'value': 'v',
+            'supersedes': {'namespace': 'user.t', 'key': 'ghost'}})
+        self.assertEqual((status, body['code']), (404, 'not_found'))
+        self.assertIsNone(MemoryManager.get(namespace='user.t', key='gamma'))
+
+
 class UsedByTests(TraceApiTestCase):
 
     def test_refs_carry_one_labelled_entry_per_user(self):

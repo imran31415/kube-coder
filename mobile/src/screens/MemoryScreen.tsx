@@ -1,4 +1,6 @@
-/** Persistent memory browser (read-only) — searchable, compact rows. */
+/** Persistent memory browser (read-only) — searchable, compact rows. A memory
+ *  an agent reported wrong or stale, or that names missing files, carries a
+ *  "Needs review" marker; opening the row says why (#956). */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -7,6 +9,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { listMemory } from '../api/client';
 import { EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
 import type { MemoryRecord } from '../api/types';
+import { reviewReason } from '../util/memoryReview';
 import { colors, font, radius, space } from '../theme';
 
 const rowKey = (m: MemoryRecord) => `${m.namespace}/${m.key}`;
@@ -109,6 +112,7 @@ export default function MemoryScreen() {
           }
           renderItem={({ item }) => {
             const open = openKey === rowKey(item);
+            const reason = reviewReason(item);
             return (
               <Pressable style={styles.row} onPress={() => setOpenKey(open ? null : rowKey(item))}>
                 <View style={styles.rowTop}>
@@ -116,6 +120,7 @@ export default function MemoryScreen() {
                     {item.namespace}
                     <Text style={styles.key}>/{item.key}</Text>
                   </Text>
+                  {reason ? <Text style={styles.review}>Needs review</Text> : null}
                   <Ionicons
                     name={open ? 'chevron-up' : 'chevron-down'}
                     size={14}
@@ -125,6 +130,7 @@ export default function MemoryScreen() {
                 <Text style={[styles.value, open && styles.valueOpen]} numberOfLines={open ? undefined : 1}>
                   {item.value}
                 </Text>
+                {open && reason ? <Text style={styles.reason}>{reason}</Text> : null}
                 {open && item.tags && item.tags.length > 0 ? (
                   <View style={styles.tags}>
                     {item.tags.map((t) => (
@@ -178,6 +184,8 @@ const styles = StyleSheet.create({
   key: { color: colors.textMuted, fontWeight: '400' },
   value: { color: colors.textMuted, fontSize: font.size.sm, lineHeight: 19 },
   valueOpen: { color: colors.text },
+  review: { color: colors.warning, fontSize: font.size.xs, fontWeight: '600' },
+  reason: { color: colors.warning, fontSize: font.size.sm, lineHeight: 19 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 },
   tag: {
     backgroundColor: colors.bgElevated,

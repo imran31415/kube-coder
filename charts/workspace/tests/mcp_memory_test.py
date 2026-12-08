@@ -203,6 +203,83 @@ class ToolHandlerTests(McpDBTestCase):
             mcp._tool_call('memory_bogus', {})
 
 
+class FeedbackAndSupersedeToolTests(McpDBTestCase):
+    """#956: rating a memory, replacing one, and the stale-file warning."""
+
+    def call(self, name, args):
+        res = mcp._handle_tools_call({'name': name, 'arguments': args})
+        return res['isError'], json.loads(res['content'][0]['text'])
+
+    def test_feedback_rates_flags_and_names_the_build(self):
+        with _env(KC_TASK_ID='t-1'):
+            self.remember(value='deploy with kubectl')
+            out = mcp._tool_feedback({'namespace': 'user.t', 'key': 'k',
+                                      'verdict': 'wrong', 'note': 'we use helm now'})
+        self.assertEqual(out, {'namespace': 'user.t', 'key': 'k', 'verdict': 'wrong',
+                               'confidence': 0.5, 'needs_review': True})
+        row = MemoryManager.get(namespace='user.t', key='k')
+        self.assertEqual((row['review_by'], row['review_note']),
+                         ('task:t-1', 'we use helm now'))
+
+    def test_feedback_errors_are_validation_errors(self):
+        self.remember()
+        for args in ({'namespace': 'user.t', 'key': 'k', 'verdict': 'meh'},
+                     {'key': 'k', 'verdict': 'wrong'}):
+            with self.subTest(args=args):
+                is_error, body = self.call('memory_feedback', args)
+                self.assertTrue(is_error)
+                self.assertEqual(body['code'], 'validation')
+        is_error, body = self.call('memory_feedback', {
+            'namespace': 'user.t', 'key': 'ghost', 'verdict': 'wrong'})
+        self.assertEqual((is_error, body['code']), (True, 'not_found'))
+
+    def test_remember_with_supersedes_replaces_and_traces_both(self):
+        with _env(KC_TASK_ID='t-1'):
+            self.remember(key='old', value='deploy with kubectl')
+            row = self.remember(key='new', value='deploy with helm',
+                                supersedes={'namespace': 'user.t', 'key': 'old'})
+        self.assertEqual(row['superseded'], {'namespace': 'user.t', 'key': 'old'})
+        self.assertIsNone(MemoryManager.get(namespace='user.t', key='old'))
+        old_refs = MemoryManager.refs(namespace='user.t', key='old')
+        self.assertEqual([(r['ref_id'], r['via']) for r in old_refs],
+                         [('t-1', 'write'), ('t-1', 'write')])
+
+    def test_supersedes_must_be_an_object(self):
+        self.remember(key='old')
+        is_error, body = self.call('memory_remember', {
+            'namespace': 'user.t', 'key': 'new', 'value': 'v',
+            'supersedes': 'user.t.old'})
+        self.assertEqual((is_error, body['code']), (True, 'validation'))
+        self.assertIsNotNone(MemoryManager.get(namespace='user.t', key='old'))
+
+    def test_recalling_a_replaced_memory_points_at_the_replacement(self):
+        self.remember(key='old')
+        self.remember(key='new', supersedes={'namespace': 'user.t', 'key': 'old'})
+        is_error, body = self.call('memory_recall', {'namespace': 'user.t', 'key': 'old'})
+        self.assertTrue(is_error)
+        self.assertIn('replaced by user.t/new', body['error'])
+
+    def test_recall_warns_about_files_that_are_gone(self):
+        os.makedirs(os.path.join(self._tmpdir.name, 'src'))
+        self.remember(value='entry point is src/gone.py')
+        with mock.patch.object(mcp, '_work_dir', return_value=self._tmpdir.name):
+            row = mcp._tool_recall({'namespace': 'user.t', 'key': 'k'})
+            hits = mcp._tool_search({'q': 'entry point'})['results']
+        self.assertEqual(row['stale_refs'], ['src/gone.py'])
+        self.assertIn('no longer exist: src/gone.py', row['warning'])
+        self.assertEqual(hits[0]['stale_refs'], ['src/gone.py'])
+
+    def test_work_dir_is_trusted_only_inside_the_workspace_home(self):
+        for cwd, expected in (('/home/dev', '/home/dev'),
+                              ('/home/dev/kube-coder', '/home/dev/kube-coder'),
+                              ('/home/devil', None), ('/tmp/x', None)):
+            with self.subTest(cwd=cwd), mock.patch.object(mcp.os, 'getcwd',
+                                                          return_value=cwd):
+                self.assertEqual(mcp._work_dir(), expected)
+        with mock.patch.object(mcp.os, 'getcwd', side_effect=OSError('gone')):
+            self.assertIsNone(mcp._work_dir())
+
+
 # ───────────────────────────────────────────────────────────────────────────
 # MCP method dispatch / framing
 # ───────────────────────────────────────────────────────────────────────────
@@ -242,6 +319,11 @@ class StaticHandlerTests(unittest.TestCase):
         names = {t['name'] for t in out['tools']}
         self.assertIn('memory_remember', names)
         self.assertIn('memory_forget', names)
+        # #956: the rating tool, and replacing a memory on write.
+        self.assertIn('memory_feedback', names)
+        remember = next(t for t in out['tools'] if t['name'] == 'memory_remember')
+        self.assertIn('supersedes', remember['inputSchema']['properties'])
+        self.assertEqual(set(mcp._TOOL_IMPLS), names)
 
 
 class ProtocolVersionTests(unittest.TestCase):

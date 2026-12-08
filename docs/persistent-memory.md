@@ -159,9 +159,9 @@ server automatically. Trigger phrases the model is taught to handle:
 | "what did I say about databases?" | `memory_search(q='databases')` |
 | "forget my favorite editor" | `memory_forget(namespace='user.preferences', key='editor')` (after confirming) |
 
-Available tools: `memory_remember`, `memory_update`, `memory_recall`,
-`memory_search`, `memory_list`, `memory_link`, `memory_neighbors`,
-`memory_unlink`, `memory_forget`, `memory_stats`.
+Available tools: `memory_remember`, `memory_feedback`, `memory_update`,
+`memory_recall`, `memory_search`, `memory_list`, `memory_link`,
+`memory_neighbors`, `memory_unlink`, `memory_forget`, `memory_stats`.
 
 ### How Claude reads memory
 
@@ -228,8 +228,9 @@ Full endpoint table:
 
 | Method | Path | Notes |
 |---|---|---|
-| GET    | `/api/memory`                              | `?namespace=&kind=&q=&limit=` |
-| POST   | `/api/memory`                              | Upsert with `{namespace,key,value,kind?,tags?,importance?}` |
+| GET    | `/api/memory`                              | `?namespace=&kind=&q=&limit=&needs_review=1` (the last: only memories flagged stale or wrong) |
+| POST   | `/api/memory`                              | Upsert with `{namespace,key,value,kind?,tags?,importance?,supersedes?}`; `supersedes: {namespace,key}` retires that memory and links it, in one transaction |
+| POST   | `/api/memory/{ns}/{key}/review`            | `{action:'resolve'}`: a person confirms a flagged memory ("Looks right"); clears the flag, restores full trust |
 | GET    | `/api/memory/{ns}/{key}`                   | Single row |
 | DELETE | `/api/memory/{ns}/{key}`                   | Soft-delete |
 | GET    | `/api/memory/{ns}/{key}/history`           | Revisions |
@@ -242,7 +243,7 @@ Full endpoint table:
 | GET    | `/api/memory/stats`                        | Counts + DB size |
 | GET    | `/api/memory/export`                       | JSON dump of live memories + relations (backup/portability) |
 | POST   | `/api/memory/_import`                      | Load an export. Body `{memories,relations,mode?:'merge'\|'skip'}` |
-| POST   | `/api/memory/_purge`                       | Hard-delete soft-deleted rows + VACUUM. Body `{older_than_days?}` |
+| POST   | `/api/memory/_purge`                       | Hard-delete soft-deleted and expired rows + VACUUM. Body `{older_than_days?}` |
 | POST   | `/api/memory/_consolidate`                 | Phase 3 — currently a stub |
 
 All mutating endpoints (POST/DELETE) are refused with `403 readonly` when
@@ -250,11 +251,13 @@ All mutating endpoints (POST/DELETE) are refused with `403 readonly` when
 
 ### Lifecycle ops (#107)
 
-Soft-delete only tombstones a row (kept in history). To reclaim space,
-`POST /api/memory/_purge` hard-deletes tombstoned rows — child rows
+Soft-delete only tombstones a row (kept in history), and a memory past its
+`expires_at` is hidden from every read but stays on disk. To reclaim space,
+`POST /api/memory/_purge` hard-deletes both — child rows
 (history, refs, embeddings, relations, vectors) cascade — then `VACUUM`s and
-reports `bytes_reclaimed`. Pass `{"older_than_days": 30}` to keep recent
-tombstones. An **optional periodic sweep** runs this automatically when
+reports `bytes_reclaimed` and `purged_expired`. Pass `{"older_than_days": 30}`
+to keep rows deleted or expired in the last 30 days. An **optional periodic
+sweep** runs this automatically when
 `KC_MEMORY_GC_DAYS` is set (>0); it's off by default and runs every
 `KC_MEMORY_GC_INTERVAL_H` hours (default 12).
 
@@ -289,6 +292,7 @@ Every access is a row in `memory_refs`: who (`ref_kind` + `ref_id`: a
 | `inject` | A Build was handed it up front (`KC_MEMORY_PREINJECT`), or a CTO chat got it in its project brief | yes |
 | `recall` | An agent fetched it by name (`memory_recall`) | yes |
 | `write` | An agent or a person saved it | no |
+| `feedback` | An agent rated it with `memory_feedback` (see below) | no; the rating moves `confidence` instead |
 | `search_hit` | It was in the top 5 of an agent's search, with its rank and a hash of the query (never the text) | no |
 | `view` | Someone opened it in the dashboard | no |
 
@@ -317,6 +321,61 @@ and browsing must never change what agents are shown.
   the memory and dashboard servers' `env_vars` in
   `/home/dev/.codex/config.toml`. Other assistants are not verified; an
   access whose Build or chat can't be told shows as an unknown session.
+
+---
+
+## Keeping memory accurate (#956)
+
+A wrong memory is worse than none: the agent acts on it as fact. Four
+deterministic checks (no LLM) keep the store honest.
+
+**Rating (`memory_feedback`).** An agent rates a memory it used:
+
+| Verdict | `confidence` | Review flag |
+|---|---|---|
+| `helpful` | +0.1 | unchanged |
+| `stale` | −0.25 | raised, with the agent's note |
+| `wrong` | −0.5 | raised, with the agent's note |
+
+`confidence` is clamped to 0..1 and **multiplies the search score**, so one
+`wrong` halves a memory's rank and two take it to zero (it is then never
+injected). The flag lives on the row (`review_verdict`, `review_note`,
+`review_at`, `review_by`); the latest report wins, and each rating is also a
+`feedback` row in the access trace. A rating is not an edit: no new version,
+no change to `updated_at`.
+
+The flag clears, and `confidence` returns to 1.0, when the memory gets new
+content (a rewrite, or an edit that changes the value) or a person presses
+**Looks right** (`POST /api/memory/{ns}/{key}/review`). A metadata-only edit,
+or another agent's `helpful`, leaves it in place.
+
+**Missing files (`stale_refs`).** On every read, `memory/stale_refs.py`
+checks the paths a memory names: absolute `/home/dev/...` paths as written,
+and repo-relative ones (`src/app.py`) against the agent's working folder,
+only when the path's first folder exists there (so a memory about another
+repo is not flagged). Rows naming files that are gone carry
+`stale_refs: [...]`; `memory_recall` adds a `warning`, and an injected
+block says "(warning: names missing files: ...)". At most 10 paths per memory
+are checked, and a path that cannot be checked counts as present. The
+dashboard checks absolute paths only: it has no working folder.
+
+**Replacing (`supersedes`).** `memory_remember(..., supersedes={namespace,
+key})` (or `POST /api/memory` with the same field) writes the new memory,
+links it to the old one with a `supersedes` relation and soft-deletes the old
+one, in one transaction. Recalling the old one then fails with "(replaced by
+ns/key)", and the new one's Relations tab reads "Replaces ...". `supersedes`
+is an object, not `"ns.key"`, because both parts may contain dots.
+
+**Known failures.** Recurring environment failures are memories under
+`project.<project-id>.failures` (one project) or `user.failures` (every
+project), tagged `failure`, with three lines: `Symptom:`, `Cause:`, `Fix:`.
+Every project brief lists them under **Known failures** (by their symptom),
+right after the decision log, and a failed Build's Mission Control drawer
+offers **Save as known failure**, which opens a pre-filled form.
+
+In the Memory tab, **Needs review (N)** filters to memories flagged by an
+agent or naming missing files (flagged ones are fetched however old they
+are), and the memory's page says who reported it and why.
 
 ---
 

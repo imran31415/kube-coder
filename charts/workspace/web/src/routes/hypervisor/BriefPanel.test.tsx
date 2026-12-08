@@ -107,6 +107,41 @@ describe('BriefPanel', () => {
     expect(screen.queryByText(/No tasks yet/)).toBeNull();
   });
 
+  it('lists known failures by their symptom, after the decision log (#956)', () => {
+    selectedProjectId.value = 'kc';
+    brief.value = {
+      ...sample,
+      failures: [
+        { namespace: 'user.failures', key: 'gh-401', tags: [], importance: 0.7, updated_at: now,
+          value: 'Symptom: git push gets 401\nCause: stale token\nFix: gh auth login' },
+        { namespace: 'project.kc.failures', key: 'flaky', tags: ['failure'], importance: 0.5,
+          updated_at: now, value: 'e2e hangs on CI\nmore detail' },
+      ],
+      counts: { ...sample.counts, failures: 2 },
+    };
+    const { container } = render(<BriefPanel />);
+    const headings = [...container.querySelectorAll('.cto-brief-h')].map((h) => h.textContent);
+    expect(headings.indexOf('Known failures2')).toBe(headings.indexOf('Decision log1') + 1);
+    expect(screen.getByText('git push gets 401')).toBeTruthy();
+    expect(screen.getByText('e2e hangs on CI')).toBeTruthy();
+    expect(screen.queryByText(/stale token/)).toBeNull();
+  });
+
+  it('has no Known failures section without any (or from an older server)', () => {
+    selectedProjectId.value = 'kc';
+    brief.value = sample;     // no `failures` field at all
+    render(<BriefPanel />);
+    expect(screen.queryByText('Known failures')).toBeNull();
+  });
+
+  it('links each memory row to that exact memory (#956)', () => {
+    selectedProjectId.value = 'kc';
+    brief.value = sample;
+    render(<BriefPanel />);
+    const link = screen.getByText('SSE over websockets') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('/memory?namespace=project.kc.decisions&key=sse');
+  });
+
   it('renders a date on each decision-log entry (#467 timeline)', () => {
     selectedProjectId.value = 'kc';
     brief.value = sample;

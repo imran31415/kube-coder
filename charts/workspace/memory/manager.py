@@ -69,12 +69,28 @@ HISTORY_CAP_PER_MEMORY = 100
 # `access_count` and `last_accessed_at`, and `last_accessed_at` is what the
 # search ranking reads as recency. A search listing a memory is not a use, and
 # a person opening it in the dashboard must never change its rank.
-VIAS = ('inject', 'recall', 'write', 'search_hit', 'view')
+VIAS = ('inject', 'recall', 'write', 'search_hit', 'view', 'feedback')
 _RANKED_VIAS = frozenset({'inject', 'recall'})
 
 # Order a memory is listed under when one Build used it several ways. `read`
 # is a row written before #955 (no `via`), which can't be told apart.
-_VIA_ORDER = ('inject', 'recall', 'write', 'read', 'search_hit', 'view')
+_VIA_ORDER = ('inject', 'recall', 'write', 'feedback', 'read', 'search_hit', 'view')
+
+# ── Feedback and review (#956) ────────────────────────────────────────────
+# An agent rates a memory it used. The step moves `confidence`, which scales
+# the memory's search score: one `wrong` halves it, two take it to zero.
+# `stale` and `wrong` also raise the "needs review" flag (the review_*
+# columns) until a person confirms the memory or it is rewritten.
+FEEDBACK_STEPS = {'helpful': 0.1, 'stale': -0.25, 'wrong': -0.5}
+_REVIEW_VERDICTS = frozenset({'stale', 'wrong'})
+REVIEW_NOTE_MAX = 500
+
+# Relation kind written by `supersede` (new memory -> the one it replaced).
+SUPERSEDES = 'supersedes'
+
+# Clears the review flag; used wherever a memory gets fresh content.
+_CLEAR_REVIEW_SQL = ('review_verdict=NULL, review_note=NULL, '
+                     'review_at=NULL, review_by=NULL')
 
 # Trace rows are kept this long. A Build or chat active within the window
 # keeps all of its rows, so a trace never half-vanishes (see prune_refs).
@@ -257,6 +273,13 @@ def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     return d
 
 
+def _confidence(row: Dict[str, Any]) -> float:
+    """A row's confidence for ranking. A missing value counts as full trust;
+    0.0 is a real value and must stay 0.0, so never `or 1.0`."""
+    value = row.get('confidence')
+    return 1.0 if value is None else float(value)
+
+
 def _row_summary(row: Any) -> Optional[str]:
     """The derived summary on a row, or None. Tolerates rows read before the
     v3 migration added the column (#359) — sqlite3.Row raises on unknown keys."""
@@ -366,72 +389,97 @@ class MemoryManager:
         source: str = '',
         expires_at: Optional[float] = None,
     ) -> Dict[str, Any]:
+        args = cls._upsert_args(
+            namespace=namespace, key=key, value=value, kind=kind, tags=tags,
+            importance=importance, confidence=confidence, source=source,
+            expires_at=expires_at)
+        with cls.store().tx() as c:
+            mem_id = cls._upsert_tx(c, args, time.time())
+            row = c.execute('SELECT * FROM memories WHERE id=?', (mem_id,)).fetchone()
+        return _row_to_dict(row)
+
+    @staticmethod
+    def _upsert_args(*, namespace: str, key: str, value: str, kind: str,
+                     tags: str, importance: float, confidence: float,
+                     source: str, expires_at: Optional[float]) -> Dict[str, Any]:
+        """Validate and normalise an upsert, outside any transaction (so a bad
+        argument never opens one). Raises ValidationError."""
         _validate_ns_key(namespace, key)
         _validate_value(value)
         _validate_tags(tags)
         _validate_kind(kind)
-        importance = _clamp01(importance, name='importance')
-        confidence = _clamp01(confidence, name='confidence')
-        tags = _normalize_tags(tags)
-        now = time.time()
-        # Write-time summarization (#359): condense long values ONCE here so
-        # injection has something short to show, instead of hard-cutting the
-        # value mid-sentence on every prompt. `value` itself is stored
-        # untouched — this is a derived column. Best-effort by construction:
-        # summarize() swallows failures and returns None, and NULL simply means
-        # readers fall back to the full value.
-        summary = _summarize(value)
+        return {
+            'namespace': namespace, 'key': key, 'value': value, 'kind': kind,
+            'tags': _normalize_tags(tags),
+            'importance': _clamp01(importance, name='importance'),
+            'confidence': _clamp01(confidence, name='confidence'),
+            'source': source or '',
+            'expires_at': expires_at,
+            # Write-time summarization (#359): condense long values ONCE here
+            # so injection has something short to show, instead of
+            # hard-cutting the value mid-sentence on every prompt. `value`
+            # itself is stored untouched; this is a derived column.
+            # Best-effort by construction: summarize() swallows failures and
+            # returns None, and NULL means readers fall back to the value.
+            'summary': _summarize(value),
+        }
 
-        with cls.store().tx() as c:
-            existing = c.execute(
-                'SELECT id, version FROM memories WHERE namespace=? AND key=?',
-                (namespace, key),
-            ).fetchone()
+    @classmethod
+    def _upsert_tx(cls, c: sqlite3.Connection, a: Dict[str, Any], now: float) -> int:
+        """Create or rewrite one memory inside the caller's transaction, from
+        `_upsert_args` output. Returns the memory id.
 
-            if existing is None:
-                cur = c.execute(
-                    'INSERT INTO memories ('
-                    '  namespace, key, value, summary, kind, tags, importance,'
-                    '  confidence, source, created_at, updated_at, version, expires_at'
-                    ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                    (namespace, key, value, summary, kind, tags, importance,
-                     confidence, source or '', now, now, 1, expires_at),
-                )
-                mem_id = cur.lastrowid
-                version = 1
-                op = 'create'
-            else:
-                mem_id = existing['id']
-                version = int(existing['version']) + 1
-                # summary is recomputed from the new value every time, so it can
-                # never go stale relative to the text it describes.
-                c.execute(
-                    'UPDATE memories SET'
-                    '  value=?, summary=?, kind=?, tags=?, importance=?, confidence=?,'
-                    '  source=?, updated_at=?, version=?, expires_at=?,'
-                    '  deleted_at=NULL'
-                    ' WHERE id=?',
-                    (value, summary, kind, tags, importance, confidence,
-                     source or '', now, version, expires_at, mem_id),
-                )
-                op = 'update'
+        A rewrite is new content, so it also clears the review flag (#956);
+        `confidence` is whatever the caller passed (1.0 by default)."""
+        existing = c.execute(
+            'SELECT id, version FROM memories WHERE namespace=? AND key=?',
+            (a['namespace'], a['key']),
+        ).fetchone()
 
-            c.execute(
-                'INSERT INTO memory_history ('
-                '  memory_id, version, value, tags, importance, confidence,'
-                '  updated_at, updated_by, op'
-                ') VALUES (?,?,?,?,?,?,?,?,?)',
-                (mem_id, version, value, tags, importance, confidence,
-                 now, source or 'unknown', op),
+        if existing is None:
+            cur = c.execute(
+                'INSERT INTO memories ('
+                '  namespace, key, value, summary, kind, tags, importance,'
+                '  confidence, source, created_at, updated_at, version, expires_at'
+                ') VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                (a['namespace'], a['key'], a['value'], a['summary'], a['kind'],
+                 a['tags'], a['importance'], a['confidence'], a['source'],
+                 now, now, 1, a['expires_at']),
             )
+            mem_id = cur.lastrowid
+            version = 1
+            op = 'create'
+        else:
+            mem_id = existing['id']
+            version = int(existing['version']) + 1
+            # summary is recomputed from the new value every time, so it can
+            # never go stale relative to the text it describes.
+            c.execute(
+                'UPDATE memories SET'
+                '  value=?, summary=?, kind=?, tags=?, importance=?, confidence=?,'
+                '  source=?, updated_at=?, version=?, expires_at=?,'
+                f'  deleted_at=NULL, {_CLEAR_REVIEW_SQL}'
+                ' WHERE id=?',
+                (a['value'], a['summary'], a['kind'], a['tags'], a['importance'],
+                 a['confidence'], a['source'], now, version, a['expires_at'],
+                 mem_id),
+            )
+            op = 'update'
 
-            # Enqueue an embedding refresh; harmless in Phase 1 (worker absent).
-            _enqueue_embedding(c, mem_id, now)
+        c.execute(
+            'INSERT INTO memory_history ('
+            '  memory_id, version, value, tags, importance, confidence,'
+            '  updated_at, updated_by, op'
+            ') VALUES (?,?,?,?,?,?,?,?,?)',
+            (mem_id, version, a['value'], a['tags'], a['importance'],
+             a['confidence'], now, a['source'] or 'unknown', op),
+        )
 
-            cls._prune_history(c, mem_id)
-            row = c.execute('SELECT * FROM memories WHERE id=?', (mem_id,)).fetchone()
+        # Enqueue an embedding refresh; harmless in Phase 1 (worker absent).
+        _enqueue_embedding(c, mem_id, now)
 
-        return _row_to_dict(row)
+        cls._prune_history(c, mem_id)
+        return mem_id
 
     @classmethod
     def update_partial(
@@ -462,29 +510,32 @@ class MemoryManager:
         now = time.time()
 
         with cls.store().tx() as c:
-            row = c.execute(
-                'SELECT * FROM memories WHERE namespace=? AND key=? AND deleted_at IS NULL',
-                (namespace, key),
-            ).fetchone()
-            if row is None:
-                raise NotFound(f'no memory at {namespace}/{key}')
+            row = cls._live_row(c, namespace, key)
 
+            # New text is new content: it clears the review flag and, unless
+            # the caller set a confidence, restores full trust (#956). A
+            # metadata-only edit (tags, importance...) leaves both alone.
+            value_changed = value is not None and value != row['value']
             new_value = value if value is not None else row['value']
             new_kind = kind if kind is not None else row['kind']
             new_tags = tags if tags is not None else row['tags']
             new_imp = importance if importance is not None else row['importance']
-            new_conf = confidence if confidence is not None else row['confidence']
+            if confidence is not None:
+                new_conf = confidence
+            else:
+                new_conf = 1.0 if value_changed else row['confidence']
             new_exp = expires_at if expires_at is not None else row['expires_at']
             version = int(row['version']) + 1
             # Recompute the derived summary whenever the value changes (#359);
             # leave it untouched on metadata-only edits so we don't churn it.
             new_summary = (_summarize(new_value) if value is not None
                            else _row_summary(row))
+            clear_review = f', {_CLEAR_REVIEW_SQL}' if value_changed else ''
 
             c.execute(
                 'UPDATE memories SET'
                 '  value=?, summary=?, kind=?, tags=?, importance=?, confidence=?,'
-                '  source=?, updated_at=?, version=?, expires_at=?'
+                f'  source=?, updated_at=?, version=?, expires_at=?{clear_review}'
                 ' WHERE id=?',
                 (new_value, new_summary, new_kind, new_tags, new_imp, new_conf,
                  source or row['source'], now, version, new_exp, row['id']),
@@ -506,30 +557,206 @@ class MemoryManager:
     @classmethod
     def soft_delete(cls, *, namespace: str, key: str, source: str = '') -> Dict[str, Any]:
         _validate_ns_key(namespace, key)
-        now = time.time()
         with cls.store().tx() as c:
-            row = c.execute(
-                'SELECT * FROM memories WHERE namespace=? AND key=? AND deleted_at IS NULL',
-                (namespace, key),
-            ).fetchone()
-            if row is None:
-                raise NotFound(f'no memory at {namespace}/{key}')
-            version = int(row['version']) + 1
-            c.execute(
-                'UPDATE memories SET deleted_at=?, updated_at=?, version=? WHERE id=?',
-                (now, now, version, row['id']),
-            )
-            c.execute(
-                'INSERT INTO memory_history ('
-                '  memory_id, version, value, tags, importance, confidence,'
-                '  updated_at, updated_by, op'
-                ') VALUES (?,?,?,?,?,?,?,?,?)',
-                (row['id'], version, row['value'], row['tags'],
-                 row['importance'], row['confidence'],
-                 now, source or 'unknown', 'delete'),
-            )
+            row = cls._live_row(c, namespace, key)
+            cls._soft_delete_tx(c, row, source, time.time())
             updated = c.execute('SELECT * FROM memories WHERE id=?', (row['id'],)).fetchone()
         return _row_to_dict(updated)
+
+    @staticmethod
+    def _live_row(c: sqlite3.Connection, namespace: str, key: str) -> sqlite3.Row:
+        """The live (not soft-deleted) row at namespace/key, or NotFound."""
+        row = c.execute(
+            'SELECT * FROM memories WHERE namespace=? AND key=? AND deleted_at IS NULL',
+            (namespace, key),
+        ).fetchone()
+        if row is None:
+            raise NotFound(f'no memory at {namespace}/{key}')
+        return row
+
+    @staticmethod
+    def _soft_delete_tx(c: sqlite3.Connection, row: sqlite3.Row, source: str,
+                        now: float) -> None:
+        """Tombstone `row` inside the caller's transaction, with a history row."""
+        version = int(row['version']) + 1
+        c.execute(
+            'UPDATE memories SET deleted_at=?, updated_at=?, version=? WHERE id=?',
+            (now, now, version, row['id']),
+        )
+        c.execute(
+            'INSERT INTO memory_history ('
+            '  memory_id, version, value, tags, importance, confidence,'
+            '  updated_at, updated_by, op'
+            ') VALUES (?,?,?,?,?,?,?,?,?)',
+            (row['id'], version, row['value'], row['tags'],
+             row['importance'], row['confidence'],
+             now, source or 'unknown', 'delete'),
+        )
+
+    # ── Feedback, review and supersede (#956) ─────────────────────────────
+
+    @classmethod
+    def feedback(cls, *, namespace: str, key: str, verdict: str,
+                 note: Optional[str] = None, ref_kind: str, ref_id: str
+                 ) -> Dict[str, Any]:
+        """Record an agent's rating of a memory it used, in one transaction:
+
+        - move `confidence` by FEEDBACK_STEPS[verdict], clamped to 0..1;
+        - for `stale`/`wrong`, raise the review flag with the note and who
+          flagged it (the latest report wins);
+        - write a `feedback` trace row (not a ranked use: no access bump).
+
+        `helpful` never clears an open flag: only a person ("Looks right") or
+        new content does. Content and `updated_at` are untouched, so a rating
+        is not an edit. Raises ValidationError or NotFound.
+        """
+        _validate_ns_key(namespace, key)
+        _require(isinstance(verdict, str) and verdict in FEEDBACK_STEPS,
+                 'verdict must be one of: ' + ', '.join(FEEDBACK_STEPS))
+        _require(note is None or isinstance(note, str), 'note must be a string')
+        note = (note or '').strip()
+        _require(len(note) <= REVIEW_NOTE_MAX,
+                 f'note is longer than {REVIEW_NOTE_MAX} characters')
+        now = time.time()
+        with cls.store().tx() as c:
+            row = cls._live_row(c, namespace, key)
+            conf = round(min(1.0, max(0.0, _confidence(dict(row))
+                                      + FEEDBACK_STEPS[verdict])), 4)
+            if verdict in _REVIEW_VERDICTS:
+                c.execute(
+                    'UPDATE memories SET confidence=?, review_verdict=?, '
+                    '  review_note=?, review_at=?, review_by=? WHERE id=?',
+                    (conf, verdict, note or None, now, f'{ref_kind}:{ref_id}',
+                     row['id']),
+                )
+            else:
+                c.execute('UPDATE memories SET confidence=? WHERE id=?',
+                          (conf, row['id']))
+            cls._insert_ref(c, row['id'], ref_kind, ref_id, 'feedback', now)
+            updated = c.execute('SELECT * FROM memories WHERE id=?', (row['id'],)).fetchone()
+        _log(f'feedback {verdict} on {namespace}/{key} from {ref_kind}:{ref_id}; '
+             f'confidence {_confidence(dict(row))} -> {conf}')
+        return _row_to_dict(updated)
+
+    @classmethod
+    def resolve_review(cls, *, namespace: str, key: str, source: str = ''
+                       ) -> Dict[str, Any]:
+        """A person confirmed a flagged memory is still right: clear the flag
+        and restore full trust. Safe to repeat. Raises NotFound."""
+        _validate_ns_key(namespace, key)
+        with cls.store().tx() as c:
+            row = cls._live_row(c, namespace, key)
+            c.execute(f'UPDATE memories SET confidence=1.0, {_CLEAR_REVIEW_SQL} '
+                      'WHERE id=?', (row['id'],))
+            updated = c.execute('SELECT * FROM memories WHERE id=?', (row['id'],)).fetchone()
+        _log(f'review cleared on {namespace}/{key} by {source or "unknown"} '
+             f'(was {row["review_verdict"] or "not flagged"})')
+        return _row_to_dict(updated)
+
+    @staticmethod
+    def parse_supersedes(value: Any) -> Optional[Tuple[str, str]]:
+        """A `supersedes` argument (MCP or HTTP) as (namespace, key); None
+        when absent. An object, not "ns.key": a namespace and a key may both
+        contain dots, so the string form cannot be split reliably. Raises
+        ValidationError."""
+        if value is None:
+            return None
+        _require(isinstance(value, dict)
+                 and isinstance(value.get('namespace'), str)
+                 and isinstance(value.get('key'), str),
+                 'supersedes must be an object: {"namespace": "...", "key": "..."}')
+        return value['namespace'], value['key']
+
+    @classmethod
+    def supersede(
+        cls,
+        *,
+        old_namespace: str,
+        old_key: str,
+        namespace: str,
+        key: str,
+        value: str,
+        kind: str = 'semantic',
+        tags: str = '',
+        importance: float = 0.5,
+        expires_at: Optional[float] = None,
+        source: str = '',
+    ) -> Dict[str, Any]:
+        """Write a memory that replaces another, atomically: upsert the new
+        one, link new -> old as `supersedes`, soft-delete the old one. All
+        three happen or none do.
+
+        Returns the new row plus `superseded: {namespace, key}`. Raises
+        ValidationError (bad arguments, or a memory replacing itself) or
+        NotFound (the old memory is missing or already deleted).
+        """
+        _validate_ns_key(old_namespace, old_key)
+        args = cls._upsert_args(
+            namespace=namespace, key=key, value=value, kind=kind, tags=tags,
+            importance=importance, confidence=1.0, source=source,
+            expires_at=expires_at)
+        _require((old_namespace, old_key) != (namespace, key),
+                 'a memory cannot replace itself')
+        now = time.time()
+        with cls.store().tx() as c:
+            old = c.execute(
+                'SELECT * FROM memories WHERE namespace=? AND key=? '
+                'AND deleted_at IS NULL', (old_namespace, old_key)).fetchone()
+            if old is None:
+                raise NotFound(f'the memory to replace ({old_namespace}/{old_key}) '
+                               'does not exist or was already deleted')
+            new_id = cls._upsert_tx(c, args, now)
+            cls._link_tx(c, new_id, old['id'], SUPERSEDES, 1.0, source, now,
+                         exist_ok=True)
+            cls._soft_delete_tx(c, old, source, now)
+            row = c.execute('SELECT * FROM memories WHERE id=?', (new_id,)).fetchone()
+        _log(f'{namespace}/{key} superseded {old_namespace}/{old_key} '
+             f'(by {source or "unknown"})')
+        out = _row_to_dict(row)
+        out['superseded'] = {'namespace': old_namespace, 'key': old_key}
+        return out
+
+    @classmethod
+    def replaced_by(cls, *, namespace: str, key: str) -> Optional[Dict[str, str]]:
+        """The live memory that superseded namespace/key, as {namespace, key},
+        or None. Only adds a hint to a "not found", so it never raises."""
+        try:
+            _validate_ns_key(namespace, key)
+            with cls.store().conn() as c:
+                row = c.execute(
+                    'SELECT n.namespace, n.key FROM relations r '
+                    '  JOIN memories o ON o.id = r.dst_id '
+                    '  JOIN memories n ON n.id = r.src_id '
+                    ' WHERE r.kind = ? AND o.namespace = ? AND o.key = ? '
+                    '   AND n.deleted_at IS NULL '
+                    ' ORDER BY r.created_at DESC LIMIT 1',
+                    (SUPERSEDES, namespace, key)).fetchone()
+        except Exception as e:
+            _log(f'replaced_by {namespace}/{key} failed: {e}')
+            return None
+        return {'namespace': row['namespace'], 'key': row['key']} if row else None
+
+    @staticmethod
+    def _insert_ref(c: sqlite3.Connection, memory_id: int, ref_kind: str,
+                    ref_id: str, via: str, now: float, *,
+                    hit_rank: Optional[int] = None,
+                    q_hash: Optional[str] = None) -> None:
+        """One trace row inside the caller's transaction. Only _RANKED_VIAS
+        bump access_count / last_accessed_at (#955). `access_kind` stays
+        read/write so rolled-back code reads the row correctly."""
+        c.execute(
+            'INSERT INTO memory_refs (memory_id, ref_kind, ref_id, '
+            '  access_kind, at, via, hit_rank, query_hash) '
+            'VALUES (?,?,?,?,?,?,?,?)',
+            (memory_id, ref_kind, ref_id, 'write' if via == 'write' else 'read',
+             now, via, hit_rank, q_hash),
+        )
+        if via in _RANKED_VIAS:
+            c.execute(
+                'UPDATE memories SET last_accessed_at=?, '
+                '  access_count=access_count+1 WHERE id=?',
+                (now, memory_id),
+            )
 
     @classmethod
     def _prune_history(cls, c: sqlite3.Connection, memory_id: int) -> None:
@@ -568,7 +795,11 @@ class MemoryManager:
         limit: int = 500,
         include_deleted: bool = False,
         namespace_scope: Optional[str] = None,
+        needs_review: bool = False,
     ) -> List[Dict[str, Any]]:
+        """Memories, newest first. `needs_review` keeps only those an agent
+        flagged stale or wrong (#956): a rating does not change updated_at,
+        so a flagged old memory can sit far below the first page."""
         limit = max(1, min(int(limit), 100000))
         if q:
             return cls.search(q=q, namespaces=[namespace] if namespace else None,
@@ -576,6 +807,8 @@ class MemoryManager:
                               namespace_scope=namespace_scope)
         clauses = []
         params: List[Any] = []
+        if needs_review:
+            clauses.append('review_verdict IS NOT NULL')
         if not include_deleted:
             clauses.append('deleted_at IS NULL')
             clauses.append('(expires_at IS NULL OR expires_at > ?)')
@@ -886,7 +1119,8 @@ class MemoryManager:
         if last_acc:
             acc_days = max(0.0, (now - float(last_acc)) / 86400.0)
             recency = max(recency, 1.0 / (1.0 + acc_days / 14.0))
-        return 0.55 * rrf_norm + 0.27 * importance + 0.18 * recency
+        # Scaled by confidence (#956): a memory agents flagged ranks lower.
+        return (0.55 * rrf_norm + 0.27 * importance + 0.18 * recency) * _confidence(row)
 
     @staticmethod
     def _search_like(c, q, namespaces, kinds, limit, *,
@@ -927,8 +1161,9 @@ class MemoryManager:
         if last_acc:
             acc_days = max(0.0, (now - float(last_acc)) / 86400.0)
             recency = max(recency, 1.0 / (1.0 + acc_days / 14.0))
-        # Weighted sum (phase-1 mix tuned conservatively).
-        return 0.45 * fts + 0.30 * importance + 0.25 * recency
+        # Weighted sum (phase-1 mix tuned conservatively), scaled by
+        # confidence (#956) so a memory agents flagged ranks lower.
+        return (0.45 * fts + 0.30 * importance + 0.25 * recency) * _confidence(row)
 
     # ── Auto-injection helper ─────────────────────────────────────────────
 
@@ -970,13 +1205,18 @@ class MemoryManager:
             own_clause, own_params = _ns_root_clause(namespace_scope)
             rank = (f'CASE WHEN {own_clause} THEN 0 ELSE 1 END, '
                     if own_clause else '')
+            # Weighed by confidence like the scored path (#956); a memory at
+            # zero confidence scores 0 there and never passes min_score, so it
+            # is left out here too.
             with cls.store().conn() as c:
                 rows = c.execute(
                     "SELECT * FROM memories WHERE deleted_at IS NULL "
                     " AND (expires_at IS NULL OR expires_at > ?) "
                     " AND kind IN ('preference','procedural')"
+                    " AND confidence > 0"
                     f"{extra}"
-                    f" ORDER BY {rank}importance DESC, updated_at DESC LIMIT ?",
+                    f" ORDER BY {rank}importance * confidence DESC, "
+                    "updated_at DESC LIMIT ?",
                     (time.time(), *scope_params, *own_params, k * 2),
                 ).fetchall()
             results = [_row_to_dict(r) for r in rows]
@@ -1008,10 +1248,16 @@ class MemoryManager:
         for m in memories:
             tags = m.get('tags') or ''
             tag_part = f' (tags: {tags})' if tags else ''
+            # Set by stale_refs.annotate (#956) when the memory names files
+            # that are gone, so the agent knows to check before relying on it.
+            stale = m.get('stale_refs') or []
+            stale_part = (f" (warning: names missing files: {', '.join(stale)})"
+                          if stale else '')
             # Inject the write-time summary when the entry has one (#359) so a
             # long memory arrives condensed rather than sliced mid-sentence.
             lines.append(
                 f"- [{m['namespace']}.{m['key']}] {injection_text(m)}{tag_part}"
+                f"{stale_part}"
             )
         return (
             "<workspace_memories>\n"
@@ -1052,17 +1298,30 @@ class MemoryManager:
                 raise NotFound(f'src {src_namespace}/{src_key}')
             if not dst:
                 raise NotFound(f'dst {dst_namespace}/{dst_key}')
-            try:
-                cur = c.execute(
-                    'INSERT INTO relations (src_id, dst_id, kind, weight, '
-                    '  created_at, created_by) VALUES (?,?,?,?,?,?)',
-                    (src['id'], dst['id'], kind, weight, now, created_by or 'unknown'),
-                )
-                rel_id = cur.lastrowid
-            except sqlite3.IntegrityError:
-                raise Conflict(f'relation already exists') from None
+            rel_id = cls._link_tx(c, src['id'], dst['id'], kind, weight,
+                                  created_by, now)
             row = c.execute('SELECT * FROM relations WHERE id=?', (rel_id,)).fetchone()
         return dict(row)
+
+    @staticmethod
+    def _link_tx(c: sqlite3.Connection, src_id: int, dst_id: int, kind: str,
+                 weight: float, created_by: str, now: float, *,
+                 exist_ok: bool = False) -> Optional[int]:
+        """Insert one relation inside the caller's transaction; returns its
+        id. An existing (src, dst, kind) edge raises Conflict, or returns None
+        with `exist_ok`. A failed INSERT aborts only its own statement, so the
+        caller's transaction carries on."""
+        try:
+            cur = c.execute(
+                'INSERT INTO relations (src_id, dst_id, kind, weight, '
+                '  created_at, created_by) VALUES (?,?,?,?,?,?)',
+                (src_id, dst_id, kind, weight, now, created_by or 'unknown'),
+            )
+            return cur.lastrowid
+        except sqlite3.IntegrityError:
+            if exist_ok:
+                return None
+            raise Conflict('relation already exists') from None
 
     @classmethod
     def unlink(
@@ -1106,6 +1365,10 @@ class MemoryManager:
         ('out' = this memory is the src, 'in' = it's the dst), and the other
         endpoint's (namespace, key). Only 'out' relations are removable via
         unlink_by_id (it is scoped to the src), which the dashboard reflects.
+
+        Edges to a deleted memory are hidden, except `supersedes` (#956): the
+        memory a newer one replaced is deleted by design, and "Replaces X"
+        is the whole point of the link. `other_deleted` marks those.
         """
         _validate_ns_key(namespace, key)
         limit = max(1, min(int(limit), 1000))
@@ -1119,15 +1382,17 @@ class MemoryManager:
             rows = c.execute(
                 "SELECT r.id, r.kind, r.weight, r.created_at, "
                 "       CASE WHEN r.src_id=? THEN 'out' ELSE 'in' END AS direction, "
-                "       o.namespace AS other_namespace, o.key AS other_key "
+                "       o.namespace AS other_namespace, o.key AS other_key, "
+                "       o.deleted_at IS NOT NULL AS other_deleted "
                 "FROM relations r "
                 "JOIN memories o ON o.id = "
                 "     CASE WHEN r.src_id=? THEN r.dst_id ELSE r.src_id END "
-                "WHERE (r.src_id=? OR r.dst_id=?) AND o.deleted_at IS NULL "
+                "WHERE (r.src_id=? OR r.dst_id=?) "
+                "  AND (o.deleted_at IS NULL OR r.kind = ?) "
                 "ORDER BY direction, o.namespace, o.key LIMIT ?",
-                (mid, mid, mid, mid, limit),
+                (mid, mid, mid, mid, SUPERSEDES, limit),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [{**dict(r), 'other_deleted': bool(r['other_deleted'])} for r in rows]
 
     @classmethod
     def unlink_by_id(cls, *, relation_id: int, namespace: str, key: str) -> int:
@@ -1215,7 +1480,6 @@ class MemoryManager:
         if via not in VIAS:
             _log(f'log_refs: unknown via {via!r} from {ref_kind}:{ref_id}; dropped')
             return
-        access_kind = 'write' if via == 'write' else 'read'
         is_hit = via == 'search_hit'
         pairs: List[Tuple[str, str]] = []
         try:
@@ -1232,19 +1496,9 @@ class MemoryManager:
                     ).fetchone()
                     if row is None:
                         continue
-                    c.execute(
-                        'INSERT INTO memory_refs (memory_id, ref_kind, ref_id, '
-                        '  access_kind, at, via, hit_rank, query_hash) '
-                        'VALUES (?,?,?,?,?,?,?,?)',
-                        (row['id'], ref_kind, ref_id, access_kind, now, via,
-                         pos if is_hit else None, q_hash),
-                    )
-                    if via in _RANKED_VIAS:
-                        c.execute(
-                            'UPDATE memories SET last_accessed_at=?, '
-                            '  access_count=access_count+1 WHERE id=?',
-                            (now, row['id']),
-                        )
+                    cls._insert_ref(c, row['id'], ref_kind, ref_id, via, now,
+                                    hit_rank=pos if is_hit else None,
+                                    q_hash=q_hash)
         except Exception as e:
             _log(f'log_refs failed ({via} {ref_kind}:{ref_id}, '
                  f'{len(pairs)} memories): {e}')
@@ -1408,33 +1662,47 @@ class MemoryManager:
     @classmethod
     def purge_deleted(cls, *, older_than_days: Optional[float] = None,
                       vacuum: bool = True) -> Dict[str, Any]:
-        """Hard-delete soft-deleted memories and reclaim space.
+        """Hard-delete soft-deleted and expired memories and reclaim space.
 
         Without GC the store only grows: `soft_delete` tombstones rows
-        forever. This permanently removes rows whose `deleted_at` is set (and,
-        if `older_than_days` is given, older than that cutoff). Child rows
-        (history, refs, embeddings, relations, pending) cascade via the
-        schema's ON DELETE CASCADE; the vec_memories virtual table has no FK
-        so its rows are deleted explicitly first. Orphaned `embeddings_pending`
-        rows are also pruned. A `VACUUM` then returns freed pages to the OS.
+        forever, and a memory past its `expires_at` is hidden from every read
+        but never removed. This permanently removes rows whose `deleted_at`
+        is set, and (#956) rows whose `expires_at` has passed; with
+        `older_than_days`, only those deleted or expired before that cutoff.
+        Child rows (history, refs, embeddings, relations, pending) cascade via
+        the schema's ON DELETE CASCADE; the vec_memories virtual table has no
+        FK so its rows are deleted explicitly first. Orphaned
+        `embeddings_pending` rows are also pruned. A `VACUUM` then returns
+        freed pages to the OS.
 
-        Returns counts + bytes reclaimed. Idempotent: a second call with
-        nothing to purge is a cheap no-op (VACUUM still runs unless skipped).
+        Returns counts + bytes reclaimed: `purged_memories` is every row
+        removed, `purged_expired` the live-but-expired ones among them.
+        Idempotent: a second call with nothing to purge is a cheap no-op
+        (VACUUM still runs unless skipped).
         """
-        cutoff = None
+        now = time.time()
+        cutoff = now
         if older_than_days is not None:
-            cutoff = time.time() - float(older_than_days) * 86400.0
+            cutoff = now - float(older_than_days) * 86400.0
 
         size_before = cls._db_size()
-        del_clause = 'deleted_at IS NOT NULL'
+        deleted_clause = 'deleted_at IS NOT NULL'
         params: List[Any] = []
-        if cutoff is not None:
-            del_clause += ' AND deleted_at < ?'
+        if older_than_days is not None:
+            deleted_clause += ' AND deleted_at < ?'
             params.append(cutoff)
+        expired_clause = 'deleted_at IS NULL AND expires_at IS NOT NULL AND expires_at < ?'
+        params.append(cutoff)
+        del_clause = f'({deleted_clause}) OR ({expired_clause})'
 
         with cls.store().tx() as c:
-            victims = [int(r['id']) for r in c.execute(
-                f'SELECT id FROM memories WHERE {del_clause}', params).fetchall()]
+            victims = []
+            purged_expired = 0
+            for r in c.execute(
+                    f'SELECT id, deleted_at IS NULL AS expired_only '
+                    f'FROM memories WHERE {del_clause}', params).fetchall():
+                victims.append(int(r['id']))
+                purged_expired += int(r['expired_only'])
             # Drop vectors for these memories first (no FK on the vec0 table).
             if victims:
                 emb_ids = [int(r['id']) for r in c.execute(
@@ -1456,6 +1724,7 @@ class MemoryManager:
         size_after = cls._db_size()
         return {
             'purged_memories': purged,
+            'purged_expired': purged_expired,
             'pruned_pending': pruned_pending,
             'bytes_reclaimed': max(0, size_before - size_after),
             'db_size_bytes': size_after,

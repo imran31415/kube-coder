@@ -28,6 +28,18 @@ describe('MemoriesUsed', () => {
     expect(document.body.textContent).not.toMatch(/inject|recall|search_hit|via/);
   });
 
+  it('lists a memory the agent only rated under "Rated" (#956)', async () => {
+    render(<MemoriesUsed load={async () => trace(
+      mem('deploy', 'recall', { uses: { recall: 1, feedback: 1 } }),
+      mem('stale_note', 'feedback'),
+    )} />);
+    await screen.findByText('Rated');
+    const labels = [...document.querySelectorAll('.mu-label')].map((n) => n.textContent);
+    expect(labels).toEqual(['Looked up', 'Rated']);
+    expect(screen.getByRole('link', { name: 'stale_note' })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/feedback/);
+  });
+
   it('keeps search hits behind one toggle', async () => {
     render(<MemoriesUsed load={async () => trace(
       mem('deploy', 'recall'), mem('a', 'search_hit'), mem('b', 'search_hit'),

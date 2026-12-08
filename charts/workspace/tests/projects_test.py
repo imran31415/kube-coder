@@ -269,12 +269,64 @@ class BriefTests(ProjectsManagerBase):
             _mem('project.other', 'x', 'not mine', tags=['goal']),
         ]
         with self._patch_memory(rows):
-            goals, decisions, others = PM._project_memories('project.kc')
+            goals, decisions, failures, others = PM._project_memories('project.kc')
         self.assertEqual([g['key'] for g in goals], ['g1'])
         self.assertEqual([d['key'] for d in decisions], ['d1'])
+        self.assertEqual(failures, [])
         self.assertEqual([o['key'] for o in others], ['note'])
         # secret excluded, other-namespace excluded
         self.assertNotIn('sekret', [g['key'] for g in goals])
+
+    def test_known_failures_split_out_with_shared_ones(self):
+        """#956: a project's failures (tag or `.failures` namespace) and the
+        workspace-wide `user.failures` ones go to their own list; other
+        `user.*` memories and other projects' failures stay out."""
+        rows = [
+            _mem('project.kc.failures', 'gh-401', 'Symptom: push 401',
+                 importance=0.7),
+            _mem('project.kc', 'flaky', 'Symptom: test hangs', tags=['failure']),
+            _mem('user.failures', 'token', 'Symptom: token expired',
+                 importance=0.9),
+            _mem('user.failures.ci', 'runner', 'Symptom: runner offline',
+                 importance=0.1),
+            _mem('user.preferences', 'editor', 'vim'),
+            _mem('project.other.failures', 'x', 'Symptom: not mine'),
+            _mem('project.kc.failures', 'hidden', 'Symptom: s', tags=['secret']),
+        ]
+        with self._patch_memory(rows):
+            goals, decisions, failures, others = PM._project_memories('project.kc')
+        self.assertEqual([f['key'] for f in failures],
+                         ['token', 'gh-401', 'flaky', 'runner'])
+        self.assertEqual(goals + decisions + others, [])
+
+    def test_brief_lists_known_failures_after_decisions(self):
+        PM.create({'id': 'kc', 'workdirs': ['/home/dev/kc']})
+        rows = [
+            _mem('project.kc', 'd1', 'decision one', tags=['decision']),
+            _mem('project.kc', 'm1', 'plain memory'),
+            _mem('project.kc.failures', 'gh-401',
+                 'Symptom: git push gets 401\nCause: stale token\nFix: re-login'),
+            _mem('project.kc.failures', 'no-symptom', 'first line only\nmore'),
+        ]
+        with self._patch_memory(rows):
+            brief = PM.brief('kc')
+        self.assertEqual(brief['counts']['failures'], 2)
+        self.assertEqual(len(brief['failures']), 2)
+        md = brief['brief_markdown']
+        self.assertIn('## Known failures (2)', md)
+        self.assertIn('- git push gets 401', md)
+        self.assertIn('- first line only', md)
+        self.assertNotIn('Cause: stale token', md)
+        self.assertLess(md.index('## Decisions'), md.index('## Known failures'))
+        self.assertLess(md.index('## Known failures'), md.index('## Memories'))
+
+    def test_brief_without_failures_has_no_failures_heading(self):
+        PM.create({'id': 'kc', 'workdirs': ['/home/dev/kc']})
+        with self._patch_memory([_mem('project.kc', 'm1', 'plain')]):
+            brief = PM.brief('kc')
+        self.assertEqual(brief['failures'], [])
+        self.assertEqual(brief['counts']['failures'], 0)
+        self.assertNotIn('Known failures', brief['brief_markdown'])
 
     def test_brief_aggregates_tasks_and_memory(self):
         PM.create({'id': 'kc', 'name': 'KC',

@@ -84,7 +84,22 @@ The Memory tab has three views per entry:
 - **Value** — the current row.
 - **History** — every prior version with timestamp.
 - **Relations** — link entries to each other (e.g. *parent_of*,
-  *contradicts*).
+  *contradicts*). A *supersedes* link reads "Replaces …" / "Replaced by …":
+  a newer memory took the old one's place.
+
+## When a memory is wrong
+
+Agents rate the memories they use. One they report **wrong** or **stale**
+ranks lower and shows under **Needs review** in the Memory tab, with who
+reported it and why. So does a memory that names a file which no longer
+exists. Open it and either press **Looks right** (it is still true) or
+**Edit** it (fix the fact); both clear the report.
+
+Recurring environment problems (an expired token, a flaky check) are
+**known failures**: memories under `project.<id>.failures` or
+`user.failures`, written as `Symptom:` / `Cause:` / `Fix:`. Every project
+brief lists them, and a failed Build in Mission Control offers **Save as
+known failure**.
 
 ## From Claude
 
