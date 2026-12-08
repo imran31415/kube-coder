@@ -39,8 +39,28 @@ import json
 import re
 import sys
 
+import approval_auth
 import handlers
 from handlers.routing import RouteTable
+
+#: A Build or chat id, the only shape a context header or a stored ref may
+#: carry before it is used to look anything up on disk (#955).
+_REF_ID_RE = re.compile(r'[A-Za-z0-9_-]{1,64}')
+
+
+def _thread_meta(thread_id):
+    """A chat's meta, or None when chats are unavailable or it doesn't exist.
+    The caller has already checked `thread_id` against _REF_ID_RE."""
+    server = handlers.server
+    if not getattr(server, '_HYPERVISOR_AVAILABLE', False):
+        return None
+    session = server.HypervisorSession.get(thread_id)
+    return session.read_meta() if session is not None else None
+
+
+def _clip(text, limit):
+    flat = ' '.join(str(text or '').split())
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + '…'
 
 
 class MemoryRoutes:
@@ -76,17 +96,99 @@ class MemoryRoutes:
         legacy_log('workspace', f'[memory] internal error: {e}', file=sys.stderr)
         self.send_json({'error': str(e), 'code': 'internal'}, 500)
 
+    # --- Access trace (#955) ---------------------------------------------
+    # Who used a memory, and how. Agents reach this API from a Build or a
+    # chat; a person reaches it from the dashboard. Only an agent's lookups
+    # and what it was handed count as use (memory/manager.py, log_refs).
+
+    def _memory_caller(self):
+        """('task', id) or ('thread', id) for an agent calling from a Build or
+        chat, else None (a person, or a client with no context).
+
+        A chat's runner context is verified server-side. The task and thread
+        headers count only with a valid bearer token (its holder already has
+        the whole API, so this labels the trace and grants nothing) and only
+        when they name a Build or chat that exists. Never raises.
+        """
+        try:
+            thread_id = approval_auth.runner_thread(self.headers)
+            if thread_id:
+                return 'thread', thread_id
+            auth = self.headers.get('Authorization', '')
+            if not (auth.startswith('Bearer ') and
+                    handlers.server.ClaudeTaskManager.verify_token(auth[7:].strip())):
+                return None
+            task_id = (self.headers.get('X-KC-Task-Id') or '').strip()
+            if (_REF_ID_RE.fullmatch(task_id)
+                    and handlers.server.ClaudeTaskManager.read_meta(task_id) is not None):
+                return 'task', task_id
+            thread_id = (self.headers.get('X-KC-Hypervisor-Thread') or '').strip()
+            if _REF_ID_RE.fullmatch(thread_id) and _thread_meta(thread_id) is not None:
+                return 'thread', thread_id
+        except Exception as e:
+            legacy_log('workspace', f'[memory] resolving the caller failed: {e}',
+                       file=sys.stderr)
+        return None
+
+    def _person_ref(self):
+        """(ref_kind, ref_id) for a person or client with no Build/chat."""
+        kind, _, ident = self._memory_actor().partition(':')
+        if kind == 'api':
+            return 'api', ident or 'unknown'
+        return 'dashboard', ident or 'browser'
+
+    @staticmethod
+    def _ref_label(ref_kind, ref_id):
+        """(label, linkable) for who used a memory: `linkable` when it is a
+        Build or chat that still exists, so the page can link to it.
+        Never raises."""
+        try:
+            if ref_kind == 'task' and _REF_ID_RE.fullmatch(ref_id):
+                meta = handlers.server.ClaudeTaskManager.read_meta(ref_id)
+                if meta is None:
+                    return 'Deleted build', False
+                return ((meta.get('name') or '').strip()
+                        or _clip(meta.get('prompt'), 60) or 'Build'), True
+            if ref_kind == 'thread' and _REF_ID_RE.fullmatch(ref_id):
+                meta = _thread_meta(ref_id)
+                if meta is None or meta.get('deleted_at'):
+                    return 'Deleted chat', False
+                return (meta.get('title') or '').strip() or 'Chat', True
+            if ref_kind == 'dashboard':
+                return 'Dashboard', False
+            if ref_kind == 'api':
+                return ('Unknown session' if ref_id == 'unknown' else 'API client'), False
+        except Exception as e:
+            legacy_log('workspace', f'[memory] label for {ref_kind}:{ref_id} failed: {e}',
+                       file=sys.stderr)
+        return 'Unknown session', False
+
+    def send_memory_trace(self, ref_kind, ref_id):
+        """Body of GET …/{id}/memory for a Build or chat the caller has
+        already found: the memories it used, grouped by the client."""
+        if self._memory_unavailable():
+            return
+        try:
+            rows = handlers.server.MemoryManager.trace(ref_kind=ref_kind, ref_id=ref_id)
+        except Exception as e:
+            legacy_log('workspace', f'[memory] trace {ref_kind}:{ref_id} failed: {e}',
+                       file=sys.stderr)
+            self.send_json({'error': "Couldn't load memories.", 'code': 'internal'}, 500)
+            return
+        self.send_json({'memories': rows, 'total': len(rows)})
+
     def handle_memory_list(self, query):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
         if self._memory_unavailable():
             return
+        q = (query.get('q') or [None])[0]
         try:
             rows = handlers.server.MemoryManager.list(
                 namespace=(query.get('namespace') or [None])[0],
                 kind=(query.get('kind') or [None])[0],
-                q=(query.get('q') or [None])[0],
+                q=q,
                 limit=int((query.get('limit') or ['500'])[0]),
                 # Namespace-scoped retrieval (#359): confines results to one
                 # namespace root and everything nested under it, so a
@@ -97,6 +199,14 @@ class MemoryRoutes:
             )
         except Exception as e:
             self._memory_error(e); return
+        # An agent's search (the dashboard MCP's search_memory) is recorded as
+        # hits against its Build or chat (#955). A hit is not a use, so this
+        # never moves ranking. The SPA filters client-side and never sends q.
+        caller = self._memory_caller() if q else None
+        if caller:
+            handlers.server.MemoryManager.log_refs(
+                ref_kind=caller[0], ref_id=caller[1], via='search_hit',
+                keys=[(r['namespace'], r['key']) for r in rows[:5]], query=q)
         self.send_json({'memories': rows, 'count': len(rows)})
 
     def handle_memory_get(self, namespace, key):
@@ -112,18 +222,12 @@ class MemoryRoutes:
         if row is None:
             self.send_json({'error': 'not found', 'code': 'not_found'}, 404)
             return
-        # Log read access.
-        try:
-            actor = self._memory_actor()
-            kind = actor.split(':', 1)[0]
-            ident = actor.split(':', 1)[1] if ':' in actor else actor
-            handlers.server.MemoryManager.log_ref(
-                namespace=namespace, key=key,
-                ref_kind=kind if kind in ('dashboard', 'api', 'cron', 'task') else 'api',
-                ref_id=ident, access_kind='read',
-            )
-        except Exception:
-            pass
+        # Someone opened it (#955): logged as a view, which never changes its
+        # ranking or its "used N times" count.
+        ref_kind, ref_id = self._person_ref()
+        handlers.server.MemoryManager.log_ref(
+            namespace=namespace, key=key, ref_kind=ref_kind, ref_id=ref_id,
+            via='view')
         self.send_json({'memory': row})
 
     def handle_memory_history(self, namespace, key):
@@ -146,9 +250,15 @@ class MemoryRoutes:
             return
         try:
             rows = handlers.server.MemoryManager.refs(namespace=namespace, key=key)
+            used_by = handlers.server.MemoryManager.used_by(namespace=namespace, key=key)
         except Exception as e:
             self._memory_error(e); return
-        self.send_json({'refs': rows, 'count': len(rows)})
+        # `by_ref` (#955): one entry per Build, chat or client, with a label,
+        # for the memory's "Used by" tab. `refs` keeps its raw shape.
+        for entry in used_by:
+            entry['label'], entry['linkable'] = self._ref_label(
+                entry['ref_kind'], entry['ref_id'])
+        self.send_json({'refs': rows, 'count': len(rows), 'by_ref': used_by})
 
     def handle_memory_relations(self, namespace, key):
         """GET /api/memory/{ns}/{key}/relations — the memory's graph edges with
@@ -245,17 +355,11 @@ class MemoryRoutes:
             )
         except Exception as e:
             self._memory_error(e); return
-        try:
-            actor = self._memory_actor()
-            kind = actor.split(':', 1)[0]
-            ident = actor.split(':', 1)[1] if ':' in actor else actor
-            handlers.server.MemoryManager.log_ref(
-                namespace=row['namespace'], key=row['key'],
-                ref_kind=kind if kind in ('dashboard', 'api') else 'api',
-                ref_id=ident, access_kind='write',
-            )
-        except Exception:
-            pass
+        # A save: attributed to the agent's Build or chat when there is one.
+        ref_kind, ref_id = self._memory_caller() or self._person_ref()
+        handlers.server.MemoryManager.log_ref(
+            namespace=row['namespace'], key=row['key'], ref_kind=ref_kind,
+            ref_id=ref_id, via='write')
         handlers.server.EventBroker.publish('memory.changed', {
             'op': 'upsert', 'namespace': row['namespace'], 'key': row['key'],
         })

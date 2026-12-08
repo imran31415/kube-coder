@@ -5,7 +5,8 @@ import { serverMode } from '../store/server-mode';
 import { navigate, ROUTES, navGroupFor, navLabel } from '../store/router';
 import { tasks, selectTask } from '../store/tasks';
 import { sheetOpen } from '../store/ui';
-import { memories, selectMemory, loadSelected } from '../store/memory';
+import { memories, selectMemory } from '../store/memory';
+import { memoryHref } from '../api/memory';
 import { triggers, fire } from '../store/triggers';
 import { flatPages, loadManifest, manifest } from '../store/docs';
 import { useEscape } from '../hooks/useEscape';
@@ -133,10 +134,11 @@ function dataEntries(isMobile: boolean): PaletteEntry[] {
       icon: 'memory',
       match: `memory ${m.namespace} ${m.key} ${m.value ?? ''}`.toLowerCase(),
       onSelect: () => {
-        navigate('/memory');
+        // Show the row at once; the Memory tab's deep link loads the full
+        // record (one fetch, so one "opened" in its Used by tab, #955) and
+        // opens the sheet on a phone.
         selectMemory(m);
-        void loadSelected(m.namespace, m.key);
-        if (isMobile) sheetOpen.value = 'memory-detail';
+        navigate(memoryHref(m.namespace, m.key));
       },
     });
   }

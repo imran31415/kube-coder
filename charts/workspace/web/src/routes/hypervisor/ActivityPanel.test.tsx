@@ -84,6 +84,19 @@ describe('ActivityPanel for Builds (#950)', () => {
     expect(screen.getByText('1 error')).toBeInTheDocument();
   });
 
+  it('has no "Memories used" section (a Build shows it on its Info tab)', async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true, status: 200, headers: { get: () => 'application/json' },
+      json: async () => ({ timeline: [], counts: {} }),
+    })) as unknown as typeof fetch;
+    render(<ActivityPanel taskId="t1" running={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /Activity/ }));
+    await screen.findByText('No tool activity yet.');
+    expect(screen.queryByText('Memories used')).toBeNull();
+    expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+      .some(([u]) => String(u).includes('/memory'))).toBe(false);
+  });
+
   it('reports unavailable coverage honestly for non-Claude Builds', async () => {
     globalThis.fetch = vi.fn(async () => ({
       ok: true,
@@ -121,5 +134,37 @@ describe('ActivityPanel for Builds (#950)', () => {
     await waitFor(() => {
       expect(screen.getByText('Tool trace unavailable for this assistant.')).toBeInTheDocument();
     });
+  });
+});
+
+describe('ActivityPanel for chats: Memories used (#955)', () => {
+  const chatFetch = (memories: unknown[]) => vi.fn(async (url: RequestInfo | URL) => ({
+    ok: true, status: 200, headers: { get: () => 'application/json' },
+    json: async () => (String(url).includes('/api/hypervisor/threads/c-1/memory')
+      ? { memories, total: memories.length }
+      : { thread: {}, timeline: [], counts: {}, runner_log: '' }),
+  })) as unknown as typeof fetch;
+
+  it('lists what the chat was given or looked up, with links', async () => {
+    globalThis.fetch = chatFetch([
+      { namespace: 'project.kc', key: 'goal-1', via: 'inject', uses: { inject: 1 },
+        last_at: 1, deleted: false },
+    ]);
+    render(<ActivityPanel threadId="c-1" running={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /Activity/ }));
+    expect(await screen.findByText('Memories used')).toBeInTheDocument();
+    expect(screen.getByText('Given at start')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'goal-1' }).getAttribute('href'))
+      .toContain('/memory?namespace=project.kc&key=goal-1');
+  });
+
+  it('stays out of the way when the chat used none', async () => {
+    globalThis.fetch = chatFetch([]);
+    render(<ActivityPanel threadId="c-1" running={false} />);
+    fireEvent.click(screen.getByRole('button', { name: /Activity/ }));
+    await screen.findByText('No tool activity yet.');
+    await waitFor(() => expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mock.calls.some(([u]) => String(u).includes('/memory'))).toBe(true));
+    expect(screen.queryByText('Memories used')).toBeNull();
   });
 });

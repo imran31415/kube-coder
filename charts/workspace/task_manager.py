@@ -1704,16 +1704,12 @@ class ClaudeTaskManager:
                     meta, ProjectsManager.get_project)[0]))
             f.write(prompt)
 
-        # Log read-access for every auto-injected memory (best-effort).
+        # Record what this Build was handed up front (#955). One transaction;
+        # log_refs logs its own failures and never raises.
         if injected_memories and _MEMORY_AVAILABLE:
-            for m in injected_memories:
-                try:
-                    MemoryManager.log_ref(
-                        namespace=m['namespace'], key=m['key'],
-                        ref_kind='task', ref_id=task_id, access_kind='read',
-                    )
-                except Exception:
-                    pass
+            MemoryManager.log_refs(
+                ref_kind='task', ref_id=task_id, via='inject',
+                keys=[(m['namespace'], m['key']) for m in injected_memories])
 
         # Launch the interactive assistant CLI in a tmux session. We export
         # KC_TASK_ID into the session env so the MCP memory server (spawned

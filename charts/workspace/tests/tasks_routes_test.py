@@ -48,6 +48,7 @@ _HOISTED_OVER = (
     ('GET', '/api/hypervisor/health'),
     ('GET', '/api/hypervisor/threads/th1'),
     ('GET', '/api/hypervisor/threads/th1/activity'),
+    ('GET', '/api/hypervisor/threads/th1/memory'),
     ('GET', '/api/hypervisor/threads/th1/watchers'),
     ('GET', '/api/workspace/dirs'),
     ('GET', '/api/gateway/whatsapp/webhook'),
@@ -148,6 +149,7 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                 ('/api/claude/tasks/t1', 'handle_claude_get_task'),
                 ('/api/claude/tasks/t1/output', 'handle_claude_get_output'),
                 ('/api/claude/tasks/t1/activity', 'handle_claude_get_activity'),
+                ('/api/claude/tasks/t1/memory', 'handle_claude_get_memory'),
                 ('/api/claude/tasks/t1/interventions', 'handle_claude_get_interventions'),
                 ('/api/claude/tasks/t1/stream', 'handle_claude_stream_output'),
                 ('/api/worktrees', 'handle_worktrees_list')):
@@ -318,6 +320,7 @@ class TaskEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
         for path in ('/api/claude/tasks', '/api/claude/tasks/t1',
                      '/api/claude/tasks/t1/output',
                      '/api/claude/tasks/t1/interventions',
+                     '/api/claude/tasks/t1/memory',
                      '/api/claude/tasks/t1/worktree',
                      '/api/claude/tasks/t1/worktree/diff',
                      '/api/claude/assistants', '/api/worktrees'):

@@ -2,6 +2,7 @@ import { apiGet, apiPost, apiDelete, authPrefix } from './client';
 import { coerceTaskSummary, coerceTaskDetail, safeArray } from './shape';
 import type { ActivityEntry, ActivityCounts } from './hypervisor';
 import type { PrivilegedOp, TraceSummary } from './mission';
+import { coerceMemoryTrace } from './memory';
 
 /**
  * `terminated` (#792) is NOT a flavour of completed: the pod restarted and
@@ -534,3 +535,8 @@ export const listWorkdirs = () => apiGet<{ dirs: WorkdirOption[] }>('/api/worksp
 /** Structured tool/action trace for a Build in the same shape as thread activity (#950). */
 export const getTaskActivity = (taskId: string) =>
   apiGet<TaskActivity>(`/api/claude/tasks/${encodeURIComponent(taskId)}/activity`);
+
+/** The memories this Build used, and how (#955). */
+export const getTaskMemory = (taskId: string) =>
+  apiGet<unknown>(`/api/claude/tasks/${encodeURIComponent(taskId)}/memory`)
+    .then(coerceMemoryTrace);

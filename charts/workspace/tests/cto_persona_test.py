@@ -125,6 +125,7 @@ class CreateThreadPersonaTest(unittest.TestCase):
              existing=None):
         captured = {}
         fake_session = mock.Mock()
+        fake_session.id = 'th-9'
         fake_session.summary.return_value = {'id': 'x'}
 
         def fake_create(**kw):
@@ -165,6 +166,22 @@ class CreateThreadPersonaTest(unittest.TestCase):
         self.assertEqual(cap['workdir'], '/home/dev/kc')
         sess.send.assert_called_once_with('hi')
         self.assertEqual(self.responses[-1][1], 201)
+
+    def test_the_brief_memories_are_recorded_as_given_at_start(self):
+        # #955: the brief rides the preamble, so the chat was handed these.
+        brief = {'brief_markdown': '# BRIEF',
+                 'goals': [{'namespace': 'project.kc', 'key': 'goal-1'}],
+                 'decisions': [{'namespace': 'project.kc', 'key': 'dec-1'}],
+                 'memories': [{'namespace': 'project.kc', 'key': 'mem-1'}, {'bad': 1}]}
+        with mock.patch.object(server, '_MEMORY_AVAILABLE', True), \
+                mock.patch.object(server.MemoryManager, 'log_refs') as log_refs:
+            self._run({'message': 'hi', 'persona': 'cto', 'project_id': 'kc'},
+                      brief=brief, project={'workdirs': ['/home/dev/kc']})
+            self._run({'message': 'hi'}, brief=brief)          # a plain chat
+        log_refs.assert_called_once_with(
+            ref_kind='thread', ref_id='th-9', via='inject',
+            keys=[('project.kc', 'goal-1'), ('project.kc', 'dec-1'),
+                  ('project.kc', 'mem-1')])
 
     def test_cto_without_project_still_uses_cto_preamble(self):
         cap, _ = self._run({'message': 'hi', 'persona': 'cto'})

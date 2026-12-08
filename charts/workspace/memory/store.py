@@ -49,7 +49,7 @@ def _resolve_db_path(env: Optional[Mapping[str, str]] = None) -> str:
 # for its lifetime. Set the variable before launching the process, not after.
 DB_PATH = _resolve_db_path()
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Width of the vec_memories FLOAT[N] column. Embedding providers must emit
 # (or reduce to) this many dimensions — see memory/embeddings.py. A provider
@@ -212,6 +212,51 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "INSERT INTO _meta(key, value) VALUES('schema_version', '4')"
             " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         )
+
+    if current < 5:
+        _migration_005(conn)
+        conn.execute(
+            "INSERT INTO _meta(key, value) VALUES('schema_version', '5')"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )
+
+
+# Columns migration 005 adds to memory_refs, all nullable so older code's plain
+# INSERT (which names none of them) stays legal after a rollback.
+_REFS_COLUMNS_005 = (
+    ('via', 'TEXT'),          # inject | recall | write | search_hit | view
+    ('hit_rank', 'INTEGER'),  # 1-based position, search_hit rows only
+    ('query_hash', 'TEXT'),   # short hash of the search text, search_hit only
+)
+
+
+def _migration_005(conn: sqlite3.Connection) -> None:
+    """Record HOW a memory was used, per access (#955).
+
+    `memory_refs` said only read/write, so a Build being handed a memory, an
+    agent looking one up, a search listing it and a person opening it in the
+    dashboard were one indistinguishable "read". Three nullable columns fix
+    that; `access_kind` keeps being written as read/write so rolled-back code
+    still reads every row correctly. NULL `via` marks a row written before
+    this migration (or by rolled-back code).
+
+    Purely additive: no index, no constraint (CONTRIBUTING.md, rollback
+    rules). The server and the memory MCP process both run `initialize()`, so
+    the column check happens inside BEGIN IMMEDIATE: the process that loses
+    the race waits, re-reads the columns and adds nothing.
+    """
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        have = {r[1] for r in conn.execute('PRAGMA table_info(memory_refs)')}
+        for name, sql_type in _REFS_COLUMNS_005:
+            if name not in have:
+                conn.execute(f'ALTER TABLE memory_refs ADD COLUMN {name} {sql_type}')
+    except Exception:
+        # Leave the table exactly as it was; the caller sees the real error.
+        if conn.in_transaction:
+            conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
 
 
 def _migration_004(conn: sqlite3.Connection) -> None:

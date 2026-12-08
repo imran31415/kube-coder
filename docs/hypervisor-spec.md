@@ -86,6 +86,7 @@ All behind `check_claude_auth()`.
 | GET | `/api/hypervisor/threads` | list threads |
 | POST | `/api/hypervisor/threads` | create a session + start the first turn |
 | GET | `/api/hypervisor/threads/{id}?since=<seq>` | thread summary + canonical events after `<seq>` |
+| GET | `/api/hypervisor/threads/{id}/memory` | memories this chat used and how (see [persistent-memory](persistent-memory.md#how-memory-use-is-tracked)) |
 | POST | `/api/hypervisor/threads/{id}/messages` | send a chat message (next turn) |
 | DELETE | `/api/hypervisor/threads/{id}` | delete a thread |
 

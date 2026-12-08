@@ -1843,6 +1843,12 @@
   border-top: 1px solid var(--border);
   background: var(--surface-2);
 }
+/* "Memories used" (#955) sits above the timeline, separated by a rule. */
+.hv-ap-body > .mu {
+  padding: var(--size-2) 0 var(--size-3);
+  margin-bottom: var(--size-2);
+  border-bottom: 1px solid var(--border);
+}
 .hv-ap-empty, .hv-ap-err { font-size: var(--text-sm); color: var(--text-subtle); padding: var(--size-2) 0; }
 .hv-ap-err { color: var(--danger); }
 

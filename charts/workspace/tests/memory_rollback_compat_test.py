@@ -152,6 +152,18 @@ LEGACY_WRITES = (
      ') VALUES (?,?,?,?,?)',
      lambda c, run: (_anchor_id(c), 'task', 't-2', 'write', 4.0)),
 
+    # Pre-#955 log_ref: every read bumped the counters, and every log pruned
+    # the memory's ref-log to its newest 200 rows. Verbatim.
+    ('UPDATE memories SET last_accessed_at=?, '
+     '  access_count=access_count+1 WHERE id=?',
+     lambda c, run: (4.0, _anchor_id(c))),
+
+    ('DELETE FROM memory_refs WHERE memory_id=? AND id NOT IN ('
+     '  SELECT id FROM memory_refs WHERE memory_id=? '
+     '  ORDER BY at DESC LIMIT ?'
+     ')',
+     lambda c, run: (_anchor_id(c), _anchor_id(c), 200)),
+
     ('UPDATE memories SET'
      '  value=?, kind=?, tags=?, importance=?, confidence=?,'
      '  source=?, updated_at=?, version=?, expires_at=?, deleted_at=NULL'
@@ -239,6 +251,7 @@ class ExistingMigrationsTests(_ScratchDBTestCase):
         (2, _store._migration_002),
         (3, _store._migration_003),
         (4, _store._migration_004),
+        (5, _store._migration_005),
     )
 
     def test_each_migration_is_rollback_compatible(self):

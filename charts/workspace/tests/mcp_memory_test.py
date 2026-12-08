@@ -12,6 +12,7 @@ Run with:    python3 -m unittest tests.mcp_memory_test
 (from charts/workspace/)
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -33,15 +34,37 @@ from memory.store import MemoryStore  # noqa: E402
 # Pure helpers (no DB)
 # ───────────────────────────────────────────────────────────────────────────
 
+@contextlib.contextmanager
+def _env(**values):
+    """Exactly these Build/chat ids in the environment: the suite itself may
+    run inside a Build or a chat, which sets the real ones. patch.dict
+    restores everything, popped names included, on exit."""
+    with mock.patch.dict(os.environ, values, clear=False):
+        for name in ('KC_TASK_ID', 'KC_HYPERVISOR_THREAD_ID'):
+            if name not in values:
+                os.environ.pop(name, None)
+        yield
+
+
 class ActorTests(unittest.TestCase):
     def test_default_actor(self):
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('KC_TASK_ID', None)
+        with _env():
             self.assertEqual(mcp._actor(), 'mcp:unknown')
+            self.assertEqual(mcp._context(), ('api', 'unknown'))
 
     def test_task_actor(self):
-        with mock.patch.dict(os.environ, {'KC_TASK_ID': 'abc'}, clear=False):
+        with _env(KC_TASK_ID='abc'):
             self.assertEqual(mcp._actor(), 'task:abc')
+
+    def test_chat_actor(self):
+        # #955: a chat turn has no KC_TASK_ID, only its thread id.
+        with _env(KC_HYPERVISOR_THREAD_ID='th-1'):
+            self.assertEqual(mcp._actor(), 'thread:th-1')
+            self.assertEqual(mcp._context(), ('thread', 'th-1'))
+
+    def test_a_build_wins_over_a_chat(self):
+        with _env(KC_TASK_ID='abc', KC_HYPERVISOR_THREAD_ID='th-1'):
+            self.assertEqual(mcp._context(), ('task', 'abc'))
 
 
 class ExpiresAtTests(unittest.TestCase):
@@ -121,6 +144,30 @@ class ToolHandlerTests(McpDBTestCase):
         self.assertIn('results', out)
         self.assertEqual(out['query'], 'alpha')
         self.assertEqual(out['count'], len(out['results']))
+
+    def test_a_chat_recall_is_attributed_to_its_thread(self):
+        # #955 acceptance: not `mcp:unknown`, and it counts as a use.
+        with _env(KC_HYPERVISOR_THREAD_ID='1796-abc'):
+            self.remember(value='hello')
+            mcp._tool_recall({'namespace': 'user.t', 'key': 'k'})
+        refs = MemoryManager.refs(namespace='user.t', key='k')
+        self.assertEqual({(r['ref_kind'], r['ref_id'], r['via']) for r in refs},
+                         {('thread', '1796-abc', 'write'), ('thread', '1796-abc', 'recall')})
+        row = MemoryManager.get(namespace='user.t', key='k')
+        self.assertEqual((row['access_count'], row['source']), (1, 'thread:1796-abc'))
+
+    def test_search_hits_keep_their_rank_and_never_count_as_use(self):
+        with _env(KC_TASK_ID='t-1'):
+            for key in ('a', 'b'):
+                self.remember(key=key, value='alpha apple')
+            mcp._tool_search({'q': 'alpha'})
+        hits = [r for key in ('a', 'b')
+                for r in MemoryManager.refs(namespace='user.t', key=key)
+                if r['via'] == 'search_hit']
+        self.assertEqual(sorted(r['hit_rank'] for r in hits), [1, 2])
+        self.assertTrue(all(r['ref_kind'] == 'task' and r['query_hash'] for r in hits))
+        for key in ('a', 'b'):
+            self.assertEqual(MemoryManager.get(namespace='user.t', key=key)['access_count'], 0)
 
     def test_list_returns_envelope(self):
         self.remember(key='a')

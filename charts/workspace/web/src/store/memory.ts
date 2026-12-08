@@ -17,6 +17,7 @@ import {
   type MemoryExport,
   type MemoryImportMode,
 } from '../api/memory';
+import { ApiError } from '../api/client';
 import { pushToast } from './ui';
 
 export const memories = signal<MemoryRecord[]>([]);
@@ -89,7 +90,13 @@ export async function loadSelected(ns: string, key: string): Promise<void> {
     }
   } catch (err) {
     if (token !== _selectedLoadToken) return;
-    pushToast(err instanceof Error ? err.message : 'Memory load failed', { kind: 'danger' });
+    // A link can outlive its memory (#955 deep links), so say that plainly.
+    const gone = err instanceof ApiError && err.status === 404;
+    pushToast(
+      gone ? 'That memory no longer exists.'
+        : err instanceof Error ? err.message : 'Memory load failed',
+      { kind: 'danger' },
+    );
   } finally {
     if (token === _selectedLoadToken) selectedMemoryLoading.value = false;
   }

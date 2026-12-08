@@ -596,7 +596,9 @@ memory-db-copy: ## Copy the live memory DB to a throwaway path (DEST=<path> opti
 # answer there is global (#762). Tests isolate themselves
 # (tests/live_state.py); these targets are the safety net for one that forgets,
 # pointing $KC_FEED_DIR / $KC_PUSH_DIR / $KC_TRIGGER_RUNS_DIR /
-# $KC_CLAUDE_CONFIG_PATH at a throwaway directory for the run.
+# $KC_CLAUDE_CONFIG_PATH / $KC_MEMORY_DB at a throwaway directory for the run.
+# $KC_MEMORY_DB matters most: a run in a workspace otherwise opens the live
+# memory database and applies any new migration to it (#599, #955).
 python-tests: ## Run server.py unit + integration tests
 	tmp=$$(mktemp -d) && cd charts/workspace && \
 	  KC_FEED_DIR=$$tmp/feed KC_PUSH_DIR=$$tmp/push \
@@ -604,6 +606,7 @@ python-tests: ## Run server.py unit + integration tests
 	  KC_TRIGGER_RUNS_DIR=$$tmp/trigger-runs \
 	  KC_PUBLISH_DIR=$$tmp/publish \
 	  KC_CLAUDE_CONFIG_PATH=$$tmp/claude.json \
+	  KC_MEMORY_DB=$$tmp/memory.db \
 	  python3 -m unittest discover -s tests -p '*_test.py' -v; \
 	  rc=$$?; rm -rf "$$tmp"; exit $$rc
 
@@ -614,6 +617,7 @@ python-coverage: ## Run Python tests with coverage report
 	  KC_TRIGGER_RUNS_DIR=$$tmp/trigger-runs \
 	  KC_PUBLISH_DIR=$$tmp/publish \
 	  KC_CLAUDE_CONFIG_PATH=$$tmp/claude.json \
+	  KC_MEMORY_DB=$$tmp/memory.db \
 	  coverage run -m unittest discover -s tests -p '*_test.py' -v && coverage report && coverage html; \
 	  rc=$$?; rm -rf "$$tmp"; exit $$rc
 

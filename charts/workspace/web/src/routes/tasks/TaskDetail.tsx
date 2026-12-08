@@ -3,6 +3,8 @@ import type { ContextGauge as ContextGaugeData } from '../../api/contextGauge';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import './detail.css';
 import type { TaskDetail as TaskDetailType } from '../../api/tasks';
+import { getTaskMemory } from '../../api/tasks';
+import { MemoriesUsed } from '../../components/MemoriesUsed';
 import { PopoverMenu, PopoverItem, PopoverSection, PopoverDivider } from '../../components/PopoverMenu';
 import { drawerOpen, previewFullscreen } from '../../store/ui';
 import { getSessionSignals } from './sessionSignals';
@@ -392,10 +394,19 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
                 <dd class="mono">{String(t.tmux_session)}</dd>
               </>
             )}
-            {(t.memory_injected?.length ?? 0) > 0 && (
+            {/* Every memory this Build was given, looked up or saved (#955).
+                Re-fetched each time the Info tab opens and when the status
+                changes. A bare terminal has no agent, so nothing to show. */}
+            {t.kind !== 'terminal' && (
               <>
-                <dt title="Memory records spliced into the prompt at task creation">Memory injected</dt>
-                <dd>{t.memory_injected!.map((m) => `${m.namespace}.${m.key}`).join(', ')}</dd>
+                <dt title="Memories this build was given, looked up or saved">Memories</dt>
+                <dd>
+                  <MemoriesUsed
+                    load={() => getTaskMemory(t.task_id)}
+                    reloadKey={`${t.task_id}:${t.status}`}
+                    emptyText="None used"
+                  />
+                </dd>
               </>
             )}
             {t.hook_delivery && (

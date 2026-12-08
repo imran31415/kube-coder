@@ -91,20 +91,21 @@ class HistoryAndRefsTests(ManagerTestCase):
     def test_refs_returns_logged_accesses(self):
         self.mk()
         MemoryManager.log_ref(namespace='user.t', key='k',
-                              ref_kind='task', ref_id='t1', access_kind='read')
+                              ref_kind='task', ref_id='t1', via='recall')
         MemoryManager.log_ref(namespace='user.t', key='k',
-                              ref_kind='api', ref_id='a1', access_kind='write')
+                              ref_kind='api', ref_id='a1', via='write')
         refs = MemoryManager.refs(namespace='user.t', key='k')
         self.assertEqual(len(refs), 2)
-        kinds = {r['access_kind'] for r in refs}
-        self.assertEqual(kinds, {'read', 'write'})
+        # access_kind stays read/write for rolled-back code; via says how (#955).
+        self.assertEqual({(r['access_kind'], r['via']) for r in refs},
+                         {('read', 'recall'), ('write', 'write')})
 
 
 class LogRefTests(ManagerTestCase):
-    def test_read_bumps_access_count_and_last_accessed(self):
+    def test_recall_bumps_access_count_and_last_accessed(self):
         self.mk()
         MemoryManager.log_ref(namespace='user.t', key='k',
-                              ref_kind='task', ref_id='t1', access_kind='read')
+                              ref_kind='task', ref_id='t1', via='recall')
         row = MemoryManager.get(namespace='user.t', key='k')
         self.assertEqual(row['access_count'], 1)
         self.assertIsNotNone(row['last_accessed_at'])
@@ -112,19 +113,19 @@ class LogRefTests(ManagerTestCase):
     def test_write_does_not_bump_access_count(self):
         self.mk()
         MemoryManager.log_ref(namespace='user.t', key='k',
-                              ref_kind='api', ref_id='a', access_kind='write')
+                              ref_kind='api', ref_id='a', via='write')
         self.assertEqual(MemoryManager.get(namespace='user.t', key='k')['access_count'], 0)
 
-    def test_invalid_access_kind_is_noop(self):
+    def test_unknown_via_is_noop(self):
         self.mk()
         MemoryManager.log_ref(namespace='user.t', key='k',
-                              ref_kind='task', ref_id='t', access_kind='delete')
+                              ref_kind='task', ref_id='t', via='read')
         self.assertEqual(MemoryManager.refs(namespace='user.t', key='k'), [])
 
     def test_missing_memory_is_noop(self):
         # Must not raise when the target doesn't exist.
         MemoryManager.log_ref(namespace='ghost', key='x',
-                              ref_kind='task', ref_id='t', access_kind='read')
+                              ref_kind='task', ref_id='t', via='recall')
 
 
 class FormatInjectionBlockTests(unittest.TestCase):

@@ -11,8 +11,10 @@ share the underlying SQLite file via store.py.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sqlite3
+import sys
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -61,8 +63,59 @@ _MAX_TAGS_BYTES = 1024
 # Per-memory history is pruned to this many revisions on each write.
 HISTORY_CAP_PER_MEMORY = 100
 
-# Per-memory ref-log is pruned to this many rows on each write to that memory.
-REFS_CAP_PER_MEMORY = 200
+# ── Access trace (#955) ───────────────────────────────────────────────────
+# How a memory was used. Only `inject` (handed to a Build or chat up front) and
+# `recall` (an agent fetched it by name) count as use: they alone bump
+# `access_count` and `last_accessed_at`, and `last_accessed_at` is what the
+# search ranking reads as recency. A search listing a memory is not a use, and
+# a person opening it in the dashboard must never change its rank.
+VIAS = ('inject', 'recall', 'write', 'search_hit', 'view')
+_RANKED_VIAS = frozenset({'inject', 'recall'})
+
+# Order a memory is listed under when one Build used it several ways. `read`
+# is a row written before #955 (no `via`), which can't be told apart.
+_VIA_ORDER = ('inject', 'recall', 'write', 'read', 'search_hit', 'view')
+
+# Trace rows are kept this long. A Build or chat active within the window
+# keeps all of its rows, so a trace never half-vanishes (see prune_refs).
+REFS_RETENTION_DAYS = 90
+
+# The effective `via` of a stored row: legacy rows (NULL via) by access_kind.
+_EFFECTIVE_VIA_SQL = ("COALESCE(r.via, CASE r.access_kind WHEN 'write' "
+                      "THEN 'write' ELSE 'read' END)")
+
+
+def query_hash(q: str) -> str:
+    """Short, stable fingerprint of a search, so hits from the same search
+    group together without storing the (possibly sensitive) text."""
+    norm = ' '.join(str(q or '').lower().split())
+    return hashlib.sha256(norm.encode('utf-8')).hexdigest()[:12]
+
+
+def _log(msg: str) -> None:
+    """One diagnostic line on stderr. Never stdout: in the memory MCP process
+    stdout is the JSON-RPC channel."""
+    try:
+        print(f'[memory] {msg}', file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
+def _fold_uses(rows: Iterable[Any], key_of) -> List[Dict[str, Any]]:
+    """Fold (key, ev, times, last_at) rows into one entry per key with a
+    `uses` map and the leading `via` (first in _VIA_ORDER)."""
+    folded: Dict[Any, Dict[str, Any]] = {}
+    for r in rows:
+        k = key_of(r)
+        entry = folded.setdefault(k, {'uses': {}, 'last_at': 0.0, 'row': r})
+        entry['uses'][r['ev']] = entry['uses'].get(r['ev'], 0) + int(r['times'])
+        entry['last_at'] = max(entry['last_at'], float(r['last_at'] or 0))
+    out = []
+    for entry in folded.values():
+        lead = next((v for v in _VIA_ORDER if v in entry['uses']), 'read')
+        out.append({'row': entry['row'], 'via': lead,
+                    'uses': entry['uses'], 'last_at': entry['last_at']})
+    return out
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -587,8 +640,10 @@ class MemoryManager:
     @classmethod
     def recall_counts(cls, *, limit: int = 10) -> List[Dict[str, Any]]:
         """Most-recalled memories (product metrics #363). Every memory carries a
-        maintained ``access_count`` bumped on each read (see log_ref), so this is
-        a cheap top-N query — no scanning of the (capped) ref-log. Returns
+        maintained ``access_count``, bumped only when an agent recalls it or is
+        handed it (#955: not by searches or dashboard views; see log_refs), so
+        this is a cheap top-N query with no scan of the ref-log. Counts from
+        before #955 still include those older reads. Returns
         [{namespace, key, count, last_accessed_at}] ordered by recall count,
         most-recent access as the tiebreak. Never raises — a metrics read must
         not perturb the app."""
@@ -1140,44 +1195,137 @@ class MemoryManager:
             rows = c.execute(sql, ordered).fetchall()
         return [_row_to_dict(r) for r in rows]
 
-    # ── Ref logging + access stats ────────────────────────────────────────
+    # ── Access trace (#955) ───────────────────────────────────────────────
+
+    @classmethod
+    def log_refs(cls, *, ref_kind: str, ref_id: str, via: str,
+                 keys: Iterable[Tuple[str, str]],
+                 query: Optional[str] = None) -> None:
+        """Record that `ref_kind:ref_id` used each (namespace, key) in `keys`.
+
+        One transaction for the whole batch (a search's hits, a brief, an
+        injection). `via` says how (see VIAS); for `search_hit` the position
+        in `keys` is stored as the hit rank, with a hash of `query` (never
+        the text). Only `_RANKED_VIAS` bump access_count / last_accessed_at.
+
+        `access_kind` is still written as read/write, so rolled-back code
+        reads these rows correctly. Best-effort: a failure is logged on
+        stderr and never raises into the caller's tool call or request.
+        """
+        if via not in VIAS:
+            _log(f'log_refs: unknown via {via!r} from {ref_kind}:{ref_id}; dropped')
+            return
+        access_kind = 'write' if via == 'write' else 'read'
+        is_hit = via == 'search_hit'
+        pairs: List[Tuple[str, str]] = []
+        try:
+            pairs = [(str(ns), str(k)) for ns, k in keys]
+            if not pairs:
+                return
+            q_hash = query_hash(query) if is_hit and query is not None else None
+            with cls.store().tx() as c:
+                now = time.time()
+                for pos, (ns, key) in enumerate(pairs, start=1):
+                    row = c.execute(
+                        'SELECT id FROM memories WHERE namespace=? AND key=?',
+                        (ns, key),
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    c.execute(
+                        'INSERT INTO memory_refs (memory_id, ref_kind, ref_id, '
+                        '  access_kind, at, via, hit_rank, query_hash) '
+                        'VALUES (?,?,?,?,?,?,?,?)',
+                        (row['id'], ref_kind, ref_id, access_kind, now, via,
+                         pos if is_hit else None, q_hash),
+                    )
+                    if via in _RANKED_VIAS:
+                        c.execute(
+                            'UPDATE memories SET last_accessed_at=?, '
+                            '  access_count=access_count+1 WHERE id=?',
+                            (now, row['id']),
+                        )
+        except Exception as e:
+            _log(f'log_refs failed ({via} {ref_kind}:{ref_id}, '
+                 f'{len(pairs)} memories): {e}')
 
     @classmethod
     def log_ref(cls, *, namespace: str, key: str, ref_kind: str, ref_id: str,
-                access_kind: str) -> None:
-        """Record a read/write access. Best-effort; never raises."""
-        if access_kind not in ('read', 'write'):
-            return
-        try:
-            with cls.store().tx() as c:
-                row = c.execute(
-                    'SELECT id FROM memories WHERE namespace=? AND key=?',
-                    (namespace, key),
-                ).fetchone()
-                if not row:
-                    return
-                now = time.time()
-                c.execute(
-                    'INSERT INTO memory_refs (memory_id, ref_kind, ref_id, '
-                    '  access_kind, at) VALUES (?,?,?,?,?)',
-                    (row['id'], ref_kind, ref_id, access_kind, now),
-                )
-                if access_kind == 'read':
-                    c.execute(
-                        'UPDATE memories SET last_accessed_at=?, '
-                        '  access_count=access_count+1 WHERE id=?',
-                        (now, row['id']),
-                    )
-                # Prune ref-log per memory.
-                c.execute(
-                    'DELETE FROM memory_refs WHERE memory_id=? AND id NOT IN ('
-                    '  SELECT id FROM memory_refs WHERE memory_id=? '
-                    '  ORDER BY at DESC LIMIT ?'
-                    ')',
-                    (row['id'], row['id'], REFS_CAP_PER_MEMORY),
-                )
-        except sqlite3.Error:
-            pass
+                via: str) -> None:
+        """Record one access. See log_refs."""
+        cls.log_refs(ref_kind=ref_kind, ref_id=ref_id, via=via,
+                     keys=[(namespace, key)])
+
+    @classmethod
+    def prune_refs(cls, *, days: float = REFS_RETENTION_DAYS) -> int:
+        """Drop trace rows older than `days`, but keep every row of a Build
+        (`task`) or chat (`thread`) that has any row inside the window, so
+        the trace of something still in use never half-vanishes. Returns the
+        number of rows deleted. Raises on a database error: the caller (the
+        server's daily loop) logs it."""
+        cut = time.time() - float(days) * 86400.0
+        with cls.store().tx() as c:
+            cur = c.execute(
+                'DELETE FROM memory_refs WHERE at < ? AND NOT ('
+                "  ref_kind IN ('task', 'thread') AND EXISTS ("
+                '    SELECT 1 FROM memory_refs r2'
+                '     WHERE r2.ref_kind = memory_refs.ref_kind'
+                '       AND r2.ref_id = memory_refs.ref_id AND r2.at >= ?))',
+                (cut, cut),
+            )
+            return max(0, cur.rowcount or 0)
+
+    @classmethod
+    def trace(cls, *, ref_kind: str, ref_id: str, limit: int = 300
+              ) -> List[Dict[str, Any]]:
+        """The memories one Build (`task`) or chat (`thread`) used:
+        [{namespace, key, deleted, via, uses: {via: times}, last_at}], sorted
+        by how they were used (see _VIA_ORDER), newest first within each."""
+        limit = max(1, min(int(limit), 1000))
+        with cls.store().conn() as c:
+            rows = c.execute(
+                'SELECT m.namespace, m.key, m.deleted_at IS NOT NULL AS deleted, '
+                f'  {_EFFECTIVE_VIA_SQL} AS ev, COUNT(*) AS times, '
+                '  MAX(r.at) AS last_at '
+                '  FROM memory_refs r JOIN memories m ON m.id = r.memory_id '
+                ' WHERE r.ref_kind = ? AND r.ref_id = ? '
+                ' GROUP BY r.memory_id, ev '
+                ' ORDER BY last_at DESC LIMIT ?',
+                (ref_kind, ref_id, limit),
+            ).fetchall()
+        out = [{'namespace': f['row']['namespace'], 'key': f['row']['key'],
+                'deleted': bool(f['row']['deleted']), 'via': f['via'],
+                'uses': f['uses'], 'last_at': f['last_at']}
+               for f in _fold_uses(rows, key_of=lambda r: (r['namespace'], r['key']))]
+        out.sort(key=lambda m: (_VIA_ORDER.index(m['via']), -m['last_at']))
+        return out
+
+    @classmethod
+    def used_by(cls, *, namespace: str, key: str, limit: int = 50
+                ) -> List[Dict[str, Any]]:
+        """Who used one memory, newest first:
+        [{ref_kind, ref_id, via, uses: {via: times}, last_at}]."""
+        _validate_ns_key(namespace, key)
+        limit = max(1, min(int(limit), 500))
+        with cls.store().conn() as c:
+            row = c.execute(
+                'SELECT id FROM memories WHERE namespace=? AND key=?',
+                (namespace, key),
+            ).fetchone()
+            if row is None:
+                return []
+            rows = c.execute(
+                f'SELECT r.ref_kind, r.ref_id, {_EFFECTIVE_VIA_SQL} AS ev, '
+                '  COUNT(*) AS times, MAX(r.at) AS last_at '
+                '  FROM memory_refs r WHERE r.memory_id = ? '
+                ' GROUP BY r.ref_kind, r.ref_id, ev',
+                (row['id'],),
+            ).fetchall()
+        out = [{'ref_kind': f['row']['ref_kind'], 'ref_id': f['row']['ref_id'],
+                'via': f['via'], 'uses': f['uses'], 'last_at': f['last_at']}
+               for f in _fold_uses(rows, key_of=lambda r: (r['ref_kind'], r['ref_id']))]
+        out.sort(key=lambda u: -u['last_at'])
+        return out[:limit]
 
     # ── Stats ─────────────────────────────────────────────────────────────
 

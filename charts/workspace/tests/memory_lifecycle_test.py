@@ -275,7 +275,14 @@ class RecallCountsTests(LifecycleTestCase):
     def _recall(self, ns, key, n=1):
         for _ in range(n):
             MemoryManager.log_ref(namespace=ns, key=key, ref_kind='api',
-                                  ref_id='t', access_kind='read')
+                                  ref_id='t', via='recall')
+
+    def test_views_and_search_hits_are_not_recalls(self):
+        # #955: opening a memory or seeing it in search results is not a use.
+        for via in ('view', 'search_hit', 'write'):
+            MemoryManager.log_ref(namespace='proj', key='alpha', ref_kind='api',
+                                  ref_id='t', via=via)
+        self.assertEqual(MemoryManager.recall_counts(), [])
 
     def test_ranks_by_access_count_desc(self):
         self._recall('proj', 'alpha', 3)

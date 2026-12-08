@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   filteredMemories,
   memoryFilter,
@@ -24,6 +24,9 @@ import {
   refreshProjects,
 } from '../../store/projects';
 import { sheetOpen, drawerOpen, type DrawerKey } from '../../store/ui';
+import { currentSearch, navigate } from '../../store/router';
+import { agoLabel } from '../../api/scans';
+import { AppLink } from '../../components/AppLink';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { Button } from '../../components/primitives/Button';
 import { Input } from '../../components/primitives/Input';
@@ -37,6 +40,9 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import {
   getMemoryHistory,
   getMemoryRelations,
+  getMemoryUsedBy,
+  type MemoryUser,
+  type MemoryVia,
   type MemoryRecord,
   type MemoryRelation,
   type MemoryUpsertInput,
@@ -70,6 +76,21 @@ export function MemoryRoute() {
     void refreshProjects();
     return () => stopMemoryPolling();
   }, []);
+
+  // A link from elsewhere opens one memory: /memory?namespace=…&key=… (#955).
+  // The query is cleared once handled, so following the same link again
+  // re-opens it even after the user picked something else.
+  const search = currentSearch.value;
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const ns = params.get('namespace');
+    const key = params.get('key');
+    if (!ns || !key) return;
+    void loadSelected(ns, key);
+    if (isMobile) sheetOpen.value = 'memory-detail';
+    navigate('/memory', true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
 
   // The project a new memory is filed under, if any — also drives the hint on
   // the New-memory button so the default namespace isn't a surprise.
@@ -393,16 +414,48 @@ function MemoryList({ list, onRowClick }: { list: MemoryRecord[]; onRowClick: (m
   );
 }
 
-type MemTab = 'value' | 'history' | 'relations';
+type MemTab = 'value' | 'history' | 'relations' | 'usedBy';
+
+const TAB_LABEL: Record<MemTab, string> = {
+  value: 'Value', history: 'History', relations: 'Relations', usedBy: 'Used by',
+};
+
+/** How one Build, chat or person used a memory, in plain words (#955). */
+const USE_WORDS: [MemoryVia, (n: number) => string][] = [
+  ['inject', (n) => (n > 1 ? `given at start ×${n}` : 'given at start')],
+  ['recall', (n) => (n > 1 ? `looked up ×${n}` : 'looked up')],
+  ['write', (n) => (n > 1 ? `saved ×${n}` : 'saved')],
+  ['read', (n) => (n > 1 ? `read ×${n}` : 'read')],
+  ['search_hit', (n) => `in ${n} search${n === 1 ? '' : 'es'}`],
+  ['view', (n) => (n > 1 ? `opened ${n} times` : 'opened')],
+];
+
+function usesText(uses: MemoryUser['uses']): string {
+  const text = USE_WORDS.filter(([via]) => uses[via])
+    .map(([via, words]) => words(uses[via] as number)).join(' · ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A Build or chat that still exists: what it is, and where its page is. */
+function userLink(u: MemoryUser): { kind: string; path: string } | null {
+  if (!u.linkable) return null;
+  if (u.ref_kind === 'task') return { kind: 'Build', path: `/tasks/${encodeURIComponent(u.ref_id)}` };
+  if (u.ref_kind === 'thread') return { kind: 'Chat', path: `/hypervisor/${encodeURIComponent(u.ref_id)}` };
+  return null;
+}
 
 function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
   const m = selectedMemory.value;
   const [tab, setTab] = useState<MemTab>('value');
   const [history, setHistory] = useState<MemoryRecord[] | null>(null);
   const [relations, setRelations] = useState<MemoryRelation[] | null>(null);
+  // null = not loaded yet; 'error' = the last load failed (Retry clears it).
+  const [usedBy, setUsedBy] = useState<MemoryUser[] | 'error' | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const cacheKey = useMemo(() => (m ? `${m.namespace}/${m.key}` : ''), [m]);
+  const shownKey = useRef(cacheKey);
+  shownKey.current = cacheKey;
 
   function reloadRelations() {
     if (!m) return;
@@ -411,9 +464,15 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
       .catch(() => setRelations([]));
   }
 
+  // Reset only when a different memory is opened: on first mount the state
+  // is already fresh, and a deferred reset could undo a quick first click.
+  const openedKey = useRef(cacheKey);
   useEffect(() => {
+    if (openedKey.current === cacheKey) return;
+    openedKey.current = cacheKey;
     setHistory(null);
     setRelations(null);
+    setUsedBy(null);
     setTab('value');
   }, [cacheKey]);
 
@@ -427,8 +486,15 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
     if (tab === 'relations' && relations == null) {
       reloadRelations();
     }
+    if (tab === 'usedBy' && usedBy == null) {
+      // Drop the answer if another memory was opened meanwhile.
+      const forKey = cacheKey;
+      getMemoryUsedBy(m.namespace, m.key)
+        .then((rows) => { if (forKey === shownKey.current) setUsedBy(rows); })
+        .catch(() => { if (forKey === shownKey.current) setUsedBy('error'); });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, m, history, relations]);
+  }, [tab, m, history, relations, usedBy]);
 
   if (!m) {
     return (
@@ -474,27 +540,32 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
       <div class="md-meta muted">
         importance {typeof m.importance === 'number' ? `${Math.round(m.importance * 100)}%` : '—'}
         {typeof m.version === 'number' ? ` · v${m.version}` : ''}
-        {typeof m.access_count === 'number' ? ` · ${m.access_count} reads` : ''}
+        {typeof m.access_count === 'number' && m.access_count > 0 && (
+          <span title="Times an agent looked it up or was given it. Opening it here doesn't count.">
+            {` · used ${m.access_count} ${m.access_count === 1 ? 'time' : 'times'}`}
+          </span>
+        )}
         {typeof m.updated_at === 'number'
           ? ` · updated ${new Date(m.updated_at * 1000).toLocaleString()}`
           : ''}
       </div>
       <nav class="md-tabs" role="tablist">
-        {(['value', 'history', 'relations'] as MemTab[]).map((id) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            class={`td-tab ${tab === id ? 'td-tab-active' : ''}`}
-            onClick={() => setTab(id)}
-          >
-            {id === 'value'
-              ? 'Value'
-              : id === 'history'
-                ? `History${history ? ` (${history.length})` : ''}`
-                : `Relations${relations ? ` (${relations.length})` : ''}`}
-          </button>
-        ))}
+        {(['value', 'history', 'relations', 'usedBy'] as MemTab[]).map((id) => {
+          const loaded = id === 'history' ? history
+            : id === 'relations' ? relations
+              : id === 'usedBy' && Array.isArray(usedBy) ? usedBy : null;
+          return (
+            <button
+              key={id}
+              role="tab"
+              aria-selected={tab === id}
+              class={`td-tab ${tab === id ? 'td-tab-active' : ''}`}
+              onClick={() => setTab(id)}
+            >
+              {TAB_LABEL[id]}{loaded ? ` (${loaded.length})` : ''}
+            </button>
+          );
+        })}
       </nav>
       {tab === 'value' && (
         <>
@@ -567,6 +638,41 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
                   )}
                 </li>
               ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {tab === 'usedBy' && (
+        <div class="md-tab-body">
+          {usedBy == null ? (
+            <p class="muted">Loading…</p>
+          ) : usedBy === 'error' ? (
+            <p class="md-usedby-error" role="alert">
+              Couldn't load who used it.{' '}
+              <button type="button" class="md-usedby-retry" onClick={() => setUsedBy(null)}>
+                Retry
+              </button>
+            </p>
+          ) : usedBy.length === 0 ? (
+            <p class="muted">No build or chat has used this yet.</p>
+          ) : (
+            <ul class="md-usedby">
+              {usedBy.map((u) => {
+                const link = userLink(u);
+                return (
+                  <li key={`${u.ref_kind}:${u.ref_id}`} class="md-usedby-item">
+                    {link ? (
+                      <span class="md-usedby-who">
+                        <span class="md-usedby-kind muted">{link.kind}</span>
+                        <AppLink class="md-usedby-link" path={link.path}>{u.label}</AppLink>
+                      </span>
+                    ) : <span class="md-usedby-who">{u.label}</span>}
+                    <span class="md-usedby-how muted">
+                      {usesText(u.uses)} · {agoLabel(u.last_at)}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

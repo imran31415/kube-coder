@@ -1242,6 +1242,12 @@ if command -v codex >/dev/null 2>&1; then
     CODEX_HOME=/home/dev/.codex codex mcp add "$1" -- python3 "$2" >/dev/null 2>&1 \
       || log_stage "WARNING: codex mcp add $1 failed (Codex MCP $1 not registered)"
   done
+  # Codex starts MCP servers with only HOME, PATH and a few other variables,
+  # so the Build/chat ids never reached them and memory use from Codex was
+  # unattributed (#955). Whitelist the ids per server (`env_vars`). `codex mcp
+  # add` can't set that and resets it on every add, so this runs after the loop.
+  python3 /opt/browser-src/codex_mcp_env.py /home/dev/.codex/config.toml \
+    || log_stage "WARNING: codex_mcp_env.py failed (memory use from Codex shows as unknown)"
 fi
 
 # Seed Antigravity's MCP servers (#958) — the same three stdio servers Claude,

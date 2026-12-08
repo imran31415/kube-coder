@@ -63,7 +63,9 @@ seeder only manages the keys above and leaves your additions alone.
 - `memories` — `(namespace, key)` → `value`, plus `kind`, `tags`,
   `importance`, `confidence`, `source`, timestamps, soft-delete flag.
 - `memory_history` — every write/delete keeps an immutable revision row.
-- `memory_refs` — read/write log per memory (tasks, dashboard, crons).
+- `memory_refs` — the access trace: which Build, chat or person used a
+  memory, how (`via`), and when. Kept 90 days; see
+  [How memory use is tracked](#how-memory-use-is-tracked).
 - `relations` — graph edges between memories (Phase 3 surfaces them).
 - `memories_fts` — FTS5 virtual table for keyword search.
 - `embeddings` / `vec_memories` / `embeddings_pending` — semantic-search
@@ -138,8 +140,11 @@ Open the **Memory** rail tab. You can:
 - **Edit** a value in the Value tab → click `Save`.
 - **History** tab shows every revision with op (create / update / delete /
   consolidate) and who made it.
-- **Used by** tab shows which tasks / crons / dashboard sessions have
-  read or written this entry.
+- **Used by** tab shows which Builds and chats used this entry and how
+  (given at start, looked up, saved, in N searches), plus how often it
+  was opened in the dashboard. Builds and chats that still exist are links.
+- The meta line's **used N times** counts only real use: an agent looking
+  it up or being handed it. Opening it here doesn't count.
 - **Delete** soft-deletes (the row stays in history; cannot be recovered
   through the UI but `sqlite3` still shows the tombstone).
 
@@ -188,8 +193,10 @@ To **opt out for a specific task**:
 - **Dashboard**: tick *"Don't inject memories"* in the new-task form.
 - **API**: pass `"disable_memory_injection": true` in the request body.
 
-The task detail's Info tab lists exactly which memories were injected,
-with click-through to the Memory rail.
+A Build's Info tab has a **Memories** row: every memory the Build was
+given at start, looked up or saved during the run (search hits behind
+"Show N from searches"), each linking to it on the Memory tab. A chat's
+**Activity** panel shows the same under "Memories used".
 
 ### HTTP API (also usable from `curl`)
 
@@ -226,7 +233,9 @@ Full endpoint table:
 | GET    | `/api/memory/{ns}/{key}`                   | Single row |
 | DELETE | `/api/memory/{ns}/{key}`                   | Soft-delete |
 | GET    | `/api/memory/{ns}/{key}/history`           | Revisions |
-| GET    | `/api/memory/{ns}/{key}/refs`              | Read/write log |
+| GET    | `/api/memory/{ns}/{key}/refs`              | Access trace: raw `refs` rows (newest 100) and `by_ref`, one labelled entry per Build, chat or client |
+| GET    | `/api/claude/tasks/{id}/memory`            | Memories one Build used, and how: `{memories: [{namespace,key,via,uses,last_at,deleted}], total}` |
+| GET    | `/api/hypervisor/threads/{id}/memory`      | The same for one chat |
 | GET    | `/api/memory/{ns}/{key}/neighbors?depth=`  | Graph walk |
 | POST   | `/api/memory/{ns}/{key}/relations`         | Link two memories |
 | DELETE | `/api/memory/{ns}/{key}/relations/{id}`    | Remove relation |
@@ -261,12 +270,53 @@ workspaces.
 Every memory row records a `source`:
 
 - `dashboard:<email>` — written by the Memory tab.
-- `task:<task_id>` — written by a Claude task via MCP.
-- `cron:<cron_id>` — written by a cron-triggered task.
+- `task:<task_id>` — written by a Build via the memory MCP.
+- `thread:<thread_id>` — written by a chat via the memory MCP.
 - `api:<fp>` — written via bearer-token HTTP (where `fp` is a token fingerprint).
+- `mcp:unknown` — written via the memory MCP from a session that is neither
+  a Build nor a chat (e.g. `claude` started by hand in a terminal).
 
-The same value lands in `memory_history.updated_by` for every revision
-and in `memory_refs` for every read/write access.
+The same value lands in `memory_history.updated_by` for every revision.
+
+### How memory use is tracked
+
+Every access is a row in `memory_refs`: who (`ref_kind` + `ref_id`: a
+`task`, a `thread`, the `dashboard`, or an `api` client), when, and how
+(`via`):
+
+| `via` | When | Moves ranking |
+|---|---|---|
+| `inject` | A Build was handed it up front (`KC_MEMORY_PREINJECT`), or a CTO chat got it in its project brief | yes |
+| `recall` | An agent fetched it by name (`memory_recall`) | yes |
+| `write` | An agent or a person saved it | no |
+| `search_hit` | It was in the top 5 of an agent's search, with its rank and a hash of the query (never the text) | no |
+| `view` | Someone opened it in the dashboard | no |
+
+"Moves ranking" means the access bumps `access_count` (the "used N times"
+count and the "Most-recalled memory" metric) and `last_accessed_at`, which
+search ranking reads as recency. A search listing a memory is not a use,
+and browsing must never change what agents are shown.
+
+- **Who is calling:** the memory MCP reads `KC_TASK_ID` (Builds) or
+  `KC_HYPERVISOR_THREAD_ID` (chats). Over HTTP, an agent's search
+  (`GET /api/memory?q=`, the dashboard MCP's `search_memory`) is recorded
+  only with a valid bearer token plus the Build or chat it runs in
+  (`X-KC-Task-Id`, or the chat's runner context), and only if that Build or
+  chat exists. The dashboard and the phone never send `q`.
+- **Retention:** rows older than 90 days are pruned daily, except that a
+  Build or chat with any activity in the last 90 days keeps its whole
+  trace. There is no per-memory cap.
+- **Not traced:** `memory_list`, `memory_neighbors`, the dashboard MCP's
+  `list_memory` and `get_project_brief`, and the (disabled) inject hook.
+- **History:** rows from before this tracking have no `via` and show as
+  "Used before tracing"; `access_count` values from then include dashboard
+  views and search hits.
+- **Other assistants:** Claude Code passes its environment to the MCP
+  servers it starts. Codex passes only a short allow-list (`HOME`, `PATH`,
+  …), so at boot `start.sh` runs `codex_mcp_env.py`, which adds the ids to
+  the memory and dashboard servers' `env_vars` in
+  `/home/dev/.codex/config.toml`. Other assistants are not verified; an
+  access whose Build or chat can't be told shows as an unknown session.
 
 ---
 

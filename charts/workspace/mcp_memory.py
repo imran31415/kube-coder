@@ -12,9 +12,11 @@ Design choices:
     serves both the HTTP API (server.py) and this MCP process.
   - Each request runs synchronously; SQLite WAL plus BEGIN IMMEDIATE retries
     in memory.store handle concurrency with server.py.
-  - Provenance for writes is derived from $KC_TASK_ID (exported by
-    ClaudeTaskManager when it spawns the tmux session). Falls back to
-    'mcp:unknown' if absent.
+  - Who is calling comes from the environment the CLI passes down: a Build
+    has $KC_TASK_ID (exported by ClaudeTaskManager), a chat turn has
+    $KC_HYPERVISOR_THREAD_ID (exported by HypervisorSession). Every access is
+    recorded against that Build or chat with how it was used (#955): recall,
+    search_hit (top 5, with rank) or write. Neither set: 'mcp:unknown'.
 
 Lifecycle: read a line → dispatch → write a response line. EOF on stdin
 exits cleanly. Errors are returned as JSON-RPC error responses or
@@ -27,7 +29,7 @@ import json
 import os
 import sys
 import traceback
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 # Make the colocated `memory` package importable when this script is run
 # from /home/dev/.claude-memory/mcp_memory.py.
@@ -47,11 +49,30 @@ from memory.manager import (  # noqa: E402
 # Identity / provenance
 # ───────────────────────────────────────────────────────────────────────────
 
-def _actor() -> str:
-    task_id = os.environ.get('KC_TASK_ID')
+def _context() -> Tuple[str, str]:
+    """(ref_kind, ref_id) of the Build or chat this process serves.
+
+    If both are ever set, the Build wins: the work belongs to the Build.
+    """
+    task_id = (os.environ.get('KC_TASK_ID') or '').strip()
     if task_id:
-        return f'task:{task_id}'
-    return 'mcp:unknown'
+        return 'task', task_id
+    thread_id = (os.environ.get('KC_HYPERVISOR_THREAD_ID') or '').strip()
+    if thread_id:
+        return 'thread', thread_id
+    return 'api', 'unknown'
+
+
+def _actor() -> str:
+    """The `source` / `updated_by` string for writes."""
+    kind, ident = _context()
+    return 'mcp:unknown' if kind == 'api' else f'{kind}:{ident}'
+
+
+def _log_use(via: str, keys: List[Tuple[str, str]], q: Optional[str] = None) -> None:
+    """Record this Build's or chat's use of `keys`. Never raises."""
+    kind, ident = _context()
+    MemoryManager.log_refs(ref_kind=kind, ref_id=ident, via=via, keys=keys, query=q)
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -324,11 +345,7 @@ def _tool_remember(args: Dict[str, Any]) -> Dict[str, Any]:
         source=_actor(),
         expires_at=_expires_at_from_days(args.get('expires_in_days')),
     )
-    MemoryManager.log_ref(
-        namespace=row['namespace'], key=row['key'],
-        ref_kind='task' if _actor().startswith('task:') else 'api',
-        ref_id=_actor().split(':', 1)[1], access_kind='write',
-    )
+    _log_use('write', [(row['namespace'], row['key'])])
     return row
 
 
@@ -342,11 +359,7 @@ def _tool_update(args: Dict[str, Any]) -> Dict[str, Any]:
         importance=args.get('importance'),
         source=_actor(),
     )
-    MemoryManager.log_ref(
-        namespace=row['namespace'], key=row['key'],
-        ref_kind='task' if _actor().startswith('task:') else 'api',
-        ref_id=_actor().split(':', 1)[1], access_kind='write',
-    )
+    _log_use('write', [(row['namespace'], row['key'])])
     return row
 
 
@@ -354,11 +367,7 @@ def _tool_recall(args: Dict[str, Any]) -> Dict[str, Any]:
     row = MemoryManager.get(namespace=args['namespace'], key=args['key'])
     if row is None:
         raise NotFound(f"no memory at {args['namespace']}/{args['key']}")
-    MemoryManager.log_ref(
-        namespace=row['namespace'], key=row['key'],
-        ref_kind='task' if _actor().startswith('task:') else 'api',
-        ref_id=_actor().split(':', 1)[1], access_kind='read',
-    )
+    _log_use('recall', [(row['namespace'], row['key'])])
     return row
 
 
@@ -370,14 +379,9 @@ def _tool_search(args: Dict[str, Any]) -> Dict[str, Any]:
         kinds=args.get('kinds'),
         limit=int(args.get('limit', 10)),
     )
-    actor = _actor()
-    actor_kind = 'task' if actor.startswith('task:') else 'api'
-    actor_id = actor.split(':', 1)[1]
-    for r in rows[:5]:  # only log the top few to avoid ref-table churn
-        MemoryManager.log_ref(
-            namespace=r['namespace'], key=r['key'],
-            ref_kind=actor_kind, ref_id=actor_id, access_kind='read',
-        )
+    # Only the top few, with their rank: a hit is not a use (#955), so these
+    # never move ranking, and logging every result would churn the table.
+    _log_use('search_hit', [(r['namespace'], r['key']) for r in rows[:5]], q=q)
     return {'results': rows, 'query': q, 'count': len(rows)}
 
 

@@ -365,10 +365,11 @@ class Migration004Tests(unittest.TestCase):
         conn.execute('INSERT INTO embeddings_pending (memory_id, enqueued_at)'
                      ' VALUES (1, 1.0)')
         conn.commit()
-        # Precondition: schema says 4 (so 004 is skipped) and the door is shut.
-        self.assertEqual(
+        # Precondition: schema is at 4 or later (so 004 is skipped) and the
+        # door is shut.
+        self.assertGreaterEqual(int(
             conn.execute("SELECT value FROM _meta WHERE key='schema_version'"
-                         ).fetchone()[0], '4')
+                         ).fetchone()[0]), 4)
         with self.assertRaises(sqlite3.IntegrityError):
             conn.execute('INSERT INTO embeddings_pending '
                          '(memory_id, enqueued_at) VALUES (1, 2.0)')

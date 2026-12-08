@@ -52,9 +52,10 @@ export const getMemory = (ns: string, key: string) =>
     .then((r) => coerceMemoryRecord(r.memory));
 
 export const getMemoryHistory = (ns: string, key: string) =>
-  apiGet<{ versions: MemoryRecord[] }>(
+  // The server sends `revisions`; reading `versions` left History empty.
+  apiGet<{ revisions: MemoryRecord[] }>(
     `/api/memory/${encodeURIComponent(ns)}/${encodeURIComponent(key)}/history`,
-  ).then((r) => ({ versions: coerceMemoryRecordList(r.versions) }));
+  ).then((r) => ({ versions: coerceMemoryRecordList(r.revisions) }));
 
 export const getMemoryNeighbors = (ns: string, key: string, depth = 1) =>
   apiGet<{ nodes: MemoryRecord[]; edges: { from_id: number; to_id: number; kind: string; weight: number }[] }>(
@@ -64,6 +65,63 @@ export const getMemoryNeighbors = (ns: string, key: string, depth = 1) =>
     nodes: coerceMemoryRecordList(r.nodes),
     edges: safeArray(r.edges),
   }));
+
+// ── Access trace (#955) ─────────────────────────────────────────────────────
+
+/** How a memory was used: handed over at the start, looked up by name,
+ *  saved, listed in search results, opened in the dashboard, or `read`
+ *  (recorded before the way was tracked). The server decides; never derive. */
+export type MemoryVia = 'inject' | 'recall' | 'write' | 'search_hit' | 'view' | 'read';
+
+interface MemoryUses {
+  /** The main way it was used, the one to list it under. */
+  via: MemoryVia;
+  /** Every way it was used, with how many times. */
+  uses: Partial<Record<MemoryVia, number>>;
+  last_at: number;
+}
+
+/** One memory a Build or chat used. */
+export interface UsedMemory extends MemoryUses {
+  namespace: string;
+  key: string;
+  deleted: boolean;
+}
+
+/** One Build, chat or client that used a memory. */
+export interface MemoryUser extends MemoryUses {
+  ref_kind: string;
+  ref_id: string;
+  label: string;
+  /** A Build or chat that still exists, so the page can link to it. */
+  linkable: boolean;
+}
+
+export interface MemoryTrace {
+  memories: UsedMemory[];
+  total: number;
+}
+
+/** In-app path that opens one memory on the Memory tab. */
+export const memoryHref = (ns: string, key: string) =>
+  `/memory?namespace=${encodeURIComponent(ns)}&key=${encodeURIComponent(key)}`;
+
+/** Keep only well-formed entries, so a bad row can't break a render. */
+export function coerceMemoryTrace(raw: unknown): MemoryTrace {
+  const r = (raw && typeof raw === 'object') ? raw as { memories?: unknown } : {};
+  const memories = safeArray(r.memories as UsedMemory[] | undefined).filter(
+    (m) => m && typeof m.namespace === 'string' && typeof m.key === 'string'
+      && typeof m.via === 'string',
+  );
+  return { memories, total: memories.length };
+}
+
+export const getMemoryUsedBy = (ns: string, key: string) =>
+  apiGet<{ by_ref?: MemoryUser[] }>(
+    `/api/memory/${encodeURIComponent(ns)}/${encodeURIComponent(key)}/refs`,
+  ).then((r) => safeArray(r.by_ref).filter(
+    (u) => u && typeof u.label === 'string' && typeof u.via === 'string',
+  ));
 
 export interface MemoryUpsertInput {
   namespace: string;

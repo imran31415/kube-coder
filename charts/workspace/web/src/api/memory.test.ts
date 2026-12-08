@@ -1,6 +1,10 @@
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import {
+  coerceMemoryTrace,
+  getMemoryHistory,
   getMemoryRelations,
+  getMemoryUsedBy,
+  memoryHref,
   unlinkRelation,
   exportMemory,
   importMemory,
@@ -81,5 +85,39 @@ describe('memory lifecycle api (#134)', () => {
     const calls = capture({ status: 'ok', result: { imported: 0, skipped: 0, failed: 0, relations_imported: 0, relations_failed: 0, errors: [] } });
     await importMemory({ version: 1, exported_at: 0, memories: [], relations: [] });
     expect(JSON.parse(calls[0].body as string).mode).toBe('merge');
+  });
+});
+
+describe('memory access trace api (#955)', () => {
+  it('getMemoryHistory reads the revisions the server sends', async () => {
+    capture({ revisions: [{ version: 2, value: 'new', updated_at: 5 }], count: 1 });
+    const r = await getMemoryHistory('user.t', 'k');
+    expect(r.versions.map((v) => [v.version, v.value])).toEqual([[2, 'new']]);
+  });
+
+  it('getMemoryUsedBy unwraps by_ref and drops malformed entries', async () => {
+    const calls = capture({ refs: [], count: 0, by_ref: [
+      { ref_kind: 'task', ref_id: 'b-1', label: 'Fix login', linkable: true,
+        via: 'recall', uses: { recall: 1 }, last_at: 1 },
+      { ref_kind: 'task' },
+    ] });
+    const users = await getMemoryUsedBy('user.t', 'k');
+    expect(calls[0].url).toContain('/api/memory/user.t/k/refs');
+    expect(users.map((u) => u.label)).toEqual(['Fix login']);
+  });
+
+  it('coerceMemoryTrace keeps only well-formed memories', () => {
+    expect(coerceMemoryTrace({ memories: [
+      { namespace: 'a', key: 'b', via: 'recall', uses: {}, last_at: 1, deleted: false },
+      { key: 'no-namespace', via: 'recall' },
+      null,
+    ] })).toEqual({ memories: [
+      { namespace: 'a', key: 'b', via: 'recall', uses: {}, last_at: 1, deleted: false },
+    ], total: 1 });
+    expect(coerceMemoryTrace(undefined)).toEqual({ memories: [], total: 0 });
+  });
+
+  it('memoryHref links to one memory on the Memory tab', () => {
+    expect(memoryHref('project.kc', 'a b')).toBe('/memory?namespace=project.kc&key=a%20b');
   });
 });

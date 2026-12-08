@@ -19,6 +19,32 @@ sys.path.insert(0, os.path.dirname(HERE))
 import mcp_dashboard as m  # noqa: E402
 
 
+class CallerHeadersTest(unittest.TestCase):
+    """#955: the Build or chat an agent runs in rides every API call, so the
+    server can record a memory search against it."""
+
+    def _headers(self, env):
+        seen = {}
+
+        def fake_urlopen(req, timeout=None):
+            seen.update({k.lower(): v for k, v in req.header_items()})
+            raise OSError('stop here')
+
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(m, '_token', return_value='tok'), \
+                mock.patch.object(m.urllib.request, 'urlopen', fake_urlopen):
+            m._api('GET', '/api/memory', query={'q': 'x'})
+        return seen
+
+    def test_a_build_sends_its_task_id(self):
+        self.assertEqual(self._headers({'KC_TASK_ID': 'b-1'})['x-kc-task-id'], 'b-1')
+
+    def test_no_build_sends_no_task_id(self):
+        env = {k: v for k, v in os.environ.items() if k != 'KC_TASK_ID'}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertNotIn('x-kc-task-id', self._headers({}))
+
+
 class BoardHandoffToolsTest(unittest.TestCase):
     NAMES = {'request_board_run', 'get_board_run', 'request_board_stop'}
 
