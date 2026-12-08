@@ -106,10 +106,30 @@ to reach the workspace, forwards only to your app on that same port, and
 closes when the scan ends. If the workspace server restarts mid-scan, the
 relay is opened again, or the scan ends as cut short.
 
-One known limit: Django's default settings refuse a request whose address is
-not `localhost`, so a Django app answers the scanner with an error. Add the
-address the scan page shows under **Details** to `ALLOWED_HOSTS` while you
-scan.
+**Scanning a Django app needs one line.** Django only answers the names in
+its `ALLOWED_HOSTS` setting, and by default those are only local names like
+`localhost`. The scanner reaches your app as `172.17.0.1`, so Django refuses
+every request (`400 Bad Request`) and the scan has nothing to test. Add that
+address in your project's `settings.py`, keeping any names already in the
+list:
+
+```python
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.17.0.1']
+```
+
+Save, and the dev server restarts by itself. To check it worked, run this in
+the workspace terminal (`8000` is Django's usual port; use yours if it
+differs):
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -H "Host: 172.17.0.1:8000" http://127.0.0.1:8000/
+```
+
+`400` means Django still refuses the scanner; any other code means it is let
+in. On almost every workspace the address is `172.17.0.1`. If yours differs,
+a scan's page shows it under **Details**: use only the address, without the
+`http://` or the `:port`. You can remove the line again once you have
+finished scanning.
 
 **Only scan what you own.** A scan sends genuine attack traffic. Targets are
 limited to apps running inside your own workspace for exactly this reason.
