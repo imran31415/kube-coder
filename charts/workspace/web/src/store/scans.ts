@@ -64,6 +64,9 @@ export const openScan = signal<ScanDetail | null>(null);
 export const openScanError = signal<string | null>(null);
 
 export const targets = signal<ScanTarget[]>([]);
+/** True once the first target list has arrived, so the start card says
+ *  "Looking for your app…" until then rather than "nothing is running". */
+export const targetsLoaded = signal(false);
 export const connection = signal<ConnectionView | null>(null);
 export const connectionBusy = signal(false);
 export const connectionResult = signal<{ ok: boolean; detail: string } | null>(null);
@@ -129,12 +132,19 @@ export async function loadScan(id: string, quiet = false): Promise<void> {
   }
 }
 
+/**
+ * Read the apps a scan can check. The start card re-reads this every few
+ * seconds (#1008), so a failed read keeps the last good list: one blip must
+ * not flip the card back to "Waiting for your app" under the user's hand.
+ * An app that really stopped is dropped by the next good answer.
+ */
 export async function loadTargets(): Promise<void> {
   try {
     targets.value = (await listScanTargets()).targets;
   } catch (err) {
     noteDisabled(err);
-    targets.value = [];
+  } finally {
+    targetsLoaded.value = true;
   }
 }
 
@@ -291,12 +301,21 @@ export async function signOutSubscription(): Promise<void> {
   }
 }
 
+/**
+ * Start a scan and return its id. Throws the server's refusal unchanged —
+ * its sentence, and its `code` for `errorCode` — so the start card can say
+ * it beside the button that was pressed (#1008).
+ */
+export async function beginScan(body: CreateScanBody): Promise<string> {
+  const res = await createScan(body);
+  await loadScans(true);
+  return res.scan_id;
+}
+
 /** Start a scan. Returns its id, or null with a toast explaining why not. */
 export async function startScan(body: CreateScanBody): Promise<string | null> {
   try {
-    const res = await createScan(body);
-    await loadScans(true);
-    return res.scan_id;
+    return await beginScan(body);
   } catch (err) {
     pushToast(describe(err), { kind: 'danger', ttl: 8000 });
     // The fix for a refused model name is in one place; go there rather
@@ -307,7 +326,7 @@ export async function startScan(body: CreateScanBody): Promise<string | null> {
 }
 
 /** The server's stable error code, when it sent one. Never the message. */
-function errorCode(err: unknown): string {
+export function errorCode(err: unknown): string {
   const body = err instanceof ApiError ? err.body : null;
   return body && typeof body === 'object' && typeof (body as { code?: unknown }).code === 'string'
     ? (body as { code: string }).code

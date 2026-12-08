@@ -12692,7 +12692,8 @@ if __name__ == "__main__":
                 publish=EventBroker.publish,
                 emit_feed=FeedManager.emit,
                 targets_provider=lambda: scans.scannable_targets(
-                    AppsManager.list_apps(), AppsManager.INTERNAL_PORTS),
+                    AppsManager.list_apps(), AppsManager.INTERNAL_PORTS,
+                    reaches_loopback=scans.ScansManager.backend().reaches_loopback),
             )
             reclaimed = scans.ScansManager.start()
             if reclaimed:

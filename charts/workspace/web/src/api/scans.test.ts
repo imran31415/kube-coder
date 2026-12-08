@@ -28,7 +28,16 @@ import {
   sortFindings,
   spendLabel,
   MODE_LABELS,
+  BUDGET_CHOICES,
+  DEFAULT_BUDGET,
+  dollarsLabel,
+  parseBudget,
+  pickDefaultTarget,
+  scanSummaryLine,
+  targetKindWord,
+  targetLabel,
   type Finding,
+  type ScanTarget,
   type ScanSummary,
 } from './scans';
 
@@ -232,10 +241,11 @@ describe('scan presentation helpers', () => {
 });
 
 describe('live scan page helpers', () => {
-  it('titles a scan by its app, falling back to the port — never the address', () => {
+  it('titles a scan by its app — never the port or the address (#1008)', () => {
     expect(scanTitle(scan())).toBe('shop');
     const unnamed = scan({ target: { port: 3000, name: '', url: 'http://172.17.0.1:3000' } });
-    expect(scanTitle(unnamed)).toBe('Port 3000');
+    expect(scanTitle(unnamed)).toBe('Your app');
+    expect(scanTitle(unnamed)).not.toContain('3000');
     expect(scanTitle(unnamed)).not.toContain('172.17');
   });
 
@@ -399,5 +409,70 @@ describe('how a finished scan ended', () => {
     );
     expect(body).toEqual({ port: 3000, mode: 'standard', budget_usd: 3, instruction: 'login page' });
     expect(body).not.toHaveProperty('model');
+  });
+});
+
+/** The start card (#1008): the app by name, a sensible default, and the
+ *  cost said in one line. */
+describe('start card helpers', () => {
+  const target = (over: Partial<ScanTarget> = {}): ScanTarget => ({
+    port: 3000,
+    name: '',
+    label: '',
+    kind: null,
+    addr: '0.0.0.0',
+    reachable: true,
+    reason: '',
+    ...over,
+  });
+
+  it('names an app by its label, then its name, then plainly', () => {
+    expect(targetLabel({ label: 'Node app', name: 'node' })).toBe('Node app');
+    expect(targetLabel({ name: 'shop' })).toBe('shop');
+    expect(targetLabel({ label: '', name: '' })).toBe('Your app');
+  });
+
+  it('says what kind of app it is in one word', () => {
+    expect(targetKindWord('web')).toBe('Website');
+    expect(targetKindWord('http')).toBe('API');
+    expect(targetKindWord('tcp')).toBe('Service');
+    expect(targetKindWord(null)).toBe('App');
+    expect(targetKindWord(undefined)).toBe('App');
+  });
+
+  it('opens on the asked-for app, else the first reachable one, else the first', () => {
+    const blocked = target({ port: 5173, reachable: false });
+    const site = target({ port: 3000 });
+    const api = target({ port: 8080 });
+    expect(pickDefaultTarget([], null)).toBeNull();
+    expect(pickDefaultTarget([blocked, site, api], 8080)).toBe(api);
+    expect(pickDefaultTarget([blocked, site, api], 9999)).toBe(site);
+    expect(pickDefaultTarget([blocked, site], null)).toBe(site);
+    expect(pickDefaultTarget([blocked], null)).toBe(blocked);
+  });
+
+  it('starts at a $5 limit, offered among a few one-tap amounts', () => {
+    expect(BUDGET_CHOICES).toContain(DEFAULT_BUDGET);
+  });
+
+  it('reads a typed limit, and refuses one that is not a positive amount', () => {
+    expect(parseBudget('')).toBeNull();
+    expect(parseBudget('  ')).toBeNull();
+    expect(parseBudget('5')).toBe(5);
+    expect(parseBudget('2,50')).toBe(2.5);
+    expect(parseBudget('$5')).toBe('invalid');
+    expect(parseBudget('0')).toBe('invalid');
+    expect(parseBudget('-3')).toBe('invalid');
+  });
+
+  it('writes dollars without cents unless there are some', () => {
+    expect(dollarsLabel(5)).toBe('$5');
+    expect(dollarsLabel(2.5)).toBe('$2.50');
+  });
+
+  it('says the depth, the time and the limit in one line', () => {
+    expect(scanSummaryLine('quick', 5)).toBe('Quick check · about 5 min · stops at $5');
+    expect(scanSummaryLine('standard', 2.5)).toBe('Standard scan · 30 to 60 min · stops at $2.50');
+    expect(scanSummaryLine('deep', null)).toBe('Deep scan · 1 to 4 hours · no spending limit');
   });
 });

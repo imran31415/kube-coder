@@ -48,6 +48,8 @@ import {
   spendLabel,
   scanAgeLabel,
   parseBudget,
+  scanTitle,
+  targetLabel,
   MODE_LABELS,
 } from '../util/scans';
 
@@ -158,7 +160,7 @@ export default function SecurityScreen() {
                 disabled={targets.length === 0}
               />
               {targets.length === 0 ? (
-                <Text style={styles.hint}>Start an app first.</Text>
+                <Text style={styles.hint}>Start your app and it shows up here by itself.</Text>
               ) : null}
             </View>
           )}
@@ -209,7 +211,7 @@ function ScanRow({ scan, onPress }: { scan: ScanSummary; onPress: () => void }) 
             style={[styles.dot, { backgroundColor: STATUS_COLOR[scan.status] ?? colors.textMuted }]}
           />
           <Text style={styles.rowTitle} numberOfLines={1}>
-            {scan.target.name || `Port ${scan.target.port}`}
+            {scanTitle(scan)}
           </Text>
         </View>
         {/* Outcome, never a bare count: an empty findings list means something
@@ -301,7 +303,7 @@ function StartScanForm({
             onPress={() => setPort(t.port)}
           >
             <Text style={[styles.choiceText, port === t.port && styles.choiceTextOn]}>
-              {t.name || `Port ${t.port}`}
+              {targetLabel(t)}
             </Text>
           </TouchableOpacity>
         ))}

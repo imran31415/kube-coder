@@ -158,8 +158,8 @@ def validate_create(body, targets, *, connected_model=''):
         return None, 'Pick an app to scan.'
     target = next((t for t in targets if t.get('port') == port), None)
     if target is None:
-        return None, (f'Nothing is running on port {port}. Start the app '
-                      f'first, then scan it.')
+        # No port in the sentence: the page never shows one (#1008).
+        return None, APP_GONE
     if not target.get('reachable', True):
         return None, (target.get('reason') or
                       'The scanner cannot reach this app, so a scan would '
@@ -190,7 +190,9 @@ def validate_create(body, targets, *, connected_model=''):
 
     return {
         'port': port,
-        'name': target.get('name') or '',
+        # The label, so the history, the scan page and the feed all name the
+        # app the way the picker did — never by its port.
+        'name': target.get('label') or target.get('name') or '',
         'mode': mode,
         'model': model,
         'budget_usd': budget,
@@ -221,39 +223,94 @@ def _is_loopback_addr(addr):
     return (ip.ipv4_mapped or ip if ip.version == 6 else ip).is_loopback
 
 
-def scannable_targets(apps, internal_ports=()):
-    """The apps a scan may point at, derived from the Applications list.
+#: How much a listener looks like the app a person means to scan, best first
+#: (#1008). `kind` is app_probe's (#988): `web` serves a page, `http` is an
+#: API. `None` is a listener the probe could not classify this time — kept,
+#: because hiding the app someone is looking for is worse than one extra row.
+KIND_RANK = {'web': 0, 'http': 1, None: 2}
+#: Never offered: an agent CLI's own plumbing, not an app anyone started.
+NEVER_SCANNED_KINDS = ('agent',)
+#: Offered only when the user pinned it: a database, a raw socket. The same
+#: rule the Apps page uses for its Scan button.
+PINNED_ONLY_KINDS = ('tcp',)
+
+#: Shown only by a backend that cannot reach a loopback-only app. The local
+#: backend can (it relays), so on today's deployments nobody sees this.
+UNREACHABLE_REASON = ("The scanner can't reach this app, because it only "
+                      "accepts connections from inside the workspace.")
+#: A scan asked for an app that is no longer in the list.
+APP_GONE = "That app isn't running any more. Start it again, then scan."
+
+_TRAILING_VERSION_RE = re.compile(r'[\d.]+$')
+
+
+def target_label(app):
+    """What the Security page calls an app: never its port (#1008).
+
+    The app's own name when it has one (a pin, its project, its container);
+    else what runs it — "Node app", "Python app" — from the process that
+    holds the socket; else "Your app".
+    """
+    name = (app.get('name') or '').strip()
+    if name:
+        return name
+    comm = ((app.get('owner') or {}).get('comm') or '').strip()
+    comm = _TRAILING_VERSION_RE.sub('', comm)      # python3.12 -> python
+    if comm:
+        return f'{comm[:1].upper()}{comm[1:]} app'
+    return 'Your app'
+
+
+def scannable_targets(apps, internal_ports=(), *, reaches_loopback=False):
+    """The apps a scan may point at, best first, from the Applications list.
 
     Only what is listening right now: a stopped app would produce a scan that
-    reaches nothing and reports it as clean. `reachable` carries the one
-    precondition users hit and cannot diagnose — an app bound to loopback only
-    is invisible from outside the workspace's own network namespace, so the
-    scanner connects to nothing and finds nothing, with no error anywhere.
-    The bind address is already in the apps list, so the warning costs nothing
-    and lands before the money is spent.
+    reaches nothing and reports it as clean. Web pages come first, then APIs;
+    an agent's own port is never offered, and a database only when pinned.
+    The first entry is the one the page picks by itself, so the order is the
+    whole "which app do you mean" decision, made here rather than in each
+    client.
+
+    `label` is what the page shows; two apps with the same label are told
+    apart as "Node app" and "Node app 2". `reachable` is False only for an
+    app bound to loopback when the backend cannot reach loopback
+    (`reaches_loopback`) — the scanner would connect to nothing and report
+    nothing, so the start is refused before money is spent.
     """
-    out = []
+    internal = tuple(internal_ports)
+    ranked = []
     for app in apps or []:
         if app.get('status') != 'running':
             continue
         port = app.get('port')
-        if not isinstance(port, int) or port in tuple(internal_ports):
+        if not isinstance(port, int) or isinstance(port, bool) or port in internal:
             continue
+        kind = app.get('kind')
+        pinned = bool(app.get('pinned'))
+        if kind in NEVER_SCANNED_KINDS or (kind in PINNED_ONLY_KINDS and not pinned):
+            continue
+        if kind not in KIND_RANK and kind not in PINNED_ONLY_KINDS:
+            kind = None            # a kind this module has never heard of
         addr = app.get('addr') or ''
-        loopback_only = _is_loopback_addr(addr)
-        out.append({
+        reachable = reaches_loopback or not _is_loopback_addr(addr)
+        target = {
             'port': port,
             'name': app.get('name') or '',
+            'label': target_label(app),
+            'kind': kind,
             'addr': addr,
-            'reachable': not loopback_only,
-            'reason': (
-                f'This app is bound to {addr}, which only accepts connections '
-                f'from inside the workspace itself. Restart it listening on '
-                f'0.0.0.0 so the scanner can reach it.'
-                if loopback_only else ''
-            ),
-        })
-    out.sort(key=lambda t: t['port'])
+            'reachable': reachable,
+            'reason': '' if reachable else UNREACHABLE_REASON,
+        }
+        ranked.append(((KIND_RANK.get(kind, len(KIND_RANK)), not pinned, port),
+                       target))
+    ranked.sort(key=lambda pair: pair[0])
+    out = [target for _, target in ranked]
+    seen = {}
+    for target in out:
+        count = seen[target['label']] = seen.get(target['label'], 0) + 1
+        if count > 1:
+            target['label'] = f"{target['label']} {count}"
     return out
 
 
@@ -937,6 +994,22 @@ class ScansManager:
         finally:
             with cls._lock:
                 cls._pollers.pop(scan_id, None)
+            # The poller runs for exactly the scan's life, so its end is
+            # where whatever the scan needed is given back — however it ended.
+            cls._release(scan_id, backend)
+
+    @classmethod
+    def _release(cls, scan_id, backend):
+        """Free what the backend set up for this scan — the relay to a
+        loopback-only app (#1008). Safe to call twice; never raises, because
+        a scan that has ended must stay ended."""
+        try:
+            handle = (cls.get(scan_id) or {}).get('handle')
+            if handle:
+                backend.release(handle)
+        except Exception:
+            cls._log(f'{scan_id} could not release what it held:\n'
+                     f'{traceback.format_exc()}')
 
     #: What the page says when the poller died under a scan.
     LOST_TRACK_REASON = ('kube-coder lost track of this scan because of an '
@@ -1196,6 +1269,9 @@ class ScansManager:
         artifacts = cls._safe_artifacts(backend, handle)
         record = cls._absorb(scan_id, artifacts, alive=False, backend=backend,
                              handle=handle)
+        # Not left to the poller: a delete removes the record next, and the
+        # poller would then find no handle to release.
+        cls._release(scan_id, backend)
         cls._log(f'{scan_id} stop complete: {(record or {}).get("status")} '
                  f'({end_reason_of(record)})')
         return record
@@ -1273,8 +1349,20 @@ class ScansManager:
                 continue
             handle = record.get('handle')
             if backend.is_alive(handle):
-                cls._spawn_poller(name)
-                continue
+                if backend.resume(handle):
+                    cls._spawn_poller(name)
+                    continue
+                # The scanner survived the restart but can no longer reach
+                # the app (its relay could not be reopened). Left running it
+                # would spend money and report nothing, so it is stopped and
+                # settled below as cut short by the restart.
+                cls._log(f'{name} could not reach its app again after the '
+                         f'restart; stopping it')
+                try:
+                    backend.stop(handle)
+                except Exception:
+                    cls._log(f'{name} stop at boot failed:\n'
+                             f'{traceback.format_exc()}')
 
             def mutate(rec):
                 if rec.get('status') != 'running':
@@ -1293,8 +1381,8 @@ class ScansManager:
             settled, wrote = cls._record(name).update(mutate)
             if wrote:
                 touched.append(name)
-                cls._log(f'{name} settled {settled["status"]} at boot: its '
-                         f'process did not survive the server restart')
+                cls._log(f'{name} settled {settled["status"]} at boot: it '
+                         f'could not carry on after the server restart')
                 cls._fire('scan.status', {'id': name,
                                           'status': settled['status']})
         return touched

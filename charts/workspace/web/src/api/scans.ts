@@ -35,13 +35,27 @@ export interface Finding {
   [k: string]: unknown;
 }
 
+/** What is behind a port, as the workspace's probe classifies it (#988). */
+export type TargetKind = 'web' | 'http' | 'tcp' | null;
+
+/**
+ * An app a scan can point at. The server sends these best first, so the
+ * first one is the app a person means (#1008).
+ */
 export interface ScanTarget {
+  /** The app's identity in requests. Never shown: the page talks about
+   *  apps, not ports (#1008). */
   port: number;
   name: string;
+  /** What the page calls the app — its name, else "Node app", else
+   *  "Your app". Absent from an older server; see `targetLabel`. */
+  label?: string;
+  /** `web` serves a page, `http` is an API. Absent from an older server. */
+  kind?: TargetKind;
   /** Bind address as the workspace sees it, e.g. "0.0.0.0" or "127.0.0.1". */
   addr: string;
-  /** False when the app listens only on loopback, which the scanner cannot
-   *  reach — it would connect to nothing and report no problems. */
+  /** False only when the scanner has no way to reach the app — it would
+   *  connect to nothing and report no problems. */
   reachable: boolean;
   /** Why it is unreachable, in words fit to show. Empty when it is fine. */
   reason: string;
@@ -351,13 +365,94 @@ export function durationLabel(scan: ScanSummary, now: number = Date.now()): stri
 }
 
 /**
- * What the scan is OF, in the user's terms: the app's name, else its port.
+ * What the scan is OF, in the user's terms: the app's name.
  *
- * Never the address the scanner reached it on — that is an internal container
- * address (172.17.0.1) the user did not choose and cannot open.
+ * Never a port (#1008) — a scan started today always records a name, so the
+ * fallback only covers a record from before that. Never the address the
+ * scanner reached it on either: an internal container address (172.17.0.1)
+ * the user did not choose and cannot open.
  */
 export function scanTitle(scan: { target: { name: string; port: number } }): string {
-  return scan.target.name || `Port ${scan.target.port}`;
+  return scan.target.name || 'Your app';
+}
+
+// ---- starting a scan (#1008) ----------------------------------------------
+
+/** What the start card calls an app, whatever the server sends. */
+export function targetLabel(target: Pick<ScanTarget, 'label' | 'name'>): string {
+  return target.label || target.name || 'Your app';
+}
+
+/** One word for what an app is, beside its name. */
+export function targetKindWord(kind: TargetKind | undefined): string {
+  switch (kind) {
+    case 'web':
+      return 'Website';
+    case 'http':
+      return 'API';
+    case 'tcp':
+      return 'Service';
+    default:
+      return 'App';
+  }
+}
+
+/**
+ * The app the start card opens on: the one a Scan button was pressed for,
+ * else the first the scanner can reach — the server's best guess, since it
+ * sends the list best first — else the first.
+ */
+export function pickDefaultTarget(
+  targets: ScanTarget[],
+  requestedPort: number | null,
+): ScanTarget | null {
+  if (!targets.length) return null;
+  const asked = requestedPort === null ? undefined : targets.find((t) => t.port === requestedPort);
+  return asked ?? targets.find((t) => t.reachable) ?? targets[0];
+}
+
+/** The spending limits offered as one-tap choices. */
+export const BUDGET_CHOICES = [2, 5, 20] as const;
+/** The limit a scan starts with unless the user picks another. */
+export const DEFAULT_BUDGET = 5;
+
+/**
+ * The typed spending limit as the API wants it, or `'invalid'`.
+ *
+ * `Number(budget)` was used directly once, and anything unparseable becomes
+ * NaN -- which `JSON.stringify` writes as `null`, which the server reads as
+ * "no cap". So "$5" (or a comma decimal separator) silently started an
+ * uncapped scan, under helper text promising it would stop. The server's own
+ * validator could not catch it either, because the bad value arrives as
+ * `null` rather than as a bad number. A comma is accepted rather than
+ * rejected: on a comma-decimal locale it is the correct way to type this.
+ */
+export function parseBudget(raw: string): number | null | 'invalid' {
+  const text = raw.trim();
+  if (text === '') return null;
+  const value = Number(text.replace(',', '.'));
+  return Number.isFinite(value) && value > 0 ? value : 'invalid';
+}
+
+/** "$5", or "$2.50" when there are cents. */
+export function dollarsLabel(usd: number): string {
+  return Number.isInteger(usd) ? `$${usd}` : `$${usd.toFixed(2)}`;
+}
+
+const MODE_SUMMARY: Record<ScanMode, string> = {
+  quick: 'Quick check · about 5 min',
+  standard: 'Standard scan · 30 to 60 min',
+  deep: 'Deep scan · 1 to 4 hours',
+};
+
+/**
+ * The one line under Start: what the scan will do, how long, and what it can
+ * cost. The cost is always said here, because the limit itself sits under
+ * "More options" — a hidden field must never hide the bill.
+ */
+export function scanSummaryLine(mode: ScanMode, budget: number | null): string {
+  const cost = budget ? `stops at ${dollarsLabel(budget)}` : 'no spending limit';
+  return `${MODE_SUMMARY[mode] ?? MODE_SUMMARY.quick} · ${cost}`;
 }
 
 /** "Quick scan", "Deep scan" — the depth as a phrase, without the estimate. */

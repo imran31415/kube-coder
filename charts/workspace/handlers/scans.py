@@ -23,12 +23,14 @@ Every other route uses the ordinary gate.
 """
 
 import json
+import logging
 import re
 
 import handlers
 import scans
 import strix_connection
 from handlers.routing import RouteTable
+from observability_logging import event
 
 
 class ScanRoutes:
@@ -125,6 +127,11 @@ class ScanRoutes:
             body, scans.ScansManager.targets(),
             connected_model=connection['model'])
         if error:
+            # The sentence the user reads carries no port (#1008); this line
+            # keeps it for whoever debugs the refusal.
+            event('workspace', 'scan_create_refused', logging.WARNING,
+                  port=body.get('port') if isinstance(body, dict) else None,
+                  reason=error)
             self.send_json({'error': error}, 400)
             return
 

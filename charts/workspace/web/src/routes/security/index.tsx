@@ -160,8 +160,8 @@ export function SecurityRoute() {
         }
         steps={[
           {
-            title: 'You pick an app',
-            body: 'Anything listening in this workspace. Nothing outside it can be scanned.',
+            title: 'We find your app',
+            body: 'It is picked for you; change it if you run more than one. Nothing outside this workspace can be scanned.',
           },
           {
             title: 'It tries to break in',

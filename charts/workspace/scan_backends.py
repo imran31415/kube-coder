@@ -20,6 +20,15 @@ can reach port 3000?" has a different answer for every backend: the container
 network's gateway here, something else entirely from another machine. Answering
 it above the seam would bake this deployment's topology into the API.
 
+## An app that listens only on loopback is still scanned (#1008)
+
+The sandbox reaches this pod at the gateway address, which a dev server bound
+to 127.0.0.1 never sees. Rather than tell the user to restart their app on
+0.0.0.0, `LocalStrixBackend` opens a relay (`port_relay.py`) on the gateway
+address at the app's own port for the scan's lifetime: opened by `start`,
+given back by `release`, reopened by `resume` after a server restart. The scan
+URL is the same either way, so nothing above the seam knows a relay exists.
+
 ## The API key is never in our hands
 
 The scanner reads its own credentials from its own config file, which
@@ -32,6 +41,7 @@ any log this module writes. The subprocess reads the file itself.
 import errno
 import ipaddress
 import json
+import logging
 import os
 import re
 import shutil
@@ -41,6 +51,10 @@ import subprocess
 import threading
 import time
 from abc import ABC, abstractmethod
+from urllib.parse import urlsplit
+
+import port_relay
+from observability_logging import event
 
 
 #: Where the scanner leaves its output, relative to the directory it is run in.
@@ -100,6 +114,20 @@ _NETWORK_NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$')
 #: The address belongs to this pod, so the answer is immediate or never; the
 #: limit only matters if something is badly wrong.
 PROBE_TIMEOUT_SECONDS = 3
+
+#: Where an app that listens "only on this machine" answers, tried in order.
+#: These are also the only addresses a relay may forward to (#1008): a relay
+#: that could be pointed anywhere else would be a way out of the workspace.
+LOOPBACK_HOSTS = ('127.0.0.1', '::1')
+
+#: Said when nothing answers on any address the app could be reached on. In
+#: the user's words: no port, no address — those go to the server log.
+APP_NOT_ANSWERING = ('Your app stopped answering, so the scan was not '
+                     'started. Check that it is still running, then try '
+                     'again.')
+#: Said when the relay to a loopback-only app could not be opened.
+RELAY_FAILED = ('The scanner could not connect to your app, so the scan was '
+                'not started. Try again in a moment.')
 
 
 class ScanBackend(ABC):
@@ -163,6 +191,25 @@ class ScanBackend(ABC):
         inventing one.
         """
         return '', '', ''
+
+    #: Can this backend scan an app that listens only on loopback? Read when
+    #: the target list is built, so such an app is offered as ready only by
+    #: a backend that can actually reach it (#1008).
+    reaches_loopback = False
+
+    def resume(self, handle):
+        """Re-establish what a running scan needs after this server restarted
+        under it. True when the scan can carry on; False when it cannot, and
+        the caller then stops it rather than let it run against nothing.
+
+        Not abstract: a backend that sets nothing up has nothing to resume.
+        """
+        return True
+
+    def release(self, handle):
+        """Free whatever `start` set up for this scan. Called once the scan
+        has ended, however it ended. Idempotent, and never raises for a scan
+        that had nothing to free."""
 
 
 # ── pure helpers (unit-tested without a scanner, a daemon or a network) ─────
@@ -598,11 +645,18 @@ class LocalStrixBackend(ScanBackend):
 
     name = 'local-strix'
 
+    #: Through a relay on the gateway address (see `_open_relay`).
+    reaches_loopback = True
+
     def __init__(self, *, executable=None, env=None, runner=None,
-                 redactor=None, explainer=None):
+                 redactor=None, explainer=None, relays=None):
         #: Injected so tests drive a stub and never spawn anything. Production
         #: passes nothing and gets the real subprocess module.
         self._runner = runner or _SubprocessRunner()
+        #: The relays to loopback-only apps. Shared process-wide, because the
+        #: backend is built afresh for every call; injected for the same
+        #: reason as the runner.
+        self._relays = relays if relays is not None else port_relay.SHARED
         self._executable = executable
         self._env = env if env is not None else os.environ
         #: Strips the user's credential out of scanner output by exact value.
@@ -651,18 +705,60 @@ class LocalStrixBackend(ScanBackend):
         if problem:
             raise BackendError(problem)
         port = int(port)
-        # The last check before money is spent. The apps list says what is
-        # listening and on which address, but only a connection proves the
-        # sandbox's address reaches it — and the app may have stopped since
-        # the list was read. This pod owns the gateway address, so a
+        # The last check before money is spent: the app may have stopped
+        # since the list was read. This pod owns the gateway address, so a
         # connection from here meets the same sockets the sandbox's will.
-        if not self._runner.port_answers(gateway, port):
-            raise BackendError(
-                f'Nothing answered on port {port} at {gateway}, the address '
-                f'the scanner reaches this workspace on, so the scan was not '
-                f'started. Check the app is still running and listening on '
-                f'0.0.0.0, not only on 127.0.0.1.')
-        return f'http://{gateway}:{port}'
+        # Either the app answers there already — it listens on every address,
+        # or a relay held for another scan of it does — or it answers on
+        # loopback, and `start` opens a relay for it. No side effects here.
+        if (self._relays.holds((gateway, port))
+                or self._runner.port_answers(gateway, port)
+                or self._loopback_upstream(port)):
+            return f'http://{gateway}:{port}'
+        event('workspace', 'scan_target_unreachable', logging.WARNING,
+              port=port, tried=[gateway, *LOOPBACK_HOSTS])
+        raise BackendError(APP_NOT_ANSWERING)
+
+    def _loopback_upstream(self, port):
+        """The loopback address the app answers on, or None."""
+        return next((host for host in LOOPBACK_HOSTS
+                     if self._runner.port_answers(host, port)), None)
+
+    def _open_relay(self, spec):
+        """Make an app that listens only on loopback reachable for this scan.
+
+        Returns None when the app answers on the gateway address by itself,
+        else what the handle records about the relay. The relay listens on
+        the gateway address — never on loopback, never on every address — at
+        the app's own port, so the scan's URL is the same either way and only
+        containers on the scanner's network can reach it. It forwards only to
+        loopback (`LOOPBACK_HOSTS`). Owned by this scan's directory, which is
+        unique per scan; `release` gives it back.
+        """
+        target = urlsplit(spec['target_url'])
+        listen = (target.hostname or '', target.port or 0)
+        if not _usable_gateway(listen[0]) or not listen[1]:
+            raise BackendError(RELAY_FAILED)
+        upstream = self._relays.upstream_for(listen)
+        if upstream is None:
+            if self._runner.port_answers(*listen):
+                return None
+            host = self._loopback_upstream(listen[1])
+            if host is None:
+                raise BackendError(APP_NOT_ANSWERING)
+            upstream = (host, listen[1])
+        owner = spec['scan_dir']
+        try:
+            self._relays.acquire(owner, listen, upstream)
+        except OSError:
+            # Logged by the pool, with the errno.
+            raise BackendError(RELAY_FAILED) from None
+        if not self._runner.port_answers(*listen):
+            self._relays.release(owner)
+            event('workspace', 'scan_relay_unanswered', logging.WARNING,
+                  listen_port=listen[1], upstream_host=upstream[0])
+            raise BackendError(RELAY_FAILED)
+        return {'listen': list(listen), 'upstream': list(upstream)}
 
     def _sandbox_network(self):
         """The container network the scanner's sandbox will join."""
@@ -701,11 +797,62 @@ class LocalStrixBackend(ScanBackend):
         os.makedirs(os.path.join(scan_dir, RUNS_SUBDIR), mode=0o700,
                     exist_ok=True)
         argv = build_argv(spec, executable=exe)
-        pid = self._runner.spawn(argv, cwd=scan_dir,
-                                 env=self._child_env(spec),
-                                 log_path=os.path.join(scan_dir, LOG_NAME))
-        return {'backend': self.name, 'pid': pid, 'scan_dir': scan_dir,
-                'started_at': time.time()}
+        relay = self._open_relay(spec)
+        try:
+            pid = self._runner.spawn(argv, cwd=scan_dir,
+                                     env=self._child_env(spec),
+                                     log_path=os.path.join(scan_dir, LOG_NAME))
+        except Exception:
+            # No scan will ever release a relay for a scanner that never ran.
+            self._relays.release(scan_dir)
+            raise
+        handle = {'backend': self.name, 'pid': pid, 'scan_dir': scan_dir,
+                  'started_at': time.time()}
+        if relay:
+            handle['relay'] = relay
+        return handle
+
+    def release(self, handle):
+        scan_dir = (handle or {}).get('scan_dir')
+        if scan_dir:
+            self._relays.release(scan_dir)
+
+    def resume(self, handle):
+        """Re-open this scan's relay after a server restart closed it.
+
+        The scanner runs in its own session and outlives a restart of this
+        process; the relay, a thread here, does not. Same addresses as
+        before, held to the same rule as `_open_relay`.
+        """
+        handle = handle or {}
+        relay, owner = handle.get('relay'), handle.get('scan_dir')
+        if not relay or not owner or self._relays.owns(owner):
+            return True
+        try:
+            listen = (str(relay['listen'][0]), int(relay['listen'][1]))
+            upstream = (str(relay['upstream'][0]), int(relay['upstream'][1]))
+        except (KeyError, IndexError, TypeError, ValueError):
+            event('workspace', 'scan_relay_resume_failed', logging.WARNING,
+                  owner=owner, error='the scan record has no usable relay')
+            return False
+        if not _usable_gateway(listen[0]) or upstream[0] not in LOOPBACK_HOSTS:
+            event('workspace', 'scan_relay_resume_failed', logging.WARNING,
+                  owner=owner, error='the recorded relay breaks the address rule')
+            return False
+        try:
+            self._relays.acquire(owner, listen, upstream)
+        except OSError as e:
+            event('workspace', 'scan_relay_resume_failed', logging.WARNING,
+                  owner=owner, listen_port=listen[1],
+                  error=e.strerror or str(e))
+            return False
+        if not self._runner.port_answers(*listen):
+            self._relays.release(owner)
+            event('workspace', 'scan_relay_resume_failed', logging.WARNING,
+                  owner=owner, listen_port=listen[1],
+                  error='the app does not answer through the relay')
+            return False
+        return True
 
     def _child_env(self, spec):
         """Environment for the scan process.

@@ -482,16 +482,11 @@ export const mockDesktop: DesktopItem[] = [
 // which is the state most likely to be got wrong, because it looks identical
 // to a clean pass everywhere except the wording.
 
+// An app on 127.0.0.1 is still reachable: the workspace relays the scanner's
+// traffic to it for the length of the scan (#1008).
 export const mockScanTargets: ScanTarget[] = [
-  { port: 3000, name: 'storefront', addr: '0.0.0.0', reachable: true, reason: '' },
-  {
-    port: 5173,
-    name: 'admin',
-    addr: '127.0.0.1',
-    reachable: false,
-    reason:
-      'This app is bound to 127.0.0.1, which only accepts connections from inside the workspace itself. Restart it listening on 0.0.0.0 so the scanner can reach it.',
-  },
+  { port: 3000, name: 'storefront', label: 'storefront', kind: 'web', addr: '0.0.0.0', reachable: true, reason: '' },
+  { port: 5173, name: 'admin', label: 'admin', kind: 'web', addr: '127.0.0.1', reachable: true, reason: '' },
 ];
 
 export const mockScanConnection: ScanConnection = {
@@ -616,7 +611,7 @@ export function mockCreateScan(input: { port: number; mode: ScanMode; budget_usd
     id,
     status: 'running',
     backend: 'local-strix',
-    target: { port: input.port, name: target?.name ?? '', url: `http://10.0.0.1:${input.port}` },
+    target: { port: input.port, name: target?.label || target?.name || '', url: `http://10.0.0.1:${input.port}` },
     mode: input.mode,
     model: mockScanConnection.model,
     budget_usd: input.budget_usd ?? null,
@@ -627,7 +622,7 @@ export function mockCreateScan(input: { port: number; mode: ScanMode; budget_usd
     ended_at: null,
     error: null,
   });
-  SCAN_SUMMARIES[id] = `Scanning ${target?.name || `port ${input.port}`}…`;
+  SCAN_SUMMARIES[id] = `Scanning ${target?.label || target?.name || 'your app'}…`;
   return id;
 }
 

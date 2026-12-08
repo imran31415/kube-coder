@@ -12,9 +12,9 @@ problem yourself rather than take a tool's word for it.
 ## What happens when you press Scan
 
 ```
-  1. You pick an app        ┌──────────┐        ┌───────────┐
-     that is running  ───►  │ scanner  │ ─────► │ your app  │
-                            │          │ ◄───── │  :3000    │
+  1. We find your app       ┌──────────┐        ┌───────────┐
+     and pick it      ───►  │ scanner  │ ─────► │ your app  │
+                            │          │ ◄───── │           │
   2. It tries to break in   └──────────┘        └───────────┘
      the way an intruder would: bad logins, injected input,
      unexpected requests — and watches how the app responds
@@ -23,6 +23,12 @@ problem yourself rather than take a tool's word for it.
 
   4. You get a list, worst first, each with a reproduction
 ```
+
+The Security page lists the apps running in this workspace by name, a
+website first, and opens on the best one. If you run more than one, press
+**Change** to pick another. If nothing is running yet, the page waits and
+shows your app as soon as you start it. You never have to know which port
+it uses.
 
 Findings appear while the scan is still running, so you can start reading
 before it finishes.
@@ -65,8 +71,12 @@ the page takes you to **Model settings** to fix it.
 | Standard | 30–60 minutes | Routine checking |
 | Deep | 1–4 hours | A thorough review, at a matching cost |
 
-**Set a spending limit.** It is optional, but with no limit a deep scan runs
-until it finishes and spends accordingly. The scan stops cleanly when it
+A scan starts as a quick check that stops at $5. The line under **Start
+scan** always says the depth, the time and the limit; change them under
+**More options**.
+
+**Keep a spending limit.** You can remove it, but with no limit a deep scan
+runs until it finishes and spends accordingly. The scan stops cleanly when it
 reaches the limit you set. Live spend is shown while it runs.
 
 ## Reading the result
@@ -86,10 +96,20 @@ matters.
 
 ## Things worth knowing
 
-**Your app has to be reachable.** A dev server listening only on `127.0.0.1`
-cannot be reached by the scanner, which runs in a container beside your
-workspace. The app picker warns you when this is the case; restart the app
-listening on `0.0.0.0` to fix it.
+**Your app is found for you, however it was started.** The scanner runs in
+a container beside your workspace, and many dev servers (Vite, Flask, Django,
+Rails) listen only on `127.0.0.1` by default, which a container cannot reach.
+You do not need to restart them on `0.0.0.0`: while a scan runs, the
+workspace opens a small relay that passes the scanner's traffic through to
+your app. The relay listens only on the address the scanner's container uses
+to reach the workspace, forwards only to your app on that same port, and
+closes when the scan ends. If the workspace server restarts mid-scan, the
+relay is opened again, or the scan ends as cut short.
+
+One known limit: Django's default settings refuse a request whose address is
+not `localhost`, so a Django app answers the scanner with an error. Add the
+address the scan page shows under **Details** to `ALLOWED_HOSTS` while you
+scan.
 
 **Only scan what you own.** A scan sends genuine attack traffic. Targets are
 limited to apps running inside your own workspace for exactly this reason.

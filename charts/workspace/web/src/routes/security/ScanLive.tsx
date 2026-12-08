@@ -97,8 +97,6 @@ export function ScanLive({ scan }: { scan: ScanDetail }) {
               )}
             </h2>
             <p class="scan-sub">
-              {/* The port is already the title when the app has no name. */}
-              {scan.target.name ? <span>Port {scan.target.port}</span> : null}
               <span>{modePhrase(scan.mode)}</span>
               <span>{startedLabel(scan.started_at)}</span>
             </p>

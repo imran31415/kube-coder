@@ -259,6 +259,11 @@ export interface Finding {
 export interface ScanTarget {
   port: number;
   name: string;
+  /** What to call the app: its name, else "<Program> app" (#1008). Older
+   *  servers leave it out, so read it through `targetLabel`. */
+  label?: string;
+  /** What the app is, as the server sorted it: a website first. */
+  kind?: 'web' | 'http' | 'tcp' | null;
   addr: string;
   /** False when the app listens on loopback only, which the scanner cannot
    *  reach — it would connect to nothing and report no problems. */

@@ -39,6 +39,21 @@ function scan(over: Partial<ScanDetail> = {}): ScanDetail {
   };
 }
 
+describe('ScanLive header', () => {
+  beforeEach(() => {
+    serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
+  });
+
+  it('names the app, and keeps the port out of the subtitle (#1008)', () => {
+    const { container } = render(<ScanLive scan={scan()} />);
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toContain('juice-shop');
+    const sub = container.querySelector('.scan-sub')?.textContent ?? '';
+    expect(sub).toContain('Quick scan');
+    expect(sub).not.toMatch(/port/i);
+    expect(sub).not.toContain('3000');
+  });
+});
+
 describe('ScanLive report panel', () => {
   beforeEach(() => {
     serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };

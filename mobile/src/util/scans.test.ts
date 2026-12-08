@@ -14,6 +14,7 @@ import {
   spendLabel,
   parseBudget,
   scanTitle,
+  targetLabel,
 } from './scans';
 import type { Finding, ScanSummary } from '../api/types';
 
@@ -149,10 +150,18 @@ describe('parseBudget', () => {
 });
 
 describe('scanTitle', () => {
-  it('names the app, falling back to the port, never the address', () => {
+  it('names the app, never its port or the address (#1008)', () => {
     expect(scanTitle(scan())).toBe('shop');
     const unnamed = scan({ target: { port: 3000, name: '', url: 'http://172.17.0.1:3000' } });
-    expect(scanTitle(unnamed)).toBe('Port 3000');
+    expect(scanTitle(unnamed)).toBe('Your app');
+  });
+});
+
+describe('targetLabel', () => {
+  it('uses the server label, then the name, then plain words', () => {
+    expect(targetLabel({ label: 'Node app', name: '' })).toBe('Node app');
+    expect(targetLabel({ name: 'shop' })).toBe('shop');
+    expect(targetLabel({ label: '', name: '' })).toBe('Your app');
   });
 });
 
