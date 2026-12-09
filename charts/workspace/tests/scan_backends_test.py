@@ -16,6 +16,8 @@ Run with:
 """
 
 import ast
+import contextlib
+import io
 import json
 import os
 import signal
@@ -73,7 +75,11 @@ class StubRunner:
         return self.network
 
     def port_answers(self, host, port):
+        """`answers` is one answer for every address, or `{host: answer}`
+        for a test about WHICH address answers (#1008)."""
         self.probed.append((host, port))
+        if isinstance(self.answers, dict):
+            return self.answers.get(host, False)
         return self.answers
 
     def container_runtime_ready(self):
@@ -88,10 +94,47 @@ class StubRunner:
         self.terminated.append(pid)
 
 
+class FakePool:
+    """Stands in for `port_relay.RelayPool`: records what the backend asked
+    for and opens nothing. Given the runner, a relay it holds makes the
+    gateway answer, as a real one would."""
+
+    def __init__(self, runner=None, fail=None):
+        self.runner = runner
+        self.fail = fail             # an OSError to raise from acquire
+        self.acquired = []           # (owner, listen, upstream)
+        self.released = []
+        self._held = {}              # owner -> (listen, upstream)
+
+    def acquire(self, owner, listen, upstream):
+        if self.fail:
+            raise self.fail
+        listen, upstream = tuple(listen), tuple(upstream)
+        self.acquired.append((owner, listen, upstream))
+        self._held[owner] = (listen, upstream)
+        if self.runner is not None and isinstance(self.runner.answers, dict):
+            self.runner.answers[listen[0]] = True
+
+    def release(self, owner):
+        self.released.append(owner)
+        return self._held.pop(owner, None) is not None
+
+    def holds(self, listen):
+        return any(held == tuple(listen) for held, _ in self._held.values())
+
+    def owns(self, owner):
+        return owner in self._held
+
+    def upstream_for(self, listen):
+        return next((up for held, up in self._held.values()
+                     if held == tuple(listen)), None)
+
+
 def backend(**kw):
     kw.setdefault('runner', StubRunner())
     kw.setdefault('executable', sys.executable)   # a path that exists
     kw.setdefault('env', {})
+    kw.setdefault('relays', FakePool(kw['runner']))
     return scan_backends.LocalStrixBackend(**kw)
 
 
@@ -180,15 +223,16 @@ class GatewayParsingTests(unittest.TestCase):
         self.assertEqual(runner.probed, [('172.17.0.1', 3000)])
 
     def test_an_app_that_does_not_answer_is_refused_before_a_scan(self):
-        """Stopped since the list was read, or bound to loopback only: either
-        way a scan would spend money and report a clean result against
-        nothing."""
+        """Stopped since the list was read: a scan would spend money and
+        report a clean result against nothing. Said in the user's words —
+        no port, no address (#1008)."""
         b = backend(runner=StubRunner(answers=False))
         with self.assertRaises(scan_backends.BackendError) as ctx:
             b.resolve_target(4545)
         message = str(ctx.exception)
-        self.assertIn('4545', message)
-        self.assertIn('0.0.0.0', message)
+        self.assertEqual(message, scan_backends.APP_NOT_ANSWERING)
+        self.assertNotIn('4545', message)
+        self.assertNotIn('0.0.0.0', message)
 
     def test_no_gateway_address_is_baked_into_the_code(self):
         """Prose may name the conventional address; code may not contain one.
@@ -420,6 +464,154 @@ class StartTests(unittest.TestCase):
         b = backend(executable='/nonexistent/scanner', runner=self.runner)
         with self.assertRaises(scan_backends.BackendError):
             b.start(self.spec())
+
+
+class LoopbackRelayTests(unittest.TestCase):
+    """An app that listens only on loopback is scanned through a relay
+    (#1008), instead of the user being told to restart it on 0.0.0.0."""
+
+    GATEWAY = '172.17.0.1'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = io.StringIO()
+        quiet = contextlib.redirect_stderr(self.log)
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def make(self, answers, *, fail=None, link=True):
+        self.runner = StubRunner(answers=dict(answers))
+        self.pool = FakePool(self.runner if link else None, fail=fail)
+        return backend(runner=self.runner, relays=self.pool)
+
+    def spec(self, port=5173):
+        return {'mode': 'quick', 'target_url': f'http://{self.GATEWAY}:{port}',
+                'model': 'prov/model', 'budget_usd': None, 'instruction': '',
+                'scan_dir': self.tmp.name}
+
+    def loopback_only(self, host='127.0.0.1', **kw):
+        return self.make({self.GATEWAY: False, host: True}, **kw)
+
+    def test_a_loopback_only_app_is_offered_at_the_gateway_address(self):
+        b = self.loopback_only()
+        self.assertEqual(b.resolve_target(5173), 'http://172.17.0.1:5173')
+        self.assertEqual(self.pool.acquired, [], 'resolving opens nothing')
+
+    def test_starting_it_opens_a_relay_from_the_gateway_to_loopback(self):
+        b = self.loopback_only()
+        handle = b.start(self.spec())
+        self.assertEqual(self.pool.acquired, [
+            (self.tmp.name, (self.GATEWAY, 5173), ('127.0.0.1', 5173))])
+        self.assertEqual(handle['relay'], {'listen': [self.GATEWAY, 5173],
+                                           'upstream': ['127.0.0.1', 5173]})
+        self.assertEqual(json.loads(json.dumps(handle)), handle)
+        self.assertEqual(len(self.runner.spawned), 1)
+
+    def test_an_app_on_ipv6_loopback_is_relayed_there(self):
+        b = self.loopback_only(host='::1')
+        handle = b.start(self.spec())
+        self.assertEqual(handle['relay']['upstream'], ['::1', 5173])
+
+    def test_an_app_the_gateway_reaches_needs_no_relay(self):
+        b = self.make({self.GATEWAY: True})
+        handle = b.start(self.spec())
+        self.assertNotIn('relay', handle)
+        self.assertEqual(self.pool.acquired, [])
+
+    def test_nothing_answering_anywhere_is_refused_in_plain_words(self):
+        b = self.make({})
+        with self.assertRaises(scan_backends.BackendError) as ctx:
+            b.resolve_target(5173)
+        self.assertEqual(str(ctx.exception), scan_backends.APP_NOT_ANSWERING)
+        line = json.loads(self.log.getvalue().splitlines()[-1])
+        self.assertEqual(line['event'], 'scan_target_unreachable')
+        self.assertEqual(line['port'], 5173)
+        self.assertEqual(line['tried'], [self.GATEWAY, '127.0.0.1', '::1'])
+
+    def test_a_relay_that_cannot_open_refuses_the_start_and_spawns_nothing(self):
+        b = self.loopback_only(fail=OSError(98, 'Address already in use'))
+        with self.assertRaises(scan_backends.BackendError) as ctx:
+            b.start(self.spec())
+        self.assertEqual(str(ctx.exception), scan_backends.RELAY_FAILED)
+        self.assertEqual(self.runner.spawned, [])
+
+    def test_a_relay_the_app_does_not_answer_through_is_given_back(self):
+        b = self.loopback_only(link=False)    # the gateway never answers
+        with self.assertRaises(scan_backends.BackendError):
+            b.start(self.spec())
+        self.assertEqual(self.pool.released, [self.tmp.name])
+        self.assertEqual(self.runner.spawned, [])
+
+    def test_a_scanner_that_fails_to_spawn_gives_its_relay_back(self):
+        b = self.loopback_only()
+        self.runner.spawn = mock.Mock(side_effect=OSError('no such file'))
+        with self.assertRaises(OSError):
+            b.start(self.spec())
+        self.assertEqual(self.pool.released, [self.tmp.name])
+
+    def test_a_second_scan_of_the_same_app_shares_the_relay(self):
+        b = self.loopback_only()
+        self.pool.acquire('other-scan', (self.GATEWAY, 5173), ('127.0.0.1', 5173))
+        self.runner.probed.clear()
+        self.assertEqual(b.resolve_target(5173), 'http://172.17.0.1:5173')
+        handle = b.start(self.spec())
+        self.assertEqual(self.pool.acquired[-1],
+                         (self.tmp.name, (self.GATEWAY, 5173), ('127.0.0.1', 5173)))
+        self.assertIn('relay', handle)
+
+    def test_the_relay_never_listens_on_loopback_or_every_address(self):
+        """It listens where the scanner's container reaches this pod, and
+        nowhere a wider audience could."""
+        for host in ('127.0.0.1', '0.0.0.0'):
+            b = self.loopback_only()
+            spec = dict(self.spec(), target_url=f'http://{host}:5173')
+            with self.assertRaises(scan_backends.BackendError):
+                b.start(spec)
+            self.assertEqual(self.pool.acquired, [], host)
+
+    def test_release_gives_the_relay_back_and_is_safe_twice(self):
+        b = self.loopback_only()
+        handle = b.start(self.spec())
+        b.release(handle)
+        b.release(handle)
+        b.release(None)
+        self.assertFalse(self.pool.owns(self.tmp.name))
+
+    def test_resume_reopens_the_relay_after_a_restart(self):
+        b = self.loopback_only()
+        handle = b.start(self.spec())
+        restarted = self.loopback_only()      # a fresh pool: nothing held
+        self.assertTrue(restarted.resume(handle))
+        self.assertEqual(self.pool.acquired, [
+            (self.tmp.name, (self.GATEWAY, 5173), ('127.0.0.1', 5173))])
+
+    def test_resume_is_a_no_op_for_a_scan_with_no_relay(self):
+        b = self.make({self.GATEWAY: True})
+        self.assertTrue(b.resume({'scan_dir': self.tmp.name, 'pid': 1}))
+        self.assertTrue(b.resume(None))
+        self.assertEqual(self.pool.acquired, [])
+
+    def test_resume_fails_when_the_relay_cannot_reopen(self):
+        handle = {'scan_dir': self.tmp.name, 'relay': {
+            'listen': [self.GATEWAY, 5173], 'upstream': ['127.0.0.1', 5173]}}
+        b = self.loopback_only(fail=OSError(99, 'Cannot assign address'))
+        self.assertFalse(b.resume(handle))
+        b = self.loopback_only(link=False)
+        self.assertFalse(b.resume(handle))
+        self.assertEqual(self.pool.released, [self.tmp.name])
+
+    def test_resume_refuses_a_record_that_breaks_the_address_rule(self):
+        for relay in ({'listen': [self.GATEWAY, 5173], 'upstream': ['10.9.9.9', 80]},
+                      {'listen': ['0.0.0.0', 5173], 'upstream': ['127.0.0.1', 5173]},
+                      {'listen': 'garbage'}):
+            b = self.loopback_only()
+            self.assertFalse(b.resume({'scan_dir': self.tmp.name, 'relay': relay}))
+            self.assertEqual(self.pool.acquired, [], relay)
+
+    def test_this_backend_says_it_reaches_loopback(self):
+        self.assertTrue(scan_backends.LocalStrixBackend.reaches_loopback)
+        self.assertFalse(scan_backends.ScanBackend.reaches_loopback)
 
 
 class ArtifactReadingTests(unittest.TestCase):
@@ -1061,6 +1253,15 @@ class SeamConformanceTests(unittest.TestCase):
 
     def test_it_satisfies_the_abstract_base_class(self):
         self.FakeRemoteBackend()   # ABC raises here if a method is missing
+
+    def test_the_relay_hooks_need_nothing_from_a_backend_that_has_no_relay(self):
+        """#1008 added resume/release for the local relay. A backend that
+        sets nothing up inherits harmless defaults, and does not claim to
+        reach a loopback-only app it cannot reach."""
+        b = self.FakeRemoteBackend()
+        self.assertFalse(b.reaches_loopback)
+        self.assertTrue(b.resume({'job': 'job-1'}))
+        self.assertIsNone(b.release({'job': 'job-1'}))
 
     def test_the_abc_refuses_an_incomplete_backend(self):
         class Partial(scan_backends.ScanBackend):

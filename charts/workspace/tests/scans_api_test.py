@@ -399,10 +399,18 @@ class CreateTests(ApiTestCase):
         self.assertLess(elapsed, 1.0)
 
     def test_a_port_with_nothing_on_it_is_refused(self):
+        """The user reads a sentence with no port in it (#1008); the server
+        log keeps the port for whoever debugs it."""
         self.connect()
-        status, body = self.start_scan(port=9999)
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            status, body = self.start_scan(port=9999)
         self.assertEqual(status, 400)
-        self.assertIn('9999', body['error'])
+        self.assertEqual(body['error'], scans.APP_GONE)
+        refused = [json.loads(ln) for ln in log.getvalue().splitlines()
+                   if '"scan_create_refused"' in ln]
+        self.assertEqual(refused[0]['port'], 9999)
+        self.assertEqual(refused[0]['reason'], scans.APP_GONE)
 
     def test_an_unknown_scan_depth_is_refused(self):
         self.connect()

@@ -2,12 +2,11 @@
 
 .route-security { display: flex; flex-direction: column; gap: var(--size-5); }
 
-.security-start,
+.scan-start,
 .security-connect,
 .security-list { display: flex; flex-direction: column; gap: var(--size-3); }
 
-.security-connect-head p,
-.security-fineprint { max-width: 62ch; }
+.security-connect-head p { max-width: 62ch; }
 
 .security-form {
   display: flex; flex-direction: column; gap: var(--size-4); max-width: 46rem;
@@ -42,6 +41,209 @@
   display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-2);
 }
 .security-status p { margin: 0; white-space: pre-line; }
+
+/* ---- start a scan (#1008) ------------------------------------------ */
+
+/* One card: the app, one button and one line that says what the scan
+   costs. Everything else waits under "More options". */
+.scan-start-card {
+  display: flex; flex-direction: column; gap: var(--size-4);
+  max-width: 40rem;
+  padding: var(--size-5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-1);
+}
+
+.scan-start-card p { margin: 0; }
+.scan-start-card .security-install,
+.scan-start-card .security-result { max-width: none; }
+
+/* Looking for the app, or waiting for one to start. */
+.scan-waiting { display: flex; align-items: flex-start; gap: var(--size-3); }
+.scan-waiting > .scan-pulse { flex: none; margin-top: 6px; }
+.scan-waiting-text { display: flex; flex-direction: column; gap: 4px; }
+.scan-waiting-title { font-size: var(--text-xl); font-weight: var(--weight-semibold); }
+.scan-waiting-hint { color: var(--text-muted); font-size: var(--text-md); line-height: 1.5; }
+
+/* The app the scan will check. */
+.scan-app { display: flex; flex-direction: column; gap: var(--size-3); }
+
+.scan-app-head { display: flex; align-items: center; gap: var(--size-3); }
+
+.scan-app-icon {
+  flex: none; display: grid; place-items: center;
+  width: 40px; height: 40px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft); color: var(--accent);
+}
+
+.scan-app-meta {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+.scan-app-name {
+  font-size: var(--text-xl); font-weight: var(--weight-semibold);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.scan-app-status {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--text-muted); font-size: var(--text-sm);
+}
+.scan-app-status::before {
+  content: ""; flex: none; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--success);
+}
+.scan-app-status.is-blocked::before { background: var(--warn); }
+
+.scan-app-reason {
+  padding: var(--size-2) var(--size-3);
+  border-radius: var(--radius);
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  font-size: var(--text-md); line-height: 1.5;
+}
+
+/* "Change": every app as one row. The input is the row's own radio, hidden
+   but focusable, so the keyboard moves through the list as usual. */
+.scan-app-list {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 0; padding: 0; border: 0; min-width: 0;
+}
+
+.scan-app-option {
+  position: relative;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--size-3);
+  min-height: 44px;
+  padding: 0 var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+.scan-app-option:hover { border-color: var(--border-2); }
+.scan-app-option:has(input:checked) {
+  border-color: var(--accent); background: var(--accent-soft);
+}
+.scan-app-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scan-app-option > input,
+.scan-segment-item > input,
+.scan-chip > input {
+  position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer;
+}
+.scan-app-option-name {
+  font-weight: var(--weight-medium);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.scan-app-option-kind { flex: none; color: var(--text-muted); font-size: var(--text-sm); }
+
+/* Start, and the one line under it. */
+.scan-go { display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-2); }
+.scan-go .btn { gap: 8px; min-width: 11rem; }
+.scan-summary { color: var(--text-muted); font-size: var(--text-md); }
+.scan-summary.is-warn { color: var(--warning-text, var(--warn)); }
+
+.scan-start-error {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--size-2);
+  padding: var(--size-3);
+  border-radius: var(--radius);
+  border-left: 3px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  font-size: var(--text-md); line-height: 1.5;
+}
+
+.scan-note { color: var(--text-subtle); font-size: var(--text-sm); line-height: 1.5; }
+
+/* More options: closed by default, drawn like the scan page's Details. */
+.scan-options { border-top: 1px solid var(--border); padding-top: var(--size-2); }
+.scan-options > summary {
+  cursor: pointer; min-height: 44px; display: inline-flex; align-items: center;
+  color: var(--text-muted); font-size: var(--text-md);
+  list-style: none;
+}
+.scan-options > summary:hover { color: var(--text); }
+.scan-options > summary::-webkit-details-marker { display: none; }
+.scan-options > summary::before {
+  content: "▸"; display: inline-block; width: 14px;
+  transition: transform var(--motion-fast);
+}
+.scan-options[open] > summary::before { transform: rotate(90deg); }
+
+.scan-options-body {
+  display: flex; flex-direction: column; gap: var(--size-4);
+  padding-top: var(--size-2);
+}
+
+.scan-option {
+  display: flex; flex-direction: column; gap: var(--size-2);
+  margin: 0; padding: 0; border: 0; min-width: 0;
+}
+.scan-option > legend,
+.scan-option-label {
+  padding: 0; margin-bottom: var(--size-2);
+  font-size: var(--text-md); font-weight: var(--weight-semibold);
+}
+.scan-option-label { margin-bottom: 0; }
+.scan-option-optional { color: var(--text-subtle); font-weight: var(--weight-normal); }
+
+/* How thorough: one control in three parts. */
+.scan-segment {
+  display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+  gap: 2px; padding: 3px;
+  max-width: 24rem;
+  background: var(--surface-2);
+  border-radius: var(--radius-lg);
+}
+.scan-segment-item { position: relative; display: block; cursor: pointer; }
+.scan-segment-item > span {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 34px; padding: 0 var(--size-3);
+  border-radius: var(--radius);
+  color: var(--text-muted); font-size: var(--text-md); font-weight: var(--weight-medium);
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+.scan-segment-item:hover > span { color: var(--text); }
+.scan-segment-item > input:checked + span {
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-1);
+}
+.scan-segment-item > input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Stop spending at: a few amounts, or your own. */
+.scan-chips { display: flex; flex-wrap: wrap; gap: var(--size-2); }
+.scan-chip { position: relative; display: block; cursor: pointer; }
+.scan-chip > span {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 34px; min-width: 3.5rem; padding: 0 var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-md); font-weight: var(--weight-medium);
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+.scan-chip:hover > span { border-color: var(--border-2); }
+.scan-chip > input:checked + span {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong);
+}
+.scan-chip > input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.scan-custom-budget { display: flex; flex-direction: column; gap: 6px; max-width: 24rem; }
+.scan-custom-budget > label { display: block; }
+.scan-custom-budget small { color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
+.scan-custom-budget small.is-warn { color: var(--warning-text, var(--warn)); }
+
+@media (pointer: coarse) {
+  .scan-segment-item > span,
+  .scan-chip > span { min-height: 44px; }
+}
+
+@media (max-width: 640px) {
+  .scan-start-card { padding: var(--size-4); }
+  .scan-go { align-items: stretch; }
+  .scan-go .btn { width: 100%; justify-content: center; }
+  .scan-segment { display: grid; max-width: none; }
+}
 
 /* ---- list ---------------------------------------------------------- */
 

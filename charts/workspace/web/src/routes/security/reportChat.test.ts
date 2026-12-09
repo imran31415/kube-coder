@@ -45,9 +45,9 @@ describe('reportChatPrompt', () => {
 });
 
 describe('reportChatTitle', () => {
-  it('is short: the app name, or its port', () => {
+  it('is short: the app name, never its port', () => {
     expect(reportChatTitle(NAMED)).toBe('Security report · juice-shop');
-    expect(reportChatTitle(UNNAMED)).toBe('Security report · Port 8080');
+    expect(reportChatTitle(UNNAMED)).toBe('Security report · Your app');
   });
 });
 

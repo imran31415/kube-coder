@@ -32,11 +32,18 @@ export function isLiveScan(scan: { status: string }): boolean {
 }
 
 /**
- * What the scan is OF: the app's name, else its port. Never the address the
- * scanner reached it on — an internal container address the user cannot open.
+ * What the scan is OF: the app's name. Never its port (#1008), and never the
+ * address the scanner reached it on — an internal container address the user
+ * cannot open.
  */
 export function scanTitle(scan: { target: { name: string; port: number } }): string {
-  return scan.target.name || `Port ${scan.target.port}`;
+  return scan.target.name || 'Your app';
+}
+
+/** What to call an app on the start form: the server's label, else its
+ *  name, else plainly "Your app" — never "Port 3000" (#1008). */
+export function targetLabel(target: { label?: string; name: string }): string {
+  return target.label || target.name || 'Your app';
 }
 
 /** Sort key: worst first, unknown severity last but never hidden. */

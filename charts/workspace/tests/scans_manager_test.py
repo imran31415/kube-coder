@@ -46,9 +46,19 @@ class StubBackend(scan_backends.ScanBackend):
         self.on_stop = None        # what the scanner does when signalled
         self.start_error = None
         self.resolve_error = None
+        self.resume_ok = True      # what resume() answers after a restart
+        self.resumed = []
+        self.released = []
 
     def preflight(self):
         return self.ready
+
+    def resume(self, handle):
+        self.resumed.append(handle)
+        return self.resume_ok
+
+    def release(self, handle):
+        self.released.append(handle)
 
     def resolve_target(self, port):
         if self.resolve_error:
@@ -465,6 +475,26 @@ class PollerTests(ManagerTestCase):
         self.assertEqual(len(self.backend.stopped), 1, 'it was left running')
         self.assertIn('poller crashed', err.getvalue())
         self.assertIn('RuntimeError: unexpected shape', err.getvalue())
+        self.wait_for_release()
+
+    def wait_for_release(self):
+        deadline = time.time() + 5
+        while not self.backend.released and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(self.backend.released, 'what the scan held was kept')
+
+    def test_the_poller_gives_back_what_the_scan_held_when_it_ends(self):
+        """The relay to a loopback-only app lives exactly as long as the scan
+        (#1008); the poller's end is the scan's end, however it came."""
+        scans.ScansManager.POLL_INTERVAL = 0.01
+        self.backend.state = {'run': {'status': 'running'}, 'findings': []}
+        record = self.create()
+        self.assertEqual(self.backend.released, [], 'released while running')
+        self.backend.state = {'run': {'status': 'completed'}, 'findings': []}
+        self.backend.alive = False
+        self.wait_for_release()
+        self.assertEqual(self.backend.released[0]['scan_dir'],
+                         scans.ScansManager.scan_dir(record['id']))
 
 
 class AnnounceTests(ManagerTestCase):
@@ -539,6 +569,28 @@ class StopTests(ManagerTestCase):
         stored = scans.ScansManager.get(record['id'])
         self.assertEqual(stored['status'], 'stopped')
         self.assertIsNotNone(stored['ended_at'])
+
+    def test_stopping_gives_back_what_the_scan_held(self):
+        """Not left to the poller: a delete removes the record right after,
+        and the poller would find no handle to release (#1008)."""
+        record = self.create()
+        scans.ScansManager.stop(record['id'])
+        self.assertEqual(len(self.backend.released), 1)
+        self.assertEqual(self.backend.released[0]['scan_dir'],
+                         scans.ScansManager.scan_dir(record['id']))
+
+    def test_a_release_that_fails_does_not_undo_the_stop(self):
+        record = self.create()
+
+        def boom(handle):
+            raise OSError('bad file descriptor')
+        self.backend.release = boom
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            scans.ScansManager.stop(record['id'])
+        self.assertEqual(scans.ScansManager.get(record['id'])['status'],
+                         'stopped')
+        self.assertIn('could not release what it held', err.getvalue())
 
     def test_stopping_an_already_finished_scan_changes_nothing(self):
         record = self.create()
@@ -777,6 +829,26 @@ class BootSweepTests(ManagerTestCase):
         self.assertEqual(scans.ScansManager.start(), [])
         self.assertEqual(scans.ScansManager.get(record['id'])['status'],
                          'running')
+        # Its backend got the chance to reopen what the restart closed.
+        self.assertEqual(self.backend.resumed[0]['scan_dir'],
+                         scans.ScansManager.scan_dir(record['id']))
+
+    def test_a_surviving_scan_that_can_no_longer_reach_its_app_is_stopped(self):
+        """Its relay could not be reopened (#1008). Left running it would
+        spend money and report nothing, so it ends as cut short by the
+        restart — the same outcome a scan whose process died gets."""
+        record = self.create()
+        self.backend.alive = True
+        self.backend.resume_ok = False
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            touched = scans.ScansManager.start()
+        self.assertEqual(touched, [record['id']])
+        self.assertEqual(len(self.backend.stopped), 1)
+        stored = scans.ScansManager.get(record['id'])
+        self.assertEqual(stored['status'], 'interrupted')
+        self.assertEqual(scans.end_reason_of(stored), 'workspace_restarted')
+        self.assertIn('could not reach its app again', err.getvalue())
 
     def test_finished_scans_are_left_alone(self):
         record = self.create()

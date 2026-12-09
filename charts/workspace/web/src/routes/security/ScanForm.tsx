@@ -1,224 +1,188 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Button } from '../../components/primitives/Button';
-import { Input } from '../../components/primitives/Input';
+import { Icon } from '../../components/Icon';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { navigate } from '../../store/router';
-import { MODE_LABELS, type ScanMode } from '../../api/scans';
 import {
+  DEFAULT_BUDGET,
+  parseBudget,
+  pickDefaultTarget,
+  scanSummaryLine,
+} from '../../api/scans';
+import {
+  beginScan,
   connection,
   connectionResult,
+  errorCode,
   loadTargets,
   openModelSettings,
   requestedPort,
-  startScan,
   targets,
+  targetsLoaded,
 } from '../../store/scans';
+import { AppPicker, AppSearching } from './AppPicker';
+import { ScanOptions, type ScanOptionsValue } from './ScanOptions';
 
 /**
- * Start a scan (#726).
+ * Start a scan: one card (#726, simplified in #1008).
  *
- * Three deliberate choices, each preventing a specific way of wasting money:
+ * The workspace finds the app and picks it; the user presses Start. Ports
+ * and addresses never appear — the server ranks the apps and reaches each
+ * one however it must. What a scan costs is still never hidden: the line
+ * under Start says the depth, the time and the spending limit, even with
+ * "More options" closed.
  *
- * * **The target is picked from a list**, never typed. The list comes from the
- *   apps actually listening in this workspace, and an app that the scanner
- *   cannot reach is shown with the reason and cannot be started — the server
- *   refuses it too.
- * * **Depth carries its time cost** in the label. The scanner's own default is
- *   its deepest mode — hours of work — so the shallow one leads here.
- * * **The budget field is always visible**, and says plainly what an empty one
- *   means. It is optional, as it is in the scanner, but never invisible.
+ * The server refuses anything that cannot run (an app that stopped, one the
+ * scanner cannot reach, an unknown model), and that refusal is shown beside
+ * the button that was pressed, with the button offering to try again.
  */
-/**
- * The typed spending limit as the API wants it, or `'invalid'`.
- *
- * `Number(budget)` was used directly here, and anything unparseable becomes
- * NaN -- which `JSON.stringify` writes as `null`, which the server reads as
- * "no cap". So "$5" (or a comma decimal separator) silently started an
- * uncapped scan, under helper text promising it would stop. The server's own
- * validator could not catch it either, because the bad value arrives as
- * `null` rather than as a bad number. A comma is accepted rather than
- * rejected: on a comma-decimal locale it is the correct way to type this.
- */
-function parseBudget(raw: string): number | null | 'invalid' {
-  const text = raw.trim();
-  if (text === '') return null;
-  const value = Number(text.replace(',', '.'));
-  return Number.isFinite(value) && value > 0 ? value : 'invalid';
-}
+
+/** How often the app list is re-read while the card is on screen: an app
+ *  started a moment ago appears without a reload, and one that stopped
+ *  drops out before it can be picked. */
+export const TARGET_POLL_MS = 5000;
+
+const DEFAULT_OPTIONS: ScanOptionsValue = {
+  mode: 'quick',
+  budget: String(DEFAULT_BUDGET),
+  customBudget: false,
+  instruction: '',
+};
 
 export function ScanForm() {
-  const [port, setPort] = useState<number | null>(null);
-  const [mode, setMode] = useState<ScanMode>('quick');
-  const [budget, setBudget] = useState('5');
-  const [instruction, setInstruction] = useState('');
+  const [chosenPort, setChosenPort] = useState<number | null>(null);
+  const [options, setOptions] = useState<ScanOptionsValue>(DEFAULT_OPTIONS);
   const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<{ message: string; code: string } | null>(null);
 
   useEffect(() => {
     void loadTargets();
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      void loadTargets();
+    }, TARGET_POLL_MS);
+    return () => window.clearInterval(timer);
   }, []);
 
   const rows = targets.value;
-  const chosen = rows.find((t) => t.port === port) ?? null;
-  const conn = connection.value;
 
-  // Pre-select the app the Scan button was pressed on; failing that, the
-  // first one the scanner can actually reach.
+  // A Scan button elsewhere asked for one app. Taken once, then forgotten,
+  // so a later visit is not still aimed at an app the user has moved on from.
   useEffect(() => {
-    if (!rows.length) return;
     const asked = requestedPort.value;
-    if (asked !== null) {
-      if (rows.some((t) => t.port === asked)) setPort(asked);
-      requestedPort.value = null;
-      return;
-    }
-    if (port === null) {
-      setPort((rows.find((t) => t.reachable) ?? rows[0]).port);
-    }
-  }, [rows.length, requestedPort.value]);
+    if (asked === null || !rows.length) return;
+    if (rows.some((t) => t.port === asked)) setChosenPort(asked);
+    requestedPort.value = null;
+  }, [rows, requestedPort.value]);
 
-  if (!rows.length) {
+  // The user's own pick while it is still running; otherwise the server's
+  // best guess. Never a stale pick of an app that has stopped.
+  const selected =
+    rows.find((t) => t.port === chosenPort) ?? pickDefaultTarget(rows, requestedPort.value);
+
+  if (!selected) {
     return (
-      <section class="security-start">
-        <h2>Scan an app</h2>
-        <p class="muted">
-          Nothing is running in this workspace yet. Start your app, then come
-          back — or open{' '}
-          <a
-            href="/apps"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('/apps');
-            }}
-          >
-            Apps
-          </a>{' '}
-          to see what is listening.
-        </p>
+      <section class="scan-start">
+        <h2>Scan your app</h2>
+        <div class="scan-start-card">
+          <AppSearching loaded={targetsLoaded.value} />
+        </div>
       </section>
     );
   }
 
-  const parsedBudget = parseBudget(budget);
+  const conn = connection.value;
+  const parsedBudget = parseBudget(options.budget);
   const budgetInvalid = parsedBudget === 'invalid';
   const settingUp = conn?.install?.state === 'installing';
+  const ready = !!conn?.configured && !settingUp && selected.reachable && !budgetInvalid;
 
   async function submit(e: Event) {
     e.preventDefault();
-    if (port === null || parsedBudget === 'invalid') return;
+    // `ready` already rules out a bad spending limit.
+    if (!selected || !ready || starting) return;
     setStarting(true);
-    const id = await startScan({
-      port,
-      mode,
-      budget_usd: parsedBudget,
-      instruction: instruction.trim(),
-    });
-    setStarting(false);
-    if (id) navigate(`/security/${id}`);
+    setFailure(null);
+    try {
+      const id = await beginScan({
+        port: selected.port,
+        mode: options.mode,
+        budget_usd: parsedBudget,
+        instruction: options.instruction.trim(),
+      });
+      navigate(`/security/${id}`);
+    } catch (err) {
+      setFailure({
+        message: err instanceof Error ? err.message : String(err),
+        code: errorCode(err),
+      });
+    } finally {
+      setStarting(false);
+    }
   }
 
   return (
-    <section class="security-start">
-      <h2>Scan an app</h2>
-      <form class="security-form" onSubmit={submit}>
-        <label class="security-field">
-          <span>App</span>
-          <select
-            class="input"
-            value={port === null ? '' : String(port)}
-            onChange={(e) => setPort(Number((e.target as HTMLSelectElement).value))}
-          >
-            {rows.map((t) => (
-              <option key={t.port} value={String(t.port)}>
-                {t.name ? `${t.name} — port ${t.port}` : `Port ${t.port}`}
-                {t.reachable ? '' : ' (not reachable)'}
-              </option>
-            ))}
-          </select>
-          {chosen && !chosen.reachable ? (
-            <small class="security-warn">{chosen.reason}</small>
-          ) : null}
-        </label>
-
-        <label class="security-field">
-          <span>How deep</span>
-          <select
-            class="input"
-            value={mode}
-            onChange={(e) => setMode((e.target as HTMLSelectElement).value as ScanMode)}
-          >
-            {(Object.keys(MODE_LABELS) as ScanMode[]).map((m) => (
-              <option key={m} value={m}>
-                {MODE_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label class="security-field">
-          <span>Spending limit (US$)</span>
-          <Input
-            value={budget}
-            inputMode="decimal"
-            placeholder="No limit"
-            onInput={(e) => setBudget((e.target as HTMLInputElement).value)}
-          />
-          <small
-            class={
-              budgetInvalid || budget.trim() === '' ? 'security-warn' : 'muted'
-            }
-          >
-            {budgetInvalid
-              ? 'Enter an amount like 5 or 2.50, or clear the field for no limit.'
-              : budget.trim() === ''
-                ? 'With no limit the scan runs until it finishes. A deep scan can take hours and spend accordingly.'
-                : 'The scan stops cleanly when it reaches this much.'}
-          </small>
-        </label>
-
-        <label class="security-field">
-          <span>Anything specific to look at <span class="muted">(optional)</span></span>
-          <Input
-            value={instruction}
-            placeholder="e.g. focus on the login and checkout pages"
-            onInput={(e) => setInstruction((e.target as HTMLInputElement).value)}
-          />
-        </label>
+    <section class="scan-start">
+      <h2>Scan your app</h2>
+      <form class="scan-start-card" onSubmit={submit}>
+        <AppPicker
+          targets={rows}
+          selected={selected}
+          onSelect={(port) => {
+            setChosenPort(port);
+            setFailure(null);
+          }}
+        />
 
         <ModelStatus />
 
-        <div class="security-actions">
+        <div class="scan-go">
           <MutatorOnly>
             <Button
               type="submit"
               variant="primary"
-              disabled={
-                starting ||
-                settingUp ||
-                port === null ||
-                budgetInvalid ||
-                !conn?.configured ||
-                (chosen !== null && !chosen.reachable)
-              }
+              size="lg"
+              disabled={!ready || starting}
+              aria-busy={starting}
             >
-              {starting ? 'Starting…' : 'Start scan'}
+              <Icon name="play" size={14} />
+              <span>{starting ? 'Starting…' : failure ? 'Try again' : 'Start scan'}</span>
             </Button>
           </MutatorOnly>
-          {conn && !conn.configured ? (
-            <span class="muted">Connect a model first.</span>
-          ) : null}
+          <p class={`scan-summary${budgetInvalid ? ' is-warn' : ''}`}>
+            {budgetInvalid
+              ? 'Check the spending limit under More options.'
+              : scanSummaryLine(options.mode, parsedBudget)}
+          </p>
         </div>
-        <p class="muted security-fineprint">
-          The scan sends real attack traffic to the app you pick. Only scan
-          something you own. Its model provider sees what the scanner sends and
-          receives while it works.
-        </p>
+
+        {failure ? (
+          <div class="scan-start-error" role="alert">
+            <p>{failure.message}</p>
+            {/* The fix for a refused model name is in one place (#886). */}
+            {failure.code === 'model_invalid' ? (
+              <Button size="sm" onClick={openModelSettings}>
+                Model settings
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {conn && !conn.configured ? <p class="scan-note">Connect a model first.</p> : null}
+
+        <ScanOptions
+          value={options}
+          onChange={(next) => setOptions((prev) => ({ ...prev, ...next }))}
+        />
+
+        <p class="scan-note">Only scan apps you own. A scan sends real attack traffic.</p>
       </form>
     </section>
   );
 }
 
 /**
- * Whether the connected model can actually scan, said beside Start.
+ * Whether the connected model can actually scan, said above Start.
  *
  * On a first connect, Save replaces the form that showed the install and the
  * connection check with this one — so both used to vanish, and a model that

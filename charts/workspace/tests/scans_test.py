@@ -86,13 +86,23 @@ class TargetTests(unittest.TestCase):
                  scans.scannable_targets(self.APPS, internal_ports=(8080,))]
         self.assertNotIn(8080, ports)
 
-    def test_a_loopback_only_app_is_flagged_as_unreachable(self):
+    def test_a_loopback_only_app_is_flagged_when_the_backend_cannot_reach_it(self):
         """The failure users cannot diagnose: the scan connects to nothing and
-        reports nothing, with no error to go on."""
+        reports nothing, with no error to go on. Said without addresses — the
+        page never shows one (#1008)."""
         api = next(t for t in scans.scannable_targets(self.APPS)
                    if t['port'] == 4000)
         self.assertFalse(api['reachable'])
-        self.assertIn('0.0.0.0', api['reason'])
+        self.assertEqual(api['reason'], scans.UNREACHABLE_REASON)
+
+    def test_a_loopback_only_app_is_ready_when_the_backend_relays_to_it(self):
+        """The local backend reaches it through a relay (#1008), so the user
+        is no longer told to restart their app on 0.0.0.0."""
+        api = next(t for t in scans.scannable_targets(self.APPS,
+                                                      reaches_loopback=True)
+                   if t['port'] == 4000)
+        self.assertTrue(api['reachable'])
+        self.assertEqual(api['reason'], '')
 
     def test_a_widely_bound_app_is_reachable_with_no_warning(self):
         shop = next(t for t in scans.scannable_targets(self.APPS)
@@ -111,7 +121,7 @@ class TargetTests(unittest.TestCase):
                      'addr': addr}]
             target = scans.scannable_targets(apps)[0]
             self.assertFalse(target['reachable'], addr)
-            self.assertIn('0.0.0.0', target['reason'])
+            self.assertEqual(target['reason'], scans.UNREACHABLE_REASON)
 
     def test_a_wildcard_bind_is_not_mistaken_for_loopback(self):
         for addr in ('0.0.0.0', '::'):
@@ -123,6 +133,67 @@ class TargetTests(unittest.TestCase):
     def test_empty_and_malformed_input_yield_no_targets(self):
         self.assertEqual(scans.scannable_targets(None), [])
         self.assertEqual(scans.scannable_targets([{'status': 'running'}]), [])
+        self.assertEqual(scans.scannable_targets(
+            [{'status': 'running', 'port': True}]), [])
+
+
+def app(port, kind=None, *, name='', pinned=False, comm=None, addr='0.0.0.0'):
+    """One `/api/apps` row as AppsManager.list_apps returns it."""
+    return {'port': port, 'name': name, 'status': 'running', 'addr': addr,
+            'pinned': pinned, 'kind': kind,
+            'owner': {'pid': 1, 'comm': comm} if comm else None}
+
+
+class TargetChoiceTests(unittest.TestCase):
+    """The list is ordered so its first entry is the app a person means
+    (#1008): the page picks it by itself, and never shows a port."""
+
+    def ports(self, apps, **kw):
+        return [t['port'] for t in scans.scannable_targets(apps, **kw)]
+
+    def test_web_pages_come_first_then_apis_then_the_unclassified(self):
+        apps = [app(3001, 'http'), app(4000), app(5173, 'web')]
+        self.assertEqual(self.ports(apps), [5173, 3001, 4000])
+
+    def test_within_a_kind_a_pinned_app_wins_then_the_lower_port(self):
+        apps = [app(9000, 'web'), app(8000, 'web'), app(9500, 'web', pinned=True)]
+        self.assertEqual(self.ports(apps), [9500, 8000, 9000])
+
+    def test_an_agents_own_port_is_never_offered(self):
+        apps = [app(41234, 'agent', name='kube-coder'),
+                app(41235, 'agent', pinned=True), app(3000, 'web')]
+        self.assertEqual(self.ports(apps), [3000])
+
+    def test_a_database_is_offered_only_when_pinned_and_then_last(self):
+        apps = [app(5432, 'tcp'), app(6379, 'tcp', pinned=True), app(3000, 'http')]
+        self.assertEqual(self.ports(apps), [3000, 6379])
+
+    def test_a_kind_this_module_does_not_know_is_treated_as_unclassified(self):
+        target = scans.scannable_targets([app(3000, 'gopher')])[0]
+        self.assertIsNone(target['kind'])
+
+    def test_each_target_carries_its_kind_and_label(self):
+        target = scans.scannable_targets([app(5173, 'web', name='juice-shop')])[0]
+        self.assertEqual(target['kind'], 'web')
+        self.assertEqual(target['label'], 'juice-shop')
+        self.assertEqual(target['name'], 'juice-shop')
+
+    def test_an_unnamed_app_is_named_after_what_runs_it(self):
+        for comm, label in (('node', 'Node app'), ('python3.12', 'Python app'),
+                            ('uvicorn', 'Uvicorn app'), ('3', 'Your app')):
+            self.assertEqual(scans.target_label(app(3000, comm=comm)), label, comm)
+        self.assertEqual(scans.target_label(app(3000)), 'Your app')
+
+    def test_two_apps_with_one_label_are_told_apart(self):
+        apps = [app(3000, 'web', comm='node'), app(3001, 'web', comm='node'),
+                app(3002, 'web', comm='node')]
+        labels = [t['label'] for t in scans.scannable_targets(apps)]
+        self.assertEqual(labels, ['Node app', 'Node app 2', 'Node app 3'])
+
+    def test_no_label_is_ever_a_port(self):
+        apps = [app(3000), app(3001, comm='node'), app(3002, name='shop')]
+        for target in scans.scannable_targets(apps):
+            self.assertNotIn(str(target['port']), target['label'])
 
 
 class ValidateCreateTests(unittest.TestCase):
@@ -150,7 +221,8 @@ class ValidateCreateTests(unittest.TestCase):
         spec, err = scans.validate_create({'port': 9999}, self.TARGETS,
                                           connected_model='prov/model')
         self.assertIsNone(spec)
-        self.assertIn('9999', err)
+        self.assertEqual(err, scans.APP_GONE)
+        self.assertNotIn('9999', err)
 
     def test_a_port_the_scanner_cannot_reach_is_refused_with_the_reason(self):
         """Greying the button out is not enough: the API is also reached from
@@ -161,8 +233,16 @@ class ValidateCreateTests(unittest.TestCase):
         spec, err = scans.validate_create({'port': 4545}, targets,
                                           connected_model='prov/model')
         self.assertIsNone(spec)
-        self.assertIn('127.0.0.1', err)
-        self.assertIn('0.0.0.0', err)
+        self.assertEqual(err, scans.UNREACHABLE_REASON)
+
+    def test_the_scan_is_named_with_the_label_the_picker_showed(self):
+        """So the history, the scan page and the feed name it the same way,
+        and an unnamed app is never recorded as "port 3000" (#1008)."""
+        targets = scans.scannable_targets([app(3000, 'web', comm='node')])
+        spec, err = scans.validate_create({'port': 3000}, targets,
+                                          connected_model='prov/model')
+        self.assertIsNone(err)
+        self.assertEqual(spec['name'], 'Node app')
 
     def test_a_missing_or_non_integer_port_is_refused(self):
         for port in (None, '3000', 3000.5, True):
