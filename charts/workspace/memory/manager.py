@@ -15,6 +15,7 @@ import hashlib
 import re
 import sqlite3
 import sys
+import threading
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -1274,6 +1275,34 @@ class MemoryManager:
                 (cut, cut),
             )
             return max(0, cur.rowcount or 0)
+
+    @classmethod
+    def start_refs_retention_loop(
+        cls, *, first_delay_s: float = 300, interval_s: float = 86400,
+        log=None,
+    ) -> threading.Thread:
+        """Start the daemon thread that prunes expired access-trace rows (#955).
+
+        Runs in the long-lived workspace server (never in the short-lived MCP
+        process); lives here to keep server.py under its line-count ratchet.
+        """
+        def _loop():
+            time.sleep(first_delay_s)
+            while True:
+                try:
+                    pruned = cls.prune_refs()
+                    if pruned and log is not None:
+                        log('workspace', f'[memory] pruned {pruned} access-trace '
+                            'rows past their retention')
+                except Exception as e:
+                    if log is not None:
+                        log('workspace', f'[memory] access-trace prune failed: {e}',
+                            file=sys.stderr)
+                time.sleep(interval_s)
+
+        t = threading.Thread(target=_loop, name='memory-refs-retention', daemon=True)
+        t.start()
+        return t
 
     @classmethod
     def trace(cls, *, ref_kind: str, ref_id: str, limit: int = 300
