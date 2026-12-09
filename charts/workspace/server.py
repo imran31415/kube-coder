@@ -12487,24 +12487,8 @@ if __name__ == "__main__":
             legacy_log('workspace', f'[memory] periodic GC started '
                   f'(>{_gc_days}d every {_gc_interval_h}h)')
 
-        # Access-trace retention (#955): always on, because memory_refs no
-        # longer has a per-memory cap. Runs here, in the one long-lived
-        # process, never in the memory MCP (a new process every chat turn).
-        def _refs_retention_loop(first_delay_s=300, interval_s=86400):
-            time.sleep(first_delay_s)
-            while True:
-                try:
-                    pruned = MemoryManager.prune_refs()
-                    if pruned:
-                        legacy_log('workspace', f'[memory] pruned {pruned} access-trace '
-                                   'rows past their retention')
-                except Exception as e:
-                    legacy_log('workspace', f'[memory] access-trace prune failed: {e}',
-                               file=sys.stderr)
-                time.sleep(interval_s)
-
-        threading.Thread(target=_refs_retention_loop, name='memory-refs-retention',
-                         daemon=True).start()
+        # Access-trace retention (#955): daemon thread lives in MemoryManager.
+        MemoryManager.start_refs_retention_loop(log=legacy_log)
 
     # Multi-harness skills scanner (issue #187): keeps an in-memory snapshot
     # of SKILL.md-style definitions from every supported agent harness and
