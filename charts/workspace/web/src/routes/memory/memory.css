@@ -69,6 +69,9 @@
 }
 .mem-ns:hover { background: var(--surface-3); color: var(--text); }
 .mem-ns-active { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+/* "Needs review" (#956): plain words, so not monospace; warm until picked. */
+.mem-ns-review { font-family: inherit; color: var(--warning-text); border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
+.mem-ns-review.mem-ns-active { background: color-mix(in srgb, var(--warn) 18%, var(--surface)); border-color: var(--warn); font-weight: var(--weight-semibold); }
 
 .mem-list { display: flex; flex-direction: column; gap: 6px; }
 .mem-row {
@@ -231,6 +234,24 @@
   color: var(--text);
 }
 .md-tags { padding: 0 var(--size-4) var(--size-3); display: flex; gap: 4px; flex-wrap: wrap; }
+
+/* Why a memory needs a look (#956): an agent's report and/or missing files. */
+.md-review {
+  margin: var(--size-3) var(--size-4) 0;
+  padding: var(--size-2) var(--size-3);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: var(--text-sm);
+}
+.md-review-wrong {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+}
+.md-review-line { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.md-review-line a { color: var(--accent); }
+.md-review-actions { display: flex; gap: 6px; }
 .md-source { padding: 0 var(--size-4) var(--size-3); font-size: var(--text-xs); word-break: break-all; }
 
 .md-tabs {
@@ -257,6 +278,27 @@
   border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer;
 }
 .md-relation-unlink:hover { color: var(--danger); border-color: var(--border); background: var(--surface-2); }
+.md-relation-replace { color: var(--text-muted); }
+.md-relation-link { color: var(--accent); }
+.md-relation-link:hover { text-decoration: underline; }
+
+/* "Used by" (#955): one row per Build, chat or person. */
+.md-usedby { display: flex; flex-direction: column; list-style: none; margin: 0; padding: 0; font-size: var(--text-md); }
+.md-usedby-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--size-3);
+  padding: 6px 0; border-bottom: 1px solid var(--border);
+}
+.md-usedby-item:last-child { border-bottom: 0; }
+.md-usedby-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-usedby-kind { margin-right: 6px; font-size: var(--text-sm); }
+.md-usedby-link { color: var(--accent); }
+.md-usedby-link:hover { text-decoration: underline; }
+.md-usedby-how { flex-shrink: 0; font-size: var(--text-sm); }
+.md-usedby-error { margin: 0; color: var(--danger); font-size: var(--text-sm); }
+.md-usedby-retry {
+  padding: 0; border: 0; background: none; font: inherit;
+  color: var(--accent); text-decoration: underline; cursor: pointer;
+}
 
 /* Memory header actions (Export / Import / New) */
 .mem-header-actions { display: flex; flex-direction: row; align-items: center; gap: var(--size-2); flex-wrap: wrap; }

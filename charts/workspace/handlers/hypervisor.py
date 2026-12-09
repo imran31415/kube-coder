@@ -63,6 +63,26 @@ def _create_failure_text(exc):
     return 'Could not start the chat. Try again.'
 
 
+def _log_brief_injection(thread_id, brief):
+    """Record the memories a CTO chat is handed in its project brief (#955).
+
+    The brief is frozen into the thread's preamble at creation, so this is
+    exactly what the model gets on its first turn. Best effort: the chat
+    already exists, and log_refs logs its own failures and never raises.
+    """
+    if not brief or not brief.get('brief_markdown'):
+        return
+    if not getattr(handlers.server, '_MEMORY_AVAILABLE', False):
+        return
+    keys = [(m['namespace'], m['key'])
+            for section in ('goals', 'decisions', 'failures', 'memories')
+            for m in (brief.get(section) or [])
+            if isinstance(m, dict) and m.get('namespace') and m.get('key')]
+    if keys:
+        handlers.server.MemoryManager.log_refs(
+            ref_kind='thread', ref_id=thread_id, via='inject', keys=keys)
+
+
 def _refuse_create(handler, status, reason, error, **fields):
     """Refuse a chat create and log why (#924).
 
@@ -245,6 +265,16 @@ class HypervisorRoutes:
         activity['runner_log'] = session.read_runner_log()
         self.send_json(activity)
 
+    def handle_hypervisor_get_memory(self, thread_id):
+        """GET /api/hypervisor/threads/{id}/memory: the memories this chat
+        used, and how (#955). Shape: `{memories: [...], total}`."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if self._hv_session_or_404(thread_id) is None:
+            return
+        self.send_memory_trace('thread', thread_id)
+
     def handle_hypervisor_create_thread(self):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
@@ -338,6 +368,7 @@ class HypervisorRoutes:
         effort = handlers.server.ClaudeTaskManager.resolve_effort(
             assistant, data.get('effort') or p_effort)
         preamble = handlers.server.with_board_handoff(handlers.server.HYPERVISOR_PREAMBLE)
+        brief = None
         if persona == 'cto':
             preamble = handlers.server.with_board_handoff(handlers.server.CTO_PREAMBLE)
             brief = handlers.server.ProjectsManager.brief(project_id) if project_id else None
@@ -386,6 +417,7 @@ class HypervisorRoutes:
         # constructor argument every caller has to know about.
         if board_id:
             session.set_board(board_id, board_item_id)
+        _log_brief_injection(session.id, brief)
         if message:
             session.send(message)
         summary = session.summary()
@@ -677,6 +709,8 @@ ROUTES.add('GET', re.compile(_THREADS + r'/activity$'),
            'handle_hypervisor_get_activity')
 ROUTES.add('GET', re.compile(_THREADS + r'/watchers$'),
            'handle_hypervisor_list_watchers')
+ROUTES.add('GET', re.compile(_THREADS + r'/memory$'),
+           'handle_hypervisor_get_memory')
 ROUTES.add('GET', re.compile(_THREADS + r'$'), 'handle_hypervisor_get_thread')
 
 # --- creates -------------------------------------------------------------

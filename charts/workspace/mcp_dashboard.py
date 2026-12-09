@@ -168,6 +168,10 @@ def _api(method: str, path: str, body: Optional[Dict[str, Any]] = None,
         headers['X-KC-Runner-Context'] = os.environ['KC_RUNNER_CONTEXT']
     if os.environ.get('KC_HYPERVISOR_THREAD_ID'):
         headers['X-KC-Hypervisor-Thread'] = os.environ['KC_HYPERVISOR_THREAD_ID']
+    # The Build this agent runs in, so a memory search it makes is recorded
+    # against that Build (#955). Ignored by every other endpoint.
+    if os.environ.get('KC_TASK_ID'):
+        headers['X-KC-Task-Id'] = os.environ['KC_TASK_ID']
     if os.environ.get('KC_BOARD_WORKER_CONTEXT'):
         headers['X-KC-Board-Worker'] = os.environ['KC_BOARD_WORKER_CONTEXT']
     if body is not None:
@@ -942,6 +946,8 @@ def _t_add_memory(a):
         body['kind'] = a['kind']
     if a.get('tags'):
         body['tags'] = a['tags']
+    if a.get('supersedes') is not None:
+        body['supersedes'] = a['supersedes']   # validated by the server (#956)
     return _call('POST', '/api/memory', body=body)
 
 
@@ -1391,6 +1397,13 @@ TOOLS: Dict[str, Any] = {
             'kind': {'type': 'string',
                      'description': 'semantic|episodic|procedural|preference.'},
             'tags': {'type': 'string', 'description': 'Optional comma tags.'},
+            'supersedes': {
+                'type': 'object',
+                'properties': {'namespace': {'type': 'string'},
+                               'key': {'type': 'string'}},
+                'description': 'Optional: the memory this replaces (e.g. a '
+                               'decision you changed). It is deleted and '
+                               'linked to the new one, all at once.'},
         }, required=['namespace', 'key', 'value'], kind='write'),
     'watch': _tool(
         'watch',

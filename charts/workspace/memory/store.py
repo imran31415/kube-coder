@@ -49,7 +49,7 @@ def _resolve_db_path(env: Optional[Mapping[str, str]] = None) -> str:
 # for its lifetime. Set the variable before launching the process, not after.
 DB_PATH = _resolve_db_path()
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 7
 
 # Width of the vec_memories FLOAT[N] column. Embedding providers must emit
 # (or reduce to) this many dimensions — see memory/embeddings.py. A provider
@@ -212,6 +212,138 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "INSERT INTO _meta(key, value) VALUES('schema_version', '4')"
             " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
         )
+
+    if current < 5:
+        _migration_005(conn)
+        conn.execute(
+            "INSERT INTO _meta(key, value) VALUES('schema_version', '5')"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )
+
+    if current < 6:
+        _migration_006(conn)
+        conn.execute(
+            "INSERT INTO _meta(key, value) VALUES('schema_version', '6')"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )
+
+    if current < 7:
+        _migration_007(conn)
+        conn.execute(
+            "INSERT INTO _meta(key, value) VALUES('schema_version', '7')"
+            " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )
+
+
+def _migration_007(conn: sqlite3.Connection) -> None:
+    """Let a deleted memory's key be saved again (#956).
+
+    The update trigger told the FTS index to drop the OLD row on every
+    update, even when the old row was soft-deleted and so already out of the
+    index. Saving a memory under a key that was deleted before (an upsert
+    sets deleted_at back to NULL) therefore asked FTS5 to remove entries it
+    never held, which raises "database disk image is malformed", and the
+    save failed. `supersede` soft-deletes the memory it replaces, so without
+    this every replaced key would be unusable for good. Same root cause and
+    fix as `_migration_002` (the delete trigger): touch the index only for
+    rows it holds, i.e. live ones.
+
+    A trigger is not a constraint: older code writing through the new trigger
+    only stops failing. Idempotent (DROP + CREATE in one transaction).
+    """
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        conn.execute('DROP TRIGGER IF EXISTS memories_fts_update')
+        conn.execute("""
+            CREATE TRIGGER memories_fts_update
+            AFTER UPDATE OF value, tags, namespace, key, deleted_at ON memories
+            BEGIN
+                INSERT INTO memories_fts(memories_fts, rowid, namespace, key, value, tags)
+                SELECT 'delete', old.id, old.namespace, old.key, old.value, old.tags
+                WHERE old.deleted_at IS NULL;
+                INSERT INTO memories_fts(rowid, namespace, key, value, tags)
+                SELECT new.id, new.namespace, new.key, new.value, new.tags
+                WHERE new.deleted_at IS NULL;
+            END
+        """)
+    except Exception:
+        # Keep the old trigger rather than none; the caller sees the error.
+        if conn.in_transaction:
+            conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
+
+
+# Columns migration 006 adds to memories: the open "needs review" flag an
+# agent raises with memory_feedback. All nullable, so older code's INSERT and
+# UPDATE (which name none of them) stay legal after a rollback.
+_MEMORIES_COLUMNS_006 = (
+    ('review_verdict', 'TEXT'),   # 'stale' | 'wrong'; NULL = nothing to review
+    ('review_note', 'TEXT'),      # the agent's one-line reason
+    ('review_at', 'REAL'),        # when it was flagged
+    ('review_by', 'TEXT'),        # '<ref_kind>:<ref_id>' of who flagged it
+)
+
+
+def _migration_006(conn: sqlite3.Connection) -> None:
+    """Let an agent flag a memory as stale or wrong (#956).
+
+    "Needs review" is `review_verdict IS NOT NULL` on the row itself, so the
+    list endpoint carries it with no join. Same shape as `_migration_005`:
+    nullable columns only, no index, no constraint (CONTRIBUTING.md rollback
+    rules), and the column check runs inside BEGIN IMMEDIATE so the server
+    and the memory MCP racing at boot add each column once.
+    """
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        have = {r[1] for r in conn.execute('PRAGMA table_info(memories)')}
+        for name, sql_type in _MEMORIES_COLUMNS_006:
+            if name not in have:
+                conn.execute(f'ALTER TABLE memories ADD COLUMN {name} {sql_type}')
+    except Exception:
+        # Leave the table exactly as it was; the caller sees the real error.
+        if conn.in_transaction:
+            conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
+
+
+# Columns migration 005 adds to memory_refs, all nullable so older code's plain
+# INSERT (which names none of them) stays legal after a rollback.
+_REFS_COLUMNS_005 = (
+    ('via', 'TEXT'),          # inject | recall | write | search_hit | view
+    ('hit_rank', 'INTEGER'),  # 1-based position, search_hit rows only
+    ('query_hash', 'TEXT'),   # short hash of the search text, search_hit only
+)
+
+
+def _migration_005(conn: sqlite3.Connection) -> None:
+    """Record HOW a memory was used, per access (#955).
+
+    `memory_refs` said only read/write, so a Build being handed a memory, an
+    agent looking one up, a search listing it and a person opening it in the
+    dashboard were one indistinguishable "read". Three nullable columns fix
+    that; `access_kind` keeps being written as read/write so rolled-back code
+    still reads every row correctly. NULL `via` marks a row written before
+    this migration (or by rolled-back code).
+
+    Purely additive: no index, no constraint (CONTRIBUTING.md, rollback
+    rules). The server and the memory MCP process both run `initialize()`, so
+    the column check happens inside BEGIN IMMEDIATE: the process that loses
+    the race waits, re-reads the columns and adds nothing.
+    """
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        have = {r[1] for r in conn.execute('PRAGMA table_info(memory_refs)')}
+        for name, sql_type in _REFS_COLUMNS_005:
+            if name not in have:
+                conn.execute(f'ALTER TABLE memory_refs ADD COLUMN {name} {sql_type}')
+    except Exception:
+        # Leave the table exactly as it was; the caller sees the real error.
+        if conn.in_transaction:
+            conn.execute('ROLLBACK')
+        raise
+    conn.execute('COMMIT')
 
 
 def _migration_004(conn: sqlite3.Connection) -> None:

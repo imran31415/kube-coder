@@ -6,10 +6,13 @@ import {
   labelTaskIntervention,
   type AvoidableValue,
   type InterventionEvent,
+  type MissionCard,
   type MissionDetail,
   type MissionTimelineEntry,
 } from '../../api/mission';
 import { sendThreadMessage } from '../../api/hypervisor';
+import type { MemoryUpsertInput } from '../../api/memory';
+import { memoryDraft } from '../../store/memory';
 import { sendFollowup } from '../../store/tasks';
 import { refreshMission } from '../../store/mission';
 import { navigate } from '../../store/router';
@@ -30,6 +33,30 @@ function entryTone(e: MissionTimelineEntry): string {
   if (e.status === 'pending') return 'pending';
   if (e.status === 'muted' || e.kind === 'status') return 'muted';
   return 'ok';
+}
+
+/**
+ * A New-memory form for a failed Build's cause (#956), or null when there is
+ * nothing to save: the Build did not fail, no cause was found, or a person
+ * stopped it (`intervention`). Filed under the Build's project
+ * (`project.<id>.failures`), else the workspace-wide `user.failures`. The
+ * symptom is the outcome's attribution (what was observed; `detail` is only
+ * a status label such as "failed · tool"); the person adds cause and fix.
+ */
+export function knownFailureDraft(card: MissionCard): MemoryUpsertInput | null {
+  const outcome = card.outcome;
+  if (!outcome || outcome.ok !== false || !outcome.attribution) return null;
+  if (outcome.failure_class === 'intervention') return null;
+  const slug = card.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+  return {
+    namespace: card.project_id ? `project.${card.project_id}.failures` : 'user.failures',
+    key: slug || `build-${card.ref_id}`,
+    value: `Symptom: ${outcome.attribution}\nCause: \nFix: `,
+    kind: 'semantic',
+    importance: 0.7,
+    tags: ['failure'],
+  };
 }
 
 /**
@@ -81,7 +108,15 @@ export function MissionDrawer({
   // Follow-ups reach a task's tmux session only while it's alive; idle chats
   // stay messageable — sending resumes the thread.
   const canCompose = card != null && (card.kind === 'chat' || live);
+  const failureDraft = card ? knownFailureDraft(card) : null;
   const now = Date.now() / 1000;
+
+  function onSaveFailure() {
+    if (!failureDraft) return;
+    memoryDraft.value = failureDraft;   // the Memory tab opens it pre-filled
+    onClose();
+    navigate('/memory');
+  }
 
   async function onLabelIntervention(
     ev: InterventionEvent,
@@ -168,6 +203,20 @@ export function MissionDrawer({
               )}
               {card.outcome.reasons && card.outcome.reasons.length > 0 && !card.outcome.attribution && (
                 <div class="mission-outcome-attr muted">{card.outcome.reasons.join(' · ')}</div>
+              )}
+              {failureDraft && (
+                <MutatorOnly>
+                  <div class="mission-outcome-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Note this failure so future Builds see it in the project brief"
+                      onClick={onSaveFailure}
+                    >
+                      Save as known failure
+                    </Button>
+                  </div>
+                </MutatorOnly>
               )}
             </div>
           )}

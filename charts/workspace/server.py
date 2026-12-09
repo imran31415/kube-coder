@@ -234,11 +234,13 @@ try:
     )
     from memory.sync import ClaudeMemorySyncer
     from memory.embeddings_worker import EmbeddingWorker
+    from memory import stale_refs as memory_stale_refs
     _MEMORY_AVAILABLE = True
 except Exception as _mem_import_err:  # broken install shouldn't crash the server
     MemoryManager = None  # type: ignore
     ClaudeMemorySyncer = None  # type: ignore
     EmbeddingWorker = None  # type: ignore
+    memory_stale_refs = None  # type: ignore
     MemError = MemNotFound = MemConflict = MemValidationError = Exception  # type: ignore
     _MEMORY_AVAILABLE = False
     legacy_log('workspace', f'[memory] import failed: {_mem_import_err}', file=sys.stderr)
@@ -10194,6 +10196,9 @@ def _mc_task_card(meta, task_dir, now):
         'model': '',
         'workdir': workdir,
         'repo': os.path.basename(workdir.rstrip('/')) if workdir else '',
+        # The project the Build belongs to (#533), '' when none; picks where a
+        # "Save as known failure" from this card is filed (#956).
+        'project_id': meta.get('project_id') or '',
         'branch': _mc_git_branch(workdir),
         'created_at': meta.get('created_at'),
         'updated_at': meta.get('last_activity_at') or meta.get('created_at'),
@@ -12455,8 +12460,9 @@ if __name__ == "__main__":
         except Exception as e:
             legacy_log('workspace', f'[memory] embedding worker start failed: {e}', file=sys.stderr)
 
-        # Optional periodic GC (#107): hard-purge soft-deleted memories older
-        # than KC_MEMORY_GC_DAYS and VACUUM, so tombstones don't accumulate
+        # Optional periodic GC (#107): hard-purge memories deleted (or, since
+        # #956, expired) more than KC_MEMORY_GC_DAYS ago and VACUUM, so
+        # tombstones don't accumulate
         # unbounded. Off by default (var unset/<=0); manual purge is always
         # available via POST /api/memory/_purge.
         try:
@@ -12475,6 +12481,7 @@ if __name__ == "__main__":
                         res = MemoryManager.purge_deleted(older_than_days=days)
                         if res.get('purged_memories'):
                             legacy_log('workspace', f"[memory] gc purged {res['purged_memories']} "
+                                  f"({res.get('purged_expired', 0)} expired) "
                                   f"reclaimed {res['bytes_reclaimed']}B")
                     except Exception as e:
                         legacy_log('workspace', f'[memory] gc pass failed: {e}', file=sys.stderr)
@@ -12486,6 +12493,9 @@ if __name__ == "__main__":
             t.start()
             legacy_log('workspace', f'[memory] periodic GC started '
                   f'(>{_gc_days}d every {_gc_interval_h}h)')
+
+        # Access-trace retention (#955): daemon thread lives in MemoryManager.
+        MemoryManager.start_refs_retention_loop(log=legacy_log)
 
     # Multi-harness skills scanner (issue #187): keeps an in-memory snapshot
     # of SKILL.md-style definitions from every supported agent harness and

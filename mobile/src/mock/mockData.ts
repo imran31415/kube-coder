@@ -385,6 +385,18 @@ export const mockMemory: MemoryRecord[] = [
     importance: 0.85,
     updated_at: NOW - 3600,
   },
+  {
+    // An agent reported this one out of date (#956), so demo mode shows the marker.
+    namespace: 'project.kube-coder',
+    key: 'helm_values',
+    value: 'Chart values live in /home/dev/kube-coder/charts/old/values.yaml',
+    tags: ['ops'],
+    importance: 0.6,
+    updated_at: NOW - 604800,
+    review_verdict: 'stale',
+    review_note: 'the chart moved to charts/workspace',
+    stale_refs: ['/home/dev/kube-coder/charts/old/values.yaml'],
+  },
 ];
 
 export const mockSkills: SkillRecord[] = [
@@ -1273,10 +1285,13 @@ export function mockProjectBrief(id: string): ProjectBrief {
       { namespace: 'project.kube-coder.decisions', key: 'sse', value: 'SSE over websockets — matches the rest of the stack', tags: ['decision'], importance: 0.8, updated_at: NOW - 40 },
       { namespace: 'project.kube-coder.decisions', key: 'no-fork', value: 'Reuse the hypervisor chat via a store context, do not fork it', tags: ['decision'], importance: 0.8, updated_at: NOW - 120000 },
     ],
+    failures: [
+      { namespace: 'user.failures', key: 'gh-token-401', value: 'Symptom: git push fails with 401\nCause: the GitHub token expired\nFix: run gh auth login again', tags: ['failure'], importance: 0.7, updated_at: NOW - 90000 },
+    ],
     memories: [],
     git: [{ workdir: project.workdirs[0], branch: 'feat/471-mobile-cto-feed', exists: true }],
     triggers: [],
-    counts: { goals: 1, decisions: 2, memories: 0, tasks: 7 },
+    counts: { goals: 1, decisions: 2, failures: 1, memories: 0, tasks: 7 },
     brief_markdown: `# ${project.name} — project brief`,
   };
 }

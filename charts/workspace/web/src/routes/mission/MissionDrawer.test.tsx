@@ -1,7 +1,9 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/preact';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { MissionDrawer } from './MissionDrawer';
+import { MissionDrawer, knownFailureDraft } from './MissionDrawer';
 import { serverMode } from '../../store/server-mode';
+import { memoryDraft } from '../../store/memory';
+import { currentPath } from '../../store/router';
 import type { MissionCard, MissionDetail } from '../../api/mission';
 
 const now = Math.floor(Date.now() / 1000);
@@ -277,5 +279,69 @@ describe('MissionDrawer', () => {
         harness_gap: 'missing tool/permission',
       });
     });
+  });
+});
+
+describe('Save as known failure (#956)', () => {
+  const failed = (over: Partial<MissionCard> = {}) => card({
+    state: 'done', title: 'Fix the Login Flow!', project_id: 'kc',
+    outcome: { ok: false, detail: 'tests failed (3)', label: 'failed',
+               attribution: 'gh token expired: git push 401' },
+    ...over,
+  });
+
+  afterEach(() => {
+    memoryDraft.value = null;
+    currentPath.value = '/';
+  });
+
+  it('builds a Symptom/Cause/Fix draft under the Build\'s project', () => {
+    expect(knownFailureDraft(failed())).toEqual({
+      namespace: 'project.kc.failures',
+      key: 'fix-the-login-flow',
+      // The attribution is what was observed; `detail` is only a status label.
+      value: 'Symptom: gh token expired: git push 401\nCause: \nFix: ',
+      kind: 'semantic',
+      importance: 0.7,
+      tags: ['failure'],
+    });
+    const noProject = knownFailureDraft(failed({ project_id: '', title: '!!!' }));
+    expect(noProject?.namespace).toBe('user.failures');
+    expect(noProject?.key).toBe('build-t1');
+  });
+
+  it('offers nothing unless the Build failed with a known cause', () => {
+    expect(knownFailureDraft(card({}))).toBeNull();
+    expect(knownFailureDraft(failed({ outcome: { ok: true, detail: 'ok' } }))).toBeNull();
+    expect(knownFailureDraft(failed({ outcome: { ok: false, detail: 'failed' } }))).toBeNull();
+    // A person stopped it: nothing about the environment to remember.
+    expect(knownFailureDraft(failed({ outcome: { ok: false, detail: 'killed',
+      failure_class: 'intervention', attribution: 'status: killed' } }))).toBeNull();
+  });
+
+  it('hands the draft to the Memory tab and goes there', async () => {
+    stubFetch(detail({ card: failed() }));
+    const onClose = vi.fn();
+    render(<MissionDrawer cardId="build:t1" onClose={onClose} />);
+    const btn = await screen.findByRole('button', { name: 'Save as known failure' });
+    fireEvent.click(btn);
+    expect(memoryDraft.value?.namespace).toBe('project.kc.failures');
+    expect(onClose).toHaveBeenCalled();
+    expect(currentPath.value).toBe('/memory');
+  });
+
+  it('is hidden on a succeeded Build and in read-only mode', async () => {
+    stubFetch(detail({ card: card({ state: 'done', outcome: { ok: true, detail: 'done' } }) }));
+    const { unmount } = render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    await screen.findByRole('button', { name: 'Open full session' });
+    expect(screen.queryByRole('button', { name: 'Save as known failure' })).toBeNull();
+    unmount();
+
+    serverMode.value = { readOnly: true, authed: true, authMode: 'basic' };
+    stubFetch(detail({ card: failed() }));
+    render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    await screen.findByRole('button', { name: 'Open full session' });
+    expect(screen.getByText('tests failed (3)', { exact: false })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save as known failure' })).toBeNull();
   });
 });

@@ -63,7 +63,9 @@ seeder only manages the keys above and leaves your additions alone.
 - `memories` — `(namespace, key)` → `value`, plus `kind`, `tags`,
   `importance`, `confidence`, `source`, timestamps, soft-delete flag.
 - `memory_history` — every write/delete keeps an immutable revision row.
-- `memory_refs` — read/write log per memory (tasks, dashboard, crons).
+- `memory_refs` — the access trace: which Build, chat or person used a
+  memory, how (`via`), and when. Kept 90 days; see
+  [How memory use is tracked](#how-memory-use-is-tracked).
 - `relations` — graph edges between memories (Phase 3 surfaces them).
 - `memories_fts` — FTS5 virtual table for keyword search.
 - `embeddings` / `vec_memories` / `embeddings_pending` — semantic-search
@@ -138,8 +140,11 @@ Open the **Memory** rail tab. You can:
 - **Edit** a value in the Value tab → click `Save`.
 - **History** tab shows every revision with op (create / update / delete /
   consolidate) and who made it.
-- **Used by** tab shows which tasks / crons / dashboard sessions have
-  read or written this entry.
+- **Used by** tab shows which Builds and chats used this entry and how
+  (given at start, looked up, saved, in N searches), plus how often it
+  was opened in the dashboard. Builds and chats that still exist are links.
+- The meta line's **used N times** counts only real use: an agent looking
+  it up or being handed it. Opening it here doesn't count.
 - **Delete** soft-deletes (the row stays in history; cannot be recovered
   through the UI but `sqlite3` still shows the tombstone).
 
@@ -154,9 +159,9 @@ server automatically. Trigger phrases the model is taught to handle:
 | "what did I say about databases?" | `memory_search(q='databases')` |
 | "forget my favorite editor" | `memory_forget(namespace='user.preferences', key='editor')` (after confirming) |
 
-Available tools: `memory_remember`, `memory_update`, `memory_recall`,
-`memory_search`, `memory_list`, `memory_link`, `memory_neighbors`,
-`memory_unlink`, `memory_forget`, `memory_stats`.
+Available tools: `memory_remember`, `memory_feedback`, `memory_update`,
+`memory_recall`, `memory_search`, `memory_list`, `memory_link`,
+`memory_neighbors`, `memory_unlink`, `memory_forget`, `memory_stats`.
 
 ### How Claude reads memory
 
@@ -188,8 +193,10 @@ To **opt out for a specific task**:
 - **Dashboard**: tick *"Don't inject memories"* in the new-task form.
 - **API**: pass `"disable_memory_injection": true` in the request body.
 
-The task detail's Info tab lists exactly which memories were injected,
-with click-through to the Memory rail.
+A Build's Info tab has a **Memories** row: every memory the Build was
+given at start, looked up or saved during the run (search hits behind
+"Show N from searches"), each linking to it on the Memory tab. A chat's
+**Activity** panel shows the same under "Memories used".
 
 ### HTTP API (also usable from `curl`)
 
@@ -221,19 +228,22 @@ Full endpoint table:
 
 | Method | Path | Notes |
 |---|---|---|
-| GET    | `/api/memory`                              | `?namespace=&kind=&q=&limit=` |
-| POST   | `/api/memory`                              | Upsert with `{namespace,key,value,kind?,tags?,importance?}` |
+| GET    | `/api/memory`                              | `?namespace=&kind=&q=&limit=&needs_review=1` (the last: only memories flagged stale or wrong) |
+| POST   | `/api/memory`                              | Upsert with `{namespace,key,value,kind?,tags?,importance?,supersedes?}`; `supersedes: {namespace,key}` retires that memory and links it, in one transaction |
+| POST   | `/api/memory/{ns}/{key}/review`            | `{action:'resolve'}`: a person confirms a flagged memory ("Looks right"); clears the flag, restores full trust |
 | GET    | `/api/memory/{ns}/{key}`                   | Single row |
 | DELETE | `/api/memory/{ns}/{key}`                   | Soft-delete |
 | GET    | `/api/memory/{ns}/{key}/history`           | Revisions |
-| GET    | `/api/memory/{ns}/{key}/refs`              | Read/write log |
+| GET    | `/api/memory/{ns}/{key}/refs`              | Access trace: raw `refs` rows (newest 100) and `by_ref`, one labelled entry per Build, chat or client |
+| GET    | `/api/claude/tasks/{id}/memory`            | Memories one Build used, and how: `{memories: [{namespace,key,via,uses,last_at,deleted}], total}` |
+| GET    | `/api/hypervisor/threads/{id}/memory`      | The same for one chat |
 | GET    | `/api/memory/{ns}/{key}/neighbors?depth=`  | Graph walk |
 | POST   | `/api/memory/{ns}/{key}/relations`         | Link two memories |
 | DELETE | `/api/memory/{ns}/{key}/relations/{id}`    | Remove relation |
 | GET    | `/api/memory/stats`                        | Counts + DB size |
 | GET    | `/api/memory/export`                       | JSON dump of live memories + relations (backup/portability) |
 | POST   | `/api/memory/_import`                      | Load an export. Body `{memories,relations,mode?:'merge'\|'skip'}` |
-| POST   | `/api/memory/_purge`                       | Hard-delete soft-deleted rows + VACUUM. Body `{older_than_days?}` |
+| POST   | `/api/memory/_purge`                       | Hard-delete soft-deleted and expired rows + VACUUM. Body `{older_than_days?}` |
 | POST   | `/api/memory/_consolidate`                 | Phase 3 — currently a stub |
 
 All mutating endpoints (POST/DELETE) are refused with `403 readonly` when
@@ -241,11 +251,13 @@ All mutating endpoints (POST/DELETE) are refused with `403 readonly` when
 
 ### Lifecycle ops (#107)
 
-Soft-delete only tombstones a row (kept in history). To reclaim space,
-`POST /api/memory/_purge` hard-deletes tombstoned rows — child rows
+Soft-delete only tombstones a row (kept in history), and a memory past its
+`expires_at` is hidden from every read but stays on disk. To reclaim space,
+`POST /api/memory/_purge` hard-deletes both — child rows
 (history, refs, embeddings, relations, vectors) cascade — then `VACUUM`s and
-reports `bytes_reclaimed`. Pass `{"older_than_days": 30}` to keep recent
-tombstones. An **optional periodic sweep** runs this automatically when
+reports `bytes_reclaimed` and `purged_expired`. Pass `{"older_than_days": 30}`
+to keep rows deleted or expired in the last 30 days. An **optional periodic
+sweep** runs this automatically when
 `KC_MEMORY_GC_DAYS` is set (>0); it's off by default and runs every
 `KC_MEMORY_GC_INTERVAL_H` hours (default 12).
 
@@ -261,12 +273,109 @@ workspaces.
 Every memory row records a `source`:
 
 - `dashboard:<email>` — written by the Memory tab.
-- `task:<task_id>` — written by a Claude task via MCP.
-- `cron:<cron_id>` — written by a cron-triggered task.
+- `task:<task_id>` — written by a Build via the memory MCP.
+- `thread:<thread_id>` — written by a chat via the memory MCP.
 - `api:<fp>` — written via bearer-token HTTP (where `fp` is a token fingerprint).
+- `mcp:unknown` — written via the memory MCP from a session that is neither
+  a Build nor a chat (e.g. `claude` started by hand in a terminal).
 
-The same value lands in `memory_history.updated_by` for every revision
-and in `memory_refs` for every read/write access.
+The same value lands in `memory_history.updated_by` for every revision.
+
+### How memory use is tracked
+
+Every access is a row in `memory_refs`: who (`ref_kind` + `ref_id`: a
+`task`, a `thread`, the `dashboard`, or an `api` client), when, and how
+(`via`):
+
+| `via` | When | Moves ranking |
+|---|---|---|
+| `inject` | A Build was handed it up front (`KC_MEMORY_PREINJECT`), or a CTO chat got it in its project brief | yes |
+| `recall` | An agent fetched it by name (`memory_recall`) | yes |
+| `write` | An agent or a person saved it | no |
+| `feedback` | An agent rated it with `memory_feedback` (see below) | no; the rating moves `confidence` instead |
+| `search_hit` | It was in the top 5 of an agent's search, with its rank and a hash of the query (never the text) | no |
+| `view` | Someone opened it in the dashboard | no |
+
+"Moves ranking" means the access bumps `access_count` (the "used N times"
+count and the "Most-recalled memory" metric) and `last_accessed_at`, which
+search ranking reads as recency. A search listing a memory is not a use,
+and browsing must never change what agents are shown.
+
+- **Who is calling:** the memory MCP reads `KC_TASK_ID` (Builds) or
+  `KC_HYPERVISOR_THREAD_ID` (chats). Over HTTP, an agent's search
+  (`GET /api/memory?q=`, the dashboard MCP's `search_memory`) is recorded
+  only with a valid bearer token plus the Build or chat it runs in
+  (`X-KC-Task-Id`, or the chat's runner context), and only if that Build or
+  chat exists. The dashboard and the phone never send `q`.
+- **Retention:** rows older than 90 days are pruned daily, except that a
+  Build or chat with any activity in the last 90 days keeps its whole
+  trace. There is no per-memory cap.
+- **Not traced:** `memory_list`, `memory_neighbors`, the dashboard MCP's
+  `list_memory` and `get_project_brief`, and the (disabled) inject hook.
+- **History:** rows from before this tracking have no `via` and show as
+  "Used before tracing"; `access_count` values from then include dashboard
+  views and search hits.
+- **Other assistants:** Claude Code passes its environment to the MCP
+  servers it starts. Codex passes only a short allow-list (`HOME`, `PATH`,
+  …), so at boot `start.sh` runs `codex_mcp_env.py`, which adds the ids to
+  the memory and dashboard servers' `env_vars` in
+  `/home/dev/.codex/config.toml`. Other assistants are not verified; an
+  access whose Build or chat can't be told shows as an unknown session.
+
+---
+
+## Keeping memory accurate (#956)
+
+A wrong memory is worse than none: the agent acts on it as fact. Four
+deterministic checks (no LLM) keep the store honest.
+
+**Rating (`memory_feedback`).** An agent rates a memory it used:
+
+| Verdict | `confidence` | Review flag |
+|---|---|---|
+| `helpful` | +0.1 | unchanged |
+| `stale` | −0.25 | raised, with the agent's note |
+| `wrong` | −0.5 | raised, with the agent's note |
+
+`confidence` is clamped to 0..1 and **multiplies the search score**, so one
+`wrong` halves a memory's rank and two take it to zero (it is then never
+injected). The flag lives on the row (`review_verdict`, `review_note`,
+`review_at`, `review_by`); the latest report wins, and each rating is also a
+`feedback` row in the access trace. A rating is not an edit: no new version,
+no change to `updated_at`.
+
+The flag clears, and `confidence` returns to 1.0, when the memory gets new
+content (a rewrite, or an edit that changes the value) or a person presses
+**Looks right** (`POST /api/memory/{ns}/{key}/review`). A metadata-only edit,
+or another agent's `helpful`, leaves it in place.
+
+**Missing files (`stale_refs`).** On every read, `memory/stale_refs.py`
+checks the paths a memory names: absolute `/home/dev/...` paths as written,
+and repo-relative ones (`src/app.py`) against the agent's working folder,
+only when the path's first folder exists there (so a memory about another
+repo is not flagged). Rows naming files that are gone carry
+`stale_refs: [...]`; `memory_recall` adds a `warning`, and an injected
+block says "(warning: names missing files: ...)". At most 10 paths per memory
+are checked, and a path that cannot be checked counts as present. The
+dashboard checks absolute paths only: it has no working folder.
+
+**Replacing (`supersedes`).** `memory_remember(..., supersedes={namespace,
+key})` (or `POST /api/memory` with the same field) writes the new memory,
+links it to the old one with a `supersedes` relation and soft-deletes the old
+one, in one transaction. Recalling the old one then fails with "(replaced by
+ns/key)", and the new one's Relations tab reads "Replaces ...". `supersedes`
+is an object, not `"ns.key"`, because both parts may contain dots.
+
+**Known failures.** Recurring environment failures are memories under
+`project.<project-id>.failures` (one project) or `user.failures` (every
+project), tagged `failure`, with three lines: `Symptom:`, `Cause:`, `Fix:`.
+Every project brief lists them under **Known failures** (by their symptom),
+right after the decision log, and a failed Build's Mission Control drawer
+offers **Save as known failure**, which opens a pre-filled form.
+
+In the Memory tab, **Needs review (N)** filters to memories flagged by an
+agent or naming missing files (flagged ones are fetched however old they
+are), and the memory's page says who reported it and why.
 
 ---
 

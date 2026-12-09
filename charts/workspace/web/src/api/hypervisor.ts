@@ -1,5 +1,6 @@
 import type { ContextGauge } from './contextGauge';
 import { apiGet, apiPost, apiDelete } from './client';
+import { coerceMemoryTrace } from './memory';
 import type { HvEvent } from '../routes/hypervisor/transcript';
 
 /**
@@ -219,6 +220,11 @@ export const getThreadActivity = (id: string) =>
   apiGet<ThreadActivity>(
     `/api/hypervisor/threads/${encodeURIComponent(id)}/activity`,
   );
+
+/** The memories this chat used, and how (#955). */
+export const getThreadMemory = (id: string) =>
+  apiGet<unknown>(`/api/hypervisor/threads/${encodeURIComponent(id)}/memory`)
+    .then(coerceMemoryTrace);
 
 export const sendThreadMessage = (id: string, message: string) =>
   apiPost<{ ok: boolean }>(

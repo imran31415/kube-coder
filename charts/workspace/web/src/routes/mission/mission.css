@@ -289,6 +289,8 @@
   margin-top: 2px;
   overflow-wrap: anywhere;
 }
+/* "Save as known failure" (#956): neutral, not the red outcome text. */
+.mission-outcome-actions { margin-top: var(--size-1); color: var(--text); }
 
 /* ---- evidence chips on Done cards (#425) ---- */
 .mission-evidence {

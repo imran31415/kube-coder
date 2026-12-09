@@ -126,6 +126,18 @@ class TaskRoutes:
         # raw-text consumer was retired with the dashboard.html removal.
         self.send_json({'output': output})
 
+    def handle_claude_get_memory(self):
+        """GET /api/claude/tasks/{id}/memory: the memories this Build used,
+        and how (#955). Shape: `{memories: [...], total}`."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        task_id = self._claude_task_id
+        if handlers.server.ClaudeTaskManager.read_meta(task_id) is None:
+            self.send_json({'error': 'This build no longer exists.', 'code': 'not_found'}, 404)
+            return
+        self.send_memory_trace('task', task_id)
+
     def handle_claude_get_activity(self):
         """Structured tool/action trace in the build_activity shape (#950)."""
         if not self.check_claude_auth():
@@ -1141,6 +1153,8 @@ ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/output$'),
            'handle_claude_get_output', sets='_claude_task_id')
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/activity$'),
            'handle_claude_get_activity', sets='_claude_task_id')
+ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/memory$'),
+           'handle_claude_get_memory', sets='_claude_task_id')
 ROUTES.add('GET', re.compile(rf'^/api/claude/tasks/{_TASK_ID}/interventions$'),
            'handle_claude_get_interventions', sets='_claude_task_id')
 # Was one pattern with an optional `(/diff)?` group the handler branched on.

@@ -414,6 +414,35 @@ Content-Type: text/plain
 
 ---
 
+### Get the Memories a Task Used
+
+**`GET /api/claude/tasks/{task_id}/memory`**
+
+Every memory the task was given at start, looked up, saved or saw in search
+results, one entry per memory, sorted by how it was used (#955). This is what
+the Build page's **Memories** row shows. How each `via` is recorded and which
+ones count as use is in
+[persistent-memory](persistent-memory.md#how-memory-use-is-tracked).
+
+**Response (200 OK):**
+
+```json
+{
+  "memories": [
+    {"namespace": "project.kc", "key": "auth_flow", "via": "recall",
+     "uses": {"recall": 2, "search_hit": 1}, "last_at": 1796577106.2, "deleted": false}
+  ],
+  "total": 1
+}
+```
+
+`via` is the main way it was used: `inject`, `recall`, `write`, `search_hit`,
+or `read` for an access recorded before this tracking existed. `uses` counts
+every way. Errors: `404` `{"error": "This build no longer exists.", "code":
+"not_found"}`; `500` `{"error": "Couldn't load memories.", "code": "internal"}`.
+
+---
+
 ### Send Follow-up Message
 
 **`POST /api/claude/tasks/{task_id}/message`**

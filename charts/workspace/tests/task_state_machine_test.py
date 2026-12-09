@@ -414,6 +414,14 @@ class KillTests(Base):
         self.assertEqual(card['state'], 'done')
         self.assertEqual(card['finished_at'], self._read()['killed_at'])
 
+    def test_mission_card_carries_the_project(self):
+        # #956: "Save as known failure" files under the Build's project.
+        for meta, expected in (({'project_id': 'kc'}, 'kc'), ({}, '')):
+            with self.subTest(meta=meta):
+                task_dir = self._task(status=RUNNING, **meta)
+                card = server._mc_task_card(self._read(), task_dir, time.time())
+                self.assertEqual(card['project_id'], expected)
+
     def test_board_run_supersede_still_frees_the_idle_owner(self):
         self._task('owner', status=WAITING, board_id='b1', board_item_id='7')
         WM = server.WorktreeManager

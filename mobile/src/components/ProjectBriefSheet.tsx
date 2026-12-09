@@ -14,6 +14,7 @@ import React, { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { getProjectBrief } from '../api/client';
 import type { ProjectBrief } from '../api/types';
+import { failureHeadline } from '../util/memoryReview';
 import { EmptyState, Loading } from './ui';
 import { colors, font, radius, space } from '../theme';
 
@@ -99,6 +100,18 @@ export function ProjectBriefSheet({
                 {brief.decisions.map((d) => (
                   <Text key={d.key} style={styles.sheetText}>
                     • {d.value}
+                  </Text>
+                ))}
+              </>
+            )}
+            {(brief.failures?.length ?? 0) > 0 && (
+              <>
+                <Text style={styles.sheetH}>
+                  KNOWN FAILURES ({brief.counts.failures ?? brief.failures!.length})
+                </Text>
+                {brief.failures!.map((f) => (
+                  <Text key={`${f.namespace}/${f.key}`} style={styles.sheetText}>
+                    • {failureHeadline(f.value)}
                   </Text>
                 ))}
               </>

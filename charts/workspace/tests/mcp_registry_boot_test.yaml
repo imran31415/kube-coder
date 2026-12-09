@@ -24,6 +24,13 @@ tests:
       - matchRegex:
           path: data["start.sh"]
           pattern: "(?s)seed_agy_mcp.*mcp_registry.py --sync"
+  - it: lets Codex pass the Build/chat ids to its MCP servers, after seeding them (#955)
+    template: templates/workspace-entrypoint-configmap.yaml
+    asserts:
+      # `codex mcp add` resets a server's env_vars, so the patch must follow it.
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "(?s)codex mcp add.*python3 /opt/browser-src/codex_mcp_env.py /home/dev/.codex/config.toml"
   - it: seeds the three built-in MCP servers into agy's PVC config (#958)
     template: templates/workspace-entrypoint-configmap.yaml
     asserts:

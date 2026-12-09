@@ -108,7 +108,8 @@ export interface MissionCard {
   /** Chat persona (#467): 'cto' for an AI-CTO thread, '' for a plain chat.
    *  Drives the CTO badge and routes the card to /cto instead of /hypervisor. */
   persona?: string;
-  /** The project an AI-CTO thread is bound to, when persona === 'cto'. */
+  /** The project an AI-CTO thread is bound to, when persona === 'cto', or
+   *  the project a Build belongs to ('' when none, #956). */
   project_id?: string;
   state: MissionState;
   title: string;

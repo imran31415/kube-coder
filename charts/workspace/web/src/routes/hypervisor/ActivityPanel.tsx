@@ -2,7 +2,10 @@ import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { Icon } from '../../components/Icon';
 import { navigate } from '../../store/router';
-import { getThreadActivity, type ActivityEntry, type ActivityCounts } from '../../api/hypervisor';
+import {
+  getThreadActivity, getThreadMemory, type ActivityEntry, type ActivityCounts,
+} from '../../api/hypervisor';
+import { MemoriesUsed } from '../../components/MemoriesUsed';
 import { getTaskActivity } from '../../api/tasks';
 import type { TraceSummary } from '../../api/mission';
 import {
@@ -122,6 +125,16 @@ export function ActivityPanel({
       {open && (
         <div class="hv-ap-body">
           {children}
+          {/* What this chat was given, looked up or saved (#955). Hidden
+              until there is something; refreshed as each turn starts/ends. */}
+          {threadId && !taskId && (
+            <MemoriesUsed
+              key={threadId}
+              load={() => getThreadMemory(threadId)}
+              reloadKey={running}
+              title="Memories used"
+            />
+          )}
           {err && <div class="hv-ap-err">{err}</div>}
           {!data && !err && <div class="hv-ap-empty">Loading…</div>}
           {data && data.timeline.length === 0 && !err && (

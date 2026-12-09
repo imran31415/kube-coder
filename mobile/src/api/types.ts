@@ -113,6 +113,11 @@ export interface MemoryRecord {
   tags?: string[];
   importance?: number;
   updated_at?: number;
+  /** An agent reported it wrong or out of date (#956); null/absent = no. */
+  review_verdict?: 'stale' | 'wrong' | null;
+  review_note?: string | null;
+  /** Files the value names that no longer exist (#956). */
+  stale_refs?: string[];
 }
 
 /** A normalized agent skill discovered from any harness (issue #187).
@@ -776,10 +781,14 @@ export interface ProjectBrief {
   tasks: { running: number; waiting: number; total: number; recent: BriefTaskRef[] };
   goals: BriefMemory[];
   decisions: BriefMemory[];
+  /** Known failures (#956); absent from an older server. */
+  failures?: BriefMemory[];
   memories: BriefMemory[];
   git: { workdir: string; branch: string; exists: boolean }[];
   triggers: { kind: string; id: string; workdir?: string; schedule?: string }[];
-  counts: { goals: number; decisions: number; memories: number; tasks: number };
+  counts: {
+    goals: number; decisions: number; failures?: number; memories: number; tasks: number;
+  };
   brief_markdown: string;
 }
 

@@ -86,6 +86,11 @@ class ProjectsManager:
     _BRIEF_DECISIONS = 8
     _BRIEF_TASKS = 8
     _BRIEF_MEMORIES = 6
+    _BRIEF_FAILURES = 6
+    # Known failures true in every project (e.g. an expired token), shown in
+    # each brief next to the project's own `project.<id>.failures.*` (#956).
+    # Under `user` because that is the one root every scoped read includes.
+    _SHARED_FAILURES_NS = 'user.failures'
     _BRIEF_MEMORY_SCAN = 2000   # bound the memory-list scan
     _BRIEF_MARKDOWN_CAP = 6000  # hard char ceiling on the digest (~1.5k tokens)
 
@@ -721,21 +726,32 @@ class ProjectsManager:
     # ── brief aggregation (the heart of the feature) ─────────────────────
 
     @staticmethod
+    def _is_failure(namespace, tags):
+        """A known-failures entry (#956): tagged `failure`, or filed under a
+        `failures` namespace segment (`project.<id>.failures.*`)."""
+        return 'failure' in tags or 'failures' in namespace.split('.')
+
+    @staticmethod
     def _project_memories(namespace):
-        """Ranked (goals, decisions, others) memories under a namespace prefix.
+        """Ranked (goals, decisions, failures, others) memories under a
+        namespace prefix, plus the workspace-wide known failures under
+        `user.failures` (#956), which belong in every project's brief.
         secret-tagged entries are excluded. Each list is importance-then-recency
         ranked; capping happens in brief()."""
-        goals, decisions, others = [], [], []
+        goals, decisions, failures, others = [], [], [], []
         if MemoryManager is None or not namespace:
-            return goals, decisions, others
+            return goals, decisions, failures, others
         try:
             rows = MemoryManager.list(limit=ProjectsManager._BRIEF_MEMORY_SCAN)
         except Exception:
-            return goals, decisions, others
+            return goals, decisions, failures, others
         prefix = namespace + '.'
+        shared = ProjectsManager._SHARED_FAILURES_NS
         for r in rows:
             rns = r.get('namespace') or ''
-            if not (rns == namespace or rns.startswith(prefix)):
+            in_project = rns == namespace or rns.startswith(prefix)
+            in_shared = rns == shared or rns.startswith(shared + '.')
+            if not (in_project or in_shared):
                 continue
             tags = r.get('tags_list') or []
             if 'secret' in tags:
@@ -745,7 +761,9 @@ class ProjectsManager:
                 'tags': tags, 'importance': r.get('importance'),
                 'updated_at': r.get('updated_at'),
             }
-            if 'decision' in tags:
+            if in_shared or ProjectsManager._is_failure(rns, tags):
+                failures.append(item)
+            elif 'decision' in tags:
                 decisions.append(item)
             elif 'goal' in tags:
                 goals.append(item)
@@ -755,7 +773,7 @@ class ProjectsManager:
         def _rank(xs):
             return sorted(xs, key=lambda m: (m.get('importance') or 0,
                                              m.get('updated_at') or 0), reverse=True)
-        return _rank(goals), _rank(decisions), _rank(others)
+        return _rank(goals), _rank(decisions), _rank(failures), _rank(others)
 
     @staticmethod
     def _project_triggers(workdirs):
@@ -805,7 +823,7 @@ class ProjectsManager:
             'last_activity_at': m.get('last_activity_at') or m.get('created_at'),
         } for m in proj_tasks[:ProjectsManager._BRIEF_TASKS]]
 
-        goals_all, decisions_all, others_all = \
+        goals_all, decisions_all, failures_all, others_all = \
             ProjectsManager._project_memories(namespace)
         git = [{'workdir': wd, 'branch': _mc_git_branch(wd),
                 'exists': os.path.isdir(wd)} for wd in workdirs]
@@ -816,12 +834,14 @@ class ProjectsManager:
                       'total': len(proj_tasks), 'recent': recent},
             'goals': goals_all[:ProjectsManager._BRIEF_GOALS],
             'decisions': decisions_all[:ProjectsManager._BRIEF_DECISIONS],
+            'failures': failures_all[:ProjectsManager._BRIEF_FAILURES],
             'memories': others_all[:ProjectsManager._BRIEF_MEMORIES],
             'git': git,
             'checks': (cr.resolve_registry(workdirs[0] if workdirs else '', cfg) if cr is not None else None),
             'devcontainer': ProjectsManager._devcontainer_brief(workdirs),
             'triggers': ProjectsManager._project_triggers(workdirs),
             'counts': {'goals': len(goals_all), 'decisions': len(decisions_all),
+                       'failures': len(failures_all),
                        'memories': len(others_all), 'tasks': len(proj_tasks)},
         }
         brief['brief_markdown'] = ProjectsManager._format_brief_markdown(brief)
@@ -831,6 +851,16 @@ class ProjectsManager:
     def _one_line(text, cap=110):
         s = ' '.join((text or '').split())
         return (s[:cap] + '…') if len(s) > cap else s
+
+    @staticmethod
+    def _failure_line(value):
+        """The line a known failure is listed by: its `Symptom:` line when it
+        follows the Symptom/Cause/Fix convention, else its first line."""
+        lines = [ln.strip() for ln in str(value or '').splitlines() if ln.strip()]
+        for ln in lines:
+            if ln.lower().startswith('symptom:'):
+                return ln[len('symptom:'):].strip() or ln
+        return lines[0] if lines else ''
 
     @staticmethod
     def _format_brief_markdown(brief):
@@ -867,6 +897,19 @@ class ProjectsManager:
 
         _section('Goals', brief['goals'], c['goals'])
         _section('Decisions', brief['decisions'], c['decisions'])
+        # Known failures (#956) right after the decision log, ahead of
+        # anything the char cap trims first. Omitted when there are none, so
+        # every preamble does not carry an empty heading.
+        failures = brief.get('failures') or []
+        if failures:
+            L.append("")
+            L.append(f"## Known failures ({c.get('failures', len(failures))})")
+            for it in failures:
+                line = ProjectsManager._failure_line(it.get('value'))
+                L.append(f"- {ProjectsManager._one_line(line, 160)}")
+            if c.get('failures', 0) > len(failures):
+                L.append(f"- _(+{c['failures'] - len(failures)} more — "
+                         "memory_search \"failure <symptom>\")_")
         _section('Memories', brief['memories'], c['memories'])
 
         if brief['git']:

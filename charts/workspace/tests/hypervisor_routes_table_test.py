@@ -120,7 +120,8 @@ class HypervisorRouteOrderTests(DomainRouteTests, unittest.TestCase):
         for suffix, handler in (
                 ('', 'handle_hypervisor_get_thread'),
                 ('/activity', 'handle_hypervisor_get_activity'),
-                ('/watchers', 'handle_hypervisor_list_watchers')):
+                ('/watchers', 'handle_hypervisor_list_watchers'),
+                ('/memory', 'handle_hypervisor_get_memory')):
             path = '/api/hypervisor/threads/th1' + suffix
             self.assertEqual(self.resolve('GET', path), handler, path)
 
@@ -184,6 +185,7 @@ class HypervisorRouteOrderTests(DomainRouteTests, unittest.TestCase):
         for http_method, path in (
                 ('GET', '/api/hypervisor/threads/th1/activity'),
                 ('GET', '/api/hypervisor/threads/th1/watchers'),
+                ('GET', '/api/hypervisor/threads/th1/memory'),
                 ('POST', '/api/hypervisor/threads/th1/model'),
                 ('DELETE', '/api/hypervisor/threads/th1/watchers/w1')):
             self.assertEqual(inverted.match(http_method, path, path)[0].handler,
@@ -211,7 +213,8 @@ class HypervisorEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
         for path in ('/api/hypervisor/config', '/api/hypervisor/threads',
                      '/api/hypervisor/health', '/api/hypervisor/threads/th1',
                      '/api/hypervisor/threads/th1/activity',
-                     '/api/hypervisor/threads/th1/watchers'):
+                     '/api/hypervisor/threads/th1/watchers',
+                     '/api/hypervisor/threads/th1/memory'):
             self.assertEqual(self.get(path)[0], 401, path)
 
     def test_the_writes_are_auth_gated(self):
