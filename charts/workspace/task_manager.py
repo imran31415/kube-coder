@@ -47,6 +47,7 @@ import fcntl
 import approval_auth
 import runtimes
 import safe_http
+import task_continue
 import task_status
 from devcontainer_manager import DevcontainerManager
 
@@ -1455,6 +1456,14 @@ class ClaudeTaskManager:
         return meta
 
     @staticmethod
+    def _task_env_args(task_id, task_dir):
+        """The `-e` pairs that name the Build itself: its id, and the progress
+        note it keeps for whoever continues it after a restart (#957). Shared
+        by a launch and by resuming a parked Build."""
+        return ['-e', f'KC_TASK_ID={task_id}',
+                '-e', f'KC_PROGRESS_FILE={task_continue.progress_path(task_dir)}']
+
+    @staticmethod
     def _session_env_args(assistant, effort, source_workdir, worktree=None,
                           board_id='', board_item_id='', board_run_context=None):
         """The `tmux new-session -e K=V` arguments a Build's session starts
@@ -1760,7 +1769,7 @@ class ClaudeTaskManager:
             'tmux', 'new-session', '-d',
             '-s', session_name,
             '-x', '220', '-y', '50',
-            '-e', f'KC_TASK_ID={task_id}',
+            *ClaudeTaskManager._task_env_args(task_id, task_dir),
             *provider_env,
             'bash', '-lc', shell_cmd,
         ]
@@ -1971,7 +1980,9 @@ class ClaudeTaskManager:
                 row = {
                     'task_id': meta.get('task_id', entry),
                     'name': meta.get('name'),
-                    'prompt': meta.get('prompt', '')[:120],
+                    # The task as asked: a continuation (#957) stores its
+                    # generated prompt in `prompt` and the asked one here.
+                    'prompt': (meta.get('original_prompt') or meta.get('prompt', ''))[:120],
                     'status': meta.get('status', 'unknown'),
                     'created_at': meta.get('created_at'),
                     'finished_at': meta.get('finished_at') or meta.get('killed_at'),
@@ -2529,7 +2540,7 @@ class ClaudeTaskManager:
         tmux_cmd = [
             'tmux', 'new-session', '-d', '-s', session_name,
             '-x', '220', '-y', '50',
-            '-e', f'KC_TASK_ID={task_id}', *env,
+            *cls._task_env_args(task_id, task_dir), *env,
             'bash', '-lc', task_status.launch_shell_command(workdir, cli_cmd, task_dir),
         ]
         result = worktrees.launch_writer(
@@ -2612,6 +2623,136 @@ class ClaudeTaskManager:
             legacy_log('workspace', f'[idle-reaper] {task_id}: could not record delivery: {e}',
                   file=sys.stderr)
 
+    # ── Continue a Build a restart stopped (#957) ────────────────────────
+    #
+    # `terminated` is terminal and stays so: Continue starts a NEW Build in
+    # the same folder, with the original task, the old progress note and the
+    # git state in its prompt (task_continue.build_prompt). Always a fresh
+    # agent, so its tokens, trace and outcome are recorded like any Build.
+
+    _continuing = set()
+    _continuing_lock = threading.Lock()
+
+    #: create_task refusal codes that keep their own user-facing message.
+    _CONTINUE_PASSTHROUGH = frozenset(('at_capacity', 'worktree_cap'))
+
+    @staticmethod
+    def continue_task(task_id, actor='user'):
+        """Continue a `terminated` Build. Returns `(meta, code)`.
+
+        Success: the new Build's meta and None. Failure: a
+        `task_continue.ERRORS` code, with meta None, or a dict naming a
+        related Build: the existing continuation for `already_continued`,
+        the new Build that failed to launch for `launch_failed`.
+        """
+        cls = ClaudeTaskManager
+        if not isinstance(task_id, str) or not cls._TASK_ID_RE.fullmatch(task_id):
+            return None, 'not_found'
+        with cls._continuing_lock:
+            if task_id in cls._continuing:
+                return None, 'busy'
+            cls._continuing.add(task_id)
+        try:
+            return cls._continue_unguarded(task_id, actor)
+        finally:
+            with cls._continuing_lock:
+                cls._continuing.discard(task_id)
+
+    @staticmethod
+    def _continue_unguarded(task_id, actor):
+        cls = ClaudeTaskManager
+        old_dir = os.path.join(cls.TASKS_DIR, task_id)
+        meta = cls.read_meta(task_id)
+        if meta is None:
+            return None, 'not_found'
+        # A Build nobody has looked at since the restart still reads
+        # `running` on disk; the reconcile is what turns it `terminated`.
+        cls._reconcile_status(meta, old_dir)
+        code = task_continue.refusal(meta)
+        if code == 'already_continued':
+            return {'task_id': meta.get('continued_by')}, code
+        if code:
+            return None, code
+        assistant = meta.get('assistant') or None
+        if assistant and cls.assistant_not_ready_error(assistant):
+            return None, 'agent_not_ready'
+        where, code = task_continue.placement(meta)
+        if code:
+            return None, code
+
+        prompt = task_continue.build_prompt(
+            meta, task_continue.read_progress(old_dir), task_continue.git_state(meta))
+        # The old Build's webhook (response_url) is deliberately not carried
+        # over: it was already told `terminated`, and a second delivery for a
+        # different task id would surprise the receiver.
+        new = ClaudeTaskManager.create_task(
+            prompt,
+            auto_approve=bool(meta.get('auto_approve')),
+            assistant=assistant,
+            model=meta.get('model') or None,
+            effort=meta.get('effort') or None,
+            project_id=meta.get('project_id') or None,
+            parent_task_id=meta.get('parent_task_id') or None,
+            origin_thread_id=meta.get('origin_thread_id') or None,
+            **where)
+        new = new if isinstance(new, dict) else {}
+        new_id = new.get('task_id')
+        if not new_id:
+            refused = new.get('code') or ''
+            legacy_log('workspace', f'[continue] {task_id} failed: create refused '
+                       f'({new.get("status")}/{refused}): {new.get("error")}')
+            if refused in cls._CONTINUE_PASSTHROUGH:
+                return None, refused
+            if refused == 'busy':
+                return None, 'folder_in_use'
+            return None, 'launch_failed'
+        if new.get('status') == 'error':
+            legacy_log('workspace', f'[continue] {task_id} failed: new build {new_id} '
+                       f'did not launch: {new.get("error")}')
+            return new, 'launch_failed'
+
+        cls._link_continuation(task_id, old_dir, meta, new_id, actor)
+        legacy_log('workspace', f'[continue] {task_id} -> {new_id}')
+        return cls.read_meta(new_id) or new, None
+
+    @staticmethod
+    def _link_continuation(old_id, old_dir, old_meta, new_id, actor):
+        """Bookkeeping once the new Build is running: the intervention, the
+        two links, the title. Each step logs and never raises, because the
+        new Build is already working and the click must not read as failed.
+
+        The intervention is recorded FIRST: it re-syncs a summary into
+        task.json without the meta lock, and the `continued_by` written after
+        it (under the lock) is what blocks a second Continue.
+        """
+        cls = ClaudeTaskManager
+        if _INTERVENTIONS_AVAILABLE:
+            try:
+                ti.record_event(old_dir, 'resume', actor=actor, detail={
+                    'from_status': 'terminated',
+                    'termination_reason': old_meta.get('termination_reason') or '',
+                    'continued_in': new_id,
+                })
+            except Exception as e:
+                legacy_log('workspace', f'[continue] {old_id}: recording the intervention failed: {e}')
+
+        def mark_old(m):
+            m['continued_by'] = new_id
+
+        def mark_new(m):
+            m['continued_from'] = old_id
+            m['original_prompt'] = task_continue.original_prompt(old_meta)
+            m['name'] = task_continue.continued_name(old_meta)
+
+        for task_dir, mutate, field in (
+                (old_dir, mark_old, 'continued_by'),
+                (os.path.join(cls.TASKS_DIR, new_id), mark_new, 'continued_from')):
+            try:
+                if cls._atomic_update_meta(task_dir, mutate) is None:
+                    raise OSError('task.json is gone')
+            except Exception as e:
+                legacy_log('workspace', f'[continue] {old_id}: writing {field} failed: {e}')
+
     @staticmethod
     def task_status(task_id):
         """Just the reconciled status string, or None if the task is gone.
@@ -2690,6 +2831,8 @@ class ClaudeTaskManager:
             meta['trace'] = tt.trace_view(meta, tu.is_instrumented)
         meta['auto_approve'] = bool(meta.get('auto_approve'))
         meta['privileged_ops'] = list(meta.get('privileged_ops') or [])
+        # #957: the server alone decides, so web and phone never re-derive it.
+        meta['can_continue'] = task_continue.refusal(meta) is None
         if _TASK_OUTCOME_AVAILABLE:
             meta['outcome'] = to.evaluate_outcome(
                 meta, tt.load_trace(task_dir) if _TOOL_TRACE_AVAILABLE else None)

@@ -33,7 +33,7 @@ const STATUS_TONE: Record<TaskStatus, 'success' | 'warn' | 'danger' | 'neutral' 
   completed: 'success',
   killed: 'warn',
   error: 'danger',
-  terminated: 'danger',
+  terminated: 'warn',
   unknown: 'neutral',
   'waiting-for-input': 'warn',
   parked: 'neutral',
@@ -44,7 +44,7 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   completed: 'done',
   killed: 'killed',
   error: 'error',
-  terminated: 'wiped',
+  terminated: 'interrupted',
   unknown: 'unknown',
   'waiting-for-input': 'waiting',
   parked: 'parked',
@@ -177,7 +177,7 @@ export function TaskList() {
             aria-selected={userChoice === 'all'}
             class={`tl-seg-item ${userChoice === 'all' ? 'tl-seg-item-active' : ''}`}
             onClick={() => (taskStatusFilter.value = 'all')}
-            title="Show running + past (completed, killed, errored, wiped by a restart)"
+            title="Show running + past (completed, killed, errored, interrupted by a restart)"
           >
             All <span class="tl-seg-count">{counts.all}</span>
           </button>

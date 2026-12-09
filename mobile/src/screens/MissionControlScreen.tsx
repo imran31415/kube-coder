@@ -12,7 +12,7 @@ import { useNavigation } from '@react-navigation/native';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getMissionQueue, killTask, sendMessage } from '../api/client';
+import { continueTask, getMissionQueue, killTask, sendMessage } from '../api/client';
 import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StatusPill } from '../components/ui';
 import type { MissionCard, MissionCardState, MissionPulse } from '../api/types';
 import { colors, font, isLiveStatus, radius, shadow, space, statusColor } from '../theme';
@@ -62,6 +62,7 @@ const MissionCardRow = React.memo(function MissionCardRow({
   onOpen,
   onOption,
   onKill,
+  onContinue,
 }: {
   card: MissionCard;
   /** True while a reply/kill for THIS card is in flight — disables its buttons. */
@@ -69,6 +70,8 @@ const MissionCardRow = React.memo(function MissionCardRow({
   onOpen: (card: MissionCard) => void;
   onOption: (card: MissionCard, index: number | string) => void;
   onKill: (card: MissionCard) => void;
+  /** Start a new Build that picks up one a restart stopped (#957). */
+  onContinue: (card: MissionCard) => void;
 }) {
   const active = card.state === 'running' || card.state === 'waiting';
   const killable = active && (card.kind === 'build' || card.kind === 'subagent');
@@ -111,6 +114,11 @@ const MissionCardRow = React.memo(function MissionCardRow({
       {card.parent_id ? (
         <Text style={styles.lineage} numberOfLines={1}>
           ↳ spawned by {lineageLabel(card.parent_id)}
+        </Text>
+      ) : null}
+      {card.continued_from ? (
+        <Text style={styles.lineage} numberOfLines={1}>
+          ↳ continues an interrupted build
         </Text>
       ) : null}
       {card.children.length > 0 ? (
@@ -192,6 +200,21 @@ const MissionCardRow = React.memo(function MissionCardRow({
             style={({ pressed }) => [(pressed || acting) && { opacity: 0.6 }]}
           >
             <Text style={styles.kill}>Kill</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {card.can_continue ? (
+        <View style={styles.actions}>
+          <Pressable
+            onPress={() => onContinue(card)}
+            disabled={acting}
+            hitSlop={12}
+            accessibilityRole="button"
+            accessibilityLabel={`Continue ${card.title}`}
+            style={({ pressed }) => [styles.continueBtn, (pressed || acting) && { opacity: 0.6 }]}
+          >
+            <Text style={styles.continueText}>{acting ? 'Continuing…' : 'Continue'}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -302,6 +325,24 @@ export default function MissionControlScreen() {
     [load],
   );
 
+  // A restart stopped this Build (#957): start its continuation, then open it.
+  // Errors land in the screen's banner as the server's one short sentence.
+  const resume = useCallback(
+    async (card: MissionCard) => {
+      setActingId(card.id);
+      try {
+        const next = await continueTask(card.ref_id);
+        nav.navigate('Tasks', { screen: 'TaskDetail', params: { id: next.id }, initial: false });
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setActingId(null);
+        void load();
+      }
+    },
+    [load, nav],
+  );
+
   const waiting = pulse?.waiting ?? 0;
 
   return (
@@ -370,6 +411,7 @@ export default function MissionControlScreen() {
                 onOpen={open}
                 onOption={answer}
                 onKill={kill}
+                onContinue={resume}
               />
             )
           }
@@ -447,4 +489,6 @@ const styles = StyleSheet.create({
   replyText: { color: colors.accent, fontSize: font.size.sm, fontWeight: '600' },
   actions: { flexDirection: 'row', justifyContent: 'flex-end' },
   kill: { color: colors.danger, fontSize: font.size.sm, fontWeight: '700' },
+  continueBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm },
+  continueText: { color: colors.accent, fontSize: font.size.sm, fontWeight: '700' },
 });

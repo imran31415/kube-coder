@@ -674,6 +674,47 @@ export async function killTask(id: string): Promise<void> {
   await request(`/api/claude/tasks/${id}`, { method: 'DELETE' });
 }
 
+/** Start a new Build that picks up one a restart stopped (#957), in the same
+ *  folder. Resolves to the new Build. A refusal throws an ApiError whose
+ *  message is one short sentence for people and whose `code` is stable
+ *  (`already_continued`, `at_capacity`, …). */
+export async function continueTask(id: string): Promise<TaskSummary> {
+  if (getConfig().mock) {
+    await delay(150);
+    const old = mockTasks.find((x) => x.id === id);
+    if (!old) throw new ApiError('This build no longer exists.', 404, 'not_found');
+    if (old.continued_by) {
+      throw new ApiError('This build was already continued.', 409, 'already_continued');
+    }
+    const t: TaskSummary = {
+      id: Math.random().toString(36).slice(2, 8),
+      prompt: old.prompt,
+      status: 'running',
+      assistant: old.assistant,
+      workdir: old.workdir,
+      created_at: Math.floor(Date.now() / 1000),
+      continued_from: old.id,
+    };
+    old.continued_by = t.id;
+    mockTasks.unshift(t);
+    mockStartBuild(t.id);
+    return t;
+  }
+  try {
+    return withId(await request<TaskSummary>(`/api/claude/tasks/${id}/continue`, {
+      method: 'POST',
+      body: {},
+    }));
+  } catch (e) {
+    // Status 0 = it never reached the workspace (offline, timeout). Say that
+    // in one short line rather than the raw transport text.
+    if (e instanceof ApiError && e.status === 0) {
+      throw new ApiError("Couldn't reach the workspace. Try again.", 0, e.code);
+    }
+    throw e;
+  }
+}
+
 // ---- Mission Control (issue #425) ------------------------------------------
 
 const EMPTY_MISSION_PULSE: MissionPulse = {

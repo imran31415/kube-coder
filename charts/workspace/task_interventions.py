@@ -419,6 +419,10 @@ def _describe_event(ev: Dict[str, Any]) -> Tuple[str, str]:
     elif kind == 'kill':
         text = f'Killed ({actor})'
         sub = str(detail.get('reason') or '')
+    elif kind == 'resume' and detail.get('continued_in'):
+        # #957: a restart-stopped Build was picked up by a NEW Build.
+        text = f'Continued ({actor})'
+        sub = 'in a new build'
     elif kind == 'resume':
         prev = detail.get('from_status') or ''
         reason = detail.get('parked_reason') or detail.get('termination_reason') or ''

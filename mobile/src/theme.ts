@@ -130,6 +130,8 @@ export function statusColor(status: string): string {
       return colors.running;
     case 'waiting':
     case 'waiting_input':
+    // Stopped by a restart (#957): not a failure, it can be continued.
+    case 'terminated':
       return colors.waiting;
     case 'done':
     case 'completed':

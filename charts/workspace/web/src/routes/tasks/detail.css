@@ -185,6 +185,16 @@
 .td-banner-danger strong { color: var(--danger); }
 .td-banner-neutral { color: var(--text-muted); }
 .td-banner-actions { margin-top: var(--size-2); }
+/* A link to another Build, e.g. Info → Continues (#957). */
+.td-link { color: var(--accent); }
+.td-link:hover { text-decoration: underline; }
+.td-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* One short line under a banner button when its action failed (#957). */
+.td-banner-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
 
 .td-info {
   display: grid;

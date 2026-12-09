@@ -402,6 +402,9 @@ class ResumeTests(ReaperBase):
         self.assertIsNotNone(launch)
         self.assertIn('kube-coder-t1', launch)
         self.assertIn('KC_TASK_ID=t1', launch)
+        # A resumed Build keeps writing the same progress note (#957).
+        self.assertIn(f'KC_PROGRESS_FILE={os.path.join(self.tasks, "t1", "progress.md")}',
+                      launch)
         shell = launch[-1]
         self.assertIn(f'--resume {SID}', shell)
         self.assertIn(self.plain, shell)

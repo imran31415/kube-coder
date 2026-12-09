@@ -168,6 +168,27 @@ class MissionControlQueueTests(unittest.TestCase):
         self.assertFalse(kill['outcome']['ok'])
         self.assertEqual(kill['outcome']['failure_class'], 'intervention')
 
+    def test_only_a_restart_stopped_build_offers_continue(self):
+        """#957: the server decides the Continue button for every client."""
+        ended = time.time() - 300
+        self._write_task('t_term', status='terminated',
+                         termination_reason='pod_restart', finished_at=ended)
+        self._write_task('t_done', status='completed', finished_at=ended)
+        self._write_task('t_was', status='terminated', finished_at=ended,
+                         continued_by='t_next')
+        self._write_task('t_next', status='running', continued_from='t_was',
+                         prompt='[This build continues "x" ...]\n## Original task\nFix login',
+                         original_prompt='Fix login')
+        result = self._queue()
+        self.assertTrue(self._card(result, 'build:t_term')['can_continue'])
+        self.assertFalse(self._card(result, 'build:t_done')['can_continue'])
+        self.assertFalse(self._card(result, 'build:t_was')['can_continue'])
+        nxt = self._card(result, 'build:t_next')
+        self.assertEqual(nxt['continued_from'], 't_was')
+        # With no output yet, the headline is the task as asked (not generated).
+        self.assertEqual(nxt['headline'], 'Fix login')
+        self.assertIsNone(self._card(result, 'build:t_done')['continued_from'])
+
     # ── review column ────────────────────────────────────────────────────
 
     def test_completed_build_with_a_pr_goes_to_review(self):

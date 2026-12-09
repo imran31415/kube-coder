@@ -191,6 +191,15 @@ class TaskInterventionsUnitTest(unittest.TestCase):
             m_usr = json.load(f)
         self.assertEqual(to.evaluate_outcome(m_usr, trace_rows)['label'], 'assisted_verified_success')
 
+    def test_a_continue_reads_differently_from_a_resume(self):
+        # #957: Continue starts a NEW Build; Resume reopens the same one.
+        cont = {'kind': 'resume', 'actor': 'user',
+                'detail': {'from_status': 'terminated', 'continued_in': 't2'}}
+        self.assertEqual(ti._describe_event(cont), ('Continued (user)', 'in a new build'))
+        parked = {'kind': 'resume', 'actor': 'user',
+                  'detail': {'from_status': 'parked', 'parked_reason': 'idle'}}
+        self.assertEqual(ti._describe_event(parked), ('Resumed (user) from parked', 'idle'))
+
     def test_timeline_and_orchestrator_kill_record_interventions(self):
         d1, meta = _write_meta(self.tasks_dir, 'b-tl', status='running')
         ti.record_event(d1, 'approval', actor='user', detail={'prompt': '1'}, answers_prompt='Allow edit?', now=time.time() - 30)

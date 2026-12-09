@@ -1,7 +1,10 @@
-import { render, screen } from '@testing-library/preact';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cardHref, MissionCard } from './MissionCard';
 import type { MissionCard as Card } from '../../api/mission';
+import { currentPath } from '../../store/router';
+import { serverMode } from '../../store/server-mode';
+import { toasts } from '../../store/ui';
 
 describe('cardHref (#467 CTO routing, merged in #683)', () => {
   it('routes a chat card to its own chat', () => {
@@ -209,5 +212,58 @@ describe('MissionCard privileged_ops (#950)', () => {
   it('shows interventions count chip on Build cards when > 0 (#954)', () => {
     render(<MissionCard card={baseCard({ interventions_count: 2 })} />);
     expect(screen.getByText('2 interventions')).toBeInTheDocument();
+  });
+});
+
+describe('MissionCard Continue (#957)', () => {
+  const card = (over: Partial<Card>): Card => ({
+    id: 'build:old-1', ref_id: 'old-1', kind: 'build', state: 'done',
+    title: 'Login fix', headline: '', assistant: 'claude', model: '',
+    workdir: '', repo: '', branch: '', created_at: 1, updated_at: 2,
+    finished_at: 2, waiting_since: null, waiting_prompt: null,
+    outcome: null, evidence: [], parent_id: null, children: [],
+    ...over,
+  });
+  const realFetch = globalThis.fetch;
+  beforeEach(() => {
+    serverMode.value = { readOnly: false, authed: true, authMode: 'basic' };
+    currentPath.value = '/mission';
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    toasts.value = [];
+  });
+
+  it('is offered only when the server says the Build can continue', () => {
+    const { unmount } = render(<MissionCard card={card({})} />);
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
+    unmount();
+    render(<MissionCard card={card({ can_continue: true })} />);
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
+  });
+
+  it('opens the new Build, or toasts the one-line reason', async () => {
+    let reply = new Response(JSON.stringify({ task_id: 'new-1' }), {
+      status: 201, headers: { 'Content-Type': 'application/json' } });
+    globalThis.fetch = vi.fn(async () => reply) as unknown as typeof fetch;
+    const { unmount } = render(<MissionCard card={card({ can_continue: true })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(currentPath.value).toBe('/tasks/new-1'));
+    unmount();
+
+    const text = "Its folder is gone, so it can't continue there.";
+    reply = new Response(JSON.stringify({ error: text, code: 'folder_missing' }), {
+      status: 422, headers: { 'Content-Type': 'application/json' } });
+    currentPath.value = '/mission';
+    render(<MissionCard card={card({ can_continue: true })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(toasts.value.map((t) => t.message)).toContain(text));
+    expect(currentPath.value).toBe('/mission');
+  });
+
+  it('links a continuation back to the interrupted Build', () => {
+    render(<MissionCard card={card({ id: 'build:new-1', ref_id: 'new-1', continued_from: 'old-1' })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'continues an interrupted build' }));
+    expect(currentPath.value).toBe('/tasks/old-1');
   });
 });

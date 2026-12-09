@@ -143,6 +143,10 @@ export interface MissionCard {
   entropy_audit?: EntropyAudit | null;
   /** Recorded intervention count from per-task events.jsonl (#954). */
   interventions_count?: number;
+  /** A restart stopped this Build and it can be continued (#957). */
+  can_continue?: boolean;
+  /** The interrupted Build this one continues (#957). */
+  continued_from?: string | null;
 }
 
 export type AvoidableValue = 'yes' | 'no' | 'unsure';

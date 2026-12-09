@@ -29,7 +29,8 @@ import { TerminalPane } from './TerminalPane';
 import { SubagentsTab } from './SubagentsTab';
 import { MessageChat } from './MessageChat';
 import { ChangesTab } from './ChangesTab';
-import { currentPath, pathSuffix } from '../../store/router';
+import { currentPath, navigate, pathSuffix, routeHref } from '../../store/router';
+import { useContinue } from './useContinue';
 import { EmptyState } from '../../components/primitives/EmptyState';
 import { ConfirmDialog, PromptDialog } from '../../components/ConfirmDialog';
 import { MutatorOnly } from '../../components/MutatorOnly';
@@ -82,6 +83,7 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
   const [subagentsCount, setSubagentsCount] = useState<number>(0);
   const [confirmKill, setConfirmKill] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const cont = useContinue();
   // (headerCollapsed state removed — the prior collapsible header was
   // retired in the bar-consolidation pass; TaskBar is now always
   // visible and carries everything.)
@@ -280,10 +282,14 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
       title: 'Errored',
       body: 'This task exited with an error. Check the Subagents tab and output history for context.',
     },
+    // Not a result, but nothing is lost: Continue (#957) starts a new Build
+    // in the same folder with the task, its progress note and git state.
     terminated: {
-      tone: 'danger',
-      title: 'Wiped by a pod restart',
-      body: 'The workspace pod restarted while this task was running, which killed its tmux session before it finished — so this is NOT a result. Anything it committed and pushed survives on its branch; uncommitted work in its worktree may still be there under Changes. Re-run it, or start a short follow-up task to finish the work off.',
+      tone: 'warn',
+      title: 'Stopped by a restart',
+      body: t.continued_by
+        ? 'This build was continued.'
+        : 'The workspace restarted before this build finished. Its work so far is kept.',
     },
     parked: {
       tone: 'neutral',
@@ -337,6 +343,29 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
                 </div>
               </MutatorOnly>
             )}
+            {t.continued_by ? (
+              <div class="td-banner-actions">
+                <Button size="sm" onClick={() => navigate(`/tasks/${encodeURIComponent(t.continued_by!)}`)}>
+                  Open new build
+                </Button>
+              </div>
+            ) : t.can_continue && (
+              <MutatorOnly>
+                <div class="td-banner-actions">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={cont.isBusy(t.task_id)}
+                    onClick={() => void cont.run(t.task_id)}
+                  >
+                    {cont.isBusy(t.task_id) ? 'Continuing…' : cont.errorFor(t.task_id) ? 'Try again' : 'Continue'}
+                  </Button>
+                </div>
+                {cont.errorFor(t.task_id) && (
+                  <p class="td-banner-error" role="alert">{cont.errorFor(t.task_id)}</p>
+                )}
+              </MutatorOnly>
+            )}
           </div>
         )}
         {tab === 'terminal' && <TerminalPane taskId={t.task_id} />}
@@ -347,10 +376,16 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
         {tab === 'changes' && t.worktree && <ChangesTab taskId={t.task_id} live={isLive} />}
         {tab === 'info' && (
           <dl class="td-info">
-            {t.prompt && (
+            {t.continued_from && (
+              <>
+                <dt title="The build a restart stopped, which this one picks up">Continues</dt>
+                <dd><TaskLink id={t.continued_from} label="the interrupted build" /></dd>
+              </>
+            )}
+            {(t.original_prompt || t.prompt) && (
               <>
                 <dt>Prompt</dt>
-                <dd>{t.prompt}</dd>
+                <dd>{t.original_prompt || t.prompt}</dd>
               </>
             )}
             {t.created_at && (
@@ -441,6 +476,25 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
         onCancel={() => setRenameOpen(false)}
       />
     </article>
+  );
+}
+
+/** An in-app link to another Build: a real <a>, so a modifier or middle
+ *  click still opens it in a new tab. */
+function TaskLink({ id, label }: { id: string; label: string }) {
+  const path = `/tasks/${encodeURIComponent(id)}`;
+  return (
+    <a
+      class="td-link"
+      href={routeHref(path)}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        navigate(path);
+      }}
+    >
+      {label}
+    </a>
   );
 }
 

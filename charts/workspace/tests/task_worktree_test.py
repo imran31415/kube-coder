@@ -159,6 +159,9 @@ class IsolatedCreateTests(_IsolatedBase):
         self.assertEqual(env['PORT'], str(wt['port']))
         self.assertEqual(env['KC_PORT'], str(wt['port']))
         self.assertEqual(env['KC_TASK_ID'], meta['task_id'])
+        # The agent's progress note lives in its task folder, not the tree (#957).
+        self.assertEqual(env['KC_PROGRESS_FILE'],
+                         os.path.join(self.tasks_dir, meta['task_id'], 'progress.md'))
         # Claude's folder trust is seeded for where the agent actually runs.
         self.assertEqual(self.trust.call_args.args[0], wt['path'])
         with open(os.path.join(self.tasks_dir, meta['task_id'], 'prompt.txt')) as f:

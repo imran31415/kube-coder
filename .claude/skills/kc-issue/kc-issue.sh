@@ -125,7 +125,7 @@ lint_issue_body() {
   #    agent invents its own bar.
   if ! grep -qE 'acceptance|criteria|done when|definition of done|- \[ \]|- \[x\]' <<<"$lower"; then
     _lint_add warn no-acceptance-criteria \
-      "no acceptance criteria found — nothing states what 'done' looks like"
+      "no acceptance criteria found — nothing states what 'done' looks like, so the agent has to write its own requirements"
   fi
 
   # 4. No file/path/component pointer — the agent has to guess where the change
@@ -322,20 +322,26 @@ cmd_new() {
   else
     ship="Push your branch and open a PR against $base_branch."
   fi
+  # #957: evidence per requirement, then the outcome record, in both modes.
+  local verify outcome
+  verify='Verify each requirement with a targeted check (a test, a command, or the reproduction now passing). A timeout is a limitation to report, never a pass.'
+  outcome='Call the dashboard `report_outcome` tool: each requirement with its evidence, plus what you could not verify.'
   if [ "$AUTO_PR" = 1 ]; then
     # Push right after the first compiling commit (CLAUDE.md "Push early"), and
     # if the checks will not go green, still open the PR — as a draft listing
     # what fails — so the run never ends with nothing to review.
-    done_list="3. As soon as it compiles, commit to your branch with a message referencing (#$n) and push the branch (\`git push -u origin HEAD\`), BEFORE validating — a pod restart loses unpushed work.
-4. $checks
-5. Commit the fixes (referencing (#$n)) and push again.
-6. $ship Put \`Fixes #$n\` in the PR body.
+    done_list="4. As soon as it compiles, commit to your branch with a message referencing (#$n) and push the branch (\`git push -u origin HEAD\`), BEFORE validating — a pod restart loses unpushed work.
+5. $checks
+6. $verify
+7. Commit the fixes (referencing (#$n)) and push again.
+8. $ship Put \`Fixes #$n\` in the PR body.
    If the checks cannot be made green, open it anyway as a **draft** PR (\`gh pr create --draft\`) and list each failing check and its error in the body.
-7. Report the PR URL (say if it is a draft, and why)."
+9. $outcome Report the PR URL (say if it is a draft, and why) and one **Limitations** line: what you could not verify."
   else
-    done_list="3. $checks
-4. Commit to your branch with a message referencing (#$n).
-5. STOP. Do NOT push or open a PR. Report a concise summary and \`git diff --stat\`."
+    done_list="4. $checks
+5. $verify
+6. Commit to your branch with a message referencing (#$n).
+7. STOP. Do NOT push or open a PR. $outcome Report a concise summary, \`git diff --stat\` and one **Limitations** line: what you could not verify."
   fi
 
   if [ "$mode" = server ]; then
@@ -370,8 +376,9 @@ Do ALL work here. Do NOT \`cd\` to ${REPO_ROOT} or edit the shared clone.
 Do NOT check out \`${base_branch}\` or switch branches; commit on yours.
 
 ## Definition of done
-1. Understand the issue; read the relevant files (repo conventions live in ./CLAUDE.md, if there is one).
-2. Implement the change.
+1. Understand the issue; read the relevant files (repo conventions live in ./CLAUDE.md, if there is one). List its requirements from the acceptance criteria; if it has none, write them down yourself.
+2. If it is a bug, reproduce it first (a failing test or command) and note what you saw versus what you expected.
+3. Implement the change.
 ${done_list}
 
 ## Handy

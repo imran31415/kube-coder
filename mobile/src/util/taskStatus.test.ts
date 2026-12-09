@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isActiveStatus, normStatus } from './taskStatus';
+import { statusLabel } from './format';
 
 describe('normStatus', () => {
   it.each([
@@ -27,5 +28,12 @@ describe('isActiveStatus', () => {
 
   it.each(['done', 'error', 'killed', 'terminated', '', undefined])('%s is not active', (s) => {
     expect(isActiveStatus(s)).toBe(false);
+  });
+});
+
+describe('statusLabel', () => {
+  it('calls a restart-stopped Build interrupted, not a failure (#957)', () => {
+    expect(statusLabel('terminated')).toBe('interrupted');
+    expect(statusLabel('completed')).toBe('done');
   });
 });

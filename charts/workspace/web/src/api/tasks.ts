@@ -5,9 +5,10 @@ import type { PrivilegedOp, TraceSummary } from './mission';
 
 /**
  * `terminated` (#792) is NOT a flavour of completed: the pod restarted and
- * wiped the task's tmux session, so the agent never finished and never
+ * killed the task's tmux session, so the agent never finished and never
  * reported. The server only ever writes it when the boot that launched the
- * task is not the boot that found it dead.
+ * task is not the boot that found it dead. Continue (#957) picks the work up
+ * in a new Build.
  */
 export type TaskStatus = 'running' | 'completed' | 'killed' | 'error' | 'terminated' | 'unknown' | 'waiting-for-input' | 'parked';
 
@@ -189,6 +190,15 @@ export interface TaskDetail extends TaskSummary {
   pending_prompt?: PendingPrompt | null;
   // Completion-hook (response_url) delivery state, when a hook was attempted.
   hook_delivery?: HookDelivery;
+  /** #957: the server's verdict on showing Continue. Never re-derived here. */
+  can_continue?: boolean;
+  /** The Build this one continues (#957). */
+  continued_from?: string;
+  /** The Build that continued this one after a restart (#957). */
+  continued_by?: string;
+  /** On a continuation (#957): the task as asked. `prompt` is the generated
+   *  one the agent got, so show this one to people. */
+  original_prompt?: string;
   // Server occasionally adds fields we don't model; allow them.
   [key: string]: unknown;
 }
@@ -430,6 +440,15 @@ export const renameTask = (id: string, name: string) =>
  */
 export const resumeTask = (id: string) =>
   apiPost<TaskDetail>(`/api/claude/tasks/${id}/resume`, {});
+
+/**
+ * Pick up a Build a restart stopped (#957): the server starts a NEW Build in
+ * the same folder and returns it. An error carries one short sentence meant
+ * to be shown as is, plus `task_id` of the existing continuation when the
+ * code is `already_continued`.
+ */
+export const continueTask = (id: string) =>
+  apiPost<TaskDetail>(`/api/claude/tasks/${id}/continue`, {});
 
 export const killTask = (id: string) => apiDelete<{ ok: true }>(`/api/claude/tasks/${id}`);
 

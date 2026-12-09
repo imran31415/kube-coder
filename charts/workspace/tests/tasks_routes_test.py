@@ -177,7 +177,8 @@ class TaskRouteResolutionTests(DomainRouteTests, unittest.TestCase):
                  'handle_claude_override_outcome'),
                 ('/api/claude/tasks/t1/interventions/int-1/label',
                  'handle_claude_label_intervention'),
-                ('/api/claude/tasks/t1/checks/run', 'handle_claude_run_checks')):
+                ('/api/claude/tasks/t1/checks/run', 'handle_claude_run_checks'),
+                ('/api/claude/tasks/t1/continue', 'handle_claude_continue_task')):
             self.assertEqual(self.resolve('POST', path), expected, path)
 
     def test_the_deletes(self):
@@ -332,7 +333,8 @@ class TaskEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
                      '/api/claude/tasks/t1/prepare-terminal',
                      '/api/claude/tasks/t1/scroll-mode',
                      '/api/claude/tasks/t1/interventions/int-1/label',
-                     '/api/claude/tasks/t1/key'):
+                     '/api/claude/tasks/t1/key',
+                     '/api/claude/tasks/t1/continue'):
             self.assertEqual(self.post(path)[0], 401, path)
 
     def test_the_deletes_are_auth_gated(self):
