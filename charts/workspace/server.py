@@ -80,6 +80,7 @@ import runtimes
 # Pure stdlib and side-effect free at import, like runtimes.
 import agy_cli
 import app_proxy_shim
+import opencode_config
 # The Build status vocabulary and the task.json lock, shared with every other
 # process that reads or writes a task. A sibling module like runtimes.
 import task_status
@@ -7109,6 +7110,8 @@ class ProviderKeysManager:
         """Side effects a key's arrival or removal needs beyond the store."""
         if provider == agy_cli.API_KEY_VAR:
             cls.sync_antigravity_mode()
+        elif provider in opencode_config.PROVIDER_KEY_VARS:
+            opencode_config.reconcile(cls.env_overlay(), log=legacy_log)
 
     @classmethod
     def gemini_key_present(cls):
@@ -12564,6 +12567,7 @@ if __name__ == "__main__":
     # store edited by hand, is squared up here before any agy runs.
     try:
         ProviderKeysManager.sync_antigravity_mode()
+        opencode_config.reconcile(ProviderKeysManager.env_overlay(), log=legacy_log)
     except Exception as e:  # never block boot on agy config
         legacy_log('workspace', f'[antigravity] settings sync failed: {e}',
                    file=sys.stderr)

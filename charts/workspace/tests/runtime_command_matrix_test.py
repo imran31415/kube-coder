@@ -137,10 +137,10 @@ GOLDEN = {
                           "'hi there'"),
     },
     'opencode-zen': {
-        'interactive': 'opencode --model opencode-zen/deepseek-v4-flash-free',
-        'interactive_auto': 'opencode --model opencode-zen/deepseek-v4-flash-free',
-        'orch_interactive': 'opencode --model opencode-zen/deepseek-v4-flash-free',
-        'orch_headless': ('opencode run --auto --model opencode-zen/deepseek-v4-flash-free '
+        'interactive': 'opencode --model opencode-zen/deepseek-v4.1-flash-free',
+        'interactive_auto': 'opencode --model opencode-zen/deepseek-v4.1-flash-free',
+        'orch_interactive': 'opencode --model opencode-zen/deepseek-v4.1-flash-free',
+        'orch_headless': ('opencode run --auto --model opencode-zen/deepseek-v4.1-flash-free '
                           "'hi there'"),
     },
 }

@@ -387,112 +387,14 @@ fi
   fi
 ) &
 
-# Render an OpenCode config file whenever at least one OpenCode-backed
-# provider has been configured (OpenRouter and/or Fallback). Claude
-# itself needs no on-disk config — it reads ANTHROPIC_API_KEY from env
-# or OAuths interactively. The config is rewritten on every pod start
-# so Helm value changes flow through cleanly.
-if [ -n "$OPENROUTER_API_KEY" ] || [ -n "$DEEPSEEK_API_KEY" ] || [ -n "$KC_FALLBACK_BASE_URL" ] || [ -n "$OPENCODE_API_KEY" ]; then
-  log_stage "writing OpenCode config (openrouter=$([ -n "$OPENROUTER_API_KEY" ] && echo on || echo off) deepseek=$([ -n "$DEEPSEEK_API_KEY" ] && echo on || echo off) zen=$([ -n "$OPENCODE_API_KEY" ] && echo on || echo off) fallback=$([ -n "$KC_FALLBACK_BASE_URL" ] && echo on || echo off))"
-  mkdir -p $HOME/.config/opencode
-  OPENROUTER_MODEL_DEFAULT="${KC_OPENROUTER_MODEL:-anthropic/claude-sonnet-4}"
-  FALLBACK_MODEL_DEFAULT="${KC_FALLBACK_MODEL:-anthropic/claude-sonnet-4}"
-  FALLBACK_PROVIDER_ID="${KC_FALLBACK_PROVIDER_ID:-kube-coder-fallback}"
-  FALLBACK_PROVIDER_NAME="${KC_FALLBACK_PROVIDER_NAME:-Kube-Coder Fallback}"
-  # NOTE: heredoc delimiter is single-quoted ('PY') so bash performs NO
-  # expansion on the body. Critical because (a) the literal token
-  # {env:VAR} must reach opencode unchanged, and (b) earlier comments
-  # containing backticks were being command-substituted by bash and
-  # corrupting the python stdin.
-  python3 - <<'PY' > $HOME/.config/opencode/opencode.json
-import json, os
-cfg = {"$schema": "https://opencode.ai/config.json"}
-provider = {}
-# OpenRouter and DeepSeek are first-class OpenCode providers -- the CLI
-# auto-discovers them from $OPENROUTER_API_KEY and $DEEPSEEK_API_KEY in
-# the pod env. We deliberately do NOT emit stub blocks for them: any
-# custom provider listed alongside an incomplete first-class entry
-# (no npm field) makes opencodes config loader silently drop the rest,
-# including our fallback. Their models still surface to
-# /api/claude/assistants via KC_OPENROUTER_MODEL / KC_DEEPSEEK_MODEL.
-if os.environ.get("KC_FALLBACK_BASE_URL"):
-    options = {"baseURL": os.environ["KC_FALLBACK_BASE_URL"]}
-    # Only declare apiKey when one is actually present. OpenCode
-    # silently disables the provider if the env-ref resolves to empty,
-    # which made --model <id>/<model> fall back to OpenRouter without a
-    # visible error. Open Ollama endpoints don't need a key at all.
-    if os.environ.get("KC_FALLBACK_API_KEY"):
-        options["apiKey"] = "{env:KC_FALLBACK_API_KEY}"
-    provider[os.environ.get("KC_FALLBACK_PROVIDER_ID", "kube-coder-fallback")] = {
-        "npm": "@ai-sdk/openai-compatible",
-        "name": os.environ.get("KC_FALLBACK_PROVIDER_NAME", "Kube-Coder Fallback"),
-        "options": options,
-        # tool_call: true is required — OpenCode silently disables tool
-        # advertising for custom-provider models that don't declare it,
-        # which makes the model say "there is no function to run X" and
-        # hallucinate webfetch-style replies instead of using bash/edit.
-        "models": {os.environ.get("KC_FALLBACK_MODEL", "anthropic/claude-sonnet-4"): {"tool_call": True}},
-    }
-# OpenCode Zen (issue #395) — OpenCode's hosted gateway of free coding models.
-# Unlike OpenRouter/DeepSeek it is NOT auto-discovered, so (like the fallback
-# above) we emit an explicit custom-provider stanza. The provider id
-# "opencode-zen" must match server.py's assistant_command / orchestrator, which
-# launch `opencode --model opencode-zen/<model>`. The gateway is OpenAI
-# chat/completions compatible, so @ai-sdk/openai-compatible is the right npm.
-if os.environ.get("OPENCODE_API_KEY"):
-    # Declare the whole free catalogue (default first) — the in-chat model
-    # switcher offers all of them, and OpenCode only advertises tools for
-    # models declared here with tool_call:true. Kept in sync with server.py's
-    # _OPENCODE_ZEN_FREE_MODELS. An operator override (KC_OPENCODE_ZEN_MODEL /
-    # comma-separated KC_OPENCODE_ZEN_MODELS) is folded in so a curated or
-    # paid Zen model still gets a declaration.
-    zen_ids = [
-        "deepseek-v4-flash-free", "big-pickle", "mimo-v2.5-free",
-        "laguna-s-2.1-free", "ling-3.0-flash-free", "north-mini-code-free",
-        "nemotron-3-ultra-free",
-    ]
-    for extra in [os.environ.get("KC_OPENCODE_ZEN_MODEL", "")] + \
-            os.environ.get("KC_OPENCODE_ZEN_MODELS", "").split(","):
-        extra = extra.strip()
-        if extra and extra not in zen_ids:
-            zen_ids.insert(0, extra)
-    provider["opencode-zen"] = {
-        "npm": "@ai-sdk/openai-compatible",
-        "name": "OpenCode Zen",
-        "options": {
-            "baseURL": os.environ.get("KC_OPENCODE_ZEN_BASE_URL", "https://opencode.ai/zen/v1"),
-            "apiKey": "{env:OPENCODE_API_KEY}",
-        },
-        # tool_call: true for the same reason as the fallback provider above —
-        # without it OpenCode won't advertise tools to the Zen model.
-        "models": {m: {"tool_call": True} for m in zen_ids},
-    }
-if provider:
-    cfg["provider"] = provider
-# Register the same stdio MCP servers Claude and Ante get so OpenCode can
-# also initiate + track sub-agents (agent-orchestrator) and share the
-# persistent memory. `mcp` is an independent top-level key — it does not
-# interact with the provider-loader fragility noted above.
-cfg["mcp"] = {
-    "agent-orchestrator": {
-        "type": "local",
-        "command": ["python3", "/tmp/browser/mcp_agent_orchestrator.py"],
-        "enabled": True,
-    },
-    "memory": {
-        "type": "local",
-        "command": ["python3", "/home/dev/.claude-memory/mcp_memory.py"],
-        "enabled": True,
-    },
-    "dashboard": {
-        "type": "local",
-        "command": ["python3", "/tmp/browser/mcp_dashboard.py"],
-        "enabled": True,
-    },
-}
-print(json.dumps(cfg, indent=2))
-PY
-fi
+# Render ~/.config/opencode/opencode.json via the shared Python helper whenever
+# any OpenCode-backed provider is configured in pod env OR PVC-stored
+# provider-keys.json (#1020, #1022). Delegates to opencode_config.py so the
+# boot path, Settings key saves, and runtimes.OPENCODE_ZEN_FREE_MODELS share a
+# single source of truth.
+log_stage "writing OpenCode config (openrouter=$([ -n "$OPENROUTER_API_KEY" ] && echo on || echo off) deepseek=$([ -n "$DEEPSEEK_API_KEY" ] && echo on || echo off) zen=$([ -n "$OPENCODE_API_KEY" ] && echo on || echo off) fallback=$([ -n "$KC_FALLBACK_BASE_URL" ] && echo on || echo off))"
+python3 /opt/browser-src/opencode_config.py "$HOME/.config/opencode/opencode.json" || \
+  log_stage "WARNING: opencode_config.py failed"
 
 if [ -n "$GITHUB_APP_ID" ]; then
   # This container no longer holds GITHUB_APP_PRIVATE_KEY (issue #558) — the

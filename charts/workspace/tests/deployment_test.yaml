@@ -341,7 +341,7 @@ tests:
     template: templates/deployment.yaml
     set:
       assistant.opencodeZen.apiKey: sk-zen-test
-      assistant.opencodeZen.model: deepseek-v4-flash-free
+      assistant.opencodeZen.model: deepseek-v4.1-flash-free
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env
@@ -355,7 +355,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: KC_OPENCODE_ZEN_MODEL
-            value: "deepseek-v4-flash-free"
+            value: "deepseek-v4.1-flash-free"
 
   - it: injects OpenCode Zen env from the shared secret when sharedSecretName is set (no per-user key)
     template: templates/deployment.yaml
