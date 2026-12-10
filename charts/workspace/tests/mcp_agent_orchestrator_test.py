@@ -103,7 +103,8 @@ class AssistantCommandTests(unittest.TestCase):
         # Provider id must match the opencode.json stanza start.sh writes (#395).
         cmd = orch._assistant_command('opencode-zen', 'hi', headless=True)
         self.assertIn('opencode run', cmd)
-        self.assertIn('opencode-zen/deepseek-v4-flash-free', cmd)
+        self.assertIn('--auto', cmd)
+        self.assertIn('opencode-zen/deepseek-v4.1-flash-free', cmd)
 
     def test_interactive_opencode_zen_is_bare_repl(self):
         cmd = orch._assistant_command('opencode-zen', 'ignored', headless=False)

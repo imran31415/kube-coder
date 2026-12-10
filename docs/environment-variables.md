@@ -35,7 +35,7 @@ This document describes all environment variables used by kube-coder components.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPENCODE_API_KEY` | - | OpenCode Zen API key ([opencode.ai/zen](https://opencode.ai/zen)). Lights up the **OpenCode Zen** assistant — a hosted gateway of free coding models (~100 req/day, no credit card). ⚠️ Zen's free models may use submitted data to improve the model; the dashboard surfaces this disclosure. |
-| `KC_OPENCODE_ZEN_MODEL` | `deepseek-v4-flash-free` | Zen free-model id (e.g. `big-pickle`, `mimo-v2.5-free`). |
+| `KC_OPENCODE_ZEN_MODEL` | `deepseek-v4.1-flash-free` | Zen free-model id (e.g. `big-pickle`, `mimo-v2.6-flash-free`). |
 | `KC_OPENCODE_ZEN_MODELS` | - | Comma-separated override of the in-chat model switcher's Zen list (default first). |
 | `KC_OPENCODE_ZEN_BASE_URL` | `https://opencode.ai/zen/v1` | Zen gateway base URL (OpenAI chat/completions compatible). |
 

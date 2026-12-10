@@ -1033,7 +1033,7 @@ class OpencodeAdapter(_StructuredCliAdapter):
         self._reset_turn(ctx)
         msg = text if not (first and ctx.get('preamble')) \
             else ctx['preamble'] + '\n\n' + text
-        argv = ['opencode', 'run', msg, '--format', 'json']
+        argv = ['opencode', 'run', msg, '--format', 'json', '--auto']  # #1021
         # Model resolution (#308). The workspace-configured default lives in
         # cli_cmd (assistant_command builds `opencode --model '<provider>/<model>'`,
         # e.g. `openrouter/anthropic/claude-sonnet-4` or `deepseek/deepseek-chat`).

@@ -82,17 +82,17 @@ LIBREFANG_DAEMON_BOOTSTRAP = (
     'done; }; '
 )
 
-# Zen's free model ids (#395). Owned here rather than in server.py because the
-# orchestrator needs the same default and used to carry a hand-copied literal
-# with a "keep in sync with server.py" comment above it.
+# Zen's free tool-capable model ids (#395, #1020). Owned here and imported by
+# opencode_config.py so server.py, orchestrator, and start.sh never drift.
 OPENCODE_ZEN_FREE_MODELS = (
-    'deepseek-v4-flash-free',
+    'deepseek-v4.1-flash-free',
     'big-pickle',
-    'mimo-v2.5-free',
-    'laguna-s-2.1-free',
-    'ling-3.0-flash-free',
-    'north-mini-code-free',
-    'nemotron-3-ultra-free',
+    'mimo-v2.6-flash-free',
+    'nemotron-3.5-super-vl-free',
+    'nemotron-3.5-lightning-free',
+    'iceman-free',
+    'hy4-flash-free',
+    'flint-v1.1-free',
 )
 OPENCODE_ZEN_DEFAULT_MODEL = OPENCODE_ZEN_FREE_MODELS[0]
 
@@ -417,7 +417,7 @@ RUNTIMES = {
         'model_prefix': 'openrouter/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],
-        'headless_args': ['opencode', 'run', '--model', MODEL, PROMPT],
+        'headless_args': ['opencode', 'run', '--auto', '--model', MODEL, PROMPT],
     },
     'opencode-deepseek': {
         'label': 'DeepSeek',
@@ -427,7 +427,7 @@ RUNTIMES = {
         'model_prefix': 'deepseek/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],
-        'headless_args': ['opencode', 'run', '--model', MODEL, PROMPT],
+        'headless_args': ['opencode', 'run', '--auto', '--model', MODEL, PROMPT],
     },
     # OpenCode Zen (#395) — OpenCode's hosted gateway of free coding models.
     # The provider id prefix must match the custom stanza start.sh writes into
@@ -443,7 +443,7 @@ RUNTIMES = {
         'model_prefix': 'opencode-zen/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],
-        'headless_args': ['opencode', 'run', '--model', MODEL, PROMPT],
+        'headless_args': ['opencode', 'run', '--auto', '--model', MODEL, PROMPT],
     },
     # kc-harness — thin in-pod LLM tool-call loop at /tmp/browser/harness.py.
     # `headless_args: None` is a truthful capability declaration, not a gap: the

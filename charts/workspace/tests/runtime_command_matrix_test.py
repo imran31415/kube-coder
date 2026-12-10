@@ -127,20 +127,20 @@ GOLDEN = {
         'interactive': 'opencode --model deepseek/deepseek-chat',
         'interactive_auto': 'opencode --model deepseek/deepseek-chat',
         'orch_interactive': 'opencode --model deepseek/deepseek-chat',
-        'orch_headless': "opencode run --model deepseek/deepseek-chat 'hi there'",
+        'orch_headless': "opencode run --auto --model deepseek/deepseek-chat 'hi there'",
     },
     'opencode-openrouter': {
         'interactive': 'opencode --model openrouter/anthropic/claude-sonnet-4',
         'interactive_auto': 'opencode --model openrouter/anthropic/claude-sonnet-4',
         'orch_interactive': 'opencode --model openrouter/anthropic/claude-sonnet-4',
-        'orch_headless': ('opencode run --model openrouter/anthropic/claude-sonnet-4 '
+        'orch_headless': ('opencode run --auto --model openrouter/anthropic/claude-sonnet-4 '
                           "'hi there'"),
     },
     'opencode-zen': {
-        'interactive': 'opencode --model opencode-zen/deepseek-v4-flash-free',
-        'interactive_auto': 'opencode --model opencode-zen/deepseek-v4-flash-free',
-        'orch_interactive': 'opencode --model opencode-zen/deepseek-v4-flash-free',
-        'orch_headless': ('opencode run --model opencode-zen/deepseek-v4-flash-free '
+        'interactive': 'opencode --model opencode-zen/deepseek-v4.1-flash-free',
+        'interactive_auto': 'opencode --model opencode-zen/deepseek-v4.1-flash-free',
+        'orch_interactive': 'opencode --model opencode-zen/deepseek-v4.1-flash-free',
+        'orch_headless': ('opencode run --auto --model opencode-zen/deepseek-v4.1-flash-free '
                           "'hi there'"),
     },
 }

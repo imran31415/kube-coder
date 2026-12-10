@@ -1044,7 +1044,7 @@ class OpencodeAdapterTest(unittest.TestCase):
     def test_build_model_from_cli_cmd_and_resume(self):
         ctx = {'cli_cmd': "opencode --model 'openrouter/anthropic/claude-sonnet-4'"}
         spec = self.a.build(ctx, 'hi', first=True)
-        self.assertEqual(spec['argv'][:4], ['opencode', 'run', 'hi', '--format'])
+        self.assertEqual(spec['argv'][:6], ['opencode', 'run', 'hi', '--format', 'json', '--auto'])
         self.assertIn('openrouter/anthropic/claude-sonnet-4', spec['argv'])
         ctx['opencode_session_id'] = 'ses_x'
         self.assertIn('-s', self.a.build(ctx, 'again', first=False)['argv'])

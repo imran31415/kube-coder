@@ -851,7 +851,7 @@ assistant:
   # dashboard surfaces that disclosure; don't send confidential data on them.
   opencodeZen:
     apiKey: ""                            # OPENCODE_API_KEY (per-user; takes precedence)
-    model: "deepseek-v4-flash-free"       # KC_OPENCODE_ZEN_MODEL (a Zen free-model id)
+    model: "deepseek-v4.1-flash-free"     # KC_OPENCODE_ZEN_MODEL (a Zen free-model id)
     # Optional shared free Zen key so EVERY trial workspace gets Zen without a
     # per-user key: create one Secret (key: opencode-api-key) in the namespace
     # and name it here. A per-user apiKey above still wins. Empty by default.

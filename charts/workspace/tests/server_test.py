@@ -513,7 +513,7 @@ class AssistantSelectionTests(unittest.TestCase):
         self.assertTrue(match[0].get('free'))
         self.assertTrue(match[0].get('trainingDisclosure'))
         # Built-in default model, overridable via KC_OPENCODE_ZEN_MODEL.
-        self.assertEqual(match[0]['model'], 'deepseek-v4-flash-free')
+        self.assertEqual(match[0]['model'], 'deepseek-v4.1-flash-free')
 
     def test_zen_not_listed_without_key(self):
         ids = [a['id'] for a in server.ClaudeTaskManager.available_assistants()]
@@ -533,7 +533,7 @@ class AssistantSelectionTests(unittest.TestCase):
         # matching the sibling opencode-deepseek command.
         self.assertEqual(
             server.ClaudeTaskManager.assistant_command('opencode-zen'),
-            'opencode --model opencode-zen/deepseek-v4-flash-free',
+            'opencode --model opencode-zen/deepseek-v4.1-flash-free',
         )
         os.environ['KC_OPENCODE_ZEN_MODEL'] = 'big-pickle'
         self.assertEqual(
@@ -543,13 +543,13 @@ class AssistantSelectionTests(unittest.TestCase):
 
     def test_zen_models_list_default_first(self):
         models = server.ClaudeTaskManager.available_models('opencode-zen')
-        self.assertEqual(models[0], 'deepseek-v4-flash-free')
+        self.assertEqual(models[0], 'deepseek-v4.1-flash-free')
         self.assertIn('big-pickle', models)
         # Env override fully replaces the built-in list.
-        os.environ['KC_OPENCODE_ZEN_MODELS'] = 'big-pickle, mimo-v2.5-free'
+        os.environ['KC_OPENCODE_ZEN_MODELS'] = 'big-pickle, mimo-v2.6-flash-free'
         self.assertEqual(
             server.ClaudeTaskManager.available_models('opencode-zen'),
-            ['big-pickle', 'mimo-v2.5-free'],
+            ['big-pickle', 'mimo-v2.6-flash-free'],
         )
 
     def test_command_per_assistant(self):
