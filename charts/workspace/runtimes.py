@@ -417,7 +417,7 @@ RUNTIMES = {
         'model_prefix': 'openrouter/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],
-        'headless_args': ['opencode', 'run', '--model', MODEL, PROMPT],
+        'headless_args': ['opencode', 'run', '--auto', '--model', MODEL, PROMPT],
     },
     'opencode-deepseek': {
         'label': 'DeepSeek',
@@ -427,7 +427,7 @@ RUNTIMES = {
         'model_prefix': 'deepseek/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],
-        'headless_args': ['opencode', 'run', '--model', MODEL, PROMPT],
+        'headless_args': ['opencode', 'run', '--auto', '--model', MODEL, PROMPT],
     },
     # OpenCode Zen (#395) — OpenCode's hosted gateway of free coding models.
     # The provider id prefix must match the custom stanza start.sh writes into
@@ -443,7 +443,7 @@ RUNTIMES = {
         'model_prefix': 'opencode-zen/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],
-        'headless_args': ['opencode', 'run', '--model', MODEL, PROMPT],
+        'headless_args': ['opencode', 'run', '--auto', '--model', MODEL, PROMPT],
     },
     # kc-harness — thin in-pod LLM tool-call loop at /tmp/browser/harness.py.
     # `headless_args: None` is a truthful capability declaration, not a gap: the
