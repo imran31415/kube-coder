@@ -68,6 +68,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 # speak one vocabulary (four priceable classes, per-model breakdown, coverage
 # marker, schema version). Colocated module, same delivery as this file.
 import token_usage as tu
+import poll_cache
 import context_gauge as cg
 
 # Blocking-wait detection (#747). Shared with the PreToolUse hook that denies
@@ -2071,6 +2072,28 @@ _STOPPED_WATCHERS: Dict[str, List[Dict[str, Any]]] = {}
 _STOPPED_TURNS: Dict[str, Set[int]] = {}
 
 
+def _product_contribution(meta: Any) -> Optional[Dict[str, Any]]:
+    """What one thread.json adds to HypervisorSession.product_totals, kept
+    per file version by _PRODUCT_FILES so unchanged threads are not re-parsed
+    on every /metrics poll. Read-only once built: the cache shares it."""
+    if not isinstance(meta, dict):
+        return None
+    prod = meta.get('product') or {}
+    # Read-only migration: a pre-#574 thread.json is interpreted as v1 here
+    # without being rewritten (the next turn persists v2).
+    tok = tu.migrate(prod.get('tokens'))
+    return {
+        'deleted': meta.get('deleted_at') is not None,
+        'instrumented': tu.is_thread_instrumented(meta.get('assistant')),
+        'tokens': tok if tu.classes_total(tok) else None,
+        'skills': tuple((name, int(count or 0))
+                        for name, count in (prod.get('skills') or {}).items()),
+    }
+
+
+_PRODUCT_FILES = poll_cache.ParsedFileCache(_product_contribution)
+
+
 def _thread_gauge(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The context/cache gauge (#946) for a thread's latest measured turn, or
     None. Pure read of the turn records `_run_turn` keeps in `product`; never
@@ -2234,10 +2257,12 @@ class HypervisorSession:
         if not os.path.isdir(HYPERVISOR_DIR):
             return []
         out = []
+        # One _RUNLOCK acquisition for the whole listing (it used to be one
+        # per thread, via status(), which queued the chat list behind every
+        # other scan holding that lock).
+        running = cls.live_turn_ids()
         for tid in os.listdir(HYPERVISOR_DIR):
-            s = cls.get(tid)
-            if not s:
-                continue
+            s = cls(tid)
             m = s.read_meta()
             if not m:
                 continue
@@ -2246,7 +2271,7 @@ class HypervisorSession:
                 continue
             if is_deleted and not (include_deleted or only_deleted):
                 continue
-            out.append(s.summary(m))
+            out.append(s.summary(m, running=tid in running))
         # Tombstones sort by when they were deleted; live threads by activity.
         key = 'deleted_at' if only_deleted else 'updated_at'
         out.sort(key=lambda t: t.get(key) or 0, reverse=True)
@@ -2280,29 +2305,31 @@ class HypervisorSession:
         agg = tu.empty_usage(source=tu.SOURCE_STREAM)
         skills: Dict[str, int] = {}
         if os.path.isdir(HYPERVISOR_DIR):
+            # One look at the live registry for the whole scan, not one
+            # _RUNLOCK acquisition per thread: with hundreds of threads and
+            # several pollers that lock was the queue every request sat in.
+            running = cls.live_turn_ids()
+            paths = []
             for tid in os.listdir(HYPERVISOR_DIR):
-                s = cls.get(tid)
-                if not s:
-                    continue
-                m = s.read_meta()
-                if not m or m.get('deleted_at') is not None:
+                path = os.path.join(HYPERVISOR_DIR, tid, 'thread.json')
+                paths.append(path)
+                # Parsed once per file version (see _product_contribution).
+                c = _PRODUCT_FILES.get(path)
+                if c is None or c['deleted']:
                     continue
                 total += 1
-                if cls.is_turn_live(tid):
+                if tid in running:
                     active += 1
-                if tu.is_thread_instrumented(m.get('assistant')):
+                if c['instrumented']:
                     measured += 1
                 else:
                     not_instrumented += 1
-                prod = m.get('product') or {}
-                # Read-only migration: a pre-#574 thread.json is interpreted as
-                # v1 here without being rewritten (the next turn persists v2).
-                tok = tu.migrate(prod.get('tokens'))
-                if tu.classes_total(tok):
-                    tu.add_usage(agg, tok)
+                if c['tokens'] is not None:
+                    tu.add_usage(agg, c['tokens'])
                     token_sessions += 1
-                for name, count in (prod.get('skills') or {}).items():
-                    skills[name] = skills.get(name, 0) + int(count or 0)
+                for name, count in c['skills']:
+                    skills[name] = skills.get(name, 0) + count
+            _PRODUCT_FILES.retain(paths)
         threads = tu.public_block(agg, sessions=token_sessions)
         tok_total = threads['total']
         # Pre-#574 meanings, preserved: `input` is fresh + cache read + cache
@@ -2425,6 +2452,14 @@ class HypervisorSession:
         return m.get('status', 'idle')
 
     @staticmethod
+    def live_turn_ids() -> Set[str]:
+        """Every thread with a turn running right now — the same signal as
+        is_turn_live, read under ONE _RUNLOCK acquisition, for scans that would
+        otherwise take the lock once per thread."""
+        with _RUNLOCK:
+            return {tid for tid, v in _RUNNING.items() if v}
+
+    @staticmethod
     def is_turn_live(thread_id: str) -> bool:
         """True only when a turn is ACTUALLY running right now, per the live
         in-process _RUNNING registry — never trusts meta['status'], which can
@@ -2508,8 +2543,17 @@ class HypervisorSession:
         self._write_meta(meta, touch=False)
         return self.summary(meta)
 
-    def summary(self, meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def summary(self, meta: Optional[Dict[str, Any]] = None,
+                running: Optional[bool] = None) -> Dict[str, Any]:
+        """The thread's list/API view. `running` is the caller's own read of
+        the live registry (HypervisorSession.list passes one snapshot for the
+        whole listing); together with `meta` it spares status() a second
+        thread.json read and a _RUNLOCK acquisition per thread."""
         m = meta or self.read_meta() or {}
+        if running is None:
+            status = self.status()
+        else:
+            status = 'running' if running else m.get('status', 'idle')
         return {
             'id': self.id,
             'title': m.get('title', 'New chat'),
@@ -2520,7 +2564,7 @@ class HypervisorSession:
             # Per-thread reasoning effort (#362), canonical level ('' when the
             # assistant has no knob) — so a reopened thread reflects its choice.
             'effort': (m.get('adapter') or {}).get('effort') or '',
-            'status': self.status(),
+            'status': status,
             'created_at': m.get('created_at'),
             'updated_at': m.get('updated_at'),
             # Persona binding (#465) — '' for a plain Hypervisor thread, 'cto'

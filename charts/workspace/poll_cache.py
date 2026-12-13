@@ -6,13 +6,18 @@
   change to the inputs misses the cache at once) and an invalidation
   generation (an answer computed while someone invalidated is not stored).
   Used for the /metrics product section and for `gh auth status` behind
-  GET /api/github/status.
+  GET /api/github/status. Concurrent misses share one compute(), and
+  `get_stale_while_revalidate` answers at once from an expired value while one
+  background thread refreshes it.
+- ``ParsedFileCache``: per-file parsed JSON keyed on (mtime, size, inode), so
+  the product scans stop re-parsing thousands of unchanged files every poll.
 
 Values are deep-copied on the way in and out, so a caller that mutates the
 dict it got back (``status.update(...)``) cannot corrupt the cached copy.
 """
 
 import copy
+import json
 import os
 import sys
 import threading
@@ -248,3 +253,52 @@ class StampedCache:
         if flight.done.wait(wait) and flight.error is None:
             return copy.deepcopy(flight.value), 'fresh'
         return None, 'pending'
+
+
+class ParsedFileCache:
+    """JSON files parsed once per version: keyed on the path and re-read only
+    when its (mtime_ns, size, inode) changes, so a scan of thousands of
+    unchanged task.json / thread.json files is a stat each instead of a
+    json.load each.
+
+    `derive(parsed)` reduces the JSON to what the scan needs, so the cache
+    holds small summaries rather than whole documents. What `get` returns is
+    shared between callers: treat it as read-only."""
+
+    def __init__(self, derive=None):
+        self.derive = derive or (lambda parsed: parsed)
+        self._lock = threading.Lock()
+        self._entries = {}   # path -> (fingerprint, derived)
+
+    def get(self, path):
+        """derive(json) for `path`, or None when it is missing/unreadable."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            with self._lock:
+                self._entries.pop(path, None)
+            return None
+        fp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with self._lock:
+            hit = self._entries.get(path)
+        if hit is not None and hit[0] == fp:
+            return hit[1]
+        try:
+            with open(path) as f:
+                derived = self.derive(json.load(f))
+        except (OSError, ValueError):
+            derived = None   # a torn write gets a new fingerprint when fixed
+        with self._lock:
+            self._entries[path] = (fp, derived)
+        return derived
+
+    def retain(self, paths):
+        """Forget every path not in `paths` (deleted tasks/threads)."""
+        keep = set(paths)
+        with self._lock:
+            for path in [p for p in self._entries if p not in keep]:
+                del self._entries[path]
+
+    def clear(self):
+        with self._lock:
+            self._entries.clear()

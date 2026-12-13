@@ -2754,12 +2754,37 @@ class ProductTotalsTest(unittest.TestCase):
     def test_active_counts_only_live_turns(self):
         self._thread('t1', {'id': 't1'})
         self._thread('t2', {'id': 't2'})
-        self._running_patch.stop()
-        with mock.patch.object(hs.HypervisorSession, 'is_turn_live',
-                               staticmethod(lambda tid: tid == 't2')):
+        # The live registry itself (read once per scan), not meta['status'].
+        with mock.patch.dict(hs._RUNNING, {'t2': True, 'gone': True}):
             t = hs.HypervisorSession.product_totals()
-        self._running_patch.start()  # keep tearDown symmetric
         self.assertEqual(t['chats'], {'total': 2, 'active': 1})
+
+    def test_scan_takes_the_run_lock_once_not_per_thread(self):
+        for i in range(5):
+            self._thread(f't{i}', {'id': f't{i}'})
+        real = hs._RUNLOCK
+        counting = mock.MagicMock(wraps=real)
+        counting.__enter__ = mock.Mock(side_effect=lambda *a: real.__enter__())
+        counting.__exit__ = mock.Mock(side_effect=lambda *a: real.__exit__(*a))
+        with mock.patch.object(hs, '_RUNLOCK', counting):
+            hs.HypervisorSession.product_totals()
+            hs.HypervisorSession.list()
+        self.assertEqual(counting.__enter__.call_count, 2)
+
+    def test_unchanged_thread_json_is_not_reparsed(self):
+        self._thread('t1', {'id': 't1', 'product': {
+            'tokens': {'input': 10, 'output': 5}, 'skills': {'deploy': 1}}})
+        hs.HypervisorSession.product_totals()
+        with mock.patch.object(hs.poll_cache.json, 'load',
+                               side_effect=AssertionError('re-parsed')):
+            t = hs.HypervisorSession.product_totals()
+        self.assertEqual(t['tokens']['total'], 15)
+        # A rewrite (new inode via os.replace, as _write_meta does) is seen.
+        path = os.path.join(self.tmp, 't1', 'thread.json')
+        with open(path + '.tmp', 'w') as f:
+            json.dump({'id': 't1', 'deleted_at': 1}, f)
+        os.replace(path + '.tmp', path)
+        self.assertEqual(hs.HypervisorSession.product_totals()['chats']['total'], 0)
 
     # ── #574: per-class figures alongside the unchanged legacy contract ──
 
