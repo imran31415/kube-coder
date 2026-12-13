@@ -135,8 +135,12 @@ export interface SystemMetrics {
   uploads?: UploadMetrics;
   alerts: MetricsAlert[];
   timestamp: number;
-  // Present on pods running the #363 build; older pods omit it.
-  product?: ProductMetrics;
+  // Present on pods running the #363 build; older pods omit it. null while
+  // the server is still computing it (product_state 'pending').
+  product?: ProductMetrics | null;
+  // 'fresh', 'stale' (served while a refresh runs) or 'pending' (product is
+  // null). Absent on older pods.
+  product_state?: 'fresh' | 'stale' | 'pending';
 }
 
 export interface HealthService {

@@ -46,6 +46,24 @@ describe('metrics store — product section (#363)', () => {
     expect(p?.memory.recall_count_by_key[0].key).toBe('alpha');
   });
 
+  it('keeps the last product section while the server reports it pending', async () => {
+    const product = {
+      chats: { total: 3, active: 1 },
+      tokens: { total: 100, input: 60, output: 40, per_session_avg: 50 },
+      skills: { invocations_by_name: {} },
+      memory: { recall_count_by_key: [] },
+    };
+    metricsResult = () => ({ ...SYSTEM, product, product_state: 'fresh' });
+    await refreshMetrics();
+    metricsResult = () => ({
+      ...SYSTEM, cpu: { usage_percent: 9, cores: 4 }, product: null, product_state: 'pending',
+    });
+    await refreshMetrics();
+    // The system numbers update; the product block does not flash away.
+    expect(metrics.value?.cpu.usage_percent).toBe(9);
+    expect(metrics.value?.product?.chats.total).toBe(3);
+  });
+
   it('tolerates a pod whose /metrics omits product (backward compat)', async () => {
     metricsResult = () => ({ ...SYSTEM });
     await refreshMetrics();

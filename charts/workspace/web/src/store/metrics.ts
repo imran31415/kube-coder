@@ -12,7 +12,14 @@ export async function refreshMetrics(): Promise<void> {
   try {
     const [m, h] = await Promise.allSettled([fetchMetrics(), fetchHealth()]);
     if (m.status === 'fulfilled') {
-      metrics.value = m.value;
+      const next = m.value;
+      // The server answers without the product section while it is still
+      // being computed (product_state 'pending'); keep the last one we had
+      // rather than flashing the block away.
+      const prev = metrics.value?.product;
+      metrics.value = next.product_state === 'pending' && !next.product && prev
+        ? { ...next, product: prev }
+        : next;
       metricsError.value = null;
     } else {
       metricsError.value = m.reason instanceof Error ? m.reason.message : 'metrics fetch failed';

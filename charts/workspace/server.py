@@ -1234,6 +1234,12 @@ class MetricsCollector:
         disk = MetricsCollector.get_disk_usage()
         uploads = MetricsCollector.get_upload_usage()
         alerts = MetricsCollector.get_alerts(cpu, memory, disk, uploads)
+        # Never let the system numbers wait on the product scan: an expired
+        # product section is served stale while one background thread
+        # refreshes it, and a cold one gets a short grace period before the
+        # response goes out without it (product=None, product_state='pending';
+        # the dashboard already hides the block when `product` is falsy).
+        product, product_state = ProductMetricsCollector.cached_product_metrics()
 
         return {
             'cpu': cpu,
@@ -1247,8 +1253,9 @@ class MetricsCollector:
             # Product-usage metrics (#363) — a SEPARATE section from the system
             # cpu/memory/disk above. NB: this 'product.memory' is the knowledge
             # store's recall counts, NOT RAM (which is the top-level 'memory').
-            'product': ProductMetricsCollector._poll_cache.get_or_compute(
-                lambda: ProductMetricsCollector.get_product_metrics()),
+            'product': product,
+            # 'fresh' | 'stale' (served while a refresh runs) | 'pending'.
+            'product_state': product_state,
         }
 
 
@@ -1265,6 +1272,15 @@ class ProductMetricsCollector:
     RECALL_TOP_N = 10
     # The /metrics poll re-read ~600 task/thread files per call; reuse for 5 s.
     _poll_cache = poll_cache.StampedCache('KC_PRODUCT_METRICS_TTL', 5)
+
+    @staticmethod
+    def cached_product_metrics():
+        """(product, state) for GET /metrics, never blocking longer than
+        KC_PRODUCT_METRICS_WAIT seconds (default 1.5). See
+        StampedCache.get_stale_while_revalidate for the states."""
+        return ProductMetricsCollector._poll_cache.get_stale_while_revalidate(
+            lambda: ProductMetricsCollector.get_product_metrics(),
+            wait=poll_cache.env_seconds('KC_PRODUCT_METRICS_WAIT', 1.5))
 
     @staticmethod
     def _with_build_tokens(tokens, task_metas=None):
