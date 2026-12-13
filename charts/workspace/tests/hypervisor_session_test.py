@@ -2775,7 +2775,7 @@ class ProductTotalsTest(unittest.TestCase):
         self._thread('t1', {'id': 't1', 'product': {
             'tokens': {'input': 10, 'output': 5}, 'skills': {'deploy': 1}}})
         hs.HypervisorSession.product_totals()
-        with mock.patch.object(hs.poll_cache.json, 'load',
+        with mock.patch.object(hs.hypervisor_product.poll_cache.json, 'load',
                                side_effect=AssertionError('re-parsed')):
             t = hs.HypervisorSession.product_totals()
         self.assertEqual(t['tokens']['total'], 15)

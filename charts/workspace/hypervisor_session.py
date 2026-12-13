@@ -68,7 +68,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 # speak one vocabulary (four priceable classes, per-model breakdown, coverage
 # marker, schema version). Colocated module, same delivery as this file.
 import token_usage as tu
-import poll_cache
+import hypervisor_product
 import context_gauge as cg
 
 # Blocking-wait detection (#747). Shared with the PreToolUse hook that denies
@@ -2072,28 +2072,6 @@ _STOPPED_WATCHERS: Dict[str, List[Dict[str, Any]]] = {}
 _STOPPED_TURNS: Dict[str, Set[int]] = {}
 
 
-def _product_contribution(meta: Any) -> Optional[Dict[str, Any]]:
-    """What one thread.json adds to HypervisorSession.product_totals, kept
-    per file version by _PRODUCT_FILES so unchanged threads are not re-parsed
-    on every /metrics poll. Read-only once built: the cache shares it."""
-    if not isinstance(meta, dict):
-        return None
-    prod = meta.get('product') or {}
-    # Read-only migration: a pre-#574 thread.json is interpreted as v1 here
-    # without being rewritten (the next turn persists v2).
-    tok = tu.migrate(prod.get('tokens'))
-    return {
-        'deleted': meta.get('deleted_at') is not None,
-        'instrumented': tu.is_thread_instrumented(meta.get('assistant')),
-        'tokens': tok if tu.classes_total(tok) else None,
-        'skills': tuple((name, int(count or 0))
-                        for name, count in (prod.get('skills') or {}).items()),
-    }
-
-
-_PRODUCT_FILES = poll_cache.ParsedFileCache(_product_contribution)
-
-
 def _thread_gauge(meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The context/cache gauge (#946) for a thread's latest measured turn, or
     None. Pure read of the turn records `_run_turn` keeps in `product`; never
@@ -2279,75 +2257,9 @@ class HypervisorSession:
 
     @classmethod
     def product_totals(cls) -> Dict[str, Any]:
-        """Aggregate per-thread product metrics (#363) across live (non-deleted)
-        threads: chat counts, token usage, and skill invocations. Reads only the
-        small thread.json metas — never the big events.jsonl — so it stays cheap
-        enough for every /metrics poll. Memory recalls live in the memory store,
-        not threads, and are joined in by the caller.
-
-        chats.active counts threads with a turn ACTUALLY running now (the live
-        _RUNNING registry, via is_turn_live), not meta['status'] which can stick
-        at 'running' after a crash. tokens.per_session_avg divides by the number
-        of threads that reported any usage, so adapters that report none don't
-        dilute the average.
-
-        Token shape (#574): `total` / `input` / `output` / `per_session_avg` keep
-        their pre-#574 meanings exactly — `input` is still every input-side token
-        combined — so nothing downstream shifts under its readers. The
-        class-separated figures Phase 2 needs live in `tokens.threads` (the four
-        priceable classes apart, plus the un-splittable v1 residue and a
-        per-model breakdown), and `tokens.coverage` says how many threads are
-        measurable at all, so a 0 from an uninstrumented assistant is never
-        mistaken for a measured zero."""
-        total = active = 0
-        token_sessions = 0
-        measured = not_instrumented = 0
-        agg = tu.empty_usage(source=tu.SOURCE_STREAM)
-        skills: Dict[str, int] = {}
-        if os.path.isdir(HYPERVISOR_DIR):
-            # One look at the live registry for the whole scan, not one
-            # _RUNLOCK acquisition per thread: with hundreds of threads and
-            # several pollers that lock was the queue every request sat in.
-            running = cls.live_turn_ids()
-            paths = []
-            for tid in os.listdir(HYPERVISOR_DIR):
-                path = os.path.join(HYPERVISOR_DIR, tid, 'thread.json')
-                paths.append(path)
-                # Parsed once per file version (see _product_contribution).
-                c = _PRODUCT_FILES.get(path)
-                if c is None or c['deleted']:
-                    continue
-                total += 1
-                if tid in running:
-                    active += 1
-                if c['instrumented']:
-                    measured += 1
-                else:
-                    not_instrumented += 1
-                if c['tokens'] is not None:
-                    tu.add_usage(agg, c['tokens'])
-                    token_sessions += 1
-                for name, count in c['skills']:
-                    skills[name] = skills.get(name, 0) + count
-            _PRODUCT_FILES.retain(paths)
-        threads = tu.public_block(agg, sessions=token_sessions)
-        tok_total = threads['total']
-        # Pre-#574 meanings, preserved: `input` is fresh + cache read + cache
-        # write + the un-splittable v1 residue, i.e. all input-side tokens.
-        tok_input = tok_total - threads['output']
-        per_session_avg = int(round(tok_total / token_sessions)) if token_sessions else 0
-        return {
-            'chats': {'total': total, 'active': active},
-            'tokens': {'total': tok_total, 'input': tok_input,
-                       'output': threads['output'],
-                       'per_session_avg': per_session_avg,
-                       'schema': tu.SCHEMA_VERSION,
-                       'threads': threads,
-                       'coverage': tu.coverage_summary(
-                           measured=measured,
-                           not_instrumented=not_instrumented)},
-            'skills': {'invocations_by_name': skills},
-        }
+        """Product metrics (#363, #574) over live threads; see
+        hypervisor_product.totals for the shape and what each figure means."""
+        return hypervisor_product.totals(HYPERVISOR_DIR, cls.live_turn_ids())
 
     def delete(self) -> None:
         """Soft-delete: stamp ``deleted_at`` so the thread drops out of the
