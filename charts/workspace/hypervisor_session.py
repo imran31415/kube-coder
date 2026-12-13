@@ -68,6 +68,7 @@ from typing import Any, Callable, Dict, List, Optional, Set
 # speak one vocabulary (four priceable classes, per-model breakdown, coverage
 # marker, schema version). Colocated module, same delivery as this file.
 import token_usage as tu
+import hypervisor_product
 import context_gauge as cg
 
 # Blocking-wait detection (#747). Shared with the PreToolUse hook that denies
@@ -2234,10 +2235,12 @@ class HypervisorSession:
         if not os.path.isdir(HYPERVISOR_DIR):
             return []
         out = []
+        # One _RUNLOCK acquisition for the whole listing (it used to be one
+        # per thread, via status(), which queued the chat list behind every
+        # other scan holding that lock).
+        running = cls.live_turn_ids()
         for tid in os.listdir(HYPERVISOR_DIR):
-            s = cls.get(tid)
-            if not s:
-                continue
+            s = cls(tid)
             m = s.read_meta()
             if not m:
                 continue
@@ -2246,7 +2249,7 @@ class HypervisorSession:
                 continue
             if is_deleted and not (include_deleted or only_deleted):
                 continue
-            out.append(s.summary(m))
+            out.append(s.summary(m, running=tid in running))
         # Tombstones sort by when they were deleted; live threads by activity.
         key = 'deleted_at' if only_deleted else 'updated_at'
         out.sort(key=lambda t: t.get(key) or 0, reverse=True)
@@ -2254,73 +2257,9 @@ class HypervisorSession:
 
     @classmethod
     def product_totals(cls) -> Dict[str, Any]:
-        """Aggregate per-thread product metrics (#363) across live (non-deleted)
-        threads: chat counts, token usage, and skill invocations. Reads only the
-        small thread.json metas — never the big events.jsonl — so it stays cheap
-        enough for every /metrics poll. Memory recalls live in the memory store,
-        not threads, and are joined in by the caller.
-
-        chats.active counts threads with a turn ACTUALLY running now (the live
-        _RUNNING registry, via is_turn_live), not meta['status'] which can stick
-        at 'running' after a crash. tokens.per_session_avg divides by the number
-        of threads that reported any usage, so adapters that report none don't
-        dilute the average.
-
-        Token shape (#574): `total` / `input` / `output` / `per_session_avg` keep
-        their pre-#574 meanings exactly — `input` is still every input-side token
-        combined — so nothing downstream shifts under its readers. The
-        class-separated figures Phase 2 needs live in `tokens.threads` (the four
-        priceable classes apart, plus the un-splittable v1 residue and a
-        per-model breakdown), and `tokens.coverage` says how many threads are
-        measurable at all, so a 0 from an uninstrumented assistant is never
-        mistaken for a measured zero."""
-        total = active = 0
-        token_sessions = 0
-        measured = not_instrumented = 0
-        agg = tu.empty_usage(source=tu.SOURCE_STREAM)
-        skills: Dict[str, int] = {}
-        if os.path.isdir(HYPERVISOR_DIR):
-            for tid in os.listdir(HYPERVISOR_DIR):
-                s = cls.get(tid)
-                if not s:
-                    continue
-                m = s.read_meta()
-                if not m or m.get('deleted_at') is not None:
-                    continue
-                total += 1
-                if cls.is_turn_live(tid):
-                    active += 1
-                if tu.is_thread_instrumented(m.get('assistant')):
-                    measured += 1
-                else:
-                    not_instrumented += 1
-                prod = m.get('product') or {}
-                # Read-only migration: a pre-#574 thread.json is interpreted as
-                # v1 here without being rewritten (the next turn persists v2).
-                tok = tu.migrate(prod.get('tokens'))
-                if tu.classes_total(tok):
-                    tu.add_usage(agg, tok)
-                    token_sessions += 1
-                for name, count in (prod.get('skills') or {}).items():
-                    skills[name] = skills.get(name, 0) + int(count or 0)
-        threads = tu.public_block(agg, sessions=token_sessions)
-        tok_total = threads['total']
-        # Pre-#574 meanings, preserved: `input` is fresh + cache read + cache
-        # write + the un-splittable v1 residue, i.e. all input-side tokens.
-        tok_input = tok_total - threads['output']
-        per_session_avg = int(round(tok_total / token_sessions)) if token_sessions else 0
-        return {
-            'chats': {'total': total, 'active': active},
-            'tokens': {'total': tok_total, 'input': tok_input,
-                       'output': threads['output'],
-                       'per_session_avg': per_session_avg,
-                       'schema': tu.SCHEMA_VERSION,
-                       'threads': threads,
-                       'coverage': tu.coverage_summary(
-                           measured=measured,
-                           not_instrumented=not_instrumented)},
-            'skills': {'invocations_by_name': skills},
-        }
+        """Product metrics (#363, #574) over live threads; see
+        hypervisor_product.totals for the shape and what each figure means."""
+        return hypervisor_product.totals(HYPERVISOR_DIR, cls.live_turn_ids())
 
     def delete(self) -> None:
         """Soft-delete: stamp ``deleted_at`` so the thread drops out of the
@@ -2425,6 +2364,14 @@ class HypervisorSession:
         return m.get('status', 'idle')
 
     @staticmethod
+    def live_turn_ids() -> Set[str]:
+        """Every thread with a turn running right now — the same signal as
+        is_turn_live, read under ONE _RUNLOCK acquisition, for scans that would
+        otherwise take the lock once per thread."""
+        with _RUNLOCK:
+            return {tid for tid, v in _RUNNING.items() if v}
+
+    @staticmethod
     def is_turn_live(thread_id: str) -> bool:
         """True only when a turn is ACTUALLY running right now, per the live
         in-process _RUNNING registry — never trusts meta['status'], which can
@@ -2508,8 +2455,17 @@ class HypervisorSession:
         self._write_meta(meta, touch=False)
         return self.summary(meta)
 
-    def summary(self, meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def summary(self, meta: Optional[Dict[str, Any]] = None,
+                running: Optional[bool] = None) -> Dict[str, Any]:
+        """The thread's list/API view. `running` is the caller's own read of
+        the live registry (HypervisorSession.list passes one snapshot for the
+        whole listing); together with `meta` it spares status() a second
+        thread.json read and a _RUNLOCK acquisition per thread."""
         m = meta or self.read_meta() or {}
+        if running is None:
+            status = self.status()
+        else:
+            status = 'running' if running else m.get('status', 'idle')
         return {
             'id': self.id,
             'title': m.get('title', 'New chat'),
@@ -2520,7 +2476,7 @@ class HypervisorSession:
             # Per-thread reasoning effort (#362), canonical level ('' when the
             # assistant has no knob) — so a reopened thread reflects its choice.
             'effort': (m.get('adapter') or {}).get('effort') or '',
-            'status': self.status(),
+            'status': status,
             'created_at': m.get('created_at'),
             'updated_at': m.get('updated_at'),
             # Persona binding (#465) — '' for a plain Hypervisor thread, 'cto'

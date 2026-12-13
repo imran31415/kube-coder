@@ -1234,6 +1234,10 @@ class MetricsCollector:
         disk = MetricsCollector.get_disk_usage()
         uploads = MetricsCollector.get_upload_usage()
         alerts = MetricsCollector.get_alerts(cpu, memory, disk, uploads)
+        # cpu/mem/disk never wait on the product scan: stale while refreshing, or 'pending' (None) when cold.
+        product, product_state = ProductMetricsCollector._poll_cache.get_stale_while_revalidate(
+            ProductMetricsCollector.get_product_metrics,
+            wait=poll_cache.env_seconds('KC_PRODUCT_METRICS_WAIT', 1.5))
 
         return {
             'cpu': cpu,
@@ -1247,8 +1251,8 @@ class MetricsCollector:
             # Product-usage metrics (#363) — a SEPARATE section from the system
             # cpu/memory/disk above. NB: this 'product.memory' is the knowledge
             # store's recall counts, NOT RAM (which is the top-level 'memory').
-            'product': ProductMetricsCollector._poll_cache.get_or_compute(
-                lambda: ProductMetricsCollector.get_product_metrics()),
+            'product': product,
+            'product_state': product_state,  # 'fresh' | 'stale' (refreshing) | 'pending'
         }
 
 

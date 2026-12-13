@@ -541,6 +541,16 @@ class BuildTokenTotalsTest(unittest.TestCase):
         self.assertEqual(cov['not_instrumented'], 1)
         self.assertEqual(cov['no_session_id'], 1)
 
+    def test_unchanged_task_json_is_not_reparsed_and_deleted_ones_drop(self):
+        self._task('t1', {'task_id': 't1', 'assistant': 'claude', 'usage': {
+            'schema': 2, 'input': 5, 'output': 7, 'coverage': tu.COVERAGE_MEASURED}})
+        self.assertEqual(CTM.build_token_totals()[0]['total'], 12)
+        with mock.patch.object(json, 'load', side_effect=AssertionError('re-parsed')):
+            self.assertEqual(CTM.build_token_totals()[0]['total'], 12)
+        shutil.rmtree(os.path.join(self.tmp, 't1'))
+        usage, cov = CTM.build_token_totals()
+        self.assertEqual((usage['total'], cov['measured']), (0, 0))
+
     def test_empty_and_corrupt_dirs_are_zero(self):
         self._task('t1', {'task_id': 't1'})
         os.makedirs(os.path.join(self.tmp, 'nometa'))

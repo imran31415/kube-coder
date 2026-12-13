@@ -6,14 +6,20 @@
   change to the inputs misses the cache at once) and an invalidation
   generation (an answer computed while someone invalidated is not stored).
   Used for the /metrics product section and for `gh auth status` behind
-  GET /api/github/status.
+  GET /api/github/status. Concurrent misses share one compute(), and
+  `get_stale_while_revalidate` answers at once from an expired value while one
+  background thread refreshes it.
+- ``ParsedFileCache``: per-file parsed JSON keyed on (mtime, size, inode), so
+  the product scans stop re-parsing thousands of unchanged files every poll.
 
 Values are deep-copied on the way in and out, so a caller that mutates the
 dict it got back (``status.update(...)``) cannot corrupt the cached copy.
 """
 
 import copy
+import json
 import os
+import sys
 import threading
 import time
 
@@ -98,8 +104,33 @@ class CpuSampler:
             return self.last if self.last is not None else 0.0
 
 
+class _Flight:
+    """One in-progress compute() that concurrent callers share."""
+
+    __slots__ = ('gen', 'fingerprint', 'done', 'value', 'error')
+
+    def __init__(self, gen, fingerprint):
+        self.gen = gen
+        self.fingerprint = fingerprint
+        self.done = threading.Event()
+        self.value = None   # a private deep copy; hand out copies of it
+        self.error = None
+
+
 class StampedCache:
-    """One cached value, reused for `ttl_env` seconds (0 disables)."""
+    """One cached value, reused for `ttl_env` seconds (0 disables).
+
+    Single-flight: on a miss, the first caller runs compute() and every caller
+    that arrives while it runs (same generation, same fingerprint) waits for
+    and shares that one result, instead of starting its own copy. Before this,
+    a compute slower than the TTL with a few dashboard tabs polling stacked up
+    dozens of identical scans that slowed each other down until the server fell
+    over.
+
+    `get_stale_while_revalidate` goes further for callers that must never
+    block on compute(): an expired value is returned at once while a single
+    background thread refreshes it.
+    """
 
     def __init__(self, ttl_env, ttl_default):
         self.ttl_env = ttl_env
@@ -107,28 +138,167 @@ class StampedCache:
         self._lock = threading.Lock()
         self._entry = None   # (monotonic ts, fingerprint, value)
         self._gen = 0
+        self._flight = None  # the _Flight callers may join, if any
 
     def ttl(self):
         return env_seconds(self.ttl_env, self.ttl_default)
 
     def invalidate(self):
+        """Drop the value. A compute() already running when this lands still
+        answers the callers waiting on it but is never stored, and later
+        callers start a new one rather than joining it."""
         with self._lock:
             self._entry = None
             self._gen += 1
 
+    # ── internals ────────────────────────────────────────────────────────
+    def _join_or_lead(self, fingerprint, join=True):
+        """Under self._lock: (flight, leader). Joins a running compute for
+        this generation and fingerprint when `join`, else starts a new one
+        that this caller leads and later callers may join."""
+        f = self._flight
+        if join and f is not None and f.gen == self._gen \
+                and f.fingerprint == fingerprint and not f.done.is_set():
+            return f, False
+        f = _Flight(self._gen, fingerprint)
+        self._flight = f
+        return f, True
+
+    def _run(self, flight, compute, ttl):
+        """Run compute() for `flight`; store the result unless an
+        invalidation landed meanwhile. Returns the caller's own value."""
+        started = time.monotonic()
+        try:
+            value = compute()
+            flight.value = copy.deepcopy(value)
+            if ttl:
+                with self._lock:
+                    if self._gen == flight.gen:
+                        self._entry = (started, flight.fingerprint, flight.value)
+            return value
+        except BaseException as e:
+            flight.error = e
+            raise
+        finally:
+            with self._lock:
+                if self._flight is flight:
+                    self._flight = None
+            flight.done.set()
+
+    def _run_in_background(self, flight, compute, ttl):
+        def target():
+            try:
+                self._run(flight, compute, ttl)
+            except Exception as e:  # the waiters see flight.error
+                print(f'[poll_cache] {self.ttl_env} refresh failed: {e}',
+                      file=sys.stderr)
+        threading.Thread(target=target, daemon=True,
+                         name=f'poll-cache-{self.ttl_env}').start()
+
+    @staticmethod
+    def _shared(flight):
+        if flight.error is not None:
+            raise flight.error
+        return copy.deepcopy(flight.value)
+
+    # ── API ──────────────────────────────────────────────────────────────
     def get_or_compute(self, compute, fingerprint=None, use_cache=True):
         """A fresh cached value when allowed, else `compute()` — whose result
-        refreshes the cache unless an invalidation landed while it ran."""
+        refreshes the cache unless an invalidation landed while it ran.
+
+        Concurrent misses share one compute(). `use_cache=False` (an explicit
+        "check now") never reuses a value or joins a compute that started
+        before it was asked, but later callers may join it."""
         ttl = self.ttl()
         with self._lock:
-            hit, gen = self._entry, self._gen
-        now = time.monotonic()
-        if use_cache and ttl and hit and hit[1] == fingerprint \
-                and now - hit[0] < ttl:
-            return copy.deepcopy(hit[2])
-        value = compute()
-        if ttl:
+            hit = self._entry
+            if use_cache and ttl and hit and hit[1] == fingerprint \
+                    and time.monotonic() - hit[0] < ttl:
+                value = hit[2]
+                flight = None
+            else:
+                flight, leader = self._join_or_lead(fingerprint, join=use_cache)
+        if flight is None:
+            return copy.deepcopy(value)
+        if leader:
+            return self._run(flight, compute, ttl)
+        flight.done.wait()
+        return self._shared(flight)
+
+    def get_stale_while_revalidate(self, compute, wait=0.0, fingerprint=None):
+        """(value, state) without ever blocking longer than `wait` seconds.
+
+        - 'fresh': a value inside the TTL, or one computed within `wait`.
+        - 'stale': the expired value, returned at once while one background
+          thread refreshes it (at most one refresh runs at a time).
+        - 'pending': nothing cached and the compute did not finish within
+          `wait`; it carries on in the background, value is None.
+
+        With the TTL at 0 (caching disabled) this is a plain blocking
+        get_or_compute()."""
+        ttl = self.ttl()
+        if not ttl:
+            return self.get_or_compute(compute, fingerprint), 'fresh'
+        with self._lock:
+            hit = self._entry
+            if hit and hit[1] == fingerprint \
+                    and time.monotonic() - hit[0] < ttl:
+                return copy.deepcopy(hit[2]), 'fresh'
+            stale = hit[2] if hit and hit[1] == fingerprint else None
+            flight, leader = self._join_or_lead(fingerprint)
+        if leader:
+            self._run_in_background(flight, compute, ttl)
+        if stale is not None:
+            return copy.deepcopy(stale), 'stale'
+        if flight.done.wait(wait) and flight.error is None:
+            return copy.deepcopy(flight.value), 'fresh'
+        return None, 'pending'
+
+
+class ParsedFileCache:
+    """JSON files parsed once per version: keyed on the path and re-read only
+    when its (mtime_ns, size, inode) changes, so a scan of thousands of
+    unchanged task.json / thread.json files is a stat each instead of a
+    json.load each.
+
+    `derive(parsed)` reduces the JSON to what the scan needs, so the cache
+    holds small summaries rather than whole documents. What `get` returns is
+    shared between callers: treat it as read-only."""
+
+    def __init__(self, derive=None):
+        self.derive = derive or (lambda parsed: parsed)
+        self._lock = threading.Lock()
+        self._entries = {}   # path -> (fingerprint, derived)
+
+    def get(self, path):
+        """derive(json) for `path`, or None when it is missing/unreadable."""
+        try:
+            st = os.stat(path)
+        except OSError:
             with self._lock:
-                if self._gen == gen:
-                    self._entry = (now, fingerprint, copy.deepcopy(value))
-        return value
+                self._entries.pop(path, None)
+            return None
+        fp = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with self._lock:
+            hit = self._entries.get(path)
+        if hit is not None and hit[0] == fp:
+            return hit[1]
+        try:
+            with open(path) as f:
+                derived = self.derive(json.load(f))
+        except (OSError, ValueError):
+            derived = None   # a torn write gets a new fingerprint when fixed
+        with self._lock:
+            self._entries[path] = (fp, derived)
+        return derived
+
+    def retain(self, paths):
+        """Forget every path not in `paths` (deleted tasks/threads)."""
+        keep = set(paths)
+        with self._lock:
+            for path in [p for p in self._entries if p not in keep]:
+                del self._entries[path]
+
+    def clear(self):
+        with self._lock:
+            self._entries.clear()

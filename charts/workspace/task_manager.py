@@ -45,6 +45,7 @@ import socket
 import fcntl
 
 import approval_auth
+import poll_cache
 import runtimes
 import safe_http
 import task_continue
@@ -4859,6 +4860,37 @@ class ClaudeTaskManager:
             return None
 
     @staticmethod
+    def _usage_row(meta):
+        """(coverage, migrated usage or None) — all build_token_totals needs
+        from one task.json. Small on purpose: _TASK_USAGE_FILES keeps one per
+        task, and a whole parsed meta per task would cost ~100 MB."""
+        if not isinstance(meta, dict):
+            return None
+        u = meta.get('usage') if isinstance(meta.get('usage'), dict) else {}
+        cov = u.get('coverage') or tu.assistant_coverage(meta.get('assistant'))
+        return cov, (tu.migrate(u) if tu.classes_total(u) else None)
+
+    # Usage rows per task.json version: an unchanged file is a stat, not a
+    # json.load, on every /metrics refresh (5k+ Builds took ~1 s to re-parse).
+    _TASK_USAGE_FILES = poll_cache.ParsedFileCache(
+        lambda meta: ClaudeTaskManager._usage_row(meta))
+
+    @staticmethod
+    def _scan_task_usage():
+        """_usage_row for every task.json, re-reading only changed files."""
+        cache = ClaudeTaskManager._TASK_USAGE_FILES
+        ClaudeTaskManager.ensure_tasks_dir()
+        try:
+            entries = os.listdir(ClaudeTaskManager.TASKS_DIR)
+        except OSError:
+            return []
+        paths = [os.path.join(ClaudeTaskManager.TASKS_DIR, e, 'task.json')
+                 for e in entries]
+        rows = [r for r in map(cache.get, paths) if r is not None]
+        cache.retain(paths)
+        return rows
+
+    @staticmethod
     def build_token_totals(task_metas=None):
         """`(usage, coverage)` aggregated over every Build (#574).
 
@@ -4868,25 +4900,24 @@ class ClaudeTaskManager:
         uninstrumented zeros from reading as a real total.
 
         `task_metas` lets a caller hand in a task.json list it already scanned
-        (#105) so one walk of the tasks directory serves both; `None` scans, as
-        before."""
+        (#105) so one walk of the tasks directory serves both; `None` scans,
+        through the per-file cache in _scan_task_usage."""
         agg = tu.empty_usage(source=tu.SOURCE_TRANSCRIPT)
         tasks = measured = not_instrumented = no_session = 0
-        metas = (ProjectsManager._scan_task_metas()
-                 if task_metas is None else task_metas)
-        for m in metas:
-            if not isinstance(m, dict):
+        rows = (ClaudeTaskManager._scan_task_usage() if task_metas is None
+                else map(ClaudeTaskManager._usage_row, task_metas))
+        for row in rows:
+            if row is None:
                 continue
-            u = m.get('usage') if isinstance(m.get('usage'), dict) else {}
-            cov = u.get('coverage') or tu.assistant_coverage(m.get('assistant'))
+            cov, usage = row
             if cov == tu.COVERAGE_NOT_INSTRUMENTED:
                 not_instrumented += 1
             elif cov == tu.COVERAGE_NO_SESSION:
                 no_session += 1
             else:
                 measured += 1
-            if tu.classes_total(u):
-                tu.add_usage(agg, tu.migrate(u))
+            if usage is not None:
+                tu.add_usage(agg, usage)
                 tasks += 1
         return (tu.public_block(agg, tasks=tasks),
                 tu.coverage_summary(measured=measured,

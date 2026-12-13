@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -264,11 +265,19 @@ class ProductMetricsCacheTests(unittest.TestCase):
         self.assertEqual(self.calls, 1)
         self.assertEqual(b['product']['chats']['total'], 1)
 
-    def test_expires_after_ttl(self):
+    def test_expires_after_ttl_served_stale_while_one_refresh_runs(self):
         MC.get_all_metrics()
         ts, fp, val = self.cache._entry
         self.cache._entry = (ts - 60, fp, val)
-        self.assertEqual(MC.get_all_metrics()['product']['chats']['total'], 2)
+        m = MC.get_all_metrics()
+        # The expired value goes out at once; the refresh runs behind it.
+        self.assertEqual(m['product']['chats']['total'], 1)
+        self.assertEqual(m['product_state'], 'stale')
+        _wait_idle(self.cache)
+        m = MC.get_all_metrics()
+        self.assertEqual(m['product']['chats']['total'], 2)
+        self.assertEqual(m['product_state'], 'fresh')
+        self.assertEqual(self.calls, 2)
 
     def test_ttl_zero_disables(self):
         with mock.patch.dict(os.environ, {'KC_PRODUCT_METRICS_TTL': '0'}):
@@ -279,6 +288,267 @@ class ProductMetricsCacheTests(unittest.TestCase):
     def test_prometheus_style_call_with_metas_is_never_cached(self):
         PMC.get_product_metrics(task_metas=[])
         self.assertIsNone(self.cache._entry)
+
+
+class MetricsNeverWaitOnProductTests(unittest.TestCase):
+    """GET /metrics returns cpu/mem/disk even while the product scan is slow:
+    the header must fill in whatever the product section is doing."""
+
+    def setUp(self):
+        self.cache = PMC._poll_cache
+        self.cache.invalidate()
+        self.addCleanup(self.cache.invalidate)
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+        self.calls = 0
+
+        def slow(task_metas=None):
+            self.calls += 1
+            self.release.wait(10)
+            return {'chats': {'total': self.calls}, 'tokens': {}, 'skills': {},
+                    'memory': {}}
+        cheap = {'usage_percent': 12.5, 'cores': 2}
+        for target, kw in ((PMC, {'get_product_metrics': mock.Mock(side_effect=slow)}),
+                           (MC, {'get_cpu_usage': mock.Mock(return_value=cheap),
+                                 'get_upload_usage': mock.Mock(return_value={})})):
+            p = mock.patch.multiple(target, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {'KC_PRODUCT_METRICS_WAIT': '0.05'})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_cold_and_slow_product_returns_system_numbers_as_pending(self):
+        t0 = time.monotonic()
+        m = MC.get_all_metrics()
+        self.assertLess(time.monotonic() - t0, 2)
+        self.assertEqual(m['cpu']['usage_percent'], 12.5)
+        self.assertIn('percent', m['memory'])
+        self.assertIn('percent', m['disk'])
+        self.assertIsNone(m['product'])
+        self.assertEqual(m['product_state'], 'pending')
+        # Polls during the scan neither wait nor start a second scan.
+        for _ in range(5):
+            self.assertEqual(MC.get_all_metrics()['product_state'], 'pending')
+        self.assertEqual(self.calls, 1)
+        self.release.set()
+        _wait_idle(self.cache)
+        m = MC.get_all_metrics()
+        self.assertEqual(m['product_state'], 'fresh')
+        self.assertEqual(m['product']['chats']['total'], 1)
+
+    def test_concurrent_cold_polls_share_one_scan(self):
+        out = []
+        threads = [threading.Thread(target=lambda: out.append(MC.get_all_metrics()))
+                   for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5)
+        self.assertEqual(len(out), 20)
+        self.assertTrue(all(m['cpu']['usage_percent'] == 12.5 for m in out))
+        self.assertEqual(self.calls, 1)
+
+
+def _wait_idle(cache, timeout=5):
+    """Block until the cache's in-flight compute (if any) has finished."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with cache._lock:
+            flight = cache._flight
+        if flight is None:
+            return
+        flight.done.wait(0.05)
+    raise AssertionError('cache refresh still running')
+
+
+class StampedCacheSingleFlightTests(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.dict(os.environ, {'KC_TEST_TTL': '60'})
+        p.start()
+        self.addCleanup(p.stop)
+        self.cache = server.poll_cache.StampedCache('KC_TEST_TTL', 60)
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.addCleanup(self.release.set)
+        self.calls = 0
+
+    def blocking(self, value='v'):
+        def compute():
+            self.calls += 1
+            self.started.set()
+            self.release.wait(10)
+            return {'value': value, 'n': self.calls}
+        return compute
+
+    def _spawn(self, fn, n):
+        out, threads = [], []
+        for _ in range(n):
+            t = threading.Thread(target=lambda: out.append(fn()))
+            t.start()
+            threads.append(t)
+        return out, threads
+
+    def test_concurrent_misses_compute_exactly_once(self):
+        out, threads = self._spawn(
+            lambda: self.cache.get_or_compute(self.blocking()), 10)
+        self.assertTrue(self.started.wait(5))
+        time.sleep(0.1)          # let the other nine reach the wait
+        self.release.set()
+        for t in threads:
+            t.join(5)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(out, [{'value': 'v', 'n': 1}] * 10)
+        # Every caller got its own copy.
+        out[0]['value'] = 'mutated'
+        self.assertEqual(out[1]['value'], 'v')
+        self.assertEqual(self.cache.get_or_compute(self.blocking())['value'], 'v')
+        self.assertEqual(self.calls, 1)
+
+    def test_a_different_fingerprint_does_not_join(self):
+        self.release.set()
+        a = self.cache.get_or_compute(lambda: 'a', fingerprint=1)
+        b = self.cache.get_or_compute(lambda: 'b', fingerprint=2)
+        self.assertEqual((a, b), ('a', 'b'))
+
+    def test_waiters_see_the_leaders_exception(self):
+        def boom():
+            self.started.set()
+            self.release.wait(10)
+            raise RuntimeError('boom')
+        errors = []
+
+        def call():
+            try:
+                self.cache.get_or_compute(boom)
+            except RuntimeError as e:
+                errors.append(str(e))
+        threads = [threading.Thread(target=call) for _ in range(3)]
+        for t in threads:
+            t.start()
+        self.assertTrue(self.started.wait(5))
+        time.sleep(0.1)
+        self.release.set()
+        for t in threads:
+            t.join(5)
+        self.assertEqual(errors, ['boom'] * 3)
+        self.assertIsNone(self.cache._entry)
+        self.assertIsNone(self.cache._flight)
+
+    def test_invalidate_during_compute_is_not_overwritten(self):
+        out, threads = self._spawn(
+            lambda: self.cache.get_or_compute(self.blocking('old')), 1)
+        self.assertTrue(self.started.wait(5))
+        self.cache.invalidate()
+        # A caller after the invalidation starts its own compute rather than
+        # joining the one that began before it.
+        fresh = self.cache.get_or_compute(lambda: {'value': 'new'})
+        self.assertEqual(fresh, {'value': 'new'})
+        self.release.set()
+        for t in threads:
+            t.join(5)
+        self.assertEqual(out, [{'value': 'old', 'n': 1}])
+        # The old compute finished last but did not replace the new value.
+        self.assertEqual(self.cache._entry[2], {'value': 'new'})
+
+    def test_explicit_fresh_check_does_not_join_an_older_compute(self):
+        self._spawn(lambda: self.cache.get_or_compute(self.blocking('old')), 1)
+        self.assertTrue(self.started.wait(5))
+        got = self.cache.get_or_compute(lambda: 'checked-now', use_cache=False)
+        self.assertEqual(got, 'checked-now')
+
+    def test_stale_value_served_while_one_background_refresh_runs(self):
+        self.cache.get_or_compute(lambda: {'value': 'old'})
+        ts, fp, val = self.cache._entry
+        self.cache._entry = (ts - 120, fp, val)
+        for _ in range(5):
+            value, state = self.cache.get_stale_while_revalidate(self.blocking('new'))
+            self.assertEqual((value, state), ({'value': 'old'}, 'stale'))
+        self.assertTrue(self.started.wait(5))
+        self.assertEqual(self.calls, 1)      # one refresh, not five
+        self.release.set()
+        _wait_idle(self.cache)
+        value, state = self.cache.get_stale_while_revalidate(self.blocking('x'))
+        self.assertEqual(state, 'fresh')
+        self.assertEqual(value['value'], 'new')
+        self.assertEqual(self.calls, 1)
+
+    def test_invalidate_during_background_refresh_is_not_overwritten(self):
+        self.cache.get_or_compute(lambda: {'value': 'old'})
+        ts, fp, val = self.cache._entry
+        self.cache._entry = (ts - 120, fp, val)
+        _, state = self.cache.get_stale_while_revalidate(self.blocking('refresh'))
+        self.assertEqual(state, 'stale')
+        self.assertTrue(self.started.wait(5))
+        self.cache.invalidate()
+        self.release.set()
+        _wait_idle(self.cache)
+        self.assertIsNone(self.cache._entry)
+        # And with nothing cached there is no stale value to hand out.
+        value, state = self.cache.get_stale_while_revalidate(
+            lambda: {'value': 'after'}, wait=5)
+        self.assertEqual((value, state), ({'value': 'after'}, 'fresh'))
+
+    def test_pending_when_cold_and_slow(self):
+        value, state = self.cache.get_stale_while_revalidate(
+            self.blocking(), wait=0.05)
+        self.assertEqual((value, state), (None, 'pending'))
+        self.release.set()
+        _wait_idle(self.cache)
+        value, state = self.cache.get_stale_while_revalidate(self.blocking())
+        self.assertEqual(state, 'fresh')
+        self.assertEqual(self.calls, 1)
+
+    def test_ttl_zero_is_a_plain_blocking_compute(self):
+        with mock.patch.dict(os.environ, {'KC_TEST_TTL': '0'}):
+            for i in range(2):
+                value, state = self.cache.get_stale_while_revalidate(
+                    lambda: {'i': i})
+                self.assertEqual((value, state), ({'i': i}, 'fresh'))
+        self.assertIsNone(self.cache._entry)
+
+
+class ParsedFileCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.parses = 0
+
+        def derive(doc):
+            self.parses += 1
+            return doc.get('n')
+        self.cache = server.poll_cache.ParsedFileCache(derive)
+        self.path = os.path.join(self.tmp, 'a.json')
+
+    def _write(self, text):
+        tmp = self.path + '.tmp'
+        with open(tmp, 'w') as f:
+            f.write(text)
+        os.replace(tmp, self.path)
+
+    def test_unchanged_file_is_parsed_once(self):
+        self._write('{"n": 1}')
+        self.assertEqual([self.cache.get(self.path) for _ in range(3)], [1, 1, 1])
+        self.assertEqual(self.parses, 1)
+
+    def test_a_rewrite_is_reparsed(self):
+        self._write('{"n": 1}')
+        self.cache.get(self.path)
+        self._write('{"n": 2}')
+        self.assertEqual(self.cache.get(self.path), 2)
+
+    def test_missing_and_corrupt_files_are_none(self):
+        self.assertIsNone(self.cache.get(self.path))
+        self._write('{ torn')
+        self.assertIsNone(self.cache.get(self.path))
+        self._write('{"n": 3}')
+        self.assertEqual(self.cache.get(self.path), 3)
+
+    def test_retain_forgets_deleted_paths(self):
+        self._write('{"n": 1}')
+        self.cache.get(self.path)
+        self.cache.retain([])
+        self.assertEqual(self.cache._entries, {})
 
 
 # ───────────────────────── /api/github/status ─────────────────────────

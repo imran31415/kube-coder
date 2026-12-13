@@ -169,6 +169,15 @@ UPLOAD_USAGE = {'used_bytes': 1536, 'quota_bytes': 4096,
                 'available_bytes': 2560, 'percent': 37.5}
 
 
+def _scan_usage_of(metas):
+    """The /metrics Build-token scan (a per-file cache over TASKS_DIR) fed
+    from fixture metas instead, through the real per-task reduction."""
+    CTM = server.ClaudeTaskManager
+    return mock.patch.object(
+        CTM, '_scan_task_usage',
+        staticmethod(lambda: [CTM._usage_row(m) for m in metas]))
+
+
 @contextlib.contextmanager
 def stubbed(metas=None, hypervisor=_FakeHypervisor, memory=_FakeMemory,
             worker=_FakeWorker, boards=_FakeBoards):
@@ -178,6 +187,7 @@ def stubbed(metas=None, hypervisor=_FakeHypervisor, memory=_FakeMemory,
         stack.enter_context(mock.patch.object(
             server.ProjectsManager, '_scan_task_metas',
             staticmethod(lambda: list(metas))))
+        stack.enter_context(_scan_usage_of(metas))
         stack.enter_context(mock.patch.object(server, 'HypervisorSession', hypervisor))
         stack.enter_context(mock.patch.object(server, 'MemoryManager', memory))
         stack.enter_context(mock.patch.object(server, 'EmbeddingWorker', worker))
@@ -308,13 +318,21 @@ class JsonMetricsShapeTests(unittest.TestCase):
 
     def _metrics(self):
         cheap = {'usage_percent': 0.0, 'cores': 1}
+        cache = server.ProductMetricsCollector._poll_cache
+        cache.invalidate()   # never another test's (stale) product section
+        self.addCleanup(cache.invalidate)
         with stubbed(), mock.patch.object(server.MetricsCollector, 'get_cpu_usage',
                                           staticmethod(lambda: cheap)):
             return server.MetricsCollector.get_all_metrics()
 
     def test_top_level_sections_are_unchanged(self):
-        self.assertEqual(set(self._metrics()),
-                         {'cpu', 'memory', 'disk', 'uploads', 'alerts', 'timestamp', 'product'})
+        # 'product_state' is additive: whether `product` is fresh, served
+        # stale while it refreshes, or still pending (product=None).
+        m = self._metrics()
+        self.assertEqual(set(m),
+                         {'cpu', 'memory', 'disk', 'uploads', 'alerts', 'timestamp',
+                          'product', 'product_state'})
+        self.assertEqual(m['product_state'], 'fresh')
 
     def test_product_sections_are_unchanged(self):
         self.assertEqual(set(self._metrics()['product']),
@@ -857,17 +875,16 @@ class BackwardCompatibilityTests(unittest.TestCase):
     """The `task_metas` parameter added for sharing the scan is optional."""
 
     def test_build_token_totals_still_scans_when_called_with_no_argument(self):
-        scan = mock.Mock(return_value=list(TASK_METAS))
-        with mock.patch.object(server.ProjectsManager, '_scan_task_metas',
-                               staticmethod(scan)):
-            usage, coverage = server.ClaudeTaskManager.build_token_totals()
+        CTM = server.ClaudeTaskManager
+        scan = mock.Mock(side_effect=lambda: [CTM._usage_row(m) for m in TASK_METAS])
+        with mock.patch.object(CTM, '_scan_task_usage', staticmethod(scan)):
+            usage, coverage = CTM.build_token_totals()
         self.assertEqual(scan.call_count, 1)
         self.assertEqual(usage['input'], 16)
         self.assertEqual(coverage['not_instrumented'], 1)
 
     def test_passing_metas_in_gives_the_same_answer_as_scanning(self):
-        with mock.patch.object(server.ProjectsManager, '_scan_task_metas',
-                               staticmethod(lambda: list(TASK_METAS))):
+        with _scan_usage_of(TASK_METAS):
             scanned = server.ClaudeTaskManager.build_token_totals()
         passed = server.ClaudeTaskManager.build_token_totals(list(TASK_METAS))
         self.assertEqual(scanned, passed)
