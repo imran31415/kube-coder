@@ -2261,6 +2261,11 @@ class HypervisorSession:
         hypervisor_product.totals for the shape and what each figure means."""
         return hypervisor_product.totals(HYPERVISOR_DIR, cls.live_turn_ids())
 
+    @classmethod
+    def activity_summary(cls) -> Dict[str, Any]:
+        """Thread count and newest activity timestamp for keeper idle (#1027)."""
+        return hypervisor_product.activity_summary(HYPERVISOR_DIR)
+
     def delete(self) -> None:
         """Soft-delete: stamp ``deleted_at`` so the thread drops out of the
         default listing but its files (thread.json + events.jsonl) survive for

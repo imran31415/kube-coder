@@ -69,6 +69,15 @@ def _keeper_secret_ok(headers):
 class SystemRoutes:
     """BrowserHandler methods backing `ROUTES`."""
 
+    def send_response_only(self, code, message=None):
+        """Record real user HTTP activity for keeper idle detection (#1027)."""
+        super().send_response_only(code, message)
+        client = getattr(self, 'client_address', None)
+        peer = client[0] if client else ''
+        keeper_idle.record_http_activity(
+            peer, getattr(self, 'path', ''), code,
+            headers=getattr(self, 'headers', None))
+
     def send_livez(self):
         """Liveness probe — proves the HTTP server thread is alive and can
         answer, nothing more. Deliberately does ZERO blocking work: no socket
@@ -274,6 +283,7 @@ class SystemRoutes:
             return
         srv = handlers.server
         runs = getattr(srv, 'BoardRunsManager', None)
+        hv = getattr(srv, 'HypervisorSession', None)
         report = keeper_idle.report(
             list_tasks=srv.ClaudeTaskManager.list_tasks,
             list_runs=(runs.list_runs if runs and srv._BOARDS_AVAILABLE
@@ -283,6 +293,11 @@ class SystemRoutes:
             # Which `waiting-for-input` Builds are finished rather than
             # parked on somebody's question (#804) — see `probe_tasks`.
             is_unattended=srv.ClaudeTaskManager._is_unattended_source,
+            live_hypervisor_turns=(hv.live_turn_ids if hv is not None
+                                   else None),
+            hypervisor_activity=(hv.activity_summary if hv is not None
+                                 else None),
+            http_activity=keeper_idle.last_http_activity(),
             idle_minutes=keeper_idle.parse_idle_minutes(
                 (query.get('idle_minutes') or [None])[0]),
             # Don't count the caller as a user of the thing it is asking
