@@ -31,11 +31,45 @@ def _contribution(meta: Any) -> Optional[Dict[str, Any]]:
         'tokens': tok if tu.classes_total(tok) else None,
         'skills': tuple((name, int(count or 0))
                         for name, count in (prod.get('skills') or {}).items()),
+        'updated_at': meta.get('updated_at'),
+        'created_at': meta.get('created_at'),
+        'deleted_at': meta.get('deleted_at'),
     }
 
 
 # One _contribution per thread.json version (mtime, size, inode).
 _FILES = poll_cache.ParsedFileCache(_contribution)
+
+
+def activity_summary(hypervisor_dir: str) -> Dict[str, Any]:
+    """Thread count and newest activity timestamp across Hypervisor threads (#1027).
+
+    Reuses `_FILES` so the keeper's 60s idle poll costs one stat per unchanged
+    thread.json rather than re-parsing every thread. A missing directory (no
+    chats created yet) is a known zero; an unreadable existing directory raises
+    OSError so the idle probe fails safe as unknown.
+    """
+    if not hypervisor_dir or not os.path.exists(hypervisor_dir):
+        return {'threads': 0, 'latest_at': None}
+    count = 0
+    latest: Optional[float] = None
+    paths = []
+    for tid in os.listdir(hypervisor_dir):
+        path = os.path.join(hypervisor_dir, tid, 'thread.json')
+        paths.append(path)
+        c = _FILES.get(path)
+        if c is None:
+            continue
+        if not c['deleted']:
+            count += 1
+        for key in ('updated_at', 'created_at', 'deleted_at'):
+            val = c.get(key)
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                continue
+            if latest is None or val > latest:
+                latest = float(val)
+    _FILES.retain(paths)
+    return {'threads': count, 'latest_at': latest}
 
 
 def totals(hypervisor_dir: str, running: Iterable[str]) -> Dict[str, Any]:

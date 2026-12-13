@@ -404,7 +404,8 @@ def _quiet(since=None):
 
 def _signals(**overrides):
     base = {name: _quiet() for name in
-            ('tasks', 'board_runs', 'terminals', 'code_server', 'dashboard')}
+            ('tasks', 'board_runs', 'hypervisor', 'terminals', 'code_server',
+             'dashboard')}
     base.update(overrides)
     return base
 
@@ -487,8 +488,138 @@ class DecisionTests(unittest.TestCase):
                                  proc_files=('/nonexistent/tcp',))
         json.dumps(out)
         self.assertEqual(set(out['signals']),
-                         {'tasks', 'board_runs', 'terminals', 'code_server',
-                          'dashboard'})
+                         {'tasks', 'board_runs', 'hypervisor', 'terminals',
+                          'code_server', 'dashboard'})
+
+
+class HypervisorProbeTests(unittest.TestCase):
+    """Hypervisor chat turns and thread activity keep workspaces awake (#1027)."""
+
+    def test_live_turn_blocks_sleep(self):
+        sig = keeper_idle.probe_hypervisor(
+            lambda: {'t-1'},
+            lambda: {'threads': 3, 'latest_at': 500.0})
+        self.assertTrue(sig['known'])
+        self.assertTrue(sig['busy'])
+        self.assertEqual(sig['since'], 500.0)
+        self.assertEqual(sig['detail'], '1 live chat turn across 3 threads')
+
+    def test_recent_finished_thread_pins_quiet_since(self):
+        sig = keeper_idle.probe_hypervisor(
+            lambda: set(),
+            lambda: {'threads': 2, 'latest_at': 950.0})
+        self.assertFalse(sig['busy'])
+        self.assertEqual(sig['since'], 950.0)
+        out = keeper_idle.decide(_signals(hypervisor=sig),
+                                 idle_minutes=10, now=1000.0,
+                                 watching_since=0.0)
+        self.assertFalse(out['idle'])
+        self.assertEqual(out['quiet_since'], 950.0)
+        self.assertEqual(out['idle_for_s'], 50.0)
+
+    def test_absent_hypervisor_is_known_quiet(self):
+        sig = keeper_idle.probe_hypervisor(None, None)
+        self.assertTrue(sig['known'])
+        self.assertFalse(sig['busy'])
+
+    def test_failing_live_turns_or_activity_fails_safe_unknown(self):
+        def boom():
+            raise OSError('pvc unreadable')
+        s1 = keeper_idle.probe_hypervisor(boom, lambda: {'threads': 0, 'latest_at': None})
+        self.assertFalse(s1['known'])
+        self.assertTrue(s1['busy'])
+        s2 = keeper_idle.probe_hypervisor(lambda: set(), boom)
+        self.assertFalse(s2['known'])
+        self.assertTrue(s2['busy'])
+        s3 = keeper_idle.probe_hypervisor(None, lambda: {'threads': 0, 'latest_at': None})
+        self.assertFalse(s3['known'])
+        self.assertTrue(s3['busy'])
+
+    def test_real_hypervisor_dir_and_live_registry(self):
+        import hypervisor_product
+        import hypervisor_session as hs
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(hypervisor_product._FILES.clear)
+        tdir = os.path.join(tmp, 'thread-1')
+        os.makedirs(tdir)
+        with open(os.path.join(tdir, 'thread.json'), 'w') as fh:
+            json.dump({'id': 'thread-1', 'updated_at': 1234.5,
+                       'created_at': 1000.0}, fh)
+        with mock.patch.object(hs, 'HYPERVISOR_DIR', tmp):
+            summary = hs.HypervisorSession.activity_summary()
+            self.assertEqual(summary, {'threads': 1, 'latest_at': 1234.5})
+            with hs._RUNLOCK:
+                hs._RUNNING['thread-1'] = object()
+            try:
+                sig = keeper_idle.probe_hypervisor(
+                    hs.HypervisorSession.live_turn_ids,
+                    hs.HypervisorSession.activity_summary)
+            finally:
+                with hs._RUNLOCK:
+                    hs._RUNNING.pop('thread-1', None)
+            self.assertTrue(sig['busy'])
+            self.assertEqual(sig['since'], 1234.5)
+
+
+class HttpActivityTrackingTests(unittest.TestCase):
+    """Non-loopback user HTTP traffic advances dashboard.since (#1027)."""
+
+    def setUp(self):
+        keeper_idle.reset_http_activity()
+        self.addCleanup(keeper_idle.reset_http_activity)
+
+    def test_user_api_and_spa_requests_record_activity(self):
+        for path in ('/', '/api/hypervisor/threads', '/oauth/api/claude/tasks',
+                     '/bearer-api/api/hypervisor/threads/t1/events?since=0',
+                     '/metrics'):
+            keeper_idle.reset_http_activity()
+            recorded = keeper_idle.record_http_activity(
+                '10.244.1.9', path, 200, now=2000.0)
+            self.assertTrue(recorded, path)
+            self.assertEqual(keeper_idle.last_http_activity(), 2000.0, path)
+
+    def test_loopback_probes_keeper_and_errors_are_excluded(self):
+        cases = [
+            ('loopback v4', '127.0.0.1', '/api/hypervisor/threads', 200, None),
+            ('loopback v6', '::1', '/api/hypervisor/threads', 200, None),
+            ('loopback v4-mapped', '::ffff:127.0.0.1', '/', 200, None),
+            ('kubelet livez', '10.124.0.5', '/livez', 200, None),
+            ('kubelet health', '10.124.0.5', '/health', 200, None),
+            ('sub health', '10.124.0.5', '/health/vscode', 200, None),
+            ('oauth health', '10.244.1.9', '/oauth/health', 200, None),
+            ('bearer health', '10.244.1.9', '/bearer-api/health', 200, None),
+            ('prom scrape', '10.244.2.4', '/metrics/prometheus', 200, None),
+            ('keeper idle', '10.244.3.7', '/api/keeper/idle?idle_minutes=720', 200, None),
+            ('keeper secret', '10.244.3.7', '/anything', 200, {'X-Keeper-Secret': 'abc'}),
+            ('401 unauthed', '10.244.1.9', '/api/hypervisor/threads', 401, None),
+            ('404 scanner', '10.244.1.9', '/wp-login.php', 404, None),
+            ('500 error', '10.244.1.9', '/api/hypervisor/threads', 500, None),
+        ]
+        for label, peer, path, status, headers in cases:
+            with self.subTest(label):
+                self.assertFalse(keeper_idle.record_http_activity(
+                    peer, path, status, headers=headers, now=3000.0))
+                self.assertIsNone(keeper_idle.last_http_activity())
+
+    def test_http_activity_resets_idle_for_s_in_report(self):
+        proc = ProcFiles()
+        self.addCleanup(proc.cleanup)
+        now = keeper_idle.WATCHING_SINCE + 3600.0
+        # Without http_activity the 10m threshold is already exceeded.
+        without = keeper_idle.report(
+            list_tasks=lambda: [], list_runs=None, is_live=None,
+            idle_minutes=10, now=now, proc_files=proc.paths)
+        self.assertTrue(without['idle'])
+        # With recent http_activity, quiet_since advances and idle flips False.
+        out = keeper_idle.report(
+            list_tasks=lambda: [], list_runs=None, is_live=None,
+            http_activity=now - 10.0, idle_minutes=10, now=now,
+            proc_files=proc.paths)
+        self.assertFalse(out['idle'])
+        self.assertEqual(out['signals']['dashboard']['since'], now - 10.0)
+        self.assertEqual(out['quiet_since'], round(now - 10.0, 3))
+        self.assertEqual(out['idle_for_s'], 10.0)
 
 
 class IdleMinutesParsingTests(unittest.TestCase):
@@ -663,8 +794,8 @@ class KeeperEndpointBodyTests(EndpointTestCase):
             self.assertIn(key, data)
         self.assertIsInstance(data['idle'], bool)
         self.assertEqual(set(data['signals']),
-                         {'tasks', 'board_runs', 'terminals', 'code_server',
-                          'dashboard'})
+                         {'tasks', 'board_runs', 'hypervisor', 'terminals',
+                          'code_server', 'dashboard'})
 
     def test_idle_minutes_override_is_echoed(self):
         _, body = self.get('/api/keeper/idle?idle_minutes=7')
@@ -715,6 +846,29 @@ class KeeperEndpointBodyTests(EndpointTestCase):
         finally:
             keeper_idle.report = real
         self.assertEqual(seen.get('exclude_peers'), ('127.0.0.1',))
+
+    def test_hypervisor_and_http_activity_are_wired(self):
+        keeper_idle.reset_http_activity()
+        self.addCleanup(keeper_idle.reset_http_activity)
+        keeper_idle.record_http_activity('10.244.1.9', '/api/hypervisor/threads',
+                                         200, now=5555.0)
+        seen = {}
+        real = keeper_idle.report
+
+        def spy(**kwargs):
+            seen.update(kwargs)
+            return real(**kwargs)
+
+        keeper_idle.report = spy
+        try:
+            self.assertEqual(self.get('/api/keeper/idle')[0], 200)
+        finally:
+            keeper_idle.report = real
+        self.assertEqual(seen.get('live_hypervisor_turns'),
+                         server.HypervisorSession.live_turn_ids)
+        self.assertEqual(seen.get('hypervisor_activity'),
+                         server.HypervisorSession.activity_summary)
+        self.assertEqual(seen.get('http_activity'), 5555.0)
 
 
 if __name__ == '__main__':

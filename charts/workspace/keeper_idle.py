@@ -35,23 +35,26 @@ The signals, and why each one is the right source:
   board_runs   `BoardRunsManager.list_runs()` filtered by `boards.runs.is_live`
                — the run's own liveness predicate, which already knows that
                `status == 'running'` outlives the work (#712).
+  hypervisor   `HypervisorSession.live_turn_ids()` and cached thread activity
+               timestamps (#1027). Any live chat turn blocks sleep outright,
+               and the newest thread `updated_at` pins `quiet_since` so active
+               chat sessions never get scaled to 0 mid-conversation.
   terminals    Established TCP connections to ttyd (7681) and to the SSH
                sidecar's port. The ssh-server container shares this pod's
                network namespace, so /proc/net/tcp sees its sessions too.
   code_server  Established connections to code-server (8080). An open VS Code
                tab holds a websocket, so this is its heartbeat.
   dashboard    Established connections to the dashboard/API port (6080) from a
-               NON-loopback peer. In-pod callers (kubelet probes, the MCP
-               servers, `curl localhost:6080`) are loopback and deliberately
-               do not count — otherwise the pod's own probes would keep it
-               awake for ever. A browser or the mobile app arrives via
-               oauth2-proxy or the ingress, i.e. from another pod's IP. The
-               caller being served is excluded too (`exclude_peers`), which is
-               what keeps the keeper's own 60s poll from reading as a user —
-               and is why the keeper MUST poll the workspace Service directly
-               rather than loop back through the ingress, which would make its
-               peer address indistinguishable from a browser's and blind the
-               signal entirely.
+               NON-loopback peer, PLUS the wall-clock timestamp of the most
+               recent successful non-loopback, non-probe, non-keeper HTTP
+               request (#1027). Short REST/polling requests from the mobile app
+               or browser close between the keeper's 60s polls, so connection
+               counts alone missed them and left `quiet_since` pinned to boot
+               time. In-pod callers (loopback), kubelet probes (`/livez`,
+               `/health*`), Prometheus scrapes (`/metrics/prometheus`), the
+               keeper's own polls (`/api/keeper/*`, `X-Keeper-Secret`), and
+               `>= 400` error responses are excluded so automated traffic never
+               keeps an idle workspace awake.
 
 Connection counting reads /proc/net/tcp{,6} directly rather than shelling out
 to `ss`: the keeper polls this endpoint every 60s for the life of the
@@ -60,6 +63,7 @@ workspace, and two file reads beat a subprocess every minute.
 
 import ipaddress
 import os
+import threading
 import time
 
 import task_status
@@ -93,6 +97,113 @@ _TCP_ESTABLISHED = '01'
 
 #: When this process started watching. `quiet_since` never predates it.
 WATCHING_SINCE = time.time()
+
+#: Exact normalized paths that are automated cluster probes/scrapes rather than
+#: human activity on the dashboard port (#1027).
+_NON_ACTIVITY_EXACT = frozenset((
+    '/livez',
+    '/health',
+    '/healthz',
+    '/metrics/prometheus',
+))
+
+#: Normalized path prefixes excluded from user HTTP activity (#1027).
+_NON_ACTIVITY_PREFIXES = (
+    '/health/',
+    '/api/keeper/',
+)
+
+_HTTP_ACTIVITY_LOCK = threading.Lock()
+_LAST_HTTP_ACTIVITY = None
+
+
+def _normalize_activity_path(raw_path):
+    """Strip query string and ingress `/bearer-api`/`/oauth`/`/browser` prefixes."""
+    path = (raw_path or '').split('?', 1)[0]
+    for prefix in ('/bearer-api', '/oauth', '/browser'):
+        if path == prefix:
+            path = '/'
+            break
+        if path.startswith(prefix + '/'):
+            path = path[len(prefix):]
+            break
+    if not path.startswith('/'):
+        path = '/' + path
+    return path
+
+
+def _is_loopback_peer(peer):
+    """True when `peer` is loopback (including ::ffff:127.0.0.1) or invalid."""
+    if not peer:
+        return True
+    try:
+        ip = ipaddress.ip_address(str(peer).strip())
+    except ValueError:
+        return True
+    mapped = getattr(ip, 'ipv4_mapped', None)
+    return (mapped or ip).is_loopback
+
+
+def _has_keeper_secret(headers):
+    if not headers:
+        return False
+    if hasattr(headers, 'get'):
+        val = headers.get('X-Keeper-Secret') or headers.get('x-keeper-secret')
+        if val:
+            return True
+    if hasattr(headers, 'items'):
+        for key, val in headers.items():
+            if str(key).lower() == 'x-keeper-secret' and val:
+                return True
+    return False
+
+
+def is_user_http_request(peer, path, status, headers=None):
+    """True when an HTTP response on :6080 represents real user activity (#1027).
+
+    Excludes loopback callers, kubelet probes, Prometheus scrapes, keeper
+    polls, and error responses (>= 400) so unauthenticated scanners and cluster
+    health checks cannot pin an idle workspace awake.
+    """
+    if isinstance(status, bool) or not isinstance(status, int):
+        return False
+    if status < 100 or status >= 400:
+        return False
+    if _is_loopback_peer(peer):
+        return False
+    if _has_keeper_secret(headers):
+        return False
+    norm = _normalize_activity_path(path)
+    if norm in _NON_ACTIVITY_EXACT:
+        return False
+    if any(norm.startswith(p) for p in _NON_ACTIVITY_PREFIXES):
+        return False
+    return True
+
+
+def record_http_activity(peer, path, status, headers=None, *, now=None):
+    """Stamp `_LAST_HTTP_ACTIVITY` when this response is real user traffic."""
+    global _LAST_HTTP_ACTIVITY
+    if not is_user_http_request(peer, path, status, headers=headers):
+        return False
+    ts = time.time() if now is None else float(now)
+    with _HTTP_ACTIVITY_LOCK:
+        if _LAST_HTTP_ACTIVITY is None or ts > _LAST_HTTP_ACTIVITY:
+            _LAST_HTTP_ACTIVITY = ts
+    return True
+
+
+def last_http_activity():
+    """Wall-clock timestamp of the newest user HTTP response, or None."""
+    with _HTTP_ACTIVITY_LOCK:
+        return _LAST_HTTP_ACTIVITY
+
+
+def reset_http_activity():
+    """Clear recorded HTTP activity (for tests)."""
+    global _LAST_HTTP_ACTIVITY
+    with _HTTP_ACTIVITY_LOCK:
+        _LAST_HTTP_ACTIVITY = None
 
 
 def signal(busy, *, since=None, detail=''):
@@ -180,8 +291,9 @@ def established(port, *, exclude_loopback=False, exclude_peers=(),
 
 
 def probe_connections(ports, *, exclude_loopback=False, exclude_peers=(),
-                      label='connections', proc_files=None):
-    """A signal from the live connection count on `ports`."""
+                      label='connections', proc_files=None,
+                      last_activity=None):
+    """A signal from the live connection count on `ports`, plus optional `since`."""
     total = 0
     for port in ports:
         count = established(port, exclude_loopback=exclude_loopback,
@@ -190,8 +302,12 @@ def probe_connections(ports, *, exclude_loopback=False, exclude_peers=(),
         if count is None:
             return unknown('/proc/net/tcp unreadable')
         total += count
+    since = (last_activity
+             if (not isinstance(last_activity, bool)
+                 and isinstance(last_activity, (int, float)))
+             else None)
     plural = '' if total == 1 else 's'
-    return signal(total > 0, detail=f'{total} {label}{plural}')
+    return signal(total > 0, since=since, detail=f'{total} {label}{plural}')
 
 
 # --- task and board-run probes ----------------------------------------------
@@ -296,6 +412,54 @@ def probe_board_runs(list_runs, is_live):
                   detail=f'{len(live)} live run{plural} of {len(rows)}')
 
 
+def probe_hypervisor(live_turns, activity=None):
+    """Live Hypervisor chat turns and newest thread activity (#1027).
+
+    A turn currently running in `_RUNNING` blocks sleep immediately, regardless
+    of `idle_minutes`. When no turn is running, the newest thread activity
+    timestamp (`updated_at` / `created_at` / `deleted_at`) pins `quiet_since`
+    so a recent conversation keeps the workspace awake for the full threshold.
+
+    `None` for both callables means the hypervisor module did not import (same
+    known-quiet convention as `probe_board_runs(None, None)`). Any exception
+    from either probe fails safe as `unknown`.
+    """
+    if live_turns is None and activity is None:
+        return signal(False, detail='hypervisor unavailable')
+    if live_turns is None:
+        return unknown('hypervisor live-turn probe missing')
+    try:
+        live = list(live_turns() or ())
+    except Exception as exc:                                    # noqa: BLE001
+        return unknown(f'hypervisor live-turn check failed: {exc.__class__.__name__}')
+    thread_count = None
+    latest_at = None
+    if activity is not None:
+        try:
+            summary = activity()
+        except Exception as exc:                                # noqa: BLE001
+            return unknown(f'hypervisor activity scan failed: {exc.__class__.__name__}')
+        if isinstance(summary, dict):
+            raw_count = summary.get('threads')
+            if not isinstance(raw_count, bool) and isinstance(raw_count, int):
+                thread_count = raw_count
+            raw_ts = summary.get('latest_at')
+            if not isinstance(raw_ts, bool) and isinstance(raw_ts, (int, float)):
+                latest_at = raw_ts
+        elif isinstance(summary, (list, tuple)):
+            thread_count = len(summary)
+            stamps = [_newest(r, 'updated_at', 'created_at', 'deleted_at')
+                      for r in summary if isinstance(r, dict)]
+            stamps = [s for s in stamps if s is not None]
+            latest_at = max(stamps) if stamps else None
+    plural = '' if len(live) == 1 else 's'
+    detail = f'{len(live)} live chat turn{plural}'
+    if thread_count is not None:
+        t_plural = '' if thread_count == 1 else 's'
+        detail += f' across {thread_count} thread{t_plural}'
+    return signal(bool(live), since=latest_at, detail=detail)
+
+
 def _newest(row, *keys):
     """The largest numeric timestamp among `keys`, or None when there is none."""
     best = None
@@ -311,7 +475,8 @@ def _newest(row, *keys):
 # --- assembling the answer ---------------------------------------------------
 
 def snapshot(*, list_tasks, list_runs, is_live, is_unattended=None,
-             exclude_peers=(), proc_files=None):
+             live_hypervisor_turns=None, hypervisor_activity=None,
+             http_activity=None, exclude_peers=(), proc_files=None):
     """Every signal, read once. Order is the order the reason quotes them in.
 
     `exclude_peers` should carry the address of whoever is asking — see
@@ -326,6 +491,8 @@ def snapshot(*, list_tasks, list_runs, is_live, is_unattended=None,
     return {
         'tasks': probe_tasks(list_tasks, is_unattended),
         'board_runs': probe_board_runs(list_runs, is_live),
+        'hypervisor': probe_hypervisor(live_hypervisor_turns,
+                                       hypervisor_activity),
         'terminals': probe_connections(
             (TTYD_PORT, SSH_PORT), label='terminal session',
             proc_files=proc_files),
@@ -337,7 +504,7 @@ def snapshot(*, list_tasks, list_runs, is_live, is_unattended=None,
         'dashboard': probe_connections(
             (DASHBOARD_PORT,), exclude_loopback=True,
             exclude_peers=exclude_peers, label='dashboard client',
-            proc_files=proc_files),
+            proc_files=proc_files, last_activity=http_activity),
     }
 
 
@@ -387,11 +554,17 @@ def decide(signals, *, idle_minutes=None, now=None, watching_since=None):
 
 
 def report(*, list_tasks, list_runs, is_live, is_unattended=None,
-           idle_minutes=None, now=None, exclude_peers=(), proc_files=None):
+           live_hypervisor_turns=None, hypervisor_activity=None,
+           http_activity=None, idle_minutes=None, now=None,
+           exclude_peers=(), proc_files=None):
     """`snapshot` + `decide` — what the endpoint serialises."""
     return decide(
         snapshot(list_tasks=list_tasks, list_runs=list_runs, is_live=is_live,
-                 is_unattended=is_unattended, exclude_peers=exclude_peers,
+                 is_unattended=is_unattended,
+                 live_hypervisor_turns=live_hypervisor_turns,
+                 hypervisor_activity=hypervisor_activity,
+                 http_activity=http_activity,
+                 exclude_peers=exclude_peers,
                  proc_files=proc_files),
         idle_minutes=idle_minutes, now=now)
 
