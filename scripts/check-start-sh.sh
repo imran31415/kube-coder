@@ -31,6 +31,7 @@ trap 'rm -rf "$tmp"' EXIT
 value_sets=(
   "chart defaults|"
   "codeServer+t3 disabled|--set codeServer.enabled=false --set t3.enabled=false"
+  "browser disabled|--set browser.enabled=false"
 )
 
 failed=0

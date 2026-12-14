@@ -61,6 +61,9 @@ REGCRED_SRC_NAMESPACE ?= $(NAMESPACE)
 
 # Docker image full name
 IMAGE := $(REGISTRY):$(IMAGE_NAME)-$(VERSION)
+# The lean `core` target of the same Dockerfile (#1038): dashboard, terminal
+# and agents, without the SDKs, code-server, T3 or the browser desktop.
+IMAGE_CORE := $(REGISTRY):$(IMAGE_NAME)-core-$(VERSION)
 
 # Default target
 .DEFAULT_GOAL := help
@@ -80,6 +83,16 @@ build: ## Build Docker image for amd64 architecture (loads into local Docker)
 	docker buildx build \
 		--platform $(PLATFORM) \
 		-t $(IMAGE) \
+		-f devlaptop/Dockerfile \
+		--load \
+		.
+
+build-core: ## Build the lean `core` image target (#1038) for amd64 (loads into local Docker)
+	@echo "Building $(IMAGE_CORE) (--target core) for $(PLATFORM)..."
+	docker buildx build \
+		--platform $(PLATFORM) \
+		--target core \
+		-t $(IMAGE_CORE) \
 		-f devlaptop/Dockerfile \
 		--load \
 		.
@@ -898,6 +911,12 @@ grafana-uninstall: ## Remove the standalone Grafana (dashboards stay with the co
 
 LOCAL_PROFILE     := kube-coder
 LOCAL_IMAGE       := kube-coder:local
+# Which devlaptop/Dockerfile target `make local-build` builds (#1038): `full`
+# (default — the image every deployed chart runs) or `core`, the lean one
+# without the SDKs, code-server, T3 and the browser desktop. start.sh turns
+# those services off on its own when their binaries are missing, so the same
+# values file works for either: `make local LOCAL_IMAGE_TARGET=core`.
+LOCAL_IMAGE_TARGET ?= full
 LOCAL_KEEPER_IMAGE := kube-coder-keeper:local
 LOCAL_VALUES      := deployments/local/values.yaml
 LOCAL_HOST        := kube-coder.local
@@ -987,11 +1006,11 @@ else
 	@echo "  make local-deploy KEEPER=1"
 endif
 
-local-build: ## Build the workspace image for your host arch directly into the local cluster
+local-build: ## Build the workspace image for your host arch directly inside minikube (LOCAL_IMAGE_TARGET=core for the lean image)
 ifeq ($(LOCAL_DRIVER),apple)
 	$(LOCAL_APPLE) build
 else
-	@echo "Building $(LOCAL_IMAGE) for linux/$(LOCAL_ARCH) inside minikube..."
+	@echo "Building $(LOCAL_IMAGE) ($(LOCAL_IMAGE_TARGET) target) for linux/$(LOCAL_ARCH) inside minikube..."
 	# Build INSIDE the minikube node rather than host `docker buildx ... --load`.
 	# On Docker Desktop the docker-container buildx driver reliably hangs the
 	# CLI *after* the image is written (the same post-build hang
@@ -999,7 +1018,9 @@ else
 	# `-o type=docker,dest=…` both wedge `make`. `minikube image build` uses the
 	# node's own builder: no host buildx, no hang, and no separate image-load
 	# copy (the image lands straight in the cluster). Honors .dockerignore.
-	minikube image build -t $(LOCAL_IMAGE) -f devlaptop/Dockerfile -p $(LOCAL_PROFILE) .
+	# `full` is the Dockerfile's last stage, so it needs no --build-opt.
+	minikube image build -t $(LOCAL_IMAGE) -f devlaptop/Dockerfile -p $(LOCAL_PROFILE) \
+		$(if $(filter-out full,$(LOCAL_IMAGE_TARGET)),--build-opt=target=$(LOCAL_IMAGE_TARGET),) .
 endif
 
 local-secret: ## Create the namespace + basic-auth secret (admin/admin) in the local cluster

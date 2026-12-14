@@ -178,8 +178,16 @@ class CreateTaskRecordsSessionIdTest(unittest.TestCase):
         self.assertEqual(on_disk['claude_session_id'], '')
 
     def test_other_assistants_record_no_claude_session_id(self):
-        with mock.patch.object(CTM, '_CLAUDE_SESSION_ID_SUPPORTED', True):
+        # Ante is offered only when its CLI resolves (#1038); pin it as
+        # installed, or create_task resolves the request back to claude.
+        real_which = server.shutil.which
+        with mock.patch.object(CTM, '_CLAUDE_SESSION_ID_SUPPORTED', True), \
+                mock.patch.object(server.shutil, 'which',
+                                  side_effect=lambda n, *a, **kw: (
+                                      '/usr/local/bin/ante' if n == 'ante'
+                                      else real_which(n, *a, **kw))):
             on_disk = self._created(assistant='ante')
+        self.assertEqual(on_disk['assistant'], 'ante')
         self.assertEqual(on_disk['claude_session_id'], '')
 
 

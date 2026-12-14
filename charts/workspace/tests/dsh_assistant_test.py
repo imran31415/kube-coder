@@ -85,10 +85,18 @@ class GatingTest(_GateBase):
     def test_absent_with_key_but_no_binary(self):
         # An older image that predates the install: the entry is simply not
         # listed, and nothing else changes.
-        out = self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, set())
+        out = self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, {'ante'})
         self.assertNotIn(DSH, _ids(out))
         self.assertIn('claude', _ids(out))
         self.assertIn('ante', _ids(out))
+
+    def test_core_image_lists_claude_alone(self):
+        # #1038: the lean `core` image ships Claude Code and no other agent
+        # CLI. Keys for the others must not conjure entries that cannot run.
+        out = self.listed({'DEEPSEEK_API_KEY': 'sk-x', 'OPENROUTER_API_KEY': 'sk-or',
+                           'OPENCODE_API_KEY': 'sk-oc'}, {'claude'})
+        self.assertEqual(_ids(out), ['claude'])
+        self.assertTrue(out[0]['default'])
 
     def test_absent_with_neither(self):
         # No binary => nothing to offer, not even a not-ready entry.
@@ -110,7 +118,7 @@ class GatingTest(_GateBase):
     def test_coexists_with_the_opencode_deepseek_entry(self):
         # Explicit non-goal of #639: the existing OpenCode→DeepSeek path must
         # keep working. One key enables both, and they are different entries.
-        out = _ids(self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, {'dsh'}))
+        out = _ids(self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, {'dsh', 'opencode'}))
         self.assertIn('opencode-deepseek', out)
         self.assertIn(DSH, out)
 
@@ -123,12 +131,18 @@ class GatingTest(_GateBase):
     def test_the_opencode_entry_needs_its_binary_to_appear_keyless(self):
         self.assertNotIn('opencode-deepseek', _ids(self.listed({}, set())))
 
-    def test_a_stored_key_lists_the_opencode_entry_without_the_binary(self):
-        # No regression for a workspace that already had it: the key alone
-        # keeps the entry exactly as before.
-        out = self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, set())
+    def test_a_key_lists_the_opencode_entry_ready_when_the_binary_is_there(self):
+        out = self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, {'opencode'})
         self.assertIn('opencode-deepseek', _ids(out))
         self.assertTrue(_entry(out, 'opencode-deepseek')['ready'])
+
+    def test_a_key_alone_does_not_list_the_opencode_entry(self):
+        # #1038: the lean `core` image ships no `opencode`, so a DeepSeek key
+        # there must not offer an entry that cannot launch. (Before #1038 a key
+        # alone listed it; every image then shipped `opencode`, so on the full
+        # image nothing changes.)
+        out = self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, set())
+        self.assertNotIn('opencode-deepseek', _ids(out))
 
     def test_carries_a_model_and_a_switcher_list(self):
         out = self.listed({'DEEPSEEK_API_KEY': 'sk-x'}, {'dsh'})
@@ -165,8 +179,9 @@ class SelfServiceKeyTest(_GateBase):
         self.assertIn(DSH, _ids(out))
 
     def test_stored_key_lists_the_opencode_deepseek_entry(self):
-        out = self.listed({}, set(), stored={'DEEPSEEK_API_KEY': 'sk-x'})
+        out = self.listed({}, {'opencode'}, stored={'DEEPSEEK_API_KEY': 'sk-x'})
         self.assertIn('opencode-deepseek', _ids(out))
+        self.assertTrue(_entry(out, 'opencode-deepseek')['ready'])
 
     def test_stored_key_still_needs_the_binary(self):
         out = self.listed({}, set(), stored={'DEEPSEEK_API_KEY': 'sk-x'})
@@ -183,10 +198,17 @@ class SelfServiceKeyTest(_GateBase):
             DSH)['ready'])
 
     def test_stored_openrouter_and_zen_keys_list_their_entries(self):
-        out = _ids(self.listed({}, set(), stored={
+        out = _ids(self.listed({}, {'opencode'}, stored={
             'OPENROUTER_API_KEY': 'sk-or', 'OPENCODE_API_KEY': 'sk-oc'}))
         self.assertIn('opencode-openrouter', out)
         self.assertIn('opencode-zen', out)
+
+    def test_openrouter_and_zen_keys_need_the_opencode_binary(self):
+        # #1038: on the core image (no `opencode`) the keys alone list nothing.
+        out = _ids(self.listed({}, set(), stored={
+            'OPENROUTER_API_KEY': 'sk-or', 'OPENCODE_API_KEY': 'sk-oc'}))
+        self.assertNotIn('opencode-openrouter', out)
+        self.assertNotIn('opencode-zen', out)
 
     def test_stored_key_overrides_the_pod_env(self):
         out = self.listed({'DEEPSEEK_API_KEY': 'sk-pod'}, {'dsh'},
