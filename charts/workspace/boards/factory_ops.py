@@ -177,6 +177,39 @@ def verify_item(srv, run_id, run, row):
     return 'exhausted', verification
 
 
+def resolve_default_base_ref(srv, workdir):
+    """Resolve an isolated run's omitted `base_ref` to the repo's default branch.
+
+    Branching off `HEAD` when `base_ref` is empty causes Board / Software
+    Factory runs to inherit whatever feature branch the shared checkout happens
+    to have checked out. Prefer `origin/HEAD` (refreshed best-effort) ->
+    `origin/main` / `origin/master` -> local `main` / `master`, falling back to
+    `''` (HEAD) when none exist or git is unavailable.
+    """
+    if not workdir or not srv.WorktreeManager.available():
+        return ''
+    try:
+        repo = srv.worktrees.resolve_repo(
+            workdir, home_root=srv.WorktreeManager.HOME_ROOT,
+            wt_root=srv.WorktreeManager.root())
+        return srv.worktrees.default_base_ref(repo, fetch=True)
+    except srv.worktrees.WorktreeError as e:
+        if e.code != 'outside_home':
+            srv.legacy_log(
+                'workspace',
+                f'[board-run] default base_ref lookup failed for {workdir}: {e}',
+                file=sys.stderr,
+            )
+        return ''
+    except Exception as e:
+        srv.legacy_log(
+            'workspace',
+            f'[board-run] default base_ref lookup failed for {workdir}: {e}',
+            file=sys.stderr,
+        )
+        return ''
+
+
 def deliver_pr(srv, run_id, run, row):
     """Push the isolated item branch and open/update a GitHub PR (#1031)."""
     RM = srv.BoardRunsManager
@@ -187,6 +220,12 @@ def deliver_pr(srv, run_id, run, row):
     draft = (run.get('deliver') == 'pr_draft')
     title, body = b_factory.build_pr_copy(
         row, board_cfg=cfg, verification=row.get('verification'))
+    # End the quiescent worker's interactive tmux session before publishing:
+    # `_publish_idle()` refuses to snapshot/push while a Build session is still
+    # open in the worktree (a running Build is never touched).
+    complete_fn = getattr(srv.ClaudeTaskManager, 'complete_for_publish', None)
+    if callable(complete_fn) and row.get('task_id'):
+        complete_fn(row['task_id'])
     try:
         raw_pr = srv.build_publisher().publish_factory_pr(
             row['task_id'], title=title, body=body, draft=draft,
