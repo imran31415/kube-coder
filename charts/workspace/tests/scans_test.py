@@ -130,6 +130,12 @@ class TargetTests(unittest.TestCase):
             self.assertTrue(scans.scannable_targets(apps)[0]['reachable'],
                             addr)
 
+    def test_a_target_carries_the_pid_holding_its_port(self):
+        """So a refusal can name the settings file to fix (#1019)."""
+        target = scans.scannable_targets([app(3000, 'web', comm='python3')])[0]
+        self.assertEqual(target['pid'], 1)
+        self.assertIsNone(scans.scannable_targets([app(3000, 'web')])[0]['pid'])
+
     def test_empty_and_malformed_input_yield_no_targets(self):
         self.assertEqual(scans.scannable_targets(None), [])
         self.assertEqual(scans.scannable_targets([{'status': 'running'}]), [])
@@ -205,6 +211,20 @@ class ValidateCreateTests(unittest.TestCase):
         body.setdefault('port', 3000)
         return scans.validate_create(body, self.TARGETS,
                                      connected_model='prov/model')
+
+    def test_scan_anyway_is_only_ever_an_explicit_true(self):
+        """#1019: anything but a JSON `true` leaves the host check on."""
+        self.assertFalse(self.create()[0]['scan_anyway'])
+        self.assertTrue(self.create(scan_anyway=True)[0]['scan_anyway'])
+        for value in ('true', 1, 'yes', None):
+            self.assertFalse(self.create(scan_anyway=value)[0]['scan_anyway'],
+                             value)
+
+    def test_the_owner_pid_comes_from_the_target_not_the_request(self):
+        spec, _ = scans.validate_create(
+            {'port': 3000, 'pid': 1}, [dict(self.TARGETS[0], pid=4242)],
+            connected_model='prov/model')
+        self.assertEqual(spec['pid'], 4242)
 
     def test_a_minimal_request_is_accepted_and_defaults_to_the_shallow_mode(self):
         spec, err = self.create()

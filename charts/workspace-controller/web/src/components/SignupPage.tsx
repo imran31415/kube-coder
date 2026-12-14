@@ -196,7 +196,7 @@ function accessCopy(access: AccessState): { title: string; line: string } {
       ? { title: 'It’s your turn', line: 'A seat is free. Create your workspace now.' }
       : { title: 'A workspace of your own', line: INTRO };
     case 'joinable': return { title: 'We’re at capacity', line: 'Join the waitlist and we’ll keep your place.' };
-    case 'waitlisted': return { title: `You’re #${access.position ?? '?'} in line`, line: 'We’ll keep your place. This page updates on its own.' };
+    case 'waitlisted': return { title: `You’re #${access.position ?? '?'} in line`, line: 'We’ll keep your place, but we won’t message you when a seat frees: come back here to check. This page updates on its own while it’s open.' };
     case 'full': return { title: 'We’re at capacity', line: 'No seats are free right now. Check back later.' };
     case 'too_new': return { title: 'Your GitHub account is too new', line: `You can sign up from ${fmtDay(access.availableOn)}.` };
     case 'blocked': return { title: 'Signup isn’t available for this account', line: 'This GitHub account can’t create a workspace.' };
@@ -214,8 +214,14 @@ function AccessAction({ me, busy, checking, uncertain, onCreate, onJoin, onCheck
       return <button class="btn start signup-primary" disabled={busy || uncertain} onClick={onCreate}>{busy ? 'Starting…' : 'Create workspace'}</button>;
     case 'joinable':
       return <button class="btn start signup-primary" disabled={busy} onClick={onJoin}>{busy ? 'Joining…' : 'Join the waitlist'}</button>;
-    case 'waitlisted': case 'full': case 'closed':
-      return <button class="btn" disabled={checking} onClick={onCheck}>{checking ? 'Checking…' : 'Check again'}</button>;
+    case 'waitlisted': case 'full':
+      return <CheckAgain checking={checking} onCheck={onCheck} />;
+    case 'closed':
+      // Invite-only: without a way to ask, the visitor has nowhere to go (#1024).
+      return <>
+        <CheckAgain checking={checking} onCheck={onCheck} />
+        {me.supportUrl && <SupportLink url={me.supportUrl} label="Ask for access" />}
+      </>;
     case 'blocked':
       return me.supportUrl ? <SupportLink url={me.supportUrl} /> : null;
     case 'too_new':
@@ -251,8 +257,12 @@ function ProblemNote({ problem, again, supportUrl }: { problem: SignupProblem; a
   </div>;
 }
 
-function SupportLink({ url }: { url: string }) {
-  return <a class="btn" href={url} target="_blank" rel="noreferrer">Contact support</a>;
+function CheckAgain({ checking, onCheck }: { checking: boolean; onCheck: () => void }) {
+  return <button class="btn" disabled={checking} onClick={onCheck}>{checking ? 'Checking…' : 'Check again'}</button>;
+}
+
+function SupportLink({ url, label = 'Contact support' }: { url: string; label?: string }) {
+  return <a class="btn" href={url} target="_blank" rel="noreferrer">{label}</a>;
 }
 
 function CopyRef({ id }: { id: string }) {

@@ -408,7 +408,8 @@ signup:
   waitlist:
     enabled: false
     maxEntries: 2000        # 1-5000
-  # Shown on the "blocked" and failed-setup screens when set (https:// only).
+  # Shown on the "blocked", invite-only ("Ask for access") and failed-setup
+  # screens when set (https:// only).
   supportUrl: ""
   # Settings for every workspace this Dex pipeline creates (signup and Dex admin
   # creation). kaniko is the default and the recommended mode for public

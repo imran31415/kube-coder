@@ -107,6 +107,22 @@ def new_scan_id():
     return 'scn_' + uuid.uuid4().hex[:12]
 
 
+class Refusal(str):
+    """A start refusal: the sentence the user reads, plus what a page needs
+    to offer the fix beside it.
+
+    A `str`, so every caller that logs or shows the refusal is unchanged;
+    `code` is stable for clients to branch on (`host_refused`, #1019) and
+    `details` travels into the API response beside `error`.
+    """
+
+    def __new__(cls, message, code='', details=None):
+        obj = super().__new__(cls, message)
+        obj.code = code
+        obj.details = dict(details or {})
+        return obj
+
+
 def valid_scan_id(scan_id):
     """Gate before any path is built from a caller-supplied id."""
     return bool(_SCAN_ID_RE.match(scan_id or ''))
@@ -197,6 +213,12 @@ def validate_create(body, targets, *, connected_model=''):
         'model': model,
         'budget_usd': budget,
         'instruction': instruction,
+        # "Scan anyway" after the app was found turning the scanner away
+        # (#1019): the user has read the warning and chosen to go ahead.
+        'scan_anyway': body.get('scan_anyway') is True,
+        # The process holding the port, so a refusal can name the file to
+        # fix. Never stored on the scan record.
+        'pid': target.get('pid'),
     }, None
 
 
@@ -301,6 +323,7 @@ def scannable_targets(apps, internal_ports=(), *, reaches_loopback=False):
             'addr': addr,
             'reachable': reachable,
             'reason': '' if reachable else UNREACHABLE_REASON,
+            'pid': (app.get('owner') or {}).get('pid'),
         }
         ranked.append(((KIND_RANK.get(kind, len(KIND_RANK)), not pinned, port),
                        target))
@@ -905,10 +928,15 @@ class ScansManager:
             return None, detail
 
         try:
-            target_url = backend.resolve_target(spec['port'])
+            target_url = backend.resolve_target(
+                spec['port'], check_host=not spec.get('scan_anyway'),
+                owner_pid=spec.get('pid'))
         except Exception as e:
             cls._log(f'start refused for port {spec["port"]}: {e}')
-            return None, str(e)
+            code = getattr(e, 'code', '') or ''
+            details = e.details() if callable(getattr(e, 'details', None)) \
+                else None
+            return None, Refusal(str(e), code, details)
 
         # Only now, once nothing before the spawn can fail without a record:
         # a directory with no record in it is invisible to `_prune`, so every

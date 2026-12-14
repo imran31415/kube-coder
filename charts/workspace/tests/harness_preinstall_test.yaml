@@ -1,0 +1,44 @@
+suite: On-demand harness preinstall wiring (#1039)
+# assistant.harnesses.preinstall -> KC_PREINSTALL_HARNESSES, which start.sh
+# hands to `harness_install.py install --from-env` in the background.
+templates:
+  - templates/deployment.yaml
+  - templates/workspace-entrypoint-configmap.yaml
+  # deployment.yaml checksums the configmaps it mounts, so they have to render
+  # alongside it.
+  - templates/claude-configmap.yaml
+  - templates/terminal-entry-configmap.yaml
+  - templates/assistant-secret.yaml
+  - templates/ssh-server-configmap.yaml
+values:
+  - test-values.yaml
+tests:
+  - it: emits no preinstall env at the chart defaults
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KC_PREINSTALL_HARNESSES
+          any: true
+
+  - it: comma-joins the preinstall list into KC_PREINSTALL_HARNESSES
+    template: templates/deployment.yaml
+    set:
+      assistant.harnesses.preinstall: [claude, codex]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KC_PREINSTALL_HARNESSES
+            value: "claude,codex"
+
+  - it: puts the PVC shim dir on PATH and runs the preinstall in the background
+    template: templates/workspace-entrypoint-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'export PATH="/home/dev/\.local/harnesses/bin:\$PATH"'
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: 'nohup python3 /opt/browser-src/harness_install\.py install --from-env'

@@ -125,8 +125,17 @@ describe('who gets in', () => {
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Signup is invite-only right now');
     expect(screen.queryByText('Create workspace')).toBeNull();
     expect(screen.queryByText(/administrator/)).toBeNull();
+    // No support link configured: nothing to ask with.
+    expect(screen.queryByText('Ask for access')).toBeNull();
     fireEvent.click(screen.getByText('Check again'));
     await waitFor(() => expect(calls('me')).toBe(2));
+  });
+
+  it('an invite-only visitor can ask for access when a support link is set', async () => {
+    request.mockResolvedValue(denied('closed', { supportUrl: 'https://help.example/access' }));
+    render(<SignupPage />);
+    expect(await screen.findByText('Ask for access')).toHaveAttribute('href', 'https://help.example/access');
+    expect(screen.getByText('Check again')).toBeInTheDocument();
   });
 
   it('joins the waitlist once, however often it is clicked', async () => {
@@ -142,6 +151,8 @@ describe('who gets in', () => {
     await act(async () => answer({ access: { state: 'waitlisted', position: 3 } }));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('You’re #3 in line');
     expect(screen.getByText(/This page updates on its own/)).toBeInTheDocument();
+    // Nothing is sent when a seat frees, so the page says to come back.
+    expect(screen.getByText(/won’t message you .* come back here/)).toBeInTheDocument();
   });
 
   it('a join that finds a free seat goes straight to Create', async () => {
