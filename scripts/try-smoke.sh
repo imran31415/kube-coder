@@ -75,7 +75,7 @@ task="$(edge_curl -X POST http://edge:8080/api/claude/tasks \
   -d '{"prompt":"try-smoke: no-op","workdir":"/home/dev"}')" || fail "POST /api/claude/tasks failed"
 task_id="$(printf '%s' "$task" | sed -n 's/.*"task_id": *"\([^"]*\)".*/\1/p')"
 session="$(printf '%s' "$task" | sed -n 's/.*"tmux_session": *"\([^"]*\)".*/\1/p')"
-[ -n "$task_id" ] && [ -n "$session" ] || fail "task create response missing task_id/tmux_session: $task"
+{ [ -n "$task_id" ] && [ -n "$session" ]; } || fail "task create response missing task_id/tmux_session: $task"
 in_ws tmux has-session -t "$session" 2>/dev/null || fail "tmux session $session was not created"
 edge_curl -X DELETE "http://edge:8080/api/claude/tasks/$task_id" -o /dev/null || fail "DELETE task $task_id failed"
 ok "Task API created tmux session $session (then killed it)"

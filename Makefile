@@ -1073,3 +1073,28 @@ ifeq ($(LOCAL_DRIVER),apple)
 else
 	@if [ "$(DELETE)" = "1" ]; then echo "Deleting minikube profile $(LOCAL_PROFILE)..."; minikube delete -p $(LOCAL_PROFILE); else echo "Cluster kept. Run 'make local-down DELETE=1' to delete the minikube profile."; fi
 endif
+
+# =============================================================================
+# Try in Docker (#1040) — no Kubernetes, minikube or Helm on the host
+# =============================================================================
+# docker-compose.yml at the repo root; guide: docs/try-in-docker.md.
+.PHONY: try try-down try-logs try-shell try-smoke
+
+try: ## Try kube-coder in Docker: docker compose up, dashboard on http://127.0.0.1:6080 (KC_PORT)
+	docker compose up -d --build --wait --wait-timeout 1800
+	@echo ""
+	@echo "kube-coder is up: http://127.0.0.1:$${KC_PORT:-6080}"
+	@echo "  logs:  make try-logs     shell: make try-shell     stop: make try-down"
+
+try-down: ## Stop Try in Docker (add DELETE=1 to also delete the /home/dev volume)
+	docker compose down $(if $(filter 1,$(DELETE)),--volumes,)
+	@if [ "$(DELETE)" != "1" ]; then echo "Volumes kept. 'make try-down DELETE=1' also deletes /home/dev (repos, memory, tasks)."; fi
+
+try-logs: ## Follow the Try in Docker workspace logs
+	docker compose logs -f workspace
+
+try-shell: ## Open a shell in the Try in Docker workspace (as the pod user)
+	docker compose exec workspace bash -l
+
+try-smoke: ## Smoke-test Try in Docker end to end (own project + port; tears itself down)
+	./scripts/try-smoke.sh
