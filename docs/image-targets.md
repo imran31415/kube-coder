@@ -21,7 +21,7 @@ Helm chart keeps getting the full image without changing anything.
 | JDK 17, Go, build-essential, pkg-config, mysql-client | ~0.8 GB | Not available in the terminal. `pip`/`npm` installs that need a C compiler fail. |
 | Docker CLI + compose, kubectl | ~0.2 GB | `docker`/`kubectl` are not on PATH. Features that shell out to them don't work on core: scheduled tasks (`CronManager`) and page watches (`PageWatchManager`) create CronJobs with `kubectl`, and security scans need `docker`. Scans are off by default (`strix.enabled`); the app-preview container lookup already skips itself when `docker` is missing. |
 
-The sizes above are layer sizes from a local build; see *Measured* below.
+The sizes above are approximate layer sizes from a local build; see *Measured* below.
 
 ## How the dashboard degrades
 
@@ -91,4 +91,26 @@ SDK, agent or desktop layers beneath them.
 
 ## Measured
 
-MEASURED_PLACEHOLDER
+Local `docker buildx build --platform linux/amd64` of this Dockerfile,
+2026-12-14, uncompressed `docker image inspect` size:
+
+| Image | Size | Notes |
+|-------|------|-------|
+| `full` (no `--target`) | 7,646 MB | Agent-CLI contract (`cli_contract.py`) passes for all five CLIs. |
+| `core` (`--target core`) | 1,385 MB | **18% of full** (82% smaller). |
+
+Where full's extra ~6.3 GB goes, from `docker history`: dsh + Node 22 ~1.1 GB,
+OpenCode ~0.8 GB, Codex ~0.6 GB, agy ~0.3 GB, Ante ~0.1 GB, plus code-server,
+the JDK/Go/C toolchain, Firefox and its GTK deps, T3, and the Docker
+CLI/kubectl.
+
+Core boot, from `scripts/image-profile-smoke.sh`: `server.py` answered
+`/health` 0.97–1.5 s after launch, with `vscode` and `browser` reported
+`disabled`. The rendered start.sh probe, run inside each image: on core it
+exports `CODE_SERVER_ENABLED`, `BROWSER_ENABLED` and `T3_ENABLED` as `false`
+and logs one line each; on full it leaves all three unset. On core,
+`/api/mode` reports all three apps off, and with `OPENROUTER_API_KEY` and
+`DEEPSEEK_API_KEY` set the assistant list is `['claude']`.
+
+Not measured here: a whole pod booting on core in a real cluster (start.sh
+end to end, under Kubernetes), and compressed registry pull sizes.
