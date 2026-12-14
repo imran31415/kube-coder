@@ -46,21 +46,44 @@ render() {
     --show-only "templates/$1" >"$rendered"
   mkdir -p "$stage/$2"
   # Every `  <key>: |` (or `|-`) under data: becomes one file; its body is the
-  # block's lines with the 4-space indent removed, up to the next key.
+  # block's lines with the 4-space indent removed, up to the next key. Blank
+  # lines are buffered until another indented content line arrives (YAML `|`
+  # clip / `|-` strip chomping), so trailing blank lines emitted by newer helm
+  # versions do not leak into the rendered files.
   awk -v dir="$stage/$2" '
-    /^data:/ { indata = 1; next }
+    function finish() {
+      if (file != "") {
+        if (has_content && !strip) printf "\n" > file
+        close(file)
+        file = ""
+      }
+      blanks = 0
+      has_content = 0
+      strip = 0
+    }
+    /^data:/ { finish(); indata = 1; next }
+    /^---/ { finish(); indata = 0; next }
     indata && /^  [A-Za-z0-9_.-]+: *\|-? *$/ {
-      if (file != "") close(file)
+      finish()
       key = $1; sub(/:$/, "", key)
+      strip = ($0 ~ /\|- *$/)
       file = dir "/" key
       printf "" > file
       next
     }
     indata && file != "" {
-      if ($0 ~ /^    /) { print substr($0, 5) > file; next }
-      if ($0 ~ /^[[:space:]]*$/) { print "" > file; next }
-      close(file); file = ""
+      if ($0 ~ /^    ./) {
+        if (has_content) printf "\n" > file
+        for (i = 0; i < blanks; i++) printf "\n" > file
+        blanks = 0
+        printf "%s", substr($0, 5) > file
+        has_content = 1
+        next
+      }
+      if ($0 ~ /^[[:space:]]*$/) { blanks++; next }
+      finish()
     }
+    END { finish() }
   ' "$rendered"
   if [ -z "$(ls -A "$stage/$2")" ]; then
     echo "render: no data keys extracted from templates/$1" >&2

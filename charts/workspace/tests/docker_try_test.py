@@ -96,6 +96,24 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(os.path.exists(stale))
 
+    def test_trailing_blank_lines_from_helm_are_clipped(self):
+        # Newer helm versions (e.g. Helm 4 on ubuntu-latest) append trailing
+        # blank lines to `helm template` output; YAML `|` clip chomping must
+        # keep internal blank lines and drop trailing ones.
+        real_helm = shutil.which('helm')
+        shim_dir = os.path.join(self.tmp, 'bin')
+        os.makedirs(shim_dir, exist_ok=True)
+        shim = os.path.join(shim_dir, 'helm')
+        with open(shim, 'w', encoding='utf-8') as f:
+            f.write(f'#!/bin/sh\n"{real_helm}" "$@"\nrc=$?\nprintf "\\n\\n\\n"\nexit $rc\n')
+        os.chmod(shim, 0o755)
+        proc, out = self.render(PATH=f'{shim_dir}:{os.environ.get("PATH", "")}')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(read(os.path.join(out, 'browser-html/index.html')),
+                         read(os.path.join(CHART, 'index.html')))
+        self.assertEqual(read(os.path.join(out, 'claude-config/CLAUDE.md')),
+                         read(os.path.join(CHART, 'claude-md.txt')))
+
     def test_rejects_bad_flag(self):
         proc, _ = self.render(KC_BROWSER='yes')
         self.assertEqual(proc.returncode, 2)
