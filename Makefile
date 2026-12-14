@@ -909,7 +909,18 @@ grafana-uninstall: ## Remove the standalone Grafana (dashboards stay with the co
 #   make local-info      # print the /etc/hosts line, URL, and credentials
 #   make local-down      # remove the workspace (DELETE=1 also deletes the cluster)
 
-LOCAL_PROFILE     := kube-coder
+LOCAL_DRIVER ?= minikube
+ifeq ($(filter $(LOCAL_DRIVER),minikube apple),)
+$(error LOCAL_DRIVER must be 'minikube' or 'apple' (got '$(LOCAL_DRIVER)'))
+endif
+# Cluster name == kubectl context name. The apple driver gets its own default
+# so it never collides with (or is fooled by) a minikube `kube-coder` context
+# on the same Mac. Override with LOCAL_PROFILE=<name>, on every local-* target.
+ifeq ($(LOCAL_DRIVER),apple)
+LOCAL_PROFILE     ?= kube-coder-apple
+else
+LOCAL_PROFILE     ?= kube-coder
+endif
 LOCAL_IMAGE       := kube-coder:local
 # Which devlaptop/Dockerfile target `make local-build` builds (#1038): `full`
 # (default — the image every deployed chart runs) or `core`, the lean one
@@ -933,13 +944,11 @@ LOCAL_ARCH        := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 LOCAL_KUBECTL     := kubectl --context $(LOCAL_PROFILE)
 LOCAL_HELM        := helm --kube-context $(LOCAL_PROFILE)
 
-LOCAL_DRIVER ?= minikube
-ifeq ($(filter $(LOCAL_DRIVER),minikube apple),)
-$(error LOCAL_DRIVER must be 'minikube' or 'apple' (got '$(LOCAL_DRIVER)'))
-endif
 # The apple backend's steps, with the settings they share with this file.
 LOCAL_APPLE = LOCAL_PROFILE=$(LOCAL_PROFILE) LOCAL_IMAGE=$(LOCAL_IMAGE) \
-	LOCAL_KEEPER_IMAGE=$(LOCAL_KEEPER_IMAGE) LOCAL_CNI=$(LOCAL_CNI) \
+	LOCAL_KEEPER_IMAGE=$(LOCAL_KEEPER_IMAGE) LOCAL_IMAGE_TARGET=$(LOCAL_IMAGE_TARGET) LOCAL_CNI=$(LOCAL_CNI) \
+	LOCAL_CPUS=$(LOCAL_CPUS) LOCAL_MEMORY=$(LOCAL_MEMORY) \
+	LOCAL_BUILD_CPUS=$(LOCAL_BUILD_CPUS) LOCAL_BUILD_MEMORY=$(LOCAL_BUILD_MEMORY) \
 	bash scripts/local-apple.sh
 # Pull policy. minikube: the image is loaded into the node and never pulled,
 # so the values file's IfNotPresent (and Never for the keeper) is right.
@@ -1058,7 +1067,7 @@ local-info: ## Print local access details (/etc/hosts line, URL, credentials)
 	@echo "1. Map the host once (needs sudo):"
 	@echo "     echo '127.0.0.1  $(LOCAL_HOST)' | sudo tee -a /etc/hosts"
 	@echo "2. Forward the ingress (keep this running in a terminal):"
-	@echo "     make local-forward"
+	@echo "     make local-forward$(if $(filter apple,$(LOCAL_DRIVER)), LOCAL_DRIVER=apple,)$(if $(filter command line,$(origin LOCAL_PROFILE)), LOCAL_PROFILE=$(LOCAL_PROFILE),)"
 	@echo "3. Open:        http://$(LOCAL_HOST):8080/"
 	@echo "4. Basic auth:  $(LOCAL_AUTH_USER) / $(LOCAL_AUTH_PASS)"
 	@echo ""
