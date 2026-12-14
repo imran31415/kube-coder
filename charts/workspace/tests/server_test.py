@@ -311,6 +311,21 @@ class AssistantSelectionTests(unittest.TestCase):
         # WORKSPACE_DEFAULT_ASSISTANT (fixed at import from KC_DEFAULT_ASSISTANT).
         # Snapshot it so tests can patch the workspace default and restore.
         self._saved_default = task_manager.WORKSPACE_DEFAULT_ASSISTANT
+        # These tests describe the FULL image, which ships every agent CLI.
+        # Since #1038 Ante and the OpenCode entries are listed only when their
+        # CLI resolves (the lean `core` image ships Claude Code alone), so
+        # pin `ante` and `opencode` as installed: a CI runner has neither, and
+        # a workspace pod has both. The core-image gating has its own tests in
+        # tests/dsh_assistant_test.py. Tests that patch `which` themselves
+        # still win, since their patch is applied on top of this one.
+        real_which = server.shutil.which
+        full_image = mock.patch.object(
+            server.shutil, 'which',
+            side_effect=lambda name, *a, **kw: ('/usr/local/bin/' + name
+                                                if name in ('ante', 'opencode')
+                                                else real_which(name, *a, **kw)))
+        full_image.start()
+        self.addCleanup(full_image.stop)
 
     def tearDown(self):
         server.ClaudeTaskManager.TASKS_DIR = self._orig_tasks_dir

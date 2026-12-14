@@ -463,6 +463,31 @@ jobs:
         # every flag extracted from the runtime argv builders in --help.
         run: docker run --rm --entrypoint python3 kube-coder:ci-test /opt/browser-src/cli_contract.py
 
+      - name: Build lean core image target (#1038)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: devlaptop/Dockerfile
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: kube-coder:ci-core
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          # core-base is the shared lower half of the runtime build above, so
+          # this is mostly cache hits: it re-checks that the target still
+          # resolves and that nothing heavy crept back into it.
+          target: core
+
+      - name: Smoke-test the core image (contents, boot, size)
+        # Asserts core keeps the dashboard/terminal/Claude Code tools and
+        # drops the other agent CLIs, SDKs, code-server, T3 and browser
+        # desktop; that server.py answers /health within 5s with vscode and
+        # browser 'disabled'; and prints the core vs runtime size. (The agent
+        # CLI contract above stays on runtime: it needs every supported CLI,
+        # and core ships only Claude Code.)
+        run: bash scripts/image-profile-smoke.sh kube-coder:ci-core kube-coder:ci-test
+
       - name: Build provisioner image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:

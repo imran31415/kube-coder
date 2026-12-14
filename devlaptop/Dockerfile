@@ -9,17 +9,19 @@
 #   app-src            the workspace's own files (dashboard dist + the Python
 #                      backend), gathered once and copied into both targets.
 #   core-base          the lean workspace: Ubuntu, Node 20, Python, git/gh,
-#                      tmux, ttyd, the agent CLIs, the MCP/memory deps, and
+#                      tmux, ttyd, Claude Code, the MCP/memory deps, and
 #                      small shell tools (curl, jq, ripwire, herdr).
 #   full-base          core-base plus the heavy toolchains and desktop: the
 #                      language SDKs (JDK 17, Go, build-essential,
-#                      mysql-client), the Docker CLI + compose, kubectl,
-#                      code-server, T3 Code, and Firefox with Xvfb/noVNC.
+#                      mysql-client), the other agent CLIs (OpenCode, Codex,
+#                      dsh, agy, Ante, LibreFang), the Docker CLI + compose,
+#                      kubectl, code-server, T3 Code, and Firefox with
+#                      Xvfb/noVNC.
 #
 # Image targets (#1038):
 #   core     `docker build --target core` (or `make build-core`). Dashboard,
-#            terminal and agents, without code-server, T3 or the browser
-#            desktop. start.sh notices which binaries are missing and turns
+#            terminal and Claude Code, without the other agents, the SDKs,
+#            code-server, T3 or the browser desktop. start.sh notices which binaries are missing and turns
 #            those services off, so the dashboard hides their tabs instead of
 #            linking to dead ports. See docs/image-targets.md.
 #   runtime  everything. Kept under its historical name because CI and older
@@ -144,6 +146,201 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 ARG CLAUDE_CODE_VERSION=2.1.325
 RUN retry npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
+# Install ttyd for mobile-friendly terminal access.
+# Pinned to a known-good version so transient 502s from GitHub's release CDN
+# don't break the build (we hit them repeatedly while bumping to v1.7.1).
+# To bump: update TTYD_VERSION, rebuild image.
+# SUPPLY-CHAIN (finding 7, resolved): the v1.7.7 release publishes a SHA256SUMS
+# asset covering every per-arch binary, so we download the binary to a temp file,
+# fetch SHA256SUMS, and `sha256sum -c` the matching `ttyd.<arch>` line before
+# installing it — fail-closed on mismatch. (SHA256SUMS uses the standard
+# `<hash>  ttyd.<arch>` format, so we verify from a cwd holding the renamed-back
+# file.)
+# renovate: datasource=github-releases depName=tsl0922/ttyd
+ARG TTYD_VERSION=1.7.7
+RUN apt-get update && apt-get install -y wget \
+    && ARCH=$(dpkg --print-architecture) \
+    && if [ "$ARCH" = "amd64" ]; then TTYD_ARCH="x86_64"; elif [ "$ARCH" = "arm64" ]; then TTYD_ARCH="aarch64"; else TTYD_ARCH="$ARCH"; fi \
+    && BASE="https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}" \
+    && wget --tries=5 --waitretry=10 --retry-connrefused \
+       --retry-on-http-error=429,500,502,503,504 \
+       -O "/tmp/ttyd.${TTYD_ARCH}" "${BASE}/ttyd.${TTYD_ARCH}" \
+    && wget --tries=5 --waitretry=10 --retry-connrefused \
+       --retry-on-http-error=429,500,502,503,504 \
+       -O /tmp/ttyd.SHA256SUMS "${BASE}/SHA256SUMS" \
+    && (cd /tmp && grep " ttyd.${TTYD_ARCH}$" ttyd.SHA256SUMS | sha256sum -c -) \
+    && install -m 0755 "/tmp/ttyd.${TTYD_ARCH}" /usr/local/bin/ttyd \
+    && rm -f "/tmp/ttyd.${TTYD_ARCH}" /tmp/ttyd.SHA256SUMS \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install ripwire — a deterministic code map for the agents in this workspace.
+#
+# Why it is baked in rather than left to the agent: its whole value is being
+# reached for BEFORE reading files, and a tool an agent has to install first is
+# a tool it grep-and-reads around instead. It is one static binary with no
+# runtime deps, so the cost here is disk, not surface.
+#
+# The release tarball also ships `skills/` and `hooks/`; only the binary is
+# taken. Workspace-level skills are the operator's business, and the ONE skill
+# this repo wants — scoping a PR — lives in .claude/skills/kc-scope-pr, version
+# controlled with the repo it describes.
+#
+# renovate: datasource=github-releases depName=redhat-et/ripwire
+ARG RIPWIRE_VERSION=v0.6.10
+# Checksum-verified against the vendor-published .sha256, same posture as
+# docker-compose and kubectl above. The published .sha256 names the asset, so
+# only the digest is taken from it and re-paired with the local path.
+RUN ARCH=$(dpkg --print-architecture) \
+    && if [ "$ARCH" = "amd64" ]; then RW_ARCH="x64"; elif [ "$ARCH" = "arm64" ]; then RW_ARCH="arm64"; else echo "ripwire: unsupported arch $ARCH" >&2; exit 1; fi \
+    && RW_NUM="${RIPWIRE_VERSION#v}" \
+    && RW_ASSET="ripwire-${RW_NUM}-linux-${RW_ARCH}.tar.gz" \
+    && RW_BASE="https://github.com/redhat-et/ripwire/releases/download/${RIPWIRE_VERSION}" \
+    && curl -fsSL "${RW_BASE}/${RW_ASSET}" -o "/tmp/${RW_ASSET}" \
+    && curl -fsSL "${RW_BASE}/${RW_ASSET}.sha256" -o /tmp/ripwire.sha256 \
+    && echo "$(cut -d' ' -f1 /tmp/ripwire.sha256)  /tmp/${RW_ASSET}" | sha256sum -c - \
+    && tar -xzf "/tmp/${RW_ASSET}" -C /tmp \
+    && install -m 0755 "/tmp/ripwire-${RW_NUM}-linux-${RW_ARCH}/ripwire" /usr/local/bin/ripwire \
+    && rm -rf "/tmp/${RW_ASSET}" /tmp/ripwire.sha256 "/tmp/ripwire-${RW_NUM}-linux-${RW_ARCH}" \
+    && ripwire --version
+
+# Install herdr — a terminal multiplexer for coding agents (Apache-2.0,
+# https://herdr.dev), so a user can run it in the workspace terminal from the
+# web dashboard, the mobile app and the desktop app alike: all three open the
+# same pod terminal, so shipping the binary here reaches them with no client
+# change (#834). It is a single static binary with no runtime deps, and it only
+# runs when a user types `herdr` — nothing starts it at boot. Its config and
+# session state live on the PVC; start.sh links the ephemeral /home/ubuntu
+# copies onto /home/dev so they survive a pod restart.
+#
+# The release ships bare per-arch binaries and no checksum file, so — like
+# code-server above — the per-arch SHA-256 is pinned from GitHub's release API
+# (`assets[].digest`) and the download is `sha256sum -c`'d before install. The
+# digests are arch-specific and must move with HERDR_VERSION: Renovate's
+# postUpgradeTask runs scripts/renovate/herdr-sha.mjs to re-pin them; run it by
+# hand after a manual bump. `herdr update` cannot replace a root-owned binary,
+# so the version a workspace runs is the one pinned here.
+# renovate: datasource=github-releases depName=herdrdev/herdr
+ARG HERDR_VERSION=v0.9.5
+ARG HERDR_SHA256_AMD64=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+ARG HERDR_SHA256_ARM64=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
+RUN ARCH=$(dpkg --print-architecture) \
+    && case "$ARCH" in \
+         amd64) HERDR_ARCH=x86_64;  HERDR_SHA256="$HERDR_SHA256_AMD64" ;; \
+         arm64) HERDR_ARCH=aarch64; HERDR_SHA256="$HERDR_SHA256_ARM64" ;; \
+         *) echo "FATAL: no pinned herdr sha256 for arch $ARCH" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL "https://github.com/herdrdev/herdr/releases/download/${HERDR_VERSION}/herdr-linux-${HERDR_ARCH}" -o /tmp/herdr \
+    && echo "${HERDR_SHA256}  /tmp/herdr" | sha256sum -c - \
+    && install -m 0755 /tmp/herdr /usr/local/bin/herdr \
+    && rm -f /tmp/herdr \
+    && herdr --version | grep -qx "herdr ${HERDR_VERSION#v}" \
+    && herdr --version
+
+# Install GitHub CLI
+RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
+    && apt-get update \
+    && apt-get install -y gh \
+    && rm -rf /var/lib/apt/lists/*
+
+# sqlite-vec loadable extension — enables vector search inside SQLite for the
+# persistent-memory subsystem (Phase 2 activates this). Shipped as a single
+# .so so the dashboard + MCP memory server can `conn.load_extension('vec0')`.
+# SUPPLY-CHAIN (finding 7, resolved): the release publishes a checksums.txt
+# covering every asset, so we stop streaming `curl | tar` and instead download
+# the tarball to a temp file, look up its sha256 in checksums.txt, `sha256sum -c`
+# it (fail-closed on mismatch), then extract. NB: sqlite-vec's checksums.txt uses
+# a *reversed* `<filename> <hash>` layout (not the standard `<hash>  <filename>`),
+# so we grep the asset line and take the second field.
+# renovate: datasource=github-releases depName=asg017/sqlite-vec
+ARG SQLITE_VEC_VERSION=0.1.9
+RUN ARCH=$(dpkg --print-architecture) \
+ && case "$ARCH" in amd64) VEC_ARCH=x86_64 ;; arm64) VEC_ARCH=aarch64 ;; *) VEC_ARCH=$ARCH ;; esac \
+ && mkdir -p /usr/local/lib/sqlite-vec \
+ && BASE="https://github.com/asg017/sqlite-vec/releases/download/v${SQLITE_VEC_VERSION}" \
+ && ASSET="sqlite-vec-${SQLITE_VEC_VERSION}-loadable-linux-${VEC_ARCH}.tar.gz" \
+ && curl -fsSL "${BASE}/${ASSET}" -o /tmp/sqlite-vec.tar.gz \
+ && curl -fsSL "${BASE}/checksums.txt" -o /tmp/sqlite-vec.checksums \
+ && EXPECTED=$(grep "^${ASSET} " /tmp/sqlite-vec.checksums | awk '{print $2}') \
+ && test -n "$EXPECTED" \
+ && echo "${EXPECTED}  /tmp/sqlite-vec.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/sqlite-vec.tar.gz -C /usr/local/lib/sqlite-vec/ \
+ && rm -f /tmp/sqlite-vec.tar.gz /tmp/sqlite-vec.checksums \
+ && ln -sf /usr/local/lib/sqlite-vec/vec0.so /usr/local/lib/vec0.so
+
+# Python deps for memory-system embeddings (Voyage AI / OpenAI) and HTTP
+# retries. Installed eagerly so Phase 2 activation needs only a value flip.
+# --break-system-packages is required on Ubuntu 24.04 (PEP 668).
+# Pins live in devlaptop/requirements.txt (single source of truth: the image
+# installs from it and CI pip-audits it). Build context is the repo root.
+COPY devlaptop/requirements.txt /tmp/requirements.txt
+RUN pip3 install --break-system-packages --no-cache-dir -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt
+
+# Non-root dev user
+RUN useradd -m -s /bin/bash dev && echo "dev ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# Also give the base image's ubuntu user passwordless sudo
+RUN echo "ubuntu ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# Ensure shell always starts in /home/dev. Appending keeps the skel-copied
+# .bashrc owned by dev.
+RUN echo 'cd /home/dev' >> /home/dev/.bashrc
+
+# ── app-src: the workspace's own files ─────────────────────────────────────
+# Kept out of core-base/full-base on purpose: these change on nearly every PR,
+# and a COPY inside a base stage would invalidate every heavy layer after it.
+# Both targets take the result with two COPY lines at the very end. The files
+# are architecture-independent, so this stage runs on the build platform.
+FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS app-src
+
+# Next-generation dashboard SPA (Vite + Preact). Built in the
+# dashboard-builder stage above; server.py serves it at /next during the
+# migration and at / once Phase 6 cuts over.
+COPY --from=dashboard-builder /web/dist /opt/dashboard-dist
+
+# ── Workspace Python backend (server.py + memory/skills/adapters/gateway) ──
+# Baked into the image at /opt/browser-src. This used to be embedded in the
+# browser-config ConfigMap via {{ .Files.Get }}, but the sources (~1 MB) outgrew
+# BOTH the 1 MiB ConfigMap object limit AND the 1 MiB Helm-release-Secret limit,
+# which silently blocked every workspace `helm upgrade` (issue #430). start.sh
+# seeds /tmp/browser + /home/dev/.claude-memory from here at boot. Consequence:
+# backend changes now ship via an image rebuild (a release), not a config-only
+# helm upgrade — every release already rebuilds the image, so this is fine.
+COPY charts/workspace/*.py /opt/browser-src/
+COPY charts/workspace/memory /opt/browser-src/memory
+COPY charts/workspace/skills /opt/browser-src/skills
+COPY charts/workspace/adapters /opt/browser-src/adapters
+# `*.py` above is top-level only, so every PACKAGE needs its own COPY. Missing
+# one fails quietly rather than loudly: server.py guards these imports so a
+# broken install degrades one surface instead of taking the dashboard down —
+# which means a forgotten line here ships a workspace where /board simply is
+# not there (#588).
+COPY charts/workspace/boards /opt/browser-src/boards
+# handlers/ is the exception to the "fails quietly" note above: server.py
+# imports it unguarded because the route tables in it ARE the dispatch, so a
+# missing line here fails loudly at startup rather than hiding a surface.
+COPY charts/workspace/handlers /opt/browser-src/handlers
+RUN find /opt/browser-src -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; \
+    find /opt/browser-src -name '*.pyc' -delete 2>/dev/null; true
+
+# ── full-base: heavy toolchains + desktop on top of core-base ───────────────
+FROM core-base AS full-base
+
+# Language SDKs and the C toolchain. Not in core: together they are most of a
+# gigabyte, and the dashboard, terminal and agents need none of them.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential pkg-config \
+    openjdk-17-jdk \
+    golang-go \
+    apt-transport-https \
+    mysql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# ── Agent CLIs beyond Claude Code ──
+# Core ships Claude Code alone. Together these weigh ~2.8 GB (OpenCode ~0.8,
+# Codex ~0.6, dsh + its Node 22 ~1.1, agy ~0.3, Ante ~0.1, plus LibreFang),
+# which is more than core-base itself. The dashboard lists an assistant only when its CLI
+# resolves (task_manager.available_assistants), so on core these drop out of
+# the pickers rather than show as broken options.
 # OpenCode CLI — alternative AI coding assistant. Selected per-workspace via
 # the chart's `assistant.provider` value (defaults to claude). Supports
 # OpenRouter directly and any OpenAI-compatible base URL (e.g. a self-hosted
@@ -407,195 +604,6 @@ RUN ARCH=$(dpkg --print-architecture) \
     && test -x /opt/librefang/librefang \
     && ln -sfn /home/dev/.librefang/bin/librefang /usr/local/bin/librefang
 
-# Install ttyd for mobile-friendly terminal access.
-# Pinned to a known-good version so transient 502s from GitHub's release CDN
-# don't break the build (we hit them repeatedly while bumping to v1.7.1).
-# To bump: update TTYD_VERSION, rebuild image.
-# SUPPLY-CHAIN (finding 7, resolved): the v1.7.7 release publishes a SHA256SUMS
-# asset covering every per-arch binary, so we download the binary to a temp file,
-# fetch SHA256SUMS, and `sha256sum -c` the matching `ttyd.<arch>` line before
-# installing it — fail-closed on mismatch. (SHA256SUMS uses the standard
-# `<hash>  ttyd.<arch>` format, so we verify from a cwd holding the renamed-back
-# file.)
-# renovate: datasource=github-releases depName=tsl0922/ttyd
-ARG TTYD_VERSION=1.7.7
-RUN apt-get update && apt-get install -y wget \
-    && ARCH=$(dpkg --print-architecture) \
-    && if [ "$ARCH" = "amd64" ]; then TTYD_ARCH="x86_64"; elif [ "$ARCH" = "arm64" ]; then TTYD_ARCH="aarch64"; else TTYD_ARCH="$ARCH"; fi \
-    && BASE="https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}" \
-    && wget --tries=5 --waitretry=10 --retry-connrefused \
-       --retry-on-http-error=429,500,502,503,504 \
-       -O "/tmp/ttyd.${TTYD_ARCH}" "${BASE}/ttyd.${TTYD_ARCH}" \
-    && wget --tries=5 --waitretry=10 --retry-connrefused \
-       --retry-on-http-error=429,500,502,503,504 \
-       -O /tmp/ttyd.SHA256SUMS "${BASE}/SHA256SUMS" \
-    && (cd /tmp && grep " ttyd.${TTYD_ARCH}$" ttyd.SHA256SUMS | sha256sum -c -) \
-    && install -m 0755 "/tmp/ttyd.${TTYD_ARCH}" /usr/local/bin/ttyd \
-    && rm -f "/tmp/ttyd.${TTYD_ARCH}" /tmp/ttyd.SHA256SUMS \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install ripwire — a deterministic code map for the agents in this workspace.
-#
-# Why it is baked in rather than left to the agent: its whole value is being
-# reached for BEFORE reading files, and a tool an agent has to install first is
-# a tool it grep-and-reads around instead. It is one static binary with no
-# runtime deps, so the cost here is disk, not surface.
-#
-# The release tarball also ships `skills/` and `hooks/`; only the binary is
-# taken. Workspace-level skills are the operator's business, and the ONE skill
-# this repo wants — scoping a PR — lives in .claude/skills/kc-scope-pr, version
-# controlled with the repo it describes.
-#
-# renovate: datasource=github-releases depName=redhat-et/ripwire
-ARG RIPWIRE_VERSION=v0.6.10
-# Checksum-verified against the vendor-published .sha256, same posture as
-# docker-compose and kubectl above. The published .sha256 names the asset, so
-# only the digest is taken from it and re-paired with the local path.
-RUN ARCH=$(dpkg --print-architecture) \
-    && if [ "$ARCH" = "amd64" ]; then RW_ARCH="x64"; elif [ "$ARCH" = "arm64" ]; then RW_ARCH="arm64"; else echo "ripwire: unsupported arch $ARCH" >&2; exit 1; fi \
-    && RW_NUM="${RIPWIRE_VERSION#v}" \
-    && RW_ASSET="ripwire-${RW_NUM}-linux-${RW_ARCH}.tar.gz" \
-    && RW_BASE="https://github.com/redhat-et/ripwire/releases/download/${RIPWIRE_VERSION}" \
-    && curl -fsSL "${RW_BASE}/${RW_ASSET}" -o "/tmp/${RW_ASSET}" \
-    && curl -fsSL "${RW_BASE}/${RW_ASSET}.sha256" -o /tmp/ripwire.sha256 \
-    && echo "$(cut -d' ' -f1 /tmp/ripwire.sha256)  /tmp/${RW_ASSET}" | sha256sum -c - \
-    && tar -xzf "/tmp/${RW_ASSET}" -C /tmp \
-    && install -m 0755 "/tmp/ripwire-${RW_NUM}-linux-${RW_ARCH}/ripwire" /usr/local/bin/ripwire \
-    && rm -rf "/tmp/${RW_ASSET}" /tmp/ripwire.sha256 "/tmp/ripwire-${RW_NUM}-linux-${RW_ARCH}" \
-    && ripwire --version
-
-# Install herdr — a terminal multiplexer for coding agents (Apache-2.0,
-# https://herdr.dev), so a user can run it in the workspace terminal from the
-# web dashboard, the mobile app and the desktop app alike: all three open the
-# same pod terminal, so shipping the binary here reaches them with no client
-# change (#834). It is a single static binary with no runtime deps, and it only
-# runs when a user types `herdr` — nothing starts it at boot. Its config and
-# session state live on the PVC; start.sh links the ephemeral /home/ubuntu
-# copies onto /home/dev so they survive a pod restart.
-#
-# The release ships bare per-arch binaries and no checksum file, so — like
-# code-server above — the per-arch SHA-256 is pinned from GitHub's release API
-# (`assets[].digest`) and the download is `sha256sum -c`'d before install. The
-# digests are arch-specific and must move with HERDR_VERSION: Renovate's
-# postUpgradeTask runs scripts/renovate/herdr-sha.mjs to re-pin them; run it by
-# hand after a manual bump. `herdr update` cannot replace a root-owned binary,
-# so the version a workspace runs is the one pinned here.
-# renovate: datasource=github-releases depName=herdrdev/herdr
-ARG HERDR_VERSION=v0.9.5
-ARG HERDR_SHA256_AMD64=14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
-ARG HERDR_SHA256_ARM64=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
-RUN ARCH=$(dpkg --print-architecture) \
-    && case "$ARCH" in \
-         amd64) HERDR_ARCH=x86_64;  HERDR_SHA256="$HERDR_SHA256_AMD64" ;; \
-         arm64) HERDR_ARCH=aarch64; HERDR_SHA256="$HERDR_SHA256_ARM64" ;; \
-         *) echo "FATAL: no pinned herdr sha256 for arch $ARCH" >&2; exit 1 ;; \
-       esac \
-    && curl -fsSL "https://github.com/herdrdev/herdr/releases/download/${HERDR_VERSION}/herdr-linux-${HERDR_ARCH}" -o /tmp/herdr \
-    && echo "${HERDR_SHA256}  /tmp/herdr" | sha256sum -c - \
-    && install -m 0755 /tmp/herdr /usr/local/bin/herdr \
-    && rm -f /tmp/herdr \
-    && herdr --version | grep -qx "herdr ${HERDR_VERSION#v}" \
-    && herdr --version
-
-# Install GitHub CLI
-RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | gpg --dearmor -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
-    && apt-get update \
-    && apt-get install -y gh \
-    && rm -rf /var/lib/apt/lists/*
-
-# sqlite-vec loadable extension — enables vector search inside SQLite for the
-# persistent-memory subsystem (Phase 2 activates this). Shipped as a single
-# .so so the dashboard + MCP memory server can `conn.load_extension('vec0')`.
-# SUPPLY-CHAIN (finding 7, resolved): the release publishes a checksums.txt
-# covering every asset, so we stop streaming `curl | tar` and instead download
-# the tarball to a temp file, look up its sha256 in checksums.txt, `sha256sum -c`
-# it (fail-closed on mismatch), then extract. NB: sqlite-vec's checksums.txt uses
-# a *reversed* `<filename> <hash>` layout (not the standard `<hash>  <filename>`),
-# so we grep the asset line and take the second field.
-# renovate: datasource=github-releases depName=asg017/sqlite-vec
-ARG SQLITE_VEC_VERSION=0.1.9
-RUN ARCH=$(dpkg --print-architecture) \
- && case "$ARCH" in amd64) VEC_ARCH=x86_64 ;; arm64) VEC_ARCH=aarch64 ;; *) VEC_ARCH=$ARCH ;; esac \
- && mkdir -p /usr/local/lib/sqlite-vec \
- && BASE="https://github.com/asg017/sqlite-vec/releases/download/v${SQLITE_VEC_VERSION}" \
- && ASSET="sqlite-vec-${SQLITE_VEC_VERSION}-loadable-linux-${VEC_ARCH}.tar.gz" \
- && curl -fsSL "${BASE}/${ASSET}" -o /tmp/sqlite-vec.tar.gz \
- && curl -fsSL "${BASE}/checksums.txt" -o /tmp/sqlite-vec.checksums \
- && EXPECTED=$(grep "^${ASSET} " /tmp/sqlite-vec.checksums | awk '{print $2}') \
- && test -n "$EXPECTED" \
- && echo "${EXPECTED}  /tmp/sqlite-vec.tar.gz" | sha256sum -c - \
- && tar -xzf /tmp/sqlite-vec.tar.gz -C /usr/local/lib/sqlite-vec/ \
- && rm -f /tmp/sqlite-vec.tar.gz /tmp/sqlite-vec.checksums \
- && ln -sf /usr/local/lib/sqlite-vec/vec0.so /usr/local/lib/vec0.so
-
-# Python deps for memory-system embeddings (Voyage AI / OpenAI) and HTTP
-# retries. Installed eagerly so Phase 2 activation needs only a value flip.
-# --break-system-packages is required on Ubuntu 24.04 (PEP 668).
-# Pins live in devlaptop/requirements.txt (single source of truth: the image
-# installs from it and CI pip-audits it). Build context is the repo root.
-COPY devlaptop/requirements.txt /tmp/requirements.txt
-RUN pip3 install --break-system-packages --no-cache-dir -r /tmp/requirements.txt \
-    && rm -f /tmp/requirements.txt
-
-# Non-root dev user
-RUN useradd -m -s /bin/bash dev && echo "dev ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
-# Also give the base image's ubuntu user passwordless sudo
-RUN echo "ubuntu ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
-# Ensure shell always starts in /home/dev. Appending keeps the skel-copied
-# .bashrc owned by dev.
-RUN echo 'cd /home/dev' >> /home/dev/.bashrc
-
-# ── app-src: the workspace's own files ─────────────────────────────────────
-# Kept out of core-base/full-base on purpose: these change on nearly every PR,
-# and a COPY inside a base stage would invalidate every heavy layer after it.
-# Both targets take the result with two COPY lines at the very end. The files
-# are architecture-independent, so this stage runs on the build platform.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS app-src
-
-# Next-generation dashboard SPA (Vite + Preact). Built in the
-# dashboard-builder stage above; server.py serves it at /next during the
-# migration and at / once Phase 6 cuts over.
-COPY --from=dashboard-builder /web/dist /opt/dashboard-dist
-
-# ── Workspace Python backend (server.py + memory/skills/adapters/gateway) ──
-# Baked into the image at /opt/browser-src. This used to be embedded in the
-# browser-config ConfigMap via {{ .Files.Get }}, but the sources (~1 MB) outgrew
-# BOTH the 1 MiB ConfigMap object limit AND the 1 MiB Helm-release-Secret limit,
-# which silently blocked every workspace `helm upgrade` (issue #430). start.sh
-# seeds /tmp/browser + /home/dev/.claude-memory from here at boot. Consequence:
-# backend changes now ship via an image rebuild (a release), not a config-only
-# helm upgrade — every release already rebuilds the image, so this is fine.
-COPY charts/workspace/*.py /opt/browser-src/
-COPY charts/workspace/memory /opt/browser-src/memory
-COPY charts/workspace/skills /opt/browser-src/skills
-COPY charts/workspace/adapters /opt/browser-src/adapters
-# `*.py` above is top-level only, so every PACKAGE needs its own COPY. Missing
-# one fails quietly rather than loudly: server.py guards these imports so a
-# broken install degrades one surface instead of taking the dashboard down —
-# which means a forgotten line here ships a workspace where /board simply is
-# not there (#588).
-COPY charts/workspace/boards /opt/browser-src/boards
-# handlers/ is the exception to the "fails quietly" note above: server.py
-# imports it unguarded because the route tables in it ARE the dispatch, so a
-# missing line here fails loudly at startup rather than hiding a surface.
-COPY charts/workspace/handlers /opt/browser-src/handlers
-RUN find /opt/browser-src -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; \
-    find /opt/browser-src -name '*.pyc' -delete 2>/dev/null; true
-
-# ── full-base: heavy toolchains + desktop on top of core-base ───────────────
-FROM core-base AS full-base
-
-# Language SDKs and the C toolchain. Not in core: together they are most of a
-# gigabyte, and the dashboard, terminal and agents need none of them.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential pkg-config \
-    openjdk-17-jdk \
-    golang-go \
-    apt-transport-https \
-    mysql-client \
-    && rm -rf /var/lib/apt/lists/*
-
 # Install Docker CLI and Docker Compose
 RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null \
@@ -745,7 +753,8 @@ chmod +x /opt/browser/start-browser.sh
 OUTER
 
 # ── core: lean target (#1038) ───────────────────────────────────────────────
-# Dashboard + terminal + agents, no SDKs, code-server, T3 or browser desktop.
+# Dashboard + terminal + Claude Code. No other agent CLIs, SDKs, code-server,
+# T3 or browser desktop.
 # KC_IMAGE_PROFILE is informational (docs, `env` in a terminal); start.sh and
 # the dashboard decide what to run from which binaries are present, not
 # from this label.

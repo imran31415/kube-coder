@@ -29,6 +29,9 @@ Give Docker Desktop enough headroom (Settings → Resources): the `make local`
 target starts minikube with `--cpus=4 --memory=6g`, so allocate at least that
 to Docker. The workspace image is large (~2–3 GB) because it bundles
 code-server, Claude Code, OpenCode, Ante, LibreFang, ttyd, and a full toolchain.
+If you only want the dashboard, the terminal and the agents, build the lean
+`core` target instead: `make local LOCAL_IMAGE_TARGET=core`. See
+[image-targets.md](image-targets.md) for what it leaves out.
 
 > **Apple Silicon (M-series):** the build targets your host architecture
 > automatically (`linux/arm64`), so it runs natively with no emulation. Every
@@ -84,7 +87,9 @@ Starts the minikube profile `kube-coder` with the Docker driver and enables the
 Builds the workspace image for your host arch (`docker buildx ... --load`) as
 `kube-coder:local`, then `minikube image load`s it into the cluster. No registry
 involved. Re-run this after editing the `Dockerfile` or anything baked into the
-image (the dashboard SPA, installed CLIs).
+image (the dashboard SPA, installed CLIs). `LOCAL_IMAGE_TARGET=core` builds the
+lean image without the SDKs, code-server, T3 or the browser desktop; the
+dashboard hides those tabs on its own ([image-targets.md](image-targets.md)).
 
 ### Step 3 — `local-secret`
 Creates the `coder` namespace and a `kube-coder-basic-auth` Secret containing an

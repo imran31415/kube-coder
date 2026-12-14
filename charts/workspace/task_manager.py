@@ -596,7 +596,11 @@ class ClaudeTaskManager:
         # (KC_DEFAULT_ASSISTANT, issue #395) decides which entry carries
         # default=True and sorts to the front. See _apply_default_flag below.
         out = [dict(ClaudeTaskManager.ASSISTANTS['claude'])]
-        out.append(dict(ClaudeTaskManager.ASSISTANTS['ante']))
+        # Every other entry needs its CLI in the image: the lean `core` image
+        # target (#1038) ships Claude Code alone, and an assistant whose binary
+        # is absent must drop out of the pickers rather than fail at launch.
+        if shutil.which('ante'):
+            out.append(dict(ClaudeTaskManager.ASSISTANTS['ante']))
         # Self-service keys (Settings) count the same as pod-env keys here.
         keys = ClaudeTaskManager._provider_keys()
 
@@ -663,18 +667,18 @@ class ClaudeTaskManager:
         # on a key it would still not be able to use.
         if runtimes.is_enabled('librefang') and shutil.which('librefang'):
             out.append(dict(ClaudeTaskManager.ASSISTANTS['librefang']))
-        if keys.get('OPENROUTER_API_KEY'):
+        has_opencode = shutil.which('opencode') is not None
+        if keys.get('OPENROUTER_API_KEY') and has_opencode:
             out.append(dict(
                 ClaudeTaskManager.ASSISTANTS['opencode-openrouter'],
                 model=os.environ.get('KC_OPENROUTER_MODEL', 'anthropic/claude-sonnet-4'),
             ))
         # DeepSeek via OpenCode — same #702 treatment as the harness above, and
         # for the same reported reason (both DeepSeek entries disappeared
-        # together). The binary check is an OR rather than an AND so a
-        # workspace that already lists this entry cannot lose it: a stored key
-        # keeps it listed exactly as before, and a keyless workspace gains it
-        # (not-ready) only when `opencode` is actually installed.
-        if keys.get('DEEPSEEK_API_KEY') or shutil.which('opencode'):
+        # together): listed whenever `opencode` is installed, not-ready until
+        # the key is set. It used to be listed on the key alone as well, but a
+        # key cannot launch an `opencode` the core image (#1038) doesn't have.
+        if has_opencode:
             out.append(_entry(
                 'opencode-deepseek', 'DEEPSEEK_API_KEY',
                 model=os.environ.get('KC_DEEPSEEK_MODEL', 'deepseek-chat'),
@@ -684,7 +688,7 @@ class ClaudeTaskManager:
         # auto-discovered provider: start.sh writes an explicit opencode.json
         # provider stanza when OPENCODE_API_KEY is set (a per-user or a shared
         # platform key), which is the same signal we gate the dropdown on here.
-        if keys.get('OPENCODE_API_KEY'):
+        if keys.get('OPENCODE_API_KEY') and has_opencode:
             out.append(dict(
                 ClaudeTaskManager.ASSISTANTS['opencode-zen'],
                 model=os.environ.get('KC_OPENCODE_ZEN_MODEL', _OPENCODE_ZEN_DEFAULT_MODEL),
