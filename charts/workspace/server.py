@@ -5873,7 +5873,64 @@ class BoardRunsManager:
                             row['reason'] = summary_msg
                             cls._settle(run_id, row, leases, processed, 'done', '')
                         continue
+                    if verification is not None:
+                        row['verification'] = verification
+                if (run.get('deliver') in boards.factory.PR_DELIVER_MODES
+                        and run.get('workdir') and run.get('isolate')
+                        and effective_disp in ('completed', 'needs_review')):
+                    pr_ok, pr_err = cls._deliver_pr(run_id, run, row)
+                    if not pr_ok:
+                        if run.get('mode') == 'autonomous':
+                            cls._settle(run_id, row, leases, processed, 'failed',
+                                        pr_err)
+                        else:
+                            row['disposition'] = 'needs_review'
+                            row['reason'] = pr_err
+                            cls._settle(run_id, row, leases, processed, 'done', '')
+                        continue
                 cls._settle(run_id, row, leases, processed, 'done', '')
+
+    @classmethod
+    def _deliver_pr(cls, run_id, run, row):
+        """Push the isolated item branch and open/update a GitHub PR (#1031).
+
+        Returns `(ok, error_message)`. On success, persists PR metadata on the
+        run row and review card (reopening the card in propose mode so a human
+        can 1-tap Approve & Merge).
+        """
+        board_id = run.get('board_id') or ''
+        item_id = row['id']
+        cfg = BoardsManager.get(board_id) or {'id': board_id}
+        draft = (run.get('deliver') == 'pr_draft')
+        title, body = boards.factory.build_pr_copy(
+            row, board_cfg=cfg, verification=row.get('verification'))
+        try:
+            raw_pr = build_publisher().publish_factory_pr(
+                row['task_id'], title=title, body=body, draft=draft,
+                idempotency_key=f'factory-{run_id}-{item_id}')
+        except Exception as e:
+            err_msg = f'PR delivery failed: {e}'
+            if run.get('mode') != 'autonomous':
+                BoardReviewManager.attach_pr(
+                    board_id, item_id, None, row=row, run_id=run_id,
+                    reopen_open=True, reopen_disposition='needs_review',
+                    reason=err_msg)
+            return False, err_msg
+
+        pr_info = boards.factory.normalize_pr_info(raw_pr)
+        cls._set_item(run_id, item_id, pr=pr_info)
+        BoardReviewManager.attach_pr(
+            board_id, item_id, pr_info, row=row, run_id=run_id,
+            reopen_open=(run.get('mode') == 'propose'))
+        BoardReviewManager.log_factory_event(
+            board_id, item_id, state='pr_opened', run_id=run_id,
+            extra={'ok': True, 'pr_number': pr_info.get('number')})
+        EventBroker.publish('boards.run', {
+            'op': 'pr_opened', 'id': run_id, 'board_id': board_id,
+            'item': item_id, 'pr_number': pr_info.get('number'),
+            'pr_url': pr_info.get('url'),
+        })
+        return True, ''
 
     @classmethod
     def _verify_item(cls, run_id, run, row):
@@ -6226,6 +6283,53 @@ class BoardReviewManager:
             })
         return updated
 
+    @classmethod
+    def attach_pr(cls, board_id, item_id, pr_info, *, row=None, run_id='',
+                  reopen_open=False, reopen_disposition=None, reason=''):
+        """Attach linked Pull Request metadata to a review record (#1031)."""
+        if not board_id or not item_id:
+            return None
+        book = cls._book(board_id)
+        existing = book.get(item_id)
+        if existing is None:
+            row = row or {}
+            rec = boards.review.new_record(
+                board_id,
+                {'id': str(item_id), 'key': row.get('key', ''),
+                 'title': row.get('title', ''), 'url': row.get('url', '')},
+                content_hash=row.get('content_hash', ''),
+                run_id=run_id, task_id=row.get('task_id', ''))
+            if row.get('disposition'):
+                rec['disposition'] = row['disposition']
+            if row.get('reason'):
+                rec['reason'] = str(row['reason'])[:boards.review.MAX_REASON]
+            if row.get('verification'):
+                boards.review.attach_verification(rec, row['verification'])
+            book.put(rec)
+
+        def mutate(rec):
+            if pr_info is not None:
+                boards.review.attach_pr(rec, pr_info)
+            if reopen_open:
+                rec['state'] = 'pending'
+                rec['result'] = None
+                if reopen_disposition:
+                    rec['disposition'] = reopen_disposition
+                elif not rec.get('disposition'):
+                    rec['disposition'] = 'needs_review'
+                if reason:
+                    rec['reason'] = reason[:boards.review.MAX_REASON]
+
+        updated, _ = book.update(item_id, mutate)
+        if reopen_open and updated:
+            cfg = BoardsManager.get(board_id) or {'id': board_id}
+            cls._notify_if_waiting(cfg, updated)
+            EventBroker.publish('boards.review', {
+                'op': 'pr_ready', 'board_id': board_id,
+                'item': str(item_id),
+            })
+        return updated
+
     # ── who is allowed to write directly ───────────────────────────────────
 
     @classmethod
@@ -6501,11 +6605,17 @@ class BoardReviewManager:
             return
         pending = [a for a in (record.get('actions') or [])
                    if a.get('state') == 'pending']
+        pr = record.get('pr') or {}
+        has_open_pr = bool(pr.get('url') and not pr.get('merged'))
         if record.get('disposition') not in boards.review.NEEDS_HUMAN \
-                and not pending:
+                and not pending and not has_open_pr:
             return
         body = (record.get('reason') or '').strip()
-        if not body and pending:
+        if not body and has_open_pr:
+            num = pr.get('number')
+            label = f'PR #{num}' if num is not None else 'PR'
+            body = f'{label} ready for review: {pr["url"]}'
+        elif not body and pending:
             if len(pending) == 1:
                 preview = (pending[0].get('preview') or '').strip()
                 body = f'Proposed {pending[0].get("action") or "write"}'
@@ -6592,8 +6702,10 @@ class BoardReviewManager:
 
     @classmethod
     def approve(cls, cfg, item_id, *, content_hash, approval_id, actor='',
-                proposal_digest=None):
-        """Fire the staged writes. Returns `(result, ReviewError|None)`.
+                proposal_digest=None, merge_pr=False, pr_head_sha=None,
+                merge_method='squash'):
+        """Fire the staged writes (and optionally merge the linked PR, #1031).
+        Returns `(result, ReviewError|None)`.
 
         `proposal_digest` is for a card the reviewer cannot refresh (WhatsApp,
         #709): it is checked in the same lock as the other guards, so an edit
@@ -6601,22 +6713,23 @@ class BoardReviewManager:
 
         Three phases so no outbound call happens under the record lock:
 
-        1. **Claim** (locked) — the staleness and replay checks and the state
-           transition happen together. After this, no second approval can fire
-           these writes, and a replay of THIS approval gets the stored result.
-        2. **Write** (unlocked) — the engine runs each staged action.
+        1. **Claim** (locked) — the staleness, PR head SHA, and replay checks
+           and the state transition happen together. After this, no second
+           approval can fire these writes, and a replay of THIS approval gets
+           the stored result.
+        2. **Write** (unlocked) — optionally merges the linked PR, then runs
+           each staged tracker action.
         3. **Record** (locked) — the result is stored for replays.
-
-        A crash between 1 and 3 leaves the record `approved` with an in-flight
-        result. That is deliberately not retried automatically: the writes may
-        have landed, and the vendor-side idempotency marker is what makes a
-        deliberate re-run safe.
         """
         book = cls._book(cfg['id'])
         record = book.get(item_id)
         if not record or not record.get('item_id'):
             return None, boards.review.ReviewError(
                 'not_found', f'nothing is staged against item {item_id!r}')
+        if merge_pr and merge_method not in boards.factory.MERGE_METHODS:
+            return None, boards.review.ReviewError(
+                'bad_merge_method',
+                f'merge_method must be one of {", ".join(boards.factory.MERGE_METHODS)}')
 
         # Re-fetch server-side. The action URLs interpolate `item.ref`, so a
         # caller-supplied item could name one ticket and write to another —
@@ -6638,10 +6751,18 @@ class BoardReviewManager:
         outcome = {}
 
         def claim(rec):
+            expected_sha = str(pr_head_sha or '') if merge_pr else None
+            if merge_pr:
+                pr_rec = rec.get('pr') or {}
+                if not pr_rec.get('repo') or pr_rec.get('number') is None:
+                    outcome['error'] = boards.review.ReviewError(
+                        'no_pr', 'this review item has no linked Pull Request to merge')
+                    return False
             try:
                 verdict, stored = boards.review.check_approvable(
                     rec, echoed_hash=content_hash, fresh_hash=fresh_hash,
-                    approval_id=approval_id)
+                    approval_id=approval_id,
+                    expected_pr_head_sha=expected_sha)
             except boards.review.ReviewError as e:
                 outcome['error'] = e
                 return False
@@ -6658,6 +6779,12 @@ class BoardReviewManager:
                 result={'ok': None, 'status': 'in_flight'})
             outcome['pending'] = [a for a in rec['actions']
                                   if a.get('state') == 'pending']
+            if merge_pr:
+                pr_rec = rec.get('pr') or {}
+                if not pr_rec.get('merged'):
+                    outcome['pr'] = dict(pr_rec)
+                else:
+                    outcome['pr_already_merged'] = dict(pr_rec)
 
         _rec, wrote = book.update(item_id, claim)
         if 'error' in outcome:
@@ -6670,28 +6797,80 @@ class BoardReviewManager:
             return None, boards.review.ReviewError(
                 'conflict', 'this item was decided by another approval')
 
+        ok = True
+        pr_merge_result = None
+        if merge_pr and outcome.get('pr'):
+            pr_target = outcome['pr']
+            try:
+                mres = build_publisher().github.merge_pr(
+                    pr_target['repo'], pr_target['number'],
+                    head_sha=pr_target['head_sha'], method=merge_method)
+                merged_ok = bool(mres.get('merged'))
+                pr_merge_result = {
+                    'ok': merged_ok,
+                    'merged': merged_ok,
+                    'sha': mres.get('sha') or '',
+                    'number': pr_target['number'],
+                    'url': pr_target.get('url') or '',
+                    'error': '' if merged_ok else (mres.get('message') or 'merge did not complete'),
+                }
+                if merged_ok:
+                    cls.log_factory_event(
+                        cfg['id'], item_id, state='pr_merged',
+                        run_id=record.get('run_id') or '',
+                        extra={'ok': True, 'pr_number': pr_target['number']})
+                else:
+                    ok = False
+            except Exception as e:
+                ok = False
+                pr_merge_result = {
+                    'ok': False,
+                    'merged': False,
+                    'sha': '',
+                    'number': pr_target['number'],
+                    'url': pr_target.get('url') or '',
+                    'error': str(e),
+                }
+        elif merge_pr and outcome.get('pr_already_merged'):
+            pr_prev = outcome['pr_already_merged']
+            pr_merge_result = {
+                'ok': True, 'merged': True,
+                'sha': pr_prev.get('merge_sha') or pr_prev.get('head_sha') or '',
+                'number': pr_prev.get('number'),
+                'url': pr_prev.get('url') or '',
+                'already_merged': True, 'error': '',
+            }
+
         limiter = BoardsManager.limiter_for(cfg)
         results = []
-        ok = True
-        for staged in outcome.get('pending', []):
-            res, err = BoardsManager.run_action(
-                cfg, item, staged['action'], staged['params'], limiter=limiter)
-            entry = {'id': staged['id'], 'action': staged['action'],
-                     'ok': bool(res and res.get('ok')), 'error': err or '',
-                     'result': res}
-            results.append(entry)
-            if not entry['ok']:
-                ok = False
-                # Stop at the first failure. Actions on one item are usually
-                # ordered — comment then close — and continuing past a failed
-                # comment to close the ticket is the wrong half to apply.
-                break
+        if ok:
+            for staged in outcome.get('pending', []):
+                res, err = BoardsManager.run_action(
+                    cfg, item, staged['action'], staged['params'], limiter=limiter)
+                entry = {'id': staged['id'], 'action': staged['action'],
+                         'ok': bool(res and res.get('ok')), 'error': err or '',
+                         'result': res}
+                results.append(entry)
+                if not entry['ok']:
+                    ok = False
+                    # Stop at the first failure. Actions on one item are usually
+                    # ordered — comment then close — and continuing past a failed
+                    # comment to close the ticket is the wrong half to apply.
+                    break
 
         final = {'ok': ok, 'actions': results,
                  'status': 'done' if ok else 'partial'}
+        if pr_merge_result is not None:
+            final['pr_merge'] = pr_merge_result
 
         def store(rec):
             rec['result'] = final
+            if pr_merge_result is not None and isinstance(rec.get('pr'), dict):
+                rec['pr'] = boards.factory.normalize_pr_info(
+                    rec['pr'],
+                    merged=bool(pr_merge_result.get('merged')),
+                    merge_sha=pr_merge_result.get('sha') or '',
+                    merge_error=pr_merge_result.get('error') or '')
             by_id = {r['id']: r for r in results}
             for staged in rec.get('actions') or []:
                 res = by_id.get(staged['id'])

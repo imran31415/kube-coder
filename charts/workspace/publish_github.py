@@ -51,10 +51,11 @@ class GitHub:
             raise PublishError('auth_required', 'Connect GitHub in Settings before publishing.', 403)
         return mode, token
 
-    def request(self, path, body=None):
+    def request(self, path, body=None, method=None):
         _, token = self.credentials()
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request('https://api.github.com/' + path, data=data,
+                                     method=method,
                                      headers={'Authorization': 'Bearer ' + token,
                                               'Accept': 'application/vnd.github+json',
                                               'Content-Type': 'application/json',
@@ -68,6 +69,17 @@ class GitHub:
                 raise PublishError('rate_limited' if limited else 'permission_denied',
                                    'GitHub rate limit reached; retry later.' if limited else
                                    'GitHub access was refused. Check the selected account and repository permissions.', 403) from e
+            if e.code in (405, 409):
+                msg = ''
+                try:
+                    payload = json.loads(e.read().decode('utf-8', errors='replace'))
+                    if isinstance(payload, dict):
+                        msg = str(payload.get('message') or '')
+                except Exception:
+                    pass
+                raise PublishError('merge_conflict',
+                                   msg or 'GitHub refused to merge this PR (conflict, checks pending, or head moved).',
+                                   409) from e
             raise PublishError('github_validation' if e.code == 422 else 'github_unavailable',
                                'GitHub could not complete the request. Retry will check for an existing PR.', 503) from e
         except (OSError, ValueError) as e:
@@ -178,3 +190,62 @@ class GitHub:
             raise PublishError('remote_diverged', 'The PR head changed; review the remote branch.')
         return {'number': row['number'], 'url': row['html_url'], 'state': row['state'],
                 'draft': row['draft'], 'head_sha': row['head']['sha'], 'repo': d['base_repo']}
+
+    def pr_status(self, repo, number):
+        """Read current PR state & head SHA for review/merge guards (#1031)."""
+        if not _REPO.fullmatch(str(repo or '')):
+            raise PublishError('invalid', 'Invalid GitHub repository.', 400)
+        row = self.request(f'repos/{repo}/pulls/{int(number)}')
+        return {
+            'number': row['number'],
+            'url': row.get('html_url') or '',
+            'repo': repo,
+            'state': row.get('state') or 'open',
+            'draft': bool(row.get('draft')),
+            'merged': bool(row.get('merged')),
+            'head_sha': (row.get('head') or {}).get('sha') or '',
+            'node_id': row.get('node_id') or '',
+            'mergeable': row.get('mergeable'),
+            'mergeable_state': row.get('mergeable_state') or '',
+        }
+
+    def mark_ready(self, repo, number, node_id=''):
+        """Transition a draft PR to ready-for-review via GitHub GraphQL (#1031)."""
+        if not node_id:
+            node_id = self.pr_status(repo, number).get('node_id') or ''
+        if not node_id:
+            raise PublishError('github_unavailable', 'Could not resolve PR node_id to mark ready.', 503)
+        res = self.request('graphql', {
+            'query': 'mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }',
+            'variables': {'id': node_id},
+        })
+        if isinstance(res, dict) and res.get('errors'):
+            raise PublishError('merge_conflict', str(res['errors'][0].get('message') or 'Could not mark draft PR ready.'), 409)
+        return res
+
+    def merge_pr(self, repo, number, *, head_sha, method='squash',
+                 commit_title=None, undraft=True):
+        """Merge a PR guarded by exact `head_sha` (#1031)."""
+        if method not in ('squash', 'merge', 'rebase'):
+            raise PublishError('invalid', 'merge_method must be squash, merge, or rebase.', 400)
+        if not head_sha:
+            raise PublishError('invalid', 'head_sha is required to merge safely.', 400)
+        info = self.pr_status(repo, number)
+        if info['merged']:
+            return {'merged': True, 'sha': info['head_sha'], 'already_merged': True, 'message': 'already merged'}
+        if info['state'] != 'open':
+            raise PublishError('pr_closed', f'PR #{number} is {info["state"]} and cannot be merged.', 409)
+        if info['head_sha'] != head_sha:
+            raise PublishError('stale', 'The PR head commit changed since it was reviewed.', 409)
+        if info['draft'] and undraft:
+            self.mark_ready(repo, number, node_id=info.get('node_id') or '')
+        body = {'sha': head_sha, 'merge_method': method}
+        if commit_title:
+            body['commit_title'] = str(commit_title)[:256]
+        res = self.request(f'repos/{repo}/pulls/{int(number)}/merge', body, method='PUT')
+        return {
+            'merged': bool(res.get('merged')),
+            'sha': res.get('sha') or head_sha,
+            'already_merged': False,
+            'message': res.get('message') or '',
+        }

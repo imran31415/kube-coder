@@ -158,7 +158,15 @@ describe('run form storage is untrusted', () => {
   it('falls back to defaults for junk, a bad mode, or unparseable storage', () => {
     localStorage.setItem(
       'kc.boardRunForm',
-      JSON.stringify({ 'board-a': { limit: 'lots', concurrency: null, mode: 'yolo' } }),
+      JSON.stringify({
+        'board-a': {
+          limit: 'lots',
+          concurrency: null,
+          mode: 'yolo',
+          verify: 'yes',
+          deliver: 'ftp',
+        },
+      }),
     );
     _resetRunFormsForTest();
     expect(runFormFor('board-a')).toEqual({
@@ -168,6 +176,8 @@ describe('run form storage is untrusted', () => {
       strategy: '',
       workdir: '',
       isolate: true,
+      verify: true,
+      deliver: 'branch',
     });
 
     localStorage.setItem('kc.boardRunForm', 'not json');
@@ -179,6 +189,8 @@ describe('run form storage is untrusted', () => {
       strategy: '',
       workdir: '',
       isolate: true,
+      verify: true,
+      deliver: 'branch',
     });
   });
 

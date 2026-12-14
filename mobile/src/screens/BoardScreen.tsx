@@ -288,7 +288,15 @@ export default function BoardScreen() {
   };
 
   const commit = useCallback(
-    async (item: BoardReviewItem, decision: Decision, reason: string) => {
+    async (
+      item: BoardReviewItem,
+      decision: Decision,
+      reason: string,
+      opts?: { mergePr?: boolean },
+    ) => {
+      const mergePr = Boolean(
+        decision === 'approve' && opts?.mergePr && item.pr?.url && !item.pr?.merged,
+      );
       await enqueue(AsyncStorage, {
         board_id: item.board_id,
         item_id: item.item_id,
@@ -297,6 +305,7 @@ export default function BoardScreen() {
         // changed is refused rather than written.
         content_hash: item.content_hash,
         reason,
+        ...(mergePr ? { merge_pr: true, pr_head_sha: item.pr?.head_sha ?? '' } : {}),
       });
       // Grey the card immediately: the decision is durable now even if the
       // request has not gone out yet.
@@ -307,7 +316,7 @@ export default function BoardScreen() {
   );
 
   const decide = useCallback(
-    async (item: BoardReviewItem, decision: Decision) => {
+    async (item: BoardReviewItem, decision: Decision, opts?: { mergePr?: boolean }) => {
       // Send back needs a note before it can be queued at all — queueing one
       // without would mean a decision that is durable locally and can only
       // ever 400 on the way out, which is the worst of both.
@@ -315,7 +324,7 @@ export default function BoardScreen() {
         setSendingBack(item);
         return;
       }
-      await commit(item, decision, '');
+      await commit(item, decision, '', opts);
     },
     [commit],
   );
@@ -963,10 +972,12 @@ function ReviewCard({
   item: BoardReviewItem;
   busy: boolean;
   focused: boolean;
-  onDecide: (item: BoardReviewItem, decision: Decision) => void;
+  onDecide: (item: BoardReviewItem, decision: Decision, opts?: { mergePr?: boolean }) => void;
   onViewChanges: (taskId: string) => void;
 }) {
   const evidence = Object.entries(item.evidence ?? {});
+  const hasOpenPr = Boolean(item.pr?.url && !item.pr?.merged);
+  const canApprove = item.pending_actions.length > 0 || hasOpenPr;
   return (
     <Card
       // The item id VERBATIM — it is what a "board:<board>:<item>" ref carries,
@@ -1004,6 +1015,50 @@ function ReviewCard({
             </Text>
           </View>
           <Text style={styles.link}>View changes ›</Text>
+        </Pressable>
+      ) : null}
+
+      {item.verification && item.verification.state !== 'none' ? (
+        <View style={styles.wtRow}>
+          <Text
+            style={[
+              styles.wtStat,
+              {
+                color:
+                  item.verification.state === 'passed'
+                    ? colors.success
+                    : colors.danger,
+              },
+            ]}
+          >
+            {item.verification.state === 'passed'
+              ? `Checks passed${item.verification.first_pass ? ' (1st pass)' : ''}`
+              : item.verification.state === 'timed_out'
+                ? 'Checks timed out'
+                : 'Checks failed'}
+          </Text>
+        </View>
+      ) : null}
+
+      {item.pr?.url ? (
+        <Pressable
+          style={styles.wtRow}
+          accessibilityRole="link"
+          accessibilityLabel={`Open PR ${item.pr.number ?? ''}`.trim()}
+          onPress={() => void openLink(item.pr!.url)}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.wtBranch} numberOfLines={1}>
+              PR {item.pr.number != null ? `#${item.pr.number}` : ''}
+              {item.pr.merged ? ' · merged' : item.pr.draft ? ' · draft' : ' · open'}
+            </Text>
+            {!!item.pr.merge_error && (
+              <Text style={[styles.wtStat, { color: colors.danger }]}>
+                {item.pr.merge_error}
+              </Text>
+            )}
+          </View>
+          <Text style={styles.link}>Open PR ↗</Text>
         </Pressable>
       ) : null}
 
@@ -1054,21 +1109,25 @@ function ReviewCard({
                 the fill entirely puts it behind the two that still work. */}
             <Pressable
               style={[styles.btn,
-                      item.pending_actions.length > 0 ? styles.btnPrimary : styles.btnDisabled]}
-              disabled={item.pending_actions.length === 0}
+                      canApprove ? styles.btnPrimary : styles.btnDisabled]}
+              disabled={!canApprove}
               accessibilityRole="button"
-              accessibilityLabel="Approve"
-              accessibilityState={{ disabled: item.pending_actions.length === 0 }}
-              onPress={() => onDecide(item, 'approve')}
+              accessibilityLabel={hasOpenPr ? 'Approve and merge PR' : 'Approve'}
+              accessibilityState={{ disabled: !canApprove }}
+              onPress={() => onDecide(item, 'approve', hasOpenPr ? { mergePr: true } : undefined)}
             >
               <Text
                 style={
-                  item.pending_actions.length > 0 ? styles.btnPrimaryText : styles.btnText
+                  canApprove ? styles.btnPrimaryText : styles.btnText
                 }
               >
-                {item.pending_actions.length <= 1
-                  ? 'Approve'
-                  : `Approve ${item.pending_actions.length}`}
+                {hasOpenPr
+                  ? item.pending_actions.length > 0
+                    ? 'Approve & Merge'
+                    : 'Merge PR'
+                  : item.pending_actions.length <= 1
+                    ? 'Approve'
+                    : `Approve ${item.pending_actions.length}`}
               </Text>
             </Pressable>
             <Pressable

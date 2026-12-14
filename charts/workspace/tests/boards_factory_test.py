@@ -335,5 +335,198 @@ class VerificationGateIntegrationTests(unittest.TestCase):
         self.assertIsNone(metrics['first_pass_check_rate'])
 
 
+class PRDeliveryAndMergeTests(VerificationGateIntegrationTests):
+    def test_pr_delivery_opens_pr_and_one_tap_merge_closes_loop(self):
+        run_id = self._start_run(mode='propose', deliver='pr')
+        # Stage a tracker comment action as well.
+        item = {'id': '1', 'key': 'SUP-1', 'title': 'Ticket 1', 'url': '',
+                'body': 'body', 'status': {'normalized': 'OPEN', 'raw': 'Open'},
+                'priority': {'normalized': 'HIGH', 'raw': 'High'},
+                'tags': ['factory'], 'updated_at': '2026-06-01T00:00:00Z'}
+        BRM.stage(self.cfg, item, 'comment', {'body': 'Fixed in PR'},
+                  run_id=run_id, task_id='task-1', preview='Fixed in PR')
+
+        passed = {
+            'state': 'passed', 'source': 'repo',
+            'results': [{'name': 'test', 'kind': 'test', 'required': True,
+                         'status': 'passed', 'exit_code': 0, 'duration_ms': 30, 'tail': 'ok'}],
+            'blocking_failures': [],
+        }
+        fake_pub = mock.MagicMock()
+        fake_pub.publish_factory_pr.return_value = {
+            'number': 42, 'url': 'https://github.com/acme/repo/pull/42',
+            'repo': 'acme/repo', 'state': 'open', 'draft': False,
+            'head_sha': 'abc1234567890',
+        }
+        fake_pub.github.merge_pr.return_value = {
+            'merged': True, 'sha': 'merge999', 'already_merged': False, 'message': 'Merged',
+        }
+
+        with mock.patch.object(CTM, 'task_status', return_value='waiting-for-input'), \
+                mock.patch.object(CTM, 'run_checks', return_value=(passed, None, 200)), \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            RM._reap(run_id)
+
+        run = RM.get(run_id)
+        row = run['items']['1']
+        self.assertEqual(row['state'], 'done')
+        self.assertEqual(row['pr']['number'], 42)
+        self.assertEqual(row['pr']['head_sha'], 'abc1234567890')
+
+        rec = BRM.get(self.cfg['id'], '1')
+        self.assertEqual(rec['state'], 'pending')
+        self.assertEqual(rec['pr']['number'], 42)
+        self.assertEqual(rec['verification']['state'], 'passed')
+
+        metrics = BMM.for_board(self.cfg['id'])
+        self.assertEqual(metrics['prs_opened'], 1)
+        self.assertEqual(metrics['prs_merged'], 0)
+
+        # Stale head_sha MUST be refused (409 / stale) without merging.
+        with mock.patch.object(safe_http, 'fetch',
+                               return_value=J({'issues': self.items, 'isLast': True})), \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            res, err = BRM.approve(
+                self.cfg, '1', content_hash=rec['content_hash'],
+                approval_id='appr-stale-sha-1', merge_pr=True,
+                pr_head_sha='deadbeef')
+        self.assertIsNone(res)
+        self.assertEqual(err.code, 'stale')
+        fake_pub.github.merge_pr.assert_not_called()
+
+        # Matching head_sha merges PR + fires staged tracker write.
+        with mock.patch.object(safe_http, 'fetch',
+                               return_value=J({'issues': self.items, 'isLast': True})), \
+                mock.patch.object(BM, 'run_action', return_value=({'ok': True}, None)) as run_act, \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            res, err = BRM.approve(
+                self.cfg, '1', content_hash=rec['content_hash'],
+                approval_id='appr-merge-ok-1', merge_pr=True,
+                pr_head_sha='abc1234567890', merge_method='squash')
+        self.assertIsNone(err)
+        self.assertFalse(res['replayed'])
+        self.assertTrue(res['result']['ok'])
+        self.assertTrue(res['result']['pr_merge']['merged'])
+        fake_pub.github.merge_pr.assert_called_once_with(
+            'acme/repo', 42, head_sha='abc1234567890', method='squash')
+        run_act.assert_called_once()
+
+        # Replay of the same approval_id does NOT merge again.
+        with mock.patch.object(safe_http, 'fetch',
+                               return_value=J({'issues': self.items, 'isLast': True})), \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            replay_res, replay_err = BRM.approve(
+                self.cfg, '1', content_hash=rec['content_hash'],
+                approval_id='appr-merge-ok-1', merge_pr=True,
+                pr_head_sha='abc1234567890')
+        self.assertIsNone(replay_err)
+        self.assertTrue(replay_res['replayed'])
+        self.assertEqual(fake_pub.github.merge_pr.call_count, 1)
+
+        final_rec = BRM.get(self.cfg['id'], '1')
+        self.assertTrue(final_rec['pr']['merged'])
+        self.assertEqual(final_rec['pr']['state'], 'merged')
+        self.assertIn('PR #42 merged', server.boards.outcome.result_line(row, final_rec))
+
+        metrics = BMM.for_board(self.cfg['id'])
+        self.assertEqual(metrics['prs_merged'], 1)
+        self.assertEqual(metrics['shipped'], 1)
+
+    def test_pr_merge_failure_skips_tracker_writes_and_marks_partial(self):
+        run_id = self._start_run(mode='propose', deliver='pr')
+        item = {'id': '1', 'key': 'SUP-1', 'title': 'Ticket 1', 'url': '',
+                'body': 'body', 'status': {'normalized': 'OPEN', 'raw': 'Open'},
+                'priority': {'normalized': 'HIGH', 'raw': 'High'},
+                'tags': ['factory'], 'updated_at': '2026-06-01T00:00:00Z'}
+        BRM.stage(self.cfg, item, 'comment', {'body': 'Done'},
+                  run_id=run_id, task_id='task-1', preview='Done')
+
+        fake_pub = mock.MagicMock()
+        fake_pub.publish_factory_pr.return_value = {
+            'number': 43, 'url': 'https://github.com/acme/repo/pull/43',
+            'repo': 'acme/repo', 'state': 'open', 'draft': False,
+            'head_sha': 'sha43',
+        }
+        fake_pub.github.merge_pr.side_effect = RuntimeError('merge conflict')
+
+        with mock.patch.object(CTM, 'task_status', return_value='waiting-for-input'), \
+                mock.patch.object(CTM, 'run_checks',
+                                  return_value=({'state': 'none', 'results': []}, None, 200)), \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            RM._reap(run_id)
+
+        rec = BRM.get(self.cfg['id'], '1')
+        with mock.patch.object(safe_http, 'fetch',
+                               return_value=J({'issues': self.items, 'isLast': True})), \
+                mock.patch.object(BM, 'run_action') as run_act, \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            res, err = BRM.approve(
+                self.cfg, '1', content_hash=rec['content_hash'],
+                approval_id='appr-merge-fail-1', merge_pr=True,
+                pr_head_sha='sha43')
+        self.assertIsNone(err)
+        self.assertFalse(res['result']['ok'])
+        self.assertEqual(res['result']['status'], 'partial')
+        run_act.assert_not_called()
+        after = BRM.get(self.cfg['id'], '1')
+        self.assertEqual(after['state'], 'partial')
+        self.assertFalse(after['pr']['merged'])
+        self.assertIn('merge conflict', after['pr']['merge_error'])
+
+    def test_pr_delivery_failure_routes_to_review(self):
+        run_id = self._start_run(mode='propose', deliver='pr_draft')
+        fake_pub = mock.MagicMock()
+        fake_pub.publish_factory_pr.side_effect = RuntimeError('no changes to propose')
+
+        with mock.patch.object(CTM, 'task_status', return_value='waiting-for-input'), \
+                mock.patch.object(CTM, 'run_checks',
+                                  return_value=({'state': 'none', 'results': []}, None, 200)), \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            RM._reap(run_id)
+
+        row = RM.get(run_id)['items']['1']
+        self.assertEqual(row['disposition'], 'needs_review')
+        self.assertIn('no changes', row['reason'])
+        rec = BRM.get(self.cfg['id'], '1')
+        self.assertEqual(rec['state'], 'pending')
+        self.assertIn('no changes', rec['reason'])
+
+
+class GitHubMergeUnitTests(unittest.TestCase):
+    def test_merge_pr_guards_and_undraft(self):
+        from publish_github import GitHub
+        from publish_git import PublishError
+
+        gh = GitHub()
+        calls = []
+
+        def fake_request(path, body=None, method=None):
+            calls.append((method or ('POST' if body is not None else 'GET'), path, body))
+            if path == 'repos/acme/repo/pulls/7':
+                return {
+                    'number': 7, 'html_url': 'https://github.com/acme/repo/pull/7',
+                    'state': 'open', 'draft': True, 'merged': False,
+                    'head': {'sha': 'head777'}, 'node_id': 'PR_node7',
+                    'mergeable': True, 'mergeable_state': 'clean',
+                }
+            if path == 'graphql':
+                return {'data': {'markPullRequestReadyForReview': {'pullRequest': {'isDraft': False}}}}
+            if path == 'repos/acme/repo/pulls/7/merge':
+                return {'merged': True, 'sha': 'merged777', 'message': 'Pull Request successfully merged'}
+            raise AssertionError(f'unexpected path: {path}')
+
+        with mock.patch.object(gh, 'request', side_effect=fake_request):
+            with self.assertRaises(PublishError) as cm:
+                gh.merge_pr('acme/repo', 7, head_sha='wrongsha')
+            self.assertEqual(cm.exception.code, 'stale')
+
+            res = gh.merge_pr('acme/repo', 7, head_sha='head777', method='squash')
+            self.assertTrue(res['merged'])
+            self.assertEqual(res['sha'], 'merged777')
+            methods_paths = [(m, p) for m, p, _ in calls]
+            self.assertIn(('POST', 'graphql'), methods_paths)
+            self.assertIn(('PUT', 'repos/acme/repo/pulls/7/merge'), methods_paths)
+
+
 if __name__ == '__main__':
     unittest.main()

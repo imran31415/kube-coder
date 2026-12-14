@@ -39,6 +39,7 @@ import {
   getBoardMetrics,
   type BoardMetrics,
   type BoardSelect,
+  type DeliverMode,
   type ResumeOutcome,
   type ReviewGroup,
   type StagedRecord,
@@ -267,6 +268,10 @@ export interface BoardRunForm {
    *  default the moment one is picked — several agents in one checkout is the
    *  collision this exists to prevent. */
   isolate: boolean;
+  /** Run confirmed project checks after each Build (#1030). */
+  verify: boolean;
+  /** Code delivery stage for isolated runs (#1031). */
+  deliver: DeliverMode;
 }
 
 export const RUN_FORM_DEFAULTS: Readonly<BoardRunForm> = {
@@ -276,6 +281,8 @@ export const RUN_FORM_DEFAULTS: Readonly<BoardRunForm> = {
   strategy: '',
   workdir: '',
   isolate: true,
+  verify: true,
+  deliver: 'branch',
 };
 
 /** A workdir must be an absolute path inside the workspace home — storage is
@@ -314,6 +321,11 @@ function sanitizeRunForm(raw: unknown): BoardRunForm {
       ? o.workdir
       : RUN_FORM_DEFAULTS.workdir,
     isolate: typeof o.isolate === 'boolean' ? o.isolate : RUN_FORM_DEFAULTS.isolate,
+    verify: typeof o.verify === 'boolean' ? o.verify : RUN_FORM_DEFAULTS.verify,
+    deliver:
+      o.deliver === 'pr' || o.deliver === 'pr_draft' || o.deliver === 'branch'
+        ? o.deliver
+        : RUN_FORM_DEFAULTS.deliver,
   };
 }
 
@@ -684,20 +696,32 @@ export async function approveStaged(
   boardId: string,
   record: StagedRecord,
   approvalId = newApprovalId(),
+  opts?: { mergePr?: boolean; mergeMethod?: 'squash' | 'merge' | 'rebase' },
 ): Promise<string | null> {
   setPending(record.item_id, 'approve');
   try {
+    const mergePr = Boolean(opts?.mergePr && record.pr?.url && !record.pr?.merged);
     await approveStagedActions(boardId, record.item_id, {
       // The hash the CARD was drawn from, not a freshly-read one: that is what
       // makes "you are approving something you have not read" detectable.
       content_hash: record.content_hash,
       approval_id: approvalId,
+      ...(mergePr
+        ? {
+            merge_pr: true,
+            pr_head_sha: record.pr?.head_sha ?? '',
+            ...(opts?.mergeMethod ? { merge_method: opts.mergeMethod } : {}),
+          }
+        : {}),
     });
     // Settle the card now; the fan-out below only confirms it.
     patchRecord(record.item_id, {
       state: 'approved',
       open: false,
       pending_actions: [],
+      ...(mergePr && record.pr
+        ? { pr: { ...record.pr, merged: true, state: 'merged' } }
+        : {}),
     });
     void syncAfterDecision(boardId);
     return null;

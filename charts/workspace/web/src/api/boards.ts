@@ -122,6 +122,45 @@ export interface BoardCredential {
 export type RunItemState =
   | 'pending' | 'claimed' | 'working' | 'done' | 'failed' | 'skipped';
 
+export type DeliverMode = 'branch' | 'pr_draft' | 'pr';
+
+export interface VerificationCheckEntry {
+  name: string;
+  kind: string;
+  required: boolean;
+  status: string;
+  exit_code?: number | null;
+  timed_out?: boolean;
+  duration_ms?: number;
+  tail?: string;
+}
+
+export interface VerificationSummary {
+  state: 'passed' | 'failed' | 'timed_out' | 'none';
+  source: string;
+  attempt: number;
+  max_retries: number;
+  first_pass: boolean | null;
+  ran_at?: number;
+  results: VerificationCheckEntry[];
+  blocking_failures?: VerificationCheckEntry[];
+  error?: string;
+}
+
+export interface BoardPrInfo {
+  number: number | null;
+  url: string;
+  repo: string;
+  state: string;
+  draft: boolean;
+  head_sha: string;
+  merged: boolean;
+  merge_sha?: string;
+  merge_error?: string;
+  ci_state?: string;
+  mergeable_state?: string;
+}
+
 export interface BoardRunItem {
   id: string;
   key: string;
@@ -136,6 +175,9 @@ export interface BoardRunItem {
   error: string;
   writes_used: number;
   updated_at: number;
+  check_retries?: number;
+  verification?: VerificationSummary | null;
+  pr?: BoardPrInfo | null;
   /** This item's own worktree, when its run isolates (#701). */
   worktree?: { slug: string; branch: string; path: string };
   /** An idle Build of the same item that was ended so this one could reuse
@@ -171,6 +213,10 @@ export interface BoardRunSummary {
   /** Every item in its own worktree on its own branch. */
   isolate?: boolean;
   base_ref?: string;
+  /** Software Factory stages (#1030, #1031). */
+  verify?: boolean;
+  max_check_retries?: number;
+  deliver?: DeliverMode;
   /** `shared_tree`: several agents at once in ONE checkout. */
   warnings?: string[];
   /** Items left out because no worktree was free, in words. */
@@ -242,6 +288,10 @@ export interface StagedRecord {
   task_id?: string;
   /** Present when that Build ran in an isolated worktree (#701). */
   worktree?: ReviewWorktree;
+  /** Server-verified deterministic checks (#1030). */
+  verification?: VerificationSummary | null;
+  /** Linked Pull Request opened by Factory delivery (#1031). */
+  pr?: BoardPrInfo | null;
   state: 'pending' | 'approved' | 'rejected' | 'sent_back' | 'partial';
   disposition: Disposition | null;
   reason: string;
@@ -283,7 +333,13 @@ const staged = (boardId: string, itemId: string, verb: string) =>
 export const approveStagedActions = (
   boardId: string,
   itemId: string,
-  body: { content_hash: string; approval_id: string },
+  body: {
+    content_hash: string;
+    approval_id: string;
+    merge_pr?: boolean;
+    pr_head_sha?: string;
+    merge_method?: 'squash' | 'merge' | 'rebase';
+  },
 ) => apiPost<{ replayed: boolean; result: Record<string, unknown> }>(
   staged(boardId, itemId, 'approve'), body);
 
@@ -363,6 +419,15 @@ export interface BoardMetrics {
   approval_rate: number | null;
   edited_before_approval: number;
   open: number;
+  /** Software Factory throughput KPIs (#1030-#1032). */
+  in_flight?: number;
+  shipped?: number;
+  verified_total?: number;
+  verified_first_pass?: number;
+  first_pass_check_rate?: number | null;
+  check_pass_rate?: number | null;
+  prs_opened?: number;
+  prs_merged?: number;
 }
 
 export const listBoardStrategies = (boardId: string) =>
@@ -397,6 +462,11 @@ export interface StartRunBody {
   /** Give every item its own worktree on its own branch. */
   isolate?: boolean;
   base_ref?: string;
+  /** Run confirmed project checks deterministically in each item's worktree (#1030). */
+  verify?: boolean;
+  max_check_retries?: number;
+  /** Push & open a PR from each verified item branch (#1031). */
+  deliver?: DeliverMode;
 }
 
 export const listBoards = () =>

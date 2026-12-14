@@ -585,3 +585,74 @@ class Publisher:
                 return  # a stopped CLI may leave an interactive shell alive
             with self.record(task_id) as state:
                 state.pop('probe', None)
+
+    def publish_factory_pr(self, task_id, *, title, body, draft=False,
+                           idempotency_key=None, selection=None):
+        """Synchronous, idempotent PR delivery for a Software Factory item (#1031).
+
+        Reuses the exact same snapshot, commit, push, check, and GitHub PR
+        machinery as manual Build publishing — without spawning background
+        threads or mutating `self.background` on the shared Publisher instance.
+        """
+        self.ready(task_id)
+        if not self._summary_slots.acquire(blocking=False):
+            raise PublishError('busy', 'Another review is being prepared. Try again shortly.', 429)
+        prep_id = 'prep-' + secrets.token_hex(12)
+        lease = None
+        try:
+            self.path(task_id).parent.mkdir(parents=True, exist_ok=True)
+            lease = open(self.path(task_id).parent / 'preparation.lock', 'a')
+            try:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as e:
+                raise PublishError('busy', 'This review is already being prepared.') from e
+            with self.record(task_id) as state:
+                if (state.get('operation') or {}).get('stage') in ACTIVE:
+                    raise PublishError('busy', 'Publishing is already in progress.')
+                effective_ex = list(state.get('excluded_files') or [])
+                state['preparing'] = prep_id
+                state['preparation_error'] = None
+        except BaseException:
+            if lease:
+                lease.close()
+            self._summary_slots.release()
+            raise
+
+        # `_prepare` always closes `lease` and releases `_summary_slots`.
+        self._prepare(task_id, prep_id, selection, lease, effective_ex)
+
+        st = read(self.path(task_id))
+        if st.get('preparation_error'):
+            err = st['preparation_error']
+            raise PublishError(err.get('code') or 'publish_failed',
+                               err.get('message') or 'Failed to prepare PR.')
+        p = st.get('preparation')
+        if not p:
+            raise PublishError('publish_failed', 'Preparation did not produce a snapshot.')
+
+        self.draft(task_id, {
+            'preparation_id': p['id'],
+            'draft_revision': p['draft_revision'],
+            'title': (title or p.get('title') or 'Factory change')[:200],
+            'body': (body or p.get('body') or '')[:20000],
+            'draft': bool(draft),
+        })
+        st = read(self.path(task_id))
+        p = st['preparation']
+        key = idempotency_key or ('factory-' + secrets.token_hex(8))
+        # Sanitize key to Publisher's ID regex [A-Za-z0-9_-]{1,100}.
+        key = re.sub(r'[^A-Za-z0-9_-]+', '-', str(key))[:100].strip('-') or 'factory-pr'
+        self.submit(task_id, {
+            'preparation_id': p['id'],
+            'draft_revision': p['draft_revision'],
+            'fingerprint': p['fingerprint'],
+            'idempotency_key': key,
+        })
+        self.run(task_id)
+        final_state = read(self.path(task_id))
+        op = final_state.get('operation') or {}
+        if op.get('stage') != 'published' or not final_state.get('pr'):
+            err = op.get('error') or {}
+            raise PublishError(err.get('code') or 'publish_failed',
+                               err.get('message') or 'PR publishing did not complete.')
+        return dict(final_state['pr'])

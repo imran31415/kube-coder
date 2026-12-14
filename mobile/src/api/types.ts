@@ -983,6 +983,25 @@ export interface BoardStagedAction {
 /** One item awaiting a decision, with everything needed to decide it on one
  *  screen — proposed writes, reason, evidence, deep link. If a decision needs
  *  the agent's full log, the agent did not summarise well enough. */
+export interface BoardVerification {
+  state: 'passed' | 'failed' | 'timed_out' | 'none';
+  attempt?: number;
+  first_pass?: boolean | null;
+  results?: { name: string; kind: string; status: string }[];
+  error?: string;
+}
+
+export interface BoardPrInfo {
+  number: number | null;
+  url: string;
+  repo: string;
+  state: string;
+  draft: boolean;
+  head_sha: string;
+  merged: boolean;
+  merge_error?: string;
+}
+
 export interface BoardReviewItem {
   board_id: string;
   item_id: string;
@@ -998,6 +1017,10 @@ export interface BoardReviewItem {
   /** Present when that Build ran in its own worktree (#701): its branch and
    *  what it changed, so the reviewer sees the code next to the reply. */
   worktree?: WorktreeBrief & { task_id: string };
+  /** Deterministic check results (#1030). */
+  verification?: BoardVerification | null;
+  /** Linked Pull Request opened by Factory delivery (#1031). */
+  pr?: BoardPrInfo | null;
   state: 'pending' | 'approved' | 'rejected' | 'sent_back' | 'partial';
   disposition: string | null;
   reason: string;
@@ -1033,6 +1056,8 @@ export interface BoardRecentRow {
   review_state: BoardReviewItem['state'] | null;
   reason: string;
   error: string;
+  verification?: BoardVerification | null;
+  pr?: BoardPrInfo | null;
   /** One line of result — set on finished rows only. */
   result: string;
   updated_at: number;

@@ -121,10 +121,15 @@ export function decisionRequest(entry: QueuedApproval): {
   content_hash?: string;
   reason?: string;
   note?: string;
+  merge_pr?: boolean;
+  pr_head_sha?: string;
 } {
   return {
     approval_id: entry.approval_id,
     ...(entry.decision === 'approve' ? { content_hash: entry.content_hash } : {}),
+    ...(entry.decision === 'approve' && entry.merge_pr
+      ? { merge_pr: true, pr_head_sha: entry.pr_head_sha ?? '' }
+      : {}),
     ...(entry.reason
       ? entry.decision === 'send-back'
         ? { note: entry.reason }
