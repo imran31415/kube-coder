@@ -724,6 +724,32 @@ if [ -f /opt/browser-src/kc_gui.py ]; then
   install -m 0755 /opt/browser-src/kc_gui.py /home/dev/.local/bin/kc-gui
 fi
 
+# On-demand agent harnesses on the PVC (#1039). `kc-harnesses install <id>`
+# puts a pinned, digest-verified CLI under /home/dev/.local/harnesses and a
+# shim in its bin/, which goes FIRST on PATH so an explicit install wins over
+# a copy baked into the image (that is how one harness updates without an
+# image rebuild). An empty bin/ changes nothing. The CLI is a thin wrapper so
+# it imports the manifest next to the module in /opt/browser-src.
+if [ -f /opt/browser-src/harness_install.py ]; then
+  printf '%s\n' '#!/bin/sh' 'exec python3 /opt/browser-src/harness_install.py "$@"' \
+    > /home/dev/.local/bin/kc-harnesses
+  chmod 0755 /home/dev/.local/bin/kc-harnesses
+fi
+bootstrap_rc '/home/dev/.local/harnesses/bin' '# --- kube-coder: on-demand agent harnesses on the PVC (issue #1039) ---
+case ":$PATH:" in
+  *":/home/dev/.local/harnesses/bin:"*) ;;
+  *) export PATH="/home/dev/.local/harnesses/bin:$PATH" ;;
+esac'
+# KC_PREINSTALL_HARNESSES (comma/space list of manifest ids, e.g. "claude")
+# installs those harnesses at boot for a zero-click first run. Backgrounded:
+# a download must never hold up the dashboard. Idempotent, so a pin that is
+# already on the PVC costs one receipt read and no network.
+if [ -n "${KC_PREINSTALL_HARNESSES:-}" ] && [ -f /opt/browser-src/harness_install.py ]; then
+  mkdir -p /home/dev/.local/harnesses
+  nohup python3 /opt/browser-src/harness_install.py install --from-env \
+    >> /home/dev/.local/harnesses/preinstall.log 2>&1 &
+fi
+
 # Make the agent display discoverable from every interactive shell (ttyd,
 # code-server, SSH) — those run with HOME=/home/ubuntu, which is rebuilt from
 # skel on each boot, so the export has to be re-seeded (issue #334).
