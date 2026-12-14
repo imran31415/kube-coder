@@ -71,7 +71,7 @@ render() {
 
 render workspace-entrypoint-configmap.yaml workspace-entrypoint 0555
 render terminal-entry-configmap.yaml       terminal-scripts     0555
-render browser-html-configmap.yaml         browser-html         0444
+render browser-html-configmap.yaml         browser-html         0644
 render claude-configmap.yaml               claude-config        0444
 
 [ -s "$stage/workspace-entrypoint/start.sh" ] || { echo "render: start.sh is empty" >&2; exit 1; }

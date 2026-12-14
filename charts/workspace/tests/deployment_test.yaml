@@ -209,7 +209,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["start.sh"]
-          pattern: "cp /claude-config/CLAUDE.md /home/dev/CLAUDE.md"
+          pattern: "install -m 0644 /claude-config/CLAUDE.md /home/dev/CLAUDE.md"
 
   - it: always marks the pod as a kube-coder environment
     template: templates/deployment.yaml
