@@ -1,0 +1,47 @@
+suite: lean core image degrades optional services (#1038)
+# devlaptop/Dockerfile's `core` target ships without code-server, the
+# Xvfb/x11vnc/websockify desktop and T3 Code, while the chart still defaults
+# all three on. start.sh decides from the binaries actually present: it turns
+# the matching *_ENABLED flag off before anything launches, and every boot
+# launch and watchdog restart checks that flag. server.py inherits the flags,
+# so /api/mode hides the tabs and /health reports them 'disabled'.
+templates:
+  - templates/workspace-entrypoint-configmap.yaml
+values:
+  - test-values.yaml
+tests:
+  - it: probes the image for each optional binary and exports the flag off
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "if ! command -v code-server >/dev/null 2>&1; then\\n  export CODE_SERVER_ENABLED=false"
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "command -v websockify >/dev/null 2>&1; then\\n  export BROWSER_ENABLED=false"
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "if ! command -v t3 >/dev/null 2>&1; then\\n  export T3_ENABLED=false"
+
+  - it: gates the boot launches on the probed flags
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "if \\[ \"\\$\\{CODE_SERVER_ENABLED:-true\\}\" = \"true\" \\]; then\\n  log_stage \"starting code-server\""
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "if \\[ \"\\$\\{BROWSER_ENABLED:-true\\}\" = \"true\" \\]; then\\nlog_stage \"starting Xvfb / fluxbox / x11vnc\""
+
+  - it: does not restart-loop a service the image does not have
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "if \\[ \"\\$\\{CODE_SERVER_ENABLED:-true\\}\" = \"true\" \\] && ! netstat -tln 2>/dev/null \\| grep -q :8080; then"
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "  if \\[ \"\\$\\{BROWSER_ENABLED:-true\\}\" = \"true\" \\]; then\\n  if ! netstat -tln 2>/dev/null \\| grep -q :6081; then"
+
+  - it: probes before server.py starts, so the dashboard inherits the flags
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "(?s)export CODE_SERVER_ENABLED=false.*\\npython3 server.py &"

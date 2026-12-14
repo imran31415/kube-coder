@@ -127,9 +127,15 @@ class ProviderKeysStayIsolated(unittest.TestCase):
         self.assertEqual(
             server.ClaudeTaskManager._provider_keys().get('OPENROUTER_API_KEY'),
             'sk-or-live-owner-key')
-        self.assertIn('opencode-openrouter',
-                      [a['id'] for a in
-                       server.ClaudeTaskManager.available_assistants()])
+        # The entry also needs `opencode` on PATH (#1038); pin it, so this
+        # control measures the key and nothing else.
+        real_which = shutil.which
+        with mock.patch.object(server.shutil, 'which',
+                               side_effect=lambda n, *a, **kw: (
+                                   '/usr/local/bin/opencode' if n == 'opencode'
+                                   else real_which(n, *a, **kw))):
+            listed = [a['id'] for a in server.ClaudeTaskManager.available_assistants()]
+        self.assertIn('opencode-openrouter', listed)
 
     def test_the_assistant_suite_passes_against_a_keyed_workspace(self):
         loader = unittest.defaultTestLoader
