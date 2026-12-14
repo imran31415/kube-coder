@@ -1046,7 +1046,7 @@ local-info: ## Print local access details (/etc/hosts line, URL, credentials)
 	@echo "1. Map the host once (needs sudo):"
 	@echo "     echo '127.0.0.1  $(LOCAL_HOST)' | sudo tee -a /etc/hosts"
 	@echo "2. Forward the ingress (keep this running in a terminal):"
-	@echo "     make local-forward"
+	@echo "     make local-forward$(if $(filter apple,$(LOCAL_DRIVER)), LOCAL_DRIVER=apple,)$(if $(filter command line,$(origin LOCAL_PROFILE)), LOCAL_PROFILE=$(LOCAL_PROFILE),)"
 	@echo "3. Open:        http://$(LOCAL_HOST):8080/"
 	@echo "4. Basic auth:  $(LOCAL_AUTH_USER) / $(LOCAL_AUTH_PASS)"
 	@echo ""

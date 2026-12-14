@@ -8,13 +8,11 @@ replaces Docker Desktop + minikube. The chart, `deployments/local/values.yaml`
 and the `local-secret` / `local-deploy` / `local-forward` / `local-info`
 targets are the same for both drivers. (#879)
 
-> **Status: experimental, not yet smoke-tested on a Mac.** The backend
-> (`scripts/local-apple.sh`) follows Apple's `container` 1.7.1 docs and is
-> covered by offline tests (`scripts/local_apple_test.sh`). Nobody has run it
-> end to end on Apple silicon yet. If you are the first, please work through
-> the [smoke checklist](#smoke-checklist) and report what you find on #879.
-> minikube remains the default and the supported path, and it is the only
-> path for Intel Macs and Linux.
+> **Status: experimental.** Smoke-tested end to end on macOS 26.2, Apple
+> silicon (16 GB), `container` 1.7.1 in December 2026 (see the
+> [smoke checklist](#smoke-checklist)). `cluster` is still marked experimental
+> upstream. minikube remains the default and the supported path, and it is the
+> only path for Intel Macs and Linux. Please report what you find on #879.
 
 ## Requirements
 
@@ -30,8 +28,16 @@ targets are the same for both drivers. (#879)
   ```
 
 - **kubectl and helm**: `brew install kubectl helm`.
-- About 4 CPUs and 6 GB of RAM free for the cluster node, plus memory for the
-  image builder (see [Troubleshooting](#troubleshooting)).
+- About 4 CPUs and 6 GB of RAM free for the cluster node, plus 6 GB for the
+  image builder while it builds (see [Troubleshooting](#troubleshooting)).
+- **About 50 GB of free disk.** A full build peaks around there under
+  `~/Library/Application Support/com.apple.container`: ~19 GB of builder cache,
+  ~7 GB for the node's disk once it has pulled the image, plus the image layers.
+  `local-build` warns below 50 GB. When the Mac's disk fills, the node's
+  filesystem goes read-only and its API server stops answering, which looks
+  like a dead cluster rather than a full disk. After building you can reclaim
+  the cache with `container builder delete` (the next build is then cold,
+  ~13 minutes).
 
 No Docker Desktop and no minikube.
 
@@ -81,9 +87,9 @@ That deletes the workspace's PVC, which is your whole `/home/dev`.
 `make local-up LOCAL_DRIVER=apple` will **not** do this for you. If the
 cluster exists but its API server does not answer, it stops with an error
 rather than re-creating it. Before you delete it, back up the home volume
-while it is still reachable. If the node is already down, start it again
-first; whether a stopped node can be restarted at all is one of the open
-questions below. To back up:
+while it is still reachable. A node that has already stopped cannot be
+started again (there is no `container cluster start`), so back up while it is
+running, for example before a reboot or `container system stop`. To back up:
 
 ```bash
 kubectl --context kube-coder-apple -n ws-local exec deploy/ws-local -c ide -- \
@@ -104,28 +110,42 @@ make local LOCAL_DRIVER=apple
 
 ## Smoke checklist
 
-This is what #879 needs confirmed on real hardware. Note the macOS and
-`container` versions you used.
+Run on macOS 26.2 / Apple silicon / `container` 1.7.1 (December 2026). Ticked
+items passed; please re-check on your machine and report on #879.
 
-- [ ] `make local LOCAL_DRIVER=apple` completes from a clean machine.
-- [ ] `kubectl --context kube-coder-apple get storageclass` shows a default class,
-      and the `ws-local` PVC binds with no values change.
-- [ ] Through `make local-forward LOCAL_DRIVER=apple`: the dashboard loads, and
-      the terminal, code-server, a Claude Build, Memory and Files all work.
-- [ ] Change something, run `make local-build local-deploy LOCAL_DRIVER=apple`,
-      and confirm the new image is running. This checks the `Always` pull
-      policy override.
-- [ ] Data in `/home/dev` survives
+- [x] `make local LOCAL_DRIVER=apple` completes from a clean cluster: about
+      13.5 minutes cold, almost all of it the image build (two chained
+      `container build` parts).
+- [x] `kubectl --context kube-coder-apple get storageclass` shows a default class
+      (`local-path`, installed by `local-up`), and the `ws-local` PVC binds with
+      no values change.
+- [x] Through `make local-forward LOCAL_DRIVER=apple`: the dashboard, the API,
+      `/oauth/` and code-server (`/code/`) answer 200 with basic auth, 401
+      without. Not yet tried by hand: the terminal, a Claude Build, Memory and
+      Files.
+- [x] `pullPolicy: Always` is needed and safe: after a rebuild an
+      `IfNotPresent` pod kept the old image, an `Always` pod got the new one,
+      and the node pulled it from the local store (~0.4 s) without contacting a
+      registry.
+- [x] After a rebuild (new app code in the second build part), `make
+      local-deploy LOCAL_DRIVER=apple` runs the new image: a marker file added
+      to `charts/workspace/` was present in the new pod.
+- [x] Data in `/home/dev` survives
       `kubectl --context kube-coder-apple -n ws-local rollout restart deploy/ws-local`.
-- [ ] `make keeper-build-local local-deploy LOCAL_DRIVER=apple KEEPER=1` works,
+- [x] `make keeper-build-local local-deploy LOCAL_DRIVER=apple KEEPER=1` works,
       and `kubectl --context kube-coder-apple top pod -n ws-local` reports numbers.
-- [ ] With `LOCAL_CNI=calico`, the nodes go `Ready`, the pod CIDR
+- [ ] (`LOCAL_CNI=calico`) the nodes go `Ready`, the pod CIDR
       `kubectl --context kube-coder-apple get nodes -o jsonpath='{.items[*].spec.podCIDR}'`
       is consistent with `LOCAL_APPLE_POD_CIDR`, and a NetworkPolicy is
       actually enforced.
-- [ ] After `container system stop` and `container system start`: does
-      `make local-up LOCAL_DRIVER=apple` find a healthy cluster, or does it hit
-      the "API server does not answer" error?
+- [x] After `container system stop` and `container system start` the cluster
+      stays `stopped`, and `make local-up LOCAL_DRIVER=apple` fails with the
+      "API server does not answer" error instead of re-creating it. **A stopped
+      node cannot be restarted**: `container cluster` has no `start`, and the
+      node is not a container `container start` can find. So a reboot or
+      `container system stop` means delete + re-create and losing
+      `/home/dev`: back up first (see the warning above).
+- [ ] With `LOCAL_CNI=calico`, not yet tried (see below).
 
 Open questions this does not try to answer yet:
 

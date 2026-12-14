@@ -232,6 +232,10 @@ DF
   echo "$all" | grep -q 'not a comment, heredoc body' && ok "split: heredoc bodies kept verbatim" || bad "split: heredoc" "$all"
   echo "$all" | grep -q 'comment inside a continuation\|^# a comment' && bad "split: comments dropped" "$all" || ok "split: comments dropped"
 fi
+run build LOCAL_APPLE_MIN_FREE_GB=999999 && grep -q 'WARNING: only .* GB free' "$T/out" \
+  && ok "build: warns when the Mac is short on disk" || bad "disk warning" "$(cat "$T/out")"
+run build LOCAL_APPLE_MIN_FREE_GB=0 && ! grep -q 'GB free' "$T/out" \
+  && ok "build: no disk warning with enough space" || bad "spurious disk warning" "$(cat "$T/out")"
 run keeper-build && has "container build --cpus 4 --memory 6g -t kube-coder-keeper:local -f " \
   && [ "$(grep -c 'container build' "$KC_LOG")" = 1 ] \
   && ok "keeper-build: one build (small Dockerfile)" || bad "keeper-build" "$(cat "$KC_LOG")"
@@ -260,6 +264,10 @@ if command -v make >/dev/null; then
   echo "$d" | grep -q 'minikube start -p kube-coder ' && ok "minikube keeps profile kube-coder" || bad "minikube profile" "$d"
   ap="$(mk local-up LOCAL_DRIVER=apple)"
   echo "$ap" | grep -q 'LOCAL_PROFILE=kube-coder-apple ' && ok "apple defaults to its own profile (kube-coder-apple)" || bad "apple profile" "$ap"
+  li="$(mk local-info LOCAL_DRIVER=apple)"
+  echo "$li" | grep -q 'make local-forward LOCAL_DRIVER=apple' && ok "apple local-info tells you to pass LOCAL_DRIVER=apple" || bad "local-info hint" "$li"
+  li="$(mk local-info)"
+  echo "$li" | grep -q 'make local-forward"' && ok "minikube local-info hint unchanged" || bad "minikube local-info" "$li"
   ap="$(mk local-up LOCAL_DRIVER=apple LOCAL_PROFILE=mine)"
   echo "$ap" | grep -q 'LOCAL_PROFILE=mine ' && ok "LOCAL_PROFILE override reaches the script" || bad "profile override" "$ap"
   r="$(mk local-down LOCAL_DRIVER=apple DELETE=1)"

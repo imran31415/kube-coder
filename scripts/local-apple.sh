@@ -211,8 +211,26 @@ container_build() {
   done <<< "$plan"
 }
 
+# A full build peaks around 50 GB under ~/Library/Application Support/
+# com.apple.container: ~19 GB of builder cache, the node's disk (~7 GB once it
+# has pulled the image) and the image layers. When the Mac's disk fills, the
+# node's ext4 goes read-only mid-run and etcd stalls, which looks like a dead
+# API server rather than a full disk. Warn up front.
+LOCAL_APPLE_MIN_FREE_GB="${LOCAL_APPLE_MIN_FREE_GB:-50}"
+check_disk() {
+  local free_gb
+  free_gb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}')"
+  [ -n "$free_gb" ] || return 0
+  if [ "$free_gb" -lt "$LOCAL_APPLE_MIN_FREE_GB" ]; then
+    echo "WARNING: only ${free_gb} GB free on this Mac; a full build needs about ${LOCAL_APPLE_MIN_FREE_GB} GB." >&2
+    echo "         If the disk fills, the cluster node's filesystem goes read-only and its API server stops answering." >&2
+    echo "         Free space, or after building reclaim the builder cache with: container builder delete" >&2
+  fi
+}
+
 cmd_build() {
   require_container
+  check_disk
   echo "Building $LOCAL_IMAGE (native arm64) into the local image store..."
   # local-deploy's pull policy override makes the node re-read the rebuilt tag.
   container_build devlaptop/Dockerfile "$LOCAL_IMAGE" runtime
