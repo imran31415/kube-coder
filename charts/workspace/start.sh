@@ -278,7 +278,13 @@ fi'
 # claude-md.txt never reached workspaces with an established PVC.
 # User-level notes belong in the persistent-memory subsystem, not
 # here.
-cp /claude-config/CLAUDE.md /home/dev/CLAUDE.md
+#
+# `install -m 0644`, not `cp`: the ConfigMap file is mode 0444
+# (defaultMode), and cp gives a NEW copy the source's mode, so on a fresh
+# PVC the first boot left a read-only CLAUDE.md and every later boot's cp
+# failed with "Permission denied" — the refresh this block exists for never
+# happened again. install replaces the file and sets the mode (#1040).
+install -m 0644 /claude-config/CLAUDE.md /home/dev/CLAUDE.md
 
 # tmux config — chart-managed so dashboard users get the same scrollback
 # ergonomics out of the box. mouse on means scroll-wheel in the

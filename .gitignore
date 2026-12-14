@@ -30,6 +30,9 @@ secrets/
 .env.local
 !*.env.local.example
 
+# Try in Docker (#1040): docker compose reads provider keys from ./.env.
+/.env
+
 # Private per-user workspaces (chart values + secrets for workspaces that
 # don't need to be exposed in the public repo). Each subdir mirrors the
 # `deployments/<user>/` + `secrets/<user>/` shape but everything stays out

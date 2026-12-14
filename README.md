@@ -20,11 +20,22 @@
 
 ## Quick start
 
-kube-coder runs two ways — pick the one that fits:
+### Try it in Docker (no Kubernetes)
+
+```bash
+git clone https://github.com/imran31415/kube-coder && cd kube-coder
+docker compose up        # then open http://127.0.0.1:6080
+```
+
+That's the whole setup: no minikube, Helm, kubectl, registry or login. You get the dashboard, Chat, Builds, the tmux/ttyd terminal and the MCP servers, with `/home/dev` on a Docker volume that survives restarts. Add an `ANTHROPIC_API_KEY` (or other provider key) to a `.env` file, or sign in from **Settings**, to run agents. The workspace boots in about 10 seconds; the very first `up` also builds the image, which takes several minutes once. It is reachable on `127.0.0.1` only and has no login — see [docs/try-in-docker.md](docs/try-in-docker.md).
+
+### Run it for real
+
+kube-coder runs two ways on Kubernetes — pick the one that fits:
 
 | | **Local (minikube)** | **Cloud / multi-tenant** |
 |---|---|---|
-| Best for | trying it out, dev, offline | real deployments, teams |
+| Best for | dev against the real chart, offline | real deployments, teams |
 | Needs | Docker + minikube | a cluster, registry, DNS, GitHub OAuth |
 | Auth | http basic (`admin`/`admin`) | GitHub OAuth2 (or basic) |
 | TLS | none (plain HTTP, localhost) | cert-manager + Let's Encrypt |

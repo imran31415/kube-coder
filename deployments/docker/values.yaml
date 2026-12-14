@@ -1,0 +1,41 @@
+# Helm values for the "Try in Docker" mode (#1040) — `docker compose up`.
+#
+# Nothing here is deployed to a cluster. The compose `render` service runs
+# `helm template` with this file ONLY to turn the chart's ConfigMaps (the
+# templated start.sh, terminal-entry.sh, the browser index and CLAUDE.md) into
+# plain files, which the workspace container then mounts at the same paths a
+# Kubernetes pod gets them. Rendering from the real chart means `docker compose
+# up` boots exactly the script a pod boots — there is no second copy to drift.
+#
+# Feature flags that change the rendered start.sh (code-server, the VNC
+# desktop, T3 Code) are passed by render.sh as --set from the KC_* environment
+# variables in docker-compose.yml, so they are not repeated here.
+namespace: try
+user:
+  name: try
+  host: localhost
+  pvcSize: 10Gi
+  env: []
+image:
+  repository: kube-coder-workspace
+  tag: try
+  pullPolicy: IfNotPresent
+  pullSecretName: ""
+ingress:
+  className: nginx
+  auth:
+    type: basic
+    # Never used: there is no ingress in Docker mode. The edge nginx binds to
+    # 127.0.0.1 instead (see deployments/docker/nginx.conf).
+    secretName: unused-in-docker
+  tls:
+    enabled: false
+readOnly: false
+build:
+  mode: kaniko
+  pushSecretName: ""
+  defaultDestinationRepo: ""
+claude:
+  apiKey: ""
+ssh:
+  enabled: false

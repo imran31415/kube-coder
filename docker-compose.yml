@@ -1,0 +1,150 @@
+# kube-coder — "Try in Docker" (#1040)
+#
+#   docker compose up            # then open http://127.0.0.1:6080
+#
+# No Kubernetes, minikube or Helm on your machine. Three services:
+#
+#   init       one-shot: prepares the home volume like a fresh PVC, then
+#              `helm template`s the workspace chart's ConfigMaps (start.sh,
+#              terminal scripts) into a volume, so the container boots the
+#              exact script a Kubernetes pod boots.
+#   workspace  the workspace image (dashboard, tmux/ttyd terminal, MCP servers,
+#              agents), state on the `kc-home` volume at /home/dev.
+#   edge       nginx standing in for the ingress, published on 127.0.0.1 only.
+#
+# Optional settings go in a `.env` file next to this one (or your shell):
+#   ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY /
+#   DEEPSEEK_API_KEY / GH_TOKEN   provider + GitHub credentials (all optional;
+#                                 you can also sign in from Settings)
+#   WORKSPACE_REPO=../my-repo     bind-mount a local repo at /home/dev/repo
+#   KC_PORT=6080                  host port for the dashboard
+#   KC_IMAGE=…                    use a prebuilt image instead of building
+#   KC_IMAGE_TARGET=runtime       Dockerfile target to build
+#   KC_CODE_SERVER / KC_BROWSER / KC_T3=true|false   optional in-pod services
+#
+# Needs Docker Engine 26+ / Docker Desktop 4.29+ (volume `subpath`).
+# Full guide: docs/try-in-docker.md
+
+name: kube-coder
+
+services:
+  init:
+    image: alpine/helm:3.19.0@sha256:aef9b56f64e866207d9591d0abd8f6d767b36aadd12edf68f8a719716d9d29c9
+    entrypoint:
+      - /bin/sh
+      - -c
+      - sh /src/deployments/docker/init-volumes.sh /home/dev /repo && sh /src/deployments/docker/render.sh
+    environment:
+      KC_CODE_SERVER: ${KC_CODE_SERVER:-true}
+      KC_BROWSER: ${KC_BROWSER:-true}
+      KC_T3: ${KC_T3:-true}
+    volumes:
+      - ./charts/workspace:/src/charts/workspace:ro
+      - ./deployments/docker:/src/deployments/docker:ro
+      - kc-render:/render
+      - kc-home:/home/dev
+      - ${WORKSPACE_REPO:-kc-repo}:/repo
+    network_mode: none
+    restart: "no"
+
+  workspace:
+    image: ${KC_IMAGE:-kube-coder-workspace:try}
+    build:
+      context: .
+      dockerfile: devlaptop/Dockerfile
+      target: ${KC_IMAGE_TARGET:-runtime}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    # The chart's pod securityContext (runAsUser/runAsGroup 1000), not the
+    # image's USER: uid 1000 is the image's `ubuntu` user, so HOME is
+    # /home/ubuntu exactly as in a pod (see CLAUDE.md "two homes").
+    user: "1000:1000"
+    hostname: kube-coder
+    working_dir: /home/dev
+    # Same command the chart's Deployment runs (templates/deployment.yaml).
+    command: ["/bin/bash", "-l", "/workspace-entrypoint/start.sh"]
+    environment:
+      # Mirrors the chart's env for `ingress.auth.type: basic`: server.py
+      # trusts the edge in front of it, which here is the loopback-only nginx.
+      AUTH_MODE: basic
+      READONLY_MODE: "false"
+      WORKSPACE_USER: try
+      KUBE_CODER: "1"
+      EXPO_PUBLIC_KUBE_CODER: "1"
+      BASH_ENV: /home/dev/.profile.d-github-env
+      CODE_SERVER_ENABLED: ${KC_CODE_SERVER:-true}
+      BROWSER_ENABLED: ${KC_BROWSER:-true}
+      T3_ENABLED: ${KC_T3:-true}
+      # Pass-through: set only when present in your shell or .env.
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      GEMINI_API_KEY:
+      OPENROUTER_API_KEY:
+      DEEPSEEK_API_KEY:
+      GH_TOKEN:
+      GIT_USER_NAME:
+      GIT_USER_EMAIL:
+    volumes:
+      # nocopy: start from an empty home like a new PVC, instead of Docker
+      # copying the image's /home/dev (owned by uid 1001) into the volume.
+      - type: volume
+        source: kc-home
+        target: /home/dev
+        volume: { nocopy: true }
+      # The chart's ConfigMap mounts, at the same paths (see init above).
+      - type: volume
+        source: kc-render
+        target: /workspace-entrypoint
+        read_only: true
+        volume: { subpath: workspace-entrypoint }
+      - type: volume
+        source: kc-render
+        target: /terminal-scripts
+        read_only: true
+        volume: { subpath: terminal-scripts }
+      - type: volume
+        source: kc-render
+        target: /browser-html
+        read_only: true
+        volume: { subpath: browser-html }
+      - type: volume
+        source: kc-render
+        target: /claude-config
+        read_only: true
+        volume: { subpath: claude-config }
+      # Optional local repo. Unset, this is just a named volume; set
+      # WORKSPACE_REPO=../path and it becomes a bind mount of that checkout.
+      - ${WORKSPACE_REPO:-kc-repo}:/home/dev/repo
+    # Chromium/Firefox on the virtual display need more than Docker's 64m.
+    shm_size: 1gb
+    # Nothing is published from this container: the edge is the only way in.
+    expose: ["6080", "7681", "8080", "6081"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:6080/livez"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+    restart: unless-stopped
+
+  edge:
+    image: nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    depends_on:
+      workspace:
+        condition: service_healthy
+    environment:
+      KC_BIND_ADDR: ${KC_BIND_ADDR:-127.0.0.1}
+      KC_ALLOW_REMOTE: ${KC_ALLOW_REMOTE:-}
+    ports:
+      # Loopback only by default — the workspace has no login (nginx.conf).
+      - "${KC_BIND_ADDR:-127.0.0.1}:${KC_PORT:-6080}:8080"
+    volumes:
+      - ./deployments/docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deployments/docker/bind-guard.sh:/docker-entrypoint.d/10-kc-bind-guard.sh:ro
+    restart: unless-stopped
+
+volumes:
+  kc-home:
+  kc-render:
+  kc-repo:
