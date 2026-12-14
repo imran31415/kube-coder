@@ -35,7 +35,7 @@ user:
 # Container image configuration
 image:
   repository: registry.digitalocean.com/resourceloop/coder
-  tag: devlaptop-v1.96.1
+  tag: devlaptop-v1.97.0
   pullPolicy: Always
   pullSecretName: regcred
 
