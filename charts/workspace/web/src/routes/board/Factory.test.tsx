@@ -1,0 +1,204 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/preact';
+import { matchRoute, visibleNavGroups } from '../../store/router';
+import { parseBoardRunPath } from './runLinks';
+import { ReviewPanel } from './ReviewPanel';
+import { BoardRoute } from './index';
+import {
+  boards,
+  boardMetrics,
+  reviewGroups,
+  reviewBoardId,
+  selectedBoardId,
+  _resetBoardsForTest,
+} from '../../store/boards';
+import { serverMode } from '../../store/server-mode';
+import type { Board, StagedRecord } from '../../api/boards';
+
+const realFetch = globalThis.fetch;
+
+function mkBoard(over: Partial<Board> = {}): Board {
+  return {
+    id: 'gh-factory',
+    vendor: 'github',
+    display_name: 'acme/app',
+    base_url: 'https://api.github.com',
+    credential_ref: '@workspace-github',
+    credential_set: true,
+    ...over,
+  };
+}
+
+function mkPrRecord(over: Partial<StagedRecord> = {}): StagedRecord {
+  return {
+    board_id: 'gh-factory',
+    item_id: '101',
+    item_key: '101',
+    item_title: 'Fix auth timeout',
+    item_url: 'https://github.com/acme/app/issues/101',
+    content_hash: 'hash-101',
+    run_id: 'run-1-abcd',
+    task_id: 'task-101',
+    state: 'pending',
+    disposition: 'completed',
+    reason: 'Implemented fix and added test.',
+    evidence: {},
+    verification: {
+      state: 'passed',
+      source: 'repo',
+      attempt: 1,
+      max_retries: 2,
+      first_pass: true,
+      results: [{ name: 'pytest', kind: 'test', required: true, status: 'passed' }],
+    },
+    pr: {
+      number: 42,
+      url: 'https://github.com/acme/app/pull/42',
+      repo: 'acme/app',
+      state: 'open',
+      draft: false,
+      head_sha: 'abc1234567890',
+      merged: false,
+    },
+    actions: [
+      {
+        id: 'act-1',
+        action: 'comment',
+        params: { body: 'Fixed in #42' },
+        preview: 'Fixed in #42',
+        writes: 1,
+        state: 'pending',
+      },
+    ],
+    pending_actions: [
+      {
+        id: 'act-1',
+        action: 'comment',
+        params: { body: 'Fixed in #42' },
+        preview: 'Fixed in #42',
+        writes: 1,
+        state: 'pending',
+      },
+    ],
+    open: true,
+    decided_by: '',
+    result: null,
+    created_at: 1700000000,
+    updated_at: 1700000000,
+    ...over,
+  };
+}
+
+describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
+  beforeEach(() => {
+    _resetBoardsForTest();
+    serverMode.value = {
+      readOnly: false,
+      authed: true,
+      authMode: 'basic',
+      demoShowAll: false,
+    };
+  });
+
+  afterEach(() => {
+    _resetBoardsForTest();
+    globalThis.fetch = realFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('registers /factory alias and labels nav item Factory while preserving /board path', () => {
+    expect(matchRoute('/factory').path).toBe('/factory');
+    expect(matchRoute('/factory').title).toBe('Factory');
+    expect(matchRoute('/board').title).toBe('Factory');
+    expect(parseBoardRunPath('/factory/gh-factory/runs/run-1-abcd')).toEqual({
+      boardId: 'gh-factory',
+      runId: 'run-1-abcd',
+    });
+
+    const mission = visibleNavGroups({}).find((g) => g.id === 'mission');
+    const boardNav = mission?.items.find((i) => i.path === '/board');
+    expect(boardNav?.label).toBe('Factory');
+  });
+
+  it('shows verification badge, PR link, and sends merge_pr + pr_head_sha on Approve & Merge PR', async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST' && init.body) {
+        calls.push({ url, body: JSON.parse(String(init.body)) });
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ replayed: false, result: { ok: true }, groups: [], runs: [] }),
+        text: async () => '{}',
+      };
+    }) as unknown as typeof fetch;
+
+    boards.value = [mkBoard()];
+    selectedBoardId.value = 'gh-factory';
+    reviewBoardId.value = 'gh-factory';
+    reviewGroups.value = [{ disposition: 'completed', count: 1, open: 1, items: [mkPrRecord()] }];
+
+    render(<ReviewPanel />);
+    expect(screen.getByTestId('review-verification').textContent).toContain('Checks passed (1st pass)');
+    expect(screen.getByTestId('review-pr').textContent).toContain('PR #42');
+
+    const mergeBtn = screen.getByRole('button', { name: 'Approve & Merge PR' });
+    fireEvent.click(mergeBtn);
+
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0].url).toContain('/staged/101/approve');
+    expect(calls[0].body.merge_pr).toBe(true);
+    expect(calls[0].body.pr_head_sha).toBe('abc1234567890');
+    expect(calls[0].body.content_hash).toBe('hash-101');
+  });
+
+  it('renders Factory heading and throughput strip with honest null omission', async () => {
+    const metricsPayload = {
+      board_id: 'gh-factory',
+      dispositions: {},
+      decisions: { approved: 3 },
+      decided: 4,
+      approved: 3,
+      approval_rate: 0.75,
+      edited_before_approval: 0,
+      open: 1,
+      in_flight: 2,
+      shipped: 3,
+      verified_total: 4,
+      verified_first_pass: 3,
+      first_pass_check_rate: 0.75,
+      prs_opened: 3,
+      prs_merged: 2,
+    };
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const payload = url.endsWith('/metrics')
+        ? metricsPayload
+        : url.endsWith('/boards')
+          ? { boards: [mkBoard()] }
+          : { groups: [], runs: [], items: [], complete: true, truncation_reason: '' };
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => payload,
+        text: async () => JSON.stringify(payload),
+      };
+    }) as unknown as typeof fetch;
+
+    boards.value = [mkBoard()];
+    selectedBoardId.value = 'gh-factory';
+    boardMetrics.value = metricsPayload;
+
+    render(<BoardRoute />);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Factory');
+    const strip = screen.getByTestId('factory-throughput');
+    expect(strip.textContent).toContain('In flight');
+    expect(strip.textContent).toContain('Shipped (2 PRs)');
+    expect(strip.textContent).toContain('75%');
+    expect(strip.textContent).toContain('1st-pass checks');
+  });
+});

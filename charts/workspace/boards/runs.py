@@ -264,7 +264,8 @@ def shared_tree_warning(workdir, isolate, concurrency):
 def new_run(run_id, board_id, *, mode=DEFAULT_MODE, select=None, concurrency=1,
             requested_concurrency=None, clamp_reason='', stop_on=None,
             origin='manual', workdir='', isolate=False, base_ref='',
-            warnings=None, trigger=None, now=None):
+            warnings=None, trigger=None, verify=False, max_check_retries=2,
+            deliver='branch', now=None):
     now = time.time() if now is None else now
     origin = origin if origin in ORIGINS else 'manual'
     return {
@@ -291,6 +292,10 @@ def new_run(run_id, board_id, *, mode=DEFAULT_MODE, select=None, concurrency=1,
         'isolate': bool(isolate),
         'base_ref': base_ref or '',
         'warnings': list(warnings or []),
+        # Software Factory v1 stages (#1030, #1031).
+        'verify': bool(verify),
+        'max_check_retries': int(max_check_retries),
+        'deliver': deliver or 'branch',
         # Items left out because the workspace had no free worktree for them.
         'worktree_clamp_reason': '',
         'worktree_skipped': 0,
@@ -341,6 +346,11 @@ def new_run_item(item, *, content_hash, resume=None, now=None):
         'writes_used': 0,
         'error': '',
         'resume': dict(resume) if resume else None,
+        'check_retries': 0,
+        'awaiting_check_retry': False,
+        'pre_verify_disposition': None,
+        'verification': None,
+        'pr': None,
         'created_at': now,
         'updated_at': now,
     }
@@ -391,6 +401,9 @@ def summary(run):
         'workdir': run.get('workdir', ''),
         'isolate': bool(run.get('isolate')),
         'base_ref': run.get('base_ref', ''),
+        'verify': bool(run.get('verify')),
+        'max_check_retries': int(run.get('max_check_retries', 2)),
+        'deliver': run.get('deliver', 'branch'),
         'warnings': list(run.get('warnings') or []),
         'worktree_clamp_reason': run.get('worktree_clamp_reason', ''),
         'worktree_skipped': run.get('worktree_skipped', 0),

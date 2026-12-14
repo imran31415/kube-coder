@@ -40,6 +40,9 @@ export interface QueuedApproval {
   /** The hash the CARD carried. Only approve sends it. */
   content_hash: string;
   reason: string;
+  /** Merge the linked Pull Request on approve (#1031). */
+  merge_pr?: boolean;
+  pr_head_sha?: string;
   queued_at: number;
   attempts: number;
   /** Last failure, kept so the UI can say why something is stuck. */
@@ -139,6 +142,7 @@ export async function enqueue(
     decision: input.decision,
     content_hash: input.content_hash ?? '',
     reason: input.reason ?? '',
+    ...(input.merge_pr ? { merge_pr: true, pr_head_sha: input.pr_head_sha ?? '' } : {}),
     queued_at: Date.now(),
     attempts: 0,
     last_error: '',

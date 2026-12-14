@@ -59,7 +59,7 @@ export function RunsPanel() {
   // Review and back — with the values in useState, each trip quietly reset
   // Items / At once to the heavier defaults under an operator who had
   // deliberately turned them down.
-  const { mode, limit, concurrency, strategy, workdir, isolate } = runFormFor(boardId);
+  const { mode, limit, concurrency, strategy, workdir, isolate, verify, deliver } = runFormFor(boardId);
   const [starting, setStarting] = useState(false);
   const handoffEnabled = boardHandoffEnabled.value;
   useEffect(() => {
@@ -147,7 +147,14 @@ export function RunsPanel() {
               concurrency,
               select: currentSelect(),
               stop_on: { consecutive_failures: 3 },
-              ...(workdir ? { workdir, isolate } : {}),
+              ...(workdir
+                ? {
+                    workdir,
+                    isolate,
+                    ...(verify === false ? { verify: false } : {}),
+                    ...(isolate && deliver !== 'branch' ? { deliver } : {}),
+                  }
+                : {}),
             });
             strategyPreview.value = null;
             setStarting(false);
@@ -242,16 +249,49 @@ export function RunsPanel() {
             </select>
           </label>
           {workdir && (
-            <label class="board-run-check">
-              <input
-                type="checkbox"
-                checked={isolate}
-                onChange={(e) =>
-                  setRunForm(boardId, { isolate: (e.target as HTMLInputElement).checked })
-                }
-              />
-              Isolated worktree per item
-            </label>
+            <>
+              <label class="board-run-check">
+                <input
+                  type="checkbox"
+                  checked={isolate}
+                  onChange={(e) =>
+                    setRunForm(boardId, { isolate: (e.target as HTMLInputElement).checked })
+                  }
+                />
+                Isolated worktree per item
+              </label>
+              <label class="board-run-check">
+                <input
+                  type="checkbox"
+                  checked={verify}
+                  onChange={(e) =>
+                    setRunForm(boardId, { verify: (e.target as HTMLInputElement).checked })
+                  }
+                />
+                Run project checks
+              </label>
+              {isolate && (
+                <label class="board-run-field">
+                  <span>Delivery</span>
+                  <select
+                    value={deliver}
+                    aria-label="Delivery mode"
+                    onInput={(e) =>
+                      setRunForm(boardId, {
+                        deliver: (e.target as HTMLSelectElement).value as
+                          | 'branch'
+                          | 'pr_draft'
+                          | 'pr',
+                      })
+                    }
+                  >
+                    <option value="branch">Branch only</option>
+                    <option value="pr_draft">Open draft PR</option>
+                    <option value="pr">Open PR</option>
+                  </select>
+                </label>
+              )}
+            </>
           )}
           <button
             type="submit"

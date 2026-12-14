@@ -256,4 +256,23 @@ describe('approve / reject still work under the tabs', () => {
     expect(sent.find((s) => s.item === '815')?.body.content_hash).toBeUndefined();
     expect(await storage.getItem(QUEUE_KEY)).toBe('[]');
   });
+
+  it('forwards merge_pr and pr_head_sha on approve when merging a PR (#1031)', async () => {
+    const storage = mkStorage();
+    const entry = await enqueue(storage, {
+      board_id: 'gh-factory',
+      item_id: '101',
+      decision: 'approve',
+      content_hash: 'h101',
+      reason: '',
+      merge_pr: true,
+      pr_head_sha: 'deadbeef1234',
+    });
+    expect(decisionRequest(entry)).toEqual({
+      approval_id: entry.approval_id,
+      content_hash: 'h101',
+      merge_pr: true,
+      pr_head_sha: 'deadbeef1234',
+    });
+  });
 });

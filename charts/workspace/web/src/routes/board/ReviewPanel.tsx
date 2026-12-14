@@ -16,7 +16,13 @@ import {
 import { PromptDialog } from '../../components/ConfirmDialog';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { dispositionLabel, evidenceValueLabel } from '../../api/boards';
-import type { ReviewWorktree, StagedAction, StagedRecord } from '../../api/boards';
+import type {
+  BoardPrInfo,
+  ReviewWorktree,
+  StagedAction,
+  StagedRecord,
+  VerificationSummary,
+} from '../../api/boards';
 import { navigate, routeHref } from '../../store/router';
 import { diffStatLabel } from '../../util/worktree';
 
@@ -278,6 +284,56 @@ function ReviewWorktreeRow({ wt }: { wt: ReviewWorktree }) {
   );
 }
 
+function ReviewVerificationRow({ v }: { v: VerificationSummary }) {
+  if (!v || v.state === 'none') return null;
+  const ok = v.state === 'passed';
+  return (
+    <div
+      class={`board-review-verify ${ok ? 'is-pass' : 'is-fail'}`}
+      data-testid="review-verification"
+    >
+      <span class="board-review-verify-badge">
+        {ok
+          ? `Checks passed${v.first_pass ? ' (1st pass)' : ` (attempt ${v.attempt})`}`
+          : v.state === 'timed_out'
+            ? `Checks timed out (attempt ${v.attempt})`
+            : `Checks failed (attempt ${v.attempt})`}
+      </span>
+      {v.results.length > 0 && (
+        <span class="board-review-verify-checks mono">
+          {v.results.map((r) => `${r.name}:${r.status}`).join(' · ')}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ReviewPrRow({ pr }: { pr: BoardPrInfo }) {
+  if (!pr.url) return null;
+  return (
+    <div class="board-review-pr" data-testid="review-pr">
+      <span class="board-review-pr-badge mono">
+        PR {pr.number != null ? `#${pr.number}` : ''}
+        {pr.merged ? ' · merged' : pr.draft ? ' · draft' : ' · open'}
+      </span>
+      {pr.head_sha && (
+        <span class="board-review-pr-sha mono">{pr.head_sha.slice(0, 8)}</span>
+      )}
+      {pr.merge_error && (
+        <span class="board-review-partial">{pr.merge_error}</span>
+      )}
+      <a
+        class="board-review-link"
+        href={pr.url}
+        target="_blank"
+        rel="noreferrer noopener"
+      >
+        Open PR ↗
+      </a>
+    </div>
+  );
+}
+
 function ReviewCard({
   record,
   boardId,
@@ -294,6 +350,8 @@ function ReviewCard({
   onSendBack: () => void;
 }) {
   const pending = record.pending_actions ?? [];
+  const hasOpenPr = Boolean(record.pr?.url && !record.pr?.merged);
+  const canApprove = pending.length > 0 || hasOpenPr;
   // The KIND of decision in flight, not merely that one is. Approving a
   // customer-visible comment is a real call to the vendor and can take
   // seconds; a card that only greyed itself out gave no way to tell that wait
@@ -340,6 +398,10 @@ function ReviewCard({
       {/* The code behind the proposed reply (#701). A reviewer approving
           "Fixed on kc/…" should see what "fixed" was before saying yes. */}
       {record.worktree?.branch && <ReviewWorktreeRow wt={record.worktree} />}
+      {record.verification && record.verification.state !== 'none' && (
+        <ReviewVerificationRow v={record.verification} />
+      )}
+      {record.pr?.url && <ReviewPrRow pr={record.pr} />}
 
       {pending.length > 0 && (
         <ul class="board-review-actions">
@@ -412,23 +474,44 @@ function ReviewCard({
       {record.open && (
         <MutatorOnly>
           <footer class="board-review-card-foot">
-            <button
-              type="button"
-              class="btn btn-primary btn-sm"
-              disabled={isBusy || pending.length === 0}
-              onClick={() => void approveStaged(boardId, record)}
-            >
-              {inFlight === 'approve' ? (
-                <>
-                  <span class="board-spinner" aria-hidden="true" />
-                  {PENDING_LABEL.approve}
-                </>
-              ) : pending.length <= 1 ? (
-                'Approve'
-              ) : (
-                `Approve ${pending.length}`
-              )}
-            </button>
+            {hasOpenPr ? (
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                disabled={isBusy}
+                onClick={() => void approveStaged(boardId, record, undefined, { mergePr: true })}
+              >
+                {inFlight === 'approve' ? (
+                  <>
+                    <span class="board-spinner" aria-hidden="true" />
+                    {PENDING_LABEL.approve}
+                  </>
+                ) : pending.length > 0 ? (
+                  'Approve & Merge PR'
+                ) : (
+                  'Merge PR'
+                )}
+              </button>
+            ) : null}
+            {(!hasOpenPr || pending.length > 0) && (
+              <button
+                type="button"
+                class={hasOpenPr ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
+                disabled={isBusy || !canApprove}
+                onClick={() => void approveStaged(boardId, record)}
+              >
+                {inFlight === 'approve' ? (
+                  <>
+                    <span class="board-spinner" aria-hidden="true" />
+                    {PENDING_LABEL.approve}
+                  </>
+                ) : pending.length <= 1 ? (
+                  'Approve'
+                ) : (
+                  `Approve ${pending.length}`
+                )}
+              </button>
+            )}
             <button
               type="button"
               class="btn btn-ghost btn-sm"

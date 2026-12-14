@@ -71,8 +71,11 @@ describe('Rail: Chat + Workspace', () => {
       btn.click();
       reachable.add(currentPath.value);
     }
-    // /cto is resolvable but deliberately not a destination (#683).
-    const expected = ROUTES.map((r) => r.path).filter((p) => p !== '/cto');
+    // /cto is resolvable but deliberately not a destination (#683), and
+    // /factory is an alias for /board (#1032).
+    const expected = ROUTES.map((r) => r.path).filter(
+      (p) => p !== '/cto' && p !== '/factory',
+    );
     expect([...reachable].sort()).toEqual(expected.sort());
   });
 

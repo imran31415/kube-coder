@@ -1,0 +1,75 @@
+# kube-coder Software Factory (`/factory`, `/board`)
+
+**Turn external issues into verified Pull Requests — with human-on-the-loop approval from desktop, mobile, or WhatsApp.**
+
+kube-coder Software Factory builds directly on the battle-tested Board Processor engine ([`docs/boards.md`](boards.md), Phases 1–7) and closes the full code assembly line:
+
+```
+External Issue (GitHub / Jira / Zendesk)
+  │  manual · cron · signed webhook (action: board_run)
+  ▼
+Isolated Worktree Station
+  │  parallel Builds · own kc/<slug> branch · own $PORT · CAS leases · hash dedupe
+  ▼
+Deterministic Verification Gate (#1030)
+  │  .kc/checks.yaml / project checks · auto-retry on failure · timeouts never pass
+  ▼
+PR Delivery (#1031)
+  │  build_publish pushes kc/<slug> · opens linked PR · records head_sha + checks
+  ▼
+Human-on-the-Loop Review (Desktop · Mobile Push · WhatsApp)
+  │  1-tap Approve & Merge PR (guarded by content_hash + head_sha + approval_id)
+  │  or Send Back with 3-tier context-preserving --resume in the same worktree
+  ▼
+Factory Throughput Telemetry (#1032)
+     In flight · Shipped (PRs) · 1st-pass check rate · Approval rate
+```
+
+> **Surface-only rebrand, zero breaking changes.** Internal routes (`/api/boards/*`), backend modules (`charts/workspace/boards/`), deep links (`/board?board=...&review=...`), and non-code ticket queues (e.g. Zendesk) remain 100% intact. `/factory` and `/factory/<board>/runs/<run>` alias directly to the Factory surface.
+
+---
+
+## What ships in Software Factory v1
+
+### 1. Deterministic Verification Gate (`verify: true`, #1030)
+For any repository-backed run (`workdir` set), kube-coder runs the project's confirmed checks from [`check_registry.py`](../charts/workspace/check_registry.py) (`.kc/checks.yaml` or confirmed `ProjectsManager` checks — never unconfirmed guesses) inside each item's worktree after the agent reports:
+
+- **Auto-retry on failure:** When a required check fails or times out, the server keeps the item's lease, feeds the bounded failure output back into the item's Build via `send_followup`, and re-verifies up to `max_check_retries` (default `2`, range `0..5`).
+- **Honest timeouts:** `timed_out` is never treated as `passed`.
+- **No silent `completed`:** If retries are exhausted, propose-mode items are routed to Review as `needs_review` with structured check failure evidence; autonomous-mode items fail loudly.
+- **First-pass check rate:** Every final verification appends a `verified` event (`first_pass: true|false`) to the board's append-only decision ledger. Repos without confirmed checks resolve to `state: "none"` and pass through without distorting metrics.
+
+### 2. PR Delivery & One-Tap Merge (`deliver: "pr" | "pr_draft"`, #1031)
+For isolated repository runs (`workdir` + `isolate: true`), setting `deliver` to `"pr"` or `"pr_draft"` wires the existing durable publisher ([`build_publish.py`](../charts/workspace/build_publish.py)):
+
+- After verification passes, `Publisher.publish_factory_pr` pushes `kc/<slug>` and opens/updates a GitHub PR linked to the source issue (`Refs #<key>`).
+- The Review card (desktop web + iOS/Android mobile) renders verification check status, a direct **Open PR ↗** link, diff link, and **Approve & Merge PR**.
+- **Four safety guards on merge:**
+  1. `content_hash` echo (card matches disk)
+  2. Live ticket re-fetch (ticket has not moved on the vendor)
+  3. `pr_head_sha` match (PR head commit has not changed since review; mismatch returns `409`)
+  4. Client-minted `approval_id` replay protection (safe over flaky mobile connections)
+- **Honest partial handling:** If PR merge fails, staged tracker writes are skipped (never closing an issue whose PR didn't merge). If PR merge succeeds and a tracker write fails, the record stays `partial` with `pr.merged = true` preserved.
+
+### 3. Factory UX, Throughput Header & Repo Fast-Path (#1032)
+- **Web & mobile navigation** present **Factory** (`/factory` and `/board` both resolve).
+- **Throughput strip** above the workspace shows **In flight**, **Shipped (PRs)**, **1st-pass checks**, and **Approval rate** from local state + append-only ledger (zero vendor API calls; rates are omitted rather than faked as `0%` when denominators are zero).
+- **Connect to Factory fast-path:** Selecting a workspace Git repository while connecting a board pre-wires isolated worktrees, project checks, and PR delivery so you can launch a Factory run in one click.
+
+---
+
+## 60-Second Launch Demo Script
+
+Use a disposable GitHub repository with a `.kc/checks.yaml` (e.g., `make test` or `pytest`):
+
+1. **Connect (10s):** Open **Factory** (`/factory`) → **+ Connect a board** → pick **GitHub Issues** → enter `owner` & `repo` → pick the workspace repository in **Workspace repository (Software Factory preset)** → **Connect and fetch** → **Open Factory & Run**.
+2. **Automate with a webhook (10s):** On **Triggers**, add a signed GitHub webhook with `action: board_run`, matching `issues` labeled `factory`, paired with a nightly cron on the same filter.
+3. **Trigger work (10s):** Label a real GitHub issue `factory`. The webhook dispatches an isolated worktree Build (`kc/b-...`).
+4. **Watch verification + PR delivery (15s):** In **Runs**, watch the item execute, run `.kc/checks.yaml` deterministically (fixing and re-running automatically if a check fails), and open a linked GitHub PR.
+5. **1-Tap Approve & Merge from mobile or desktop (15s):** A push notification arrives when the PR is ready. Open the Review card, inspect the green check badge and **View changes / Open PR**, and tap **Approve & Merge PR** — merging the PR and posting the closing update on the issue in one atomic, replay-safe action.
+
+---
+
+## Deep Engineering Reference
+
+For full details on the declarative connector schema, pagination `complete` semantics, three-tier rate limiting, SSRF pinning (`safe_http`), compare-and-set leases, processed-hash dedupe, and mobile offline queues, see [`docs/boards.md`](boards.md).

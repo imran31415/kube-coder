@@ -2,6 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { currentPath } from '../../store/router';
 import { parseBoardRunPath } from './runLinks';
 import {
+  boardMetrics,
   boardsError,
   boardsLive,
   boardStanding,
@@ -11,6 +12,7 @@ import {
   openReviewCount,
   openReviewFor,
   openRun,
+  refreshBoardMetrics,
   refreshBoards,
   refreshReview,
   restoreBoardSelection,
@@ -127,7 +129,10 @@ export function BoardRoute() {
   // (#704). The read is a local file, not a vendor call, and later changes
   // arrive as `boards.review` events.
   useEffect(() => {
-    if (boardId) void refreshReview(boardId);
+    if (boardId) {
+      void refreshReview(boardId);
+      void refreshBoardMetrics(boardId);
+    }
   }, [boardId]);
 
   function toggleRail() {
@@ -179,7 +184,7 @@ export function BoardRoute() {
 
       <section class="board-main">
         <header class="board-topbar">
-          <h1>Board</h1>
+          <h1>Factory</h1>
           {/* The one-word answer to "what is this board doing", beside the
               title so it is readable from every tab. The sentence underneath
               it (the standing strip) says the rest; this is what a glance
@@ -190,7 +195,7 @@ export function BoardRoute() {
               class={`board-state-badge board-state-badge-${standing.state}`}
               role="status"
               title={standing.next || standing.stateLabel}
-              aria-label={`Board state: ${standing.stateLabel}`}
+              aria-label={`Factory state: ${standing.stateLabel}`}
             >
               {standing.state === 'running' && (
                 <span class="board-spinner" aria-hidden="true" />
@@ -199,9 +204,9 @@ export function BoardRoute() {
             </span>
           )}
           <p class="board-subtitle">
-            Items from a tracker this workspace does not own.
+            Turn external issues into verified PRs and staged updates.
           </p>
-          <nav class="board-tabs" aria-label="Board sections">
+          <nav class="board-tabs" aria-label="Factory sections">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -238,6 +243,7 @@ export function BoardRoute() {
         {boardsError.value && <p class="board-error">{boardsError.value}</p>}
 
         <StandingStrip tab={tab} onGo={setTab} />
+        <FactoryThroughputStrip />
 
         {tab === 'items' && <ItemList />}
         {tab === 'runs' && <RunsPanel />}
@@ -249,6 +255,66 @@ export function BoardRoute() {
 
       <ConnectBoard open={connecting} onClose={() => setConnecting(false)} />
     </div>
+  );
+}
+
+function FactoryThroughputStrip() {
+  const m = boardMetrics.value;
+  const boardId = selectedBoardId.value;
+  if (!m || !boardId || m.board_id !== boardId) return null;
+
+  const inFlight = m.in_flight ?? 0;
+  const shipped = m.shipped ?? 0;
+  const prsMerged = m.prs_merged ?? 0;
+  const prsOpened = m.prs_opened ?? 0;
+  const firstPass =
+    m.first_pass_check_rate !== null && m.first_pass_check_rate !== undefined
+      ? Math.round(m.first_pass_check_rate * 100)
+      : null;
+  const approval =
+    m.approval_rate !== null && m.approval_rate !== undefined
+      ? Math.round(m.approval_rate * 100)
+      : null;
+
+  if (
+    inFlight === 0 &&
+    shipped === 0 &&
+    prsOpened === 0 &&
+    firstPass === null &&
+    approval === null
+  ) {
+    return null;
+  }
+
+  return (
+    <section
+      class="factory-throughput"
+      aria-label="Factory throughput"
+      data-testid="factory-throughput"
+    >
+      <div class="factory-kpi">
+        <span class="factory-kpi-value mono">{inFlight}</span>
+        <span class="factory-kpi-label">In flight</span>
+      </div>
+      <div class="factory-kpi">
+        <span class="factory-kpi-value mono">{shipped}</span>
+        <span class="factory-kpi-label">
+          Shipped{prsMerged > 0 ? ` (${prsMerged} PR${prsMerged === 1 ? '' : 's'})` : ''}
+        </span>
+      </div>
+      {firstPass !== null && (
+        <div class="factory-kpi">
+          <span class="factory-kpi-value mono">{firstPass}%</span>
+          <span class="factory-kpi-label">1st-pass checks</span>
+        </div>
+      )}
+      {approval !== null && (
+        <div class="factory-kpi">
+          <span class="factory-kpi-value mono">{approval}%</span>
+          <span class="factory-kpi-label">Approval rate</span>
+        </div>
+      )}
+    </section>
   );
 }
 

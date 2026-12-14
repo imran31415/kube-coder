@@ -2224,6 +2224,8 @@ export async function decideBoardItem(
     content_hash?: string;
     reason?: string;
     note?: string;
+    merge_pr?: boolean;
+    pr_head_sha?: string;
   },
 ): Promise<{ status: number; error?: string; code?: string }> {
   if (getConfig().mock) {

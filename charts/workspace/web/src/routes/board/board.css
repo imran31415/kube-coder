@@ -1220,3 +1220,58 @@
   margin-left: var(--size-2);
   vertical-align: baseline;
 }
+
+/* ── Software Factory v1 (#1030, #1031, #1032) ──────────────────────────── */
+.factory-throughput {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-3);
+  padding: var(--size-2) var(--size-3);
+  margin-bottom: var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.factory-kpi {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-2);
+  padding-right: var(--size-3);
+  border-right: 1px solid var(--border);
+}
+.factory-kpi:last-child { border-right: none; padding-right: 0; }
+.factory-kpi-value {
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+}
+.factory-kpi-label {
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+}
+
+.board-review-verify,
+.board-review-pr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  padding: var(--size-2) var(--size-3);
+  margin: var(--size-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-size: var(--text-xs);
+}
+.board-review-verify.is-pass {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+}
+.board-review-verify.is-fail {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+.board-review-verify.is-pass .board-review-verify-badge { color: var(--success); font-weight: var(--weight-semibold); }
+.board-review-verify.is-fail .board-review-verify-badge { color: var(--danger); font-weight: var(--weight-semibold); }
+.board-review-verify-checks,
+.board-review-pr-sha { color: var(--text-subtle); }
+.board-review-pr-badge { font-weight: var(--weight-semibold); }
+.board-review-pr .board-review-link { margin-left: auto; }

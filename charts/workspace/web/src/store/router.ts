@@ -117,7 +117,8 @@ export const ROUTES: RouteDef[] = [
   // Chat with CTO mode pre-selected, so old bookmarks and doc links still land
   // somewhere sensible. It is deliberately absent from NAV_GROUPS below.
   { path: '/cto', title: 'AI CTO' },
-  { path: '/board', title: 'Board' },
+  { path: '/board', title: 'Factory' },
+  { path: '/factory', title: 'Factory' },
   { path: '/feed', title: 'Feed' },
   { path: '/walkie', title: 'Walkie-Talkie' },
   { path: '/tasks', title: 'Build' },
@@ -182,9 +183,11 @@ export const NAV_GROUPS: NavGroup[] = [
     title: 'Mission Control',
     landing: '/mission',
     items: [
-      // The Board Processor works someone ELSE's backlog, so it sits with the
-      // other "what needs me?" surfaces rather than under Machine.
-      { path: '/board', label: 'Board' },
+      // The Software Factory works an external backlog (code issues or ticket
+      // queues), so it sits with the other "what needs me?" surfaces.
+      // Internal route path `/board` stays canonical so deep links, Feed refs,
+      // and WhatsApp callbacks never break; `/factory` aliases to the same view.
+      { path: '/board', label: 'Factory' },
       { path: '/feed', label: 'Feed' },
       { path: '/tasks', label: 'Builds' },
       // Security scans (#726) answer "what needs me?" about the app the

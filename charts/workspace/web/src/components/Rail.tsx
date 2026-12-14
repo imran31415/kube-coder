@@ -27,6 +27,7 @@ const ICONS: Record<string, IconName> = {
   '/desktop': 'desktop',
   '/mission': 'mission',
   '/board': 'board',
+  '/factory': 'board',
   '/feed': 'feed',
   '/hypervisor': 'hypervisor',
   '/walkie': 'walkie',

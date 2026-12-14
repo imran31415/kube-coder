@@ -533,7 +533,10 @@ class BoardRoutes:
             result, err = handlers.server.BoardReviewManager.approve(
                 cfg, self._board_item_id,
                 content_hash=str(data.get('content_hash') or ''),
-                approval_id=approval_id, actor=actor)
+                approval_id=approval_id, actor=actor,
+                merge_pr=bool(data.get('merge_pr')),
+                pr_head_sha=data.get('pr_head_sha'),
+                merge_method=str(data.get('merge_method') or 'squash'))
         elif decision == 'edit':
             result, err = handlers.server.BoardReviewManager.edit(
                 cfg, self._board_item_id, str(data.get('action_id') or ''),

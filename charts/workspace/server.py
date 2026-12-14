@@ -162,6 +162,8 @@ handlers.bind(sys.modules[__name__])
 # degrades the /board surface rather than taking the whole dashboard down.
 try:
     import boards.engine
+    import boards.factory
+    import boards.factory_ops
     import boards.handoff
     import boards.limits
     import boards.outcome
@@ -5213,6 +5215,10 @@ class BoardRunsManager:
         repo, errors = boards.runs.validate_repo_config(data)
         if errors:
             return None, boards.runs.RunStartError('; '.join(errors), 'invalid_repository')
+        factory_cfg, f_errors = boards.factory.validate_factory_config(
+            data, has_workdir=bool(repo['workdir']), isolate=repo['isolate'])
+        if f_errors:
+            return None, boards.runs.RunStartError('; '.join(f_errors), 'invalid_options')
         if repo['workdir']:
             workdir, err = WorktreeManager.check_run_workdir(
                 repo['workdir'], isolate=repo['isolate'], base_ref=repo['base_ref'])
@@ -5286,6 +5292,9 @@ class BoardRunsManager:
             stop_on=stop_on, origin=origin, trigger=trigger,
             workdir=repo['workdir'],
             isolate=repo['isolate'], base_ref=repo['base_ref'],
+            verify=factory_cfg['verify'],
+            max_check_retries=factory_cfg['max_check_retries'],
+            deliver=factory_cfg['deliver'],
             warnings=boards.runs.shared_tree_warning(
                 repo['workdir'], repo['isolate'], effective))
         run['origin_request_id'] = origin_request_id
@@ -5830,41 +5839,9 @@ class BoardRunsManager:
             if status in task_status.FAILED_STATUSES:
                 cls._settle(run_id, row, leases, processed, 'failed',
                             f'the build ended as {status}')
-            elif not row.get('disposition'):
-                # The build reached a terminal status without ever reporting.
-                # A process exiting is not evidence that the item was worked —
-                # `completed` is supposed to be a checkable claim, and there is
-                # nothing here to check. Treating this as done would write a
-                # durable processed marker and suppress the item from every
-                # future run.
-                #
-                # Seen for real: with no agent CLI on PATH, each build died
-                # instantly with `claude: command not found`, reconciled to
-                # `completed`, and all six items were logged as completed
-                # having had no work done at all. Failing instead also feeds
-                # `stop_on.consecutive_failures`, so a systemically broken
-                # runtime halts the run loudly rather than quietly retiring a
-                # whole board.
-                meta = ClaudeTaskManager.read_meta(row['task_id']) or {}
-                if meta.get('prompt_delivered') is False:
-                    # A special case of the same thing, worth naming: the
-                    # prompt never reached the agent's input box, so the build
-                    # was never actually asked to do anything (#805). "Ended
-                    # without reporting" reads as an agent that worked and
-                    # stayed silent; this one never started. Either way it
-                    # feeds `stop_on.consecutive_failures`, so a run whose
-                    # deliveries are failing halts loudly instead of retiring
-                    # a whole board unworked.
-                    cls._settle(run_id, row, leases, processed, 'failed',
-                                'the prompt never reached the agent — it was '
-                                'left unsent in the build\'s input box, so '
-                                'nothing was worked on this item')
-                    continue
-                cls._settle(run_id, row, leases, processed, 'failed',
-                            f'the build ended as {status} without reporting a '
-                            f'disposition — nothing was recorded for this item')
             else:
-                cls._settle(run_id, row, leases, processed, 'done', '')
+                boards.factory_ops.reap_quiescent(
+                    sys.modules[__name__], run_id, run, row, leases, processed, status)
 
     @classmethod
     def _settle(cls, run_id, row, leases, processed, state, error):
@@ -5888,6 +5865,7 @@ class BoardRunsManager:
                              run_id=run_id, disposition=disposition)
         run = cls._set_item(run_id, item_id, state=state, error=error,
                             disposition=disposition or 'failed',
+                            reason=row.get('reason'),
                             bump_failures=(state == 'failed'),
                             clear_failures=(state == 'done'))
         leases.release(item_id, run_id)
@@ -6049,6 +6027,21 @@ class BoardReviewManager:
             })
         except Exception as e:
             legacy_log('workspace', f'[board-review] ledger append failed: {e}', file=sys.stderr)
+
+    @classmethod
+    def log_factory_event(cls, board_id, item_id, *, state, run_id='', extra=None):
+        boards.factory_ops.log_factory_event(
+            sys.modules[__name__], board_id, item_id, state=state, run_id=run_id, extra=extra)
+
+    @classmethod
+    def attach_verification(cls, board_id, item_id, verification, **kw):
+        return boards.factory_ops.attach_verification(
+            sys.modules[__name__], board_id, item_id, verification, **kw)
+
+    @classmethod
+    def attach_pr(cls, board_id, item_id, pr_info, **kw):
+        return boards.factory_ops.attach_pr(
+            sys.modules[__name__], board_id, item_id, pr_info, **kw)
 
     # ── who is allowed to write directly ───────────────────────────────────
 
@@ -6325,11 +6318,17 @@ class BoardReviewManager:
             return
         pending = [a for a in (record.get('actions') or [])
                    if a.get('state') == 'pending']
+        pr = record.get('pr') or {}
+        has_open_pr = bool(pr.get('url') and not pr.get('merged'))
         if record.get('disposition') not in boards.review.NEEDS_HUMAN \
-                and not pending:
+                and not pending and not has_open_pr:
             return
         body = (record.get('reason') or '').strip()
-        if not body and pending:
+        if not body and has_open_pr:
+            num = pr.get('number')
+            label = f'PR #{num}' if num is not None else 'PR'
+            body = f'{label} ready for review: {pr["url"]}'
+        elif not body and pending:
             if len(pending) == 1:
                 preview = (pending[0].get('preview') or '').strip()
                 body = f'Proposed {pending[0].get("action") or "write"}'
@@ -6416,128 +6415,13 @@ class BoardReviewManager:
 
     @classmethod
     def approve(cls, cfg, item_id, *, content_hash, approval_id, actor='',
-                proposal_digest=None):
-        """Fire the staged writes. Returns `(result, ReviewError|None)`.
-
-        `proposal_digest` is for a card the reviewer cannot refresh (WhatsApp,
-        #709): it is checked in the same lock as the other guards, so an edit
-        landing between the message and the tap is refused, not written.
-
-        Three phases so no outbound call happens under the record lock:
-
-        1. **Claim** (locked) — the staleness and replay checks and the state
-           transition happen together. After this, no second approval can fire
-           these writes, and a replay of THIS approval gets the stored result.
-        2. **Write** (unlocked) — the engine runs each staged action.
-        3. **Record** (locked) — the result is stored for replays.
-
-        A crash between 1 and 3 leaves the record `approved` with an in-flight
-        result. That is deliberately not retried automatically: the writes may
-        have landed, and the vendor-side idempotency marker is what makes a
-        deliberate re-run safe.
-        """
-        book = cls._book(cfg['id'])
-        record = book.get(item_id)
-        if not record or not record.get('item_id'):
-            return None, boards.review.ReviewError(
-                'not_found', f'nothing is staged against item {item_id!r}')
-
-        # Re-fetch server-side. The action URLs interpolate `item.ref`, so a
-        # caller-supplied item could name one ticket and write to another —
-        # the same reasoning as the direct action route.
-        listing, err = BoardsManager.fetch(cfg)
-        if err:
-            return None, boards.review.ReviewError('fetch_failed', err)
-        item = next((i for i in listing['items']
-                     if str(i['id']) == str(item_id)), None)
-        if item is None:
-            detail = f'item {item_id!r} is no longer on this board'
-            if not listing['complete']:
-                detail += (f' (the listing was INCOMPLETE — '
-                           f'{listing["truncation_reason"]} — so it may exist '
-                           f'beyond what we could read)')
-            return None, boards.review.ReviewError('item_gone', detail)
-        fresh_hash = boards.engine.content_hash(item)
-
-        outcome = {}
-
-        def claim(rec):
-            try:
-                verdict, stored = boards.review.check_approvable(
-                    rec, echoed_hash=content_hash, fresh_hash=fresh_hash,
-                    approval_id=approval_id)
-            except boards.review.ReviewError as e:
-                outcome['error'] = e
-                return False
-            if verdict == 'replay':
-                outcome['replay'] = stored
-                return False
-            try:
-                boards.review.check_proposal(rec, proposal_digest)
-            except boards.review.ReviewError as e:
-                outcome['error'] = e
-                return False
-            boards.review.consume(
-                rec, approval_id, state='approved', decided_by=actor,
-                result={'ok': None, 'status': 'in_flight'})
-            outcome['pending'] = [a for a in rec['actions']
-                                  if a.get('state') == 'pending']
-
-        _rec, wrote = book.update(item_id, claim)
-        if 'error' in outcome:
-            return None, outcome['error']
-        if 'replay' in outcome:
-            # Not a conflict: the caller already approved this, and retrying
-            # over a dropped connection must not write a second comment.
-            return {'replayed': True, 'result': outcome['replay']}, None
-        if not wrote:
-            return None, boards.review.ReviewError(
-                'conflict', 'this item was decided by another approval')
-
-        limiter = BoardsManager.limiter_for(cfg)
-        results = []
-        ok = True
-        for staged in outcome.get('pending', []):
-            res, err = BoardsManager.run_action(
-                cfg, item, staged['action'], staged['params'], limiter=limiter)
-            entry = {'id': staged['id'], 'action': staged['action'],
-                     'ok': bool(res and res.get('ok')), 'error': err or '',
-                     'result': res}
-            results.append(entry)
-            if not entry['ok']:
-                ok = False
-                # Stop at the first failure. Actions on one item are usually
-                # ordered — comment then close — and continuing past a failed
-                # comment to close the ticket is the wrong half to apply.
-                break
-
-        final = {'ok': ok, 'actions': results,
-                 'status': 'done' if ok else 'partial'}
-
-        def store(rec):
-            rec['result'] = final
-            by_id = {r['id']: r for r in results}
-            for staged in rec.get('actions') or []:
-                res = by_id.get(staged['id'])
-                if res is None:
-                    continue
-                staged['state'] = 'done' if res['ok'] else 'failed'
-                staged['result'] = res
-            if not ok:
-                # Leave it OPEN so the human can see what failed and retry the
-                # rest, rather than a green "approved" hiding a half-applied
-                # change.
-                rec['state'] = 'partial'
-            rec['updated_at'] = time.time()
-
-        stored_rec, _ = book.update(item_id, store)
-        cls._log_decision(cfg['id'], stored_rec,
-                          state='approved' if ok else 'partial', ok=ok)
-        cls.notify_done(cfg['id'], item_id)
-        EventBroker.publish('boards.review', {
-            'op': 'approve', 'board_id': cfg['id'], 'item': str(item_id),
-            'ok': ok})
-        return {'replayed': False, 'result': final}, None
+                proposal_digest=None, merge_pr=False, pr_head_sha=None,
+                merge_method='squash'):
+        return boards.factory_ops.approve_staged(
+            sys.modules[__name__], cfg, item_id,
+            content_hash=content_hash, approval_id=approval_id, actor=actor,
+            proposal_digest=proposal_digest, merge_pr=merge_pr,
+            pr_head_sha=pr_head_sha, merge_method=merge_method)
 
     @classmethod
     def decide(cls, cfg, item_id, *, state, approval_id, reason='', actor='',
@@ -6720,6 +6604,15 @@ class BoardReviewManager:
                            f'its agent could not be reached — send it back '
                            f'again once that run has finished'),
             }
+        placement = cls._send_back_placement(prior_run, prior_wt)
+        factory_opts = {}
+        if placement.get('workdir'):
+            if 'verify' in prior_run:
+                factory_opts['verify'] = bool(prior_run.get('verify'))
+            if 'max_check_retries' in prior_run:
+                factory_opts['max_check_retries'] = prior_run.get('max_check_retries')
+            if placement.get('isolate') and prior_run.get('deliver'):
+                factory_opts['deliver'] = prior_run.get('deliver')
         try:
             run, err = BoardRunsManager.create(
                 cfg,
@@ -6739,7 +6632,8 @@ class BoardReviewManager:
                     # re-worked item run in the shared /home/dev with none of
                     # its earlier commits — the collision isolation exists to
                     # prevent, at the moment a human asked for a correction.
-                    **cls._send_back_placement(prior_run, prior_wt),
+                    **placement,
+                    **factory_opts,
                 },
                 origin='send_back', resume=resume, allow_concurrent=True)
         except Exception as e:                  # pragma: no cover - defensive
@@ -6989,6 +6883,8 @@ class BoardMetricsManager:
 
         decided = sum(decisions.values())
         approved = sum(decisions.get(s, 0) for s in cls.APPROVING_STATES)
+        factory = boards.factory.aggregate_factory_metrics(
+            entries, runs=BoardRunsManager.list_runs(board_id))
         return {
             'board_id': board_id,
             'dispositions': dispositions,
@@ -7002,6 +6898,7 @@ class BoardMetricsManager:
             'edited_before_approval': edited,
             'open': len(BoardReviewManager.list_records(board_id,
                                                         open_only=True)),
+            **factory,
         }
 
     @classmethod

@@ -21,6 +21,7 @@ interface MoreSection {
 const ROUTE_ICONS: Record<string, IconName> = {
   '/mission': 'mission',
   '/board': 'board',
+  '/factory': 'board',
   '/hypervisor': 'hypervisor',
   '/tasks': 'tasks',
   '/walkie': 'walkie',
@@ -36,7 +37,8 @@ const ROUTE_ICONS: Record<string, IconName> = {
 
 const ROUTE_HINTS: Record<string, string> = {
   '/mission': 'Every agent — builds, chats, sub-agents — on one board',
-  '/board': 'Work items from a tracker this workspace does not own',
+  '/board': 'Turn external issues into verified PRs and staged updates',
+  '/factory': 'Turn external issues into verified PRs and staged updates',
   '/walkie': 'Chat with your workspace over the internal loopback preview',
   '/apps': 'Locally-listening services on this workspace',
   '/triggers': 'Webhooks + crons that fire builds',
