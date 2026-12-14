@@ -5225,6 +5225,9 @@ class BoardRunsManager:
             if err:
                 return None, boards.runs.RunStartError(err, 'repository_unavailable')
             repo['workdir'] = workdir
+            if repo['isolate'] and not repo['base_ref'] and not resume:
+                repo['base_ref'] = boards.factory_ops.resolve_default_base_ref(
+                    sys.modules[__name__], workdir)
 
         requested = data.get('concurrency', 1)
         at_cap_live = ClaudeTaskManager.count_live_tasks()

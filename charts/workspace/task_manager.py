@@ -3331,6 +3331,35 @@ class ClaudeTaskManager:
         )
 
     @staticmethod
+    def complete_for_publish(task_id):
+        """End a quiescent Build's interactive session before PR publication.
+
+        Board / Software Factory workers park in `waiting-for-input` with their
+        tmux REPL still open after reporting a disposition. `_publish_idle()`
+        refuses to publish while any tmux session is alive in the worktree, so
+        the factory calls this once checks pass and no further retries will
+        run. A Build that is still `running` is never touched.
+        """
+        if not isinstance(task_id, str) or \
+                not ClaudeTaskManager._TASK_ID_RE.fullmatch(task_id):
+            return None
+        task_dir = os.path.join(ClaudeTaskManager.TASKS_DIR, task_id)
+        if not os.path.isfile(os.path.join(task_dir, 'task.json')):
+            return None
+        updated, moved = ClaudeTaskManager._transition(
+            task_dir, task_status.COMPLETED,
+            guard=lambda m: m.get('status') == task_status.WAITING,
+            end_session=True,
+        )
+        if updated is not None and not moved and updated.get('status') in (
+            task_status.COMPLETED, task_status.PARKED,
+        ):
+            # Already completed or parked, e.g. a non-interactive CLI exited
+            # or a prior attempt wrote status before closing the tmux shell.
+            ClaudeTaskManager._end_session(updated, task_id)
+        return updated
+
+    @staticmethod
     def delete_task(task_id, actor='user', reason=''):
         task_dir = os.path.join(ClaudeTaskManager.TASKS_DIR, task_id)
         if not os.path.isfile(os.path.join(task_dir, 'task.json')):
