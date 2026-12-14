@@ -70,7 +70,7 @@ FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d
 # the dashboard SPA build under it at the same time, so instead we ship a SECOND,
 # side-by-side Node purely for `dsh` (installed under /opt/node22 below, never on
 # PATH). Same digest-pinned-official-image supply chain as node-dist above.
-FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS node22-dist
+FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node22-dist
 
 
 # ── core-base ─────────────────────────────────────────────────────────────
@@ -290,7 +290,7 @@ RUN echo 'cd /home/dev' >> /home/dev/.bashrc
 # and a COPY inside a base stage would invalidate every heavy layer after it.
 # Both targets take the result with two COPY lines at the very end. The files
 # are architecture-independent, so this stage runs on the build platform.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS app-src
+FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS app-src
 
 # Next-generation dashboard SPA (Vite + Preact). Built in the
 # dashboard-builder stage above; server.py serves it at /next during the
