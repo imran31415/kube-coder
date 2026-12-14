@@ -765,8 +765,15 @@ class HypervisorModelSelectionTests(unittest.TestCase):
 
     def test_available_assistants_attaches_models(self):
         os.environ['OPENROUTER_API_KEY'] = 'sk-or-test'
+        # The OpenCode entries need `opencode` on PATH since #1038.
+        real_which = server.shutil.which
         try:
-            avail = server.ClaudeTaskManager.available_assistants()
+            with mock.patch.object(
+                    server.shutil, 'which',
+                    side_effect=lambda n, *a, **kw: ('/usr/local/bin/opencode'
+                                                     if n == 'opencode'
+                                                     else real_which(n, *a, **kw))):
+                avail = server.ClaudeTaskManager.available_assistants()
         finally:
             os.environ.pop('OPENROUTER_API_KEY', None)
         claude = [a for a in avail if a['id'] == 'claude'][0]
