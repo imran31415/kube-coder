@@ -1,4 +1,6 @@
-# Board Processor (`/board`)
+# Software Factory / Board Processor (`/factory`, `/board`)
+
+> **kube-coder Software Factory v1 (#1029–#1033)** rebrands the user-facing Board surface to **Factory** and adds deterministic check verification with auto-retry, GitHub PR delivery & one-tap merge, and Factory throughput metrics. See [`docs/factory.md`](factory.md) for the Software Factory overview and 60-second demo. This document remains the deep architectural reference for the underlying connector, run, and review engine.
 
 Work items from a tracker **this workspace does not own** — a Jira project, a
 GitHub repo's issues, a Linear team, a Zendesk queue — through a connector that
