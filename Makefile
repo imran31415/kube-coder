@@ -896,7 +896,18 @@ grafana-uninstall: ## Remove the standalone Grafana (dashboards stay with the co
 #   make local-info      # print the /etc/hosts line, URL, and credentials
 #   make local-down      # remove the workspace (DELETE=1 also deletes the cluster)
 
-LOCAL_PROFILE     := kube-coder
+LOCAL_DRIVER ?= minikube
+ifeq ($(filter $(LOCAL_DRIVER),minikube apple),)
+$(error LOCAL_DRIVER must be 'minikube' or 'apple' (got '$(LOCAL_DRIVER)'))
+endif
+# Cluster name == kubectl context name. The apple driver gets its own default
+# so it never collides with (or is fooled by) a minikube `kube-coder` context
+# on the same Mac. Override with LOCAL_PROFILE=<name>, on every local-* target.
+ifeq ($(LOCAL_DRIVER),apple)
+LOCAL_PROFILE     ?= kube-coder-apple
+else
+LOCAL_PROFILE     ?= kube-coder
+endif
 LOCAL_IMAGE       := kube-coder:local
 LOCAL_KEEPER_IMAGE := kube-coder-keeper:local
 LOCAL_VALUES      := deployments/local/values.yaml
@@ -914,13 +925,11 @@ LOCAL_ARCH        := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 LOCAL_KUBECTL     := kubectl --context $(LOCAL_PROFILE)
 LOCAL_HELM        := helm --kube-context $(LOCAL_PROFILE)
 
-LOCAL_DRIVER ?= minikube
-ifeq ($(filter $(LOCAL_DRIVER),minikube apple),)
-$(error LOCAL_DRIVER must be 'minikube' or 'apple' (got '$(LOCAL_DRIVER)'))
-endif
 # The apple backend's steps, with the settings they share with this file.
 LOCAL_APPLE = LOCAL_PROFILE=$(LOCAL_PROFILE) LOCAL_IMAGE=$(LOCAL_IMAGE) \
 	LOCAL_KEEPER_IMAGE=$(LOCAL_KEEPER_IMAGE) LOCAL_CNI=$(LOCAL_CNI) \
+	LOCAL_CPUS=$(LOCAL_CPUS) LOCAL_MEMORY=$(LOCAL_MEMORY) \
+	LOCAL_BUILD_CPUS=$(LOCAL_BUILD_CPUS) LOCAL_BUILD_MEMORY=$(LOCAL_BUILD_MEMORY) \
 	bash scripts/local-apple.sh
 # Pull policy. minikube: the image is loaded into the node and never pulled,
 # so the values file's IfNotPresent (and Never for the keeper) is right.

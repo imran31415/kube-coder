@@ -21,6 +21,7 @@
 #   LOCAL_CNI       empty (bundled kindnet, IGNORES NetworkPolicy), `calico`,
 #                   or a path to a plain CNI manifest
 #   LOCAL_CPUS / LOCAL_MEMORY   node size                     (default 4 / 6g)
+#   LOCAL_BUILD_CPUS / LOCAL_BUILD_MEMORY   builder VM size   (default 4 / 6g)
 #   LOCAL_APPLE_POD_CIDR   Calico IP pool                     (default 10.244.0.0/16)
 #   LOCAL_APPLE_CACHE      where downloaded manifests live    (default ${TMPDIR:-/tmp}/kube-coder-local-apple)
 #
@@ -36,6 +37,11 @@ LOCAL_KEEPER_IMAGE="${LOCAL_KEEPER_IMAGE:-kube-coder-keeper:local}"
 LOCAL_CNI="${LOCAL_CNI:-}"
 LOCAL_CPUS="${LOCAL_CPUS:-4}"
 LOCAL_MEMORY="${LOCAL_MEMORY:-6g}"
+# `container build` (re)starts its builder VM at the size it is given, and its
+# own default is 2 CPUs / 2 GB, which is too small for the workspace image (and
+# a mismatched size restarts the builder under a running build). Always pass one.
+LOCAL_BUILD_CPUS="${LOCAL_BUILD_CPUS:-4}"
+LOCAL_BUILD_MEMORY="${LOCAL_BUILD_MEMORY:-6g}"
 LOCAL_APPLE_POD_CIDR="${LOCAL_APPLE_POD_CIDR:-10.244.0.0/16}"
 LOCAL_APPLE_CACHE="${LOCAL_APPLE_CACHE:-${TMPDIR:-/tmp}/kube-coder-local-apple}"
 
@@ -47,6 +53,12 @@ INGRESS_NGINX_URL="https://raw.githubusercontent.com/kubernetes/ingress-nginx/${
 METRICS_SERVER_VERSION="v0.9.1"
 METRICS_SERVER_URL="https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml"
 CALICO_VERSION="v3.33.1"
+# kind's node image ships a local-path StorageClass, but `container cluster`
+# nodes come up with NO StorageClass at all, so the workspace PVC would stay
+# Pending forever. Same provisioner kind uses, installed only when no default
+# class exists.
+LOCAL_PATH_VERSION="v0.0.31"
+LOCAL_PATH_URL="https://raw.githubusercontent.com/rancher/local-path-provisioner/${LOCAL_PATH_VERSION}/deploy/local-path-storage.yaml"
 CALICO_URL="https://raw.githubusercontent.com/projectcalico/calico/${CALICO_VERSION}/manifests/calico.yaml"
 
 KUBECTL=(kubectl --context "$LOCAL_PROFILE")
@@ -102,6 +114,20 @@ cmd_up() {
        Back up first (docs/BACKUP_RESTORE.md), then: make local-down LOCAL_DRIVER=apple DELETE=1 && make local LOCAL_DRIVER=apple"
     fi
   else
+    # The context name must be free: `cluster create` writes a context named
+    # after the cluster, so a leftover one (e.g. a minikube profile of the same
+    # name) would satisfy the check below without pointing at this cluster.
+    if kubectl config get-contexts -o name 2>/dev/null | grep -qx "$LOCAL_PROFILE"; then
+      die "a kubeconfig context named '$LOCAL_PROFILE' already exists but there is no container cluster of that name.
+       It probably belongs to minikube or an old cluster. Pick another name (make ... LOCAL_PROFILE=<name>)
+       or remove it: kubectl config delete-context $LOCAL_PROFILE"
+    fi
+    # `cluster create` also SWITCHES the current context to the new cluster.
+    # Every target here names its context, but anything else run afterwards
+    # (a remote deploy, a plain kubectl) would land on the local cluster, so
+    # put the previous one back.
+    local prev_ctx
+    prev_ctx="$(kubectl config current-context 2>/dev/null || true)"
     # A plain assignment (not `local x=$(..)`, not `< <(..)`) so a failed
     # Calico download aborts here instead of creating a cluster without it.
     local cni args=() line
@@ -111,6 +137,10 @@ cmd_up() {
     # local image store, so `container build` output needs no registry.
     container cluster create --name "$LOCAL_PROFILE" \
       --cpus "$LOCAL_CPUS" --memory "$LOCAL_MEMORY" --shared-image-store ${args[@]+"${args[@]}"}
+    if [ -n "$prev_ctx" ] && [ "$prev_ctx" != "$LOCAL_PROFILE" ]; then
+      kubectl config use-context "$prev_ctx" >/dev/null
+      echo "Kept your current kubectl context ($prev_ctx); this cluster is context '$LOCAL_PROFILE'."
+    fi
   fi
 
   # `container cluster create` merges a context named after the cluster. The
@@ -124,10 +154,26 @@ cmd_up() {
 
   echo "Installing metrics-server ($METRICS_SERVER_VERSION) for 'kubectl top' (#728)..."
   "${KUBECTL[@]}" apply -f "$METRICS_SERVER_URL"
-  # kind kubelets serve self-signed certs. `apply` above resets args to the
-  # manifest's, so appending here stays idempotent across re-runs.
-  "${KUBECTL[@]}" -n kube-system patch deployment metrics-server --type=json \
-    -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+  # kind kubelets serve self-signed certs. Client-side `apply` leaves an arg
+  # it never set in place, so only add the flag when it is missing; appending
+  # unconditionally stacked one copy (and a restart) per re-run.
+  if ! "${KUBECTL[@]}" -n kube-system get deployment metrics-server \
+      -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q -- '--kubelet-insecure-tls'; then
+    "${KUBECTL[@]}" -n kube-system patch deployment metrics-server --type=json \
+      -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+  fi
+
+  if "${KUBECTL[@]}" get storageclass \
+      -o jsonpath='{range .items[*]}{.metadata.annotations.storageclass\.kubernetes\.io/is-default-class}{"\n"}{end}' \
+      | grep -qx true; then
+    echo "A default StorageClass exists; leaving storage alone."
+  else
+    echo "No default StorageClass: installing local-path-provisioner ($LOCAL_PATH_VERSION) as the default..."
+    "${KUBECTL[@]}" apply -f "$LOCAL_PATH_URL"
+    "${KUBECTL[@]}" patch storageclass local-path \
+      -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'
+    "${KUBECTL[@]}" -n local-path-storage rollout status deployment/local-path-provisioner --timeout=120s
+  fi
 
   echo "Waiting for the ingress controller to be ready..."
   "${KUBECTL[@]}" -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=180s
@@ -140,19 +186,42 @@ cmd_up() {
   fi
 }
 
+# container_build <dockerfile> <tag> [target]
+# `container build` sends the Dockerfile inside one HTTP/2 header frame, so
+# anything over ~13.8-16 KB fails ("Stream unexpectedly closed";
+# apple/container#735). devlaptop/Dockerfile is ~43 KB. apple_dockerfile_split.py
+# drops comments and, if needed, splits the target stage into chained builds
+# (each FROM the previous one's tag in the local store). Each build goes
+# straight into the store the cluster shares (--shared-image-store), so there is
+# no separate load step.
+container_build() {
+  local dockerfile="$1" tag="$2" target="${3:-}" outdir plan line part_tag part_file n=0 total
+  command -v python3 >/dev/null 2>&1 || die "python3 is required to prepare the Dockerfile for 'container build' (xcode-select --install)"
+  outdir="$LOCAL_APPLE_CACHE/dockerfiles/$(echo "$tag" | tr '/:' '__')"
+  rm -rf "$outdir"
+  plan="$(python3 "$REPO_ROOT/scripts/apple_dockerfile_split.py" -f "$REPO_ROOT/$dockerfile" \
+    -t "$tag" -o "$outdir" ${target:+--target "$target"})" || die "could not prepare $dockerfile for container build"
+  total="$(printf '%s\n' "$plan" | grep -c .)"
+  while IFS=' ' read -r part_tag part_file; do
+    [ -n "$part_tag" ] || continue
+    n=$((n + 1))
+    echo "==> [$n/$total] container build -t $part_tag ($(wc -c < "$part_file" | tr -d ' ') bytes of Dockerfile)"
+    (cd "$REPO_ROOT" && container build --cpus "$LOCAL_BUILD_CPUS" --memory "$LOCAL_BUILD_MEMORY" \
+      -t "$part_tag" -f "$part_file" .) || die "container build failed for $part_tag (Dockerfile: $part_file)"
+  done <<< "$plan"
+}
+
 cmd_build() {
   require_container
   echo "Building $LOCAL_IMAGE (native arm64) into the local image store..."
-  # Goes straight into the store the cluster shares (--shared-image-store), so
-  # there is no separate load step. local-deploy's pull policy override makes
-  # the node re-read the rebuilt tag.
-  (cd "$REPO_ROOT" && container build -t "$LOCAL_IMAGE" -f devlaptop/Dockerfile .)
+  # local-deploy's pull policy override makes the node re-read the rebuilt tag.
+  container_build devlaptop/Dockerfile "$LOCAL_IMAGE" runtime
 }
 
 cmd_keeper_build() {
   require_container
   echo "Building $LOCAL_KEEPER_IMAGE into the local image store..."
-  (cd "$REPO_ROOT" && container build -t "$LOCAL_KEEPER_IMAGE" -f keeper/Dockerfile .)
+  container_build keeper/Dockerfile "$LOCAL_KEEPER_IMAGE"
   echo ""
   echo "Deploy it with:"
   echo "  make local-deploy LOCAL_DRIVER=apple KEEPER=1"
