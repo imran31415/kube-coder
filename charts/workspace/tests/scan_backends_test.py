@@ -746,13 +746,8 @@ class HostCheckTests(unittest.TestCase):
         return backend(runner=self.runner, relays=FakePool(self.runner))
 
     def events(self):
-        out = []
-        for line in self.log.getvalue().splitlines():
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                pass
-        return out
+        return [json.loads(line) for line in self.log.getvalue().splitlines()
+                if line.startswith('{')]
 
     def refusal(self, b, port=8000, **kw):
         with self.assertRaises(scan_backends.HostRefused) as ctx:

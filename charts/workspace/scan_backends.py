@@ -1355,7 +1355,9 @@ class _SubprocessRunner:
                         environ['DJANGO_SETTINGS_MODULE'] = entry.split(
                             b'=', 1)[1].decode('utf-8', 'replace')
         except OSError:
-            pass
+            # Unreadable: the settings module is then looked for on the
+            # command line and in manage.py instead.
+            environ = {}
         return {'argv': argv, 'cwd': cwd, 'environ': environ}
 
     def read_text(self, path, limit=64 * 1024):
