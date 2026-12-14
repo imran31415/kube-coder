@@ -127,9 +127,12 @@ describe('NAV_GROUPS (#267)', () => {
       ...NAV_GROUPS.flatMap((g) => [...(g.landing ? [g.landing] : []), ...g.items.map((i) => i.path)]),
       ...WORKSPACE_TAIL,
     ];
-    // /cto resolves (it redirects into Chat with CTO mode pre-selected) but is
-    // deliberately not a destination any more (#683).
-    const expected = ROUTES.map((r) => r.path).filter((p) => p !== '/cto');
+    // /cto resolves (it redirects into Chat with CTO mode pre-selected) and
+    // /factory is an alias for /board (#1032) — both resolve cleanly without
+    // duplicating an entry in the nav.
+    const expected = ROUTES.map((r) => r.path).filter(
+      (p) => p !== '/cto' && p !== '/factory',
+    );
     expect([...reachable].sort()).toEqual([...expected].sort());
     expect(new Set(reachable).size).toBe(reachable.length);
   });

@@ -45,6 +45,7 @@ const ROUTE_COMPONENTS: Record<string, ComponentType> = {
   '/mission': MissionRoute,
   '/cto': CtoRoute,
   '/board': BoardRoute,
+  '/factory': BoardRoute,
   '/feed': FeedRoute,
   '/hypervisor': HypervisorRoute,
   '/walkie': WalkieRoute,

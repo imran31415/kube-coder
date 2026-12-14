@@ -468,9 +468,9 @@ export default function BoardScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <ScreenHeader
-        title="Board"
-        // The board's NAME, because "Board" alone told you nothing about which
-        // tracker you were looking at (#712).
+        title="Factory"
+        // The board's NAME, because "Factory" alone told you nothing about which
+        // tracker you were looking at (#712, #1032).
         subtitle={
           current
             ? openCount > 0

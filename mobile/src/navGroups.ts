@@ -58,10 +58,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
     items: [
       { name: 'MissionControl', label: 'Overview', icon: 'file-tray-full-outline' },
       { name: 'Feed', label: 'Feed', icon: 'newspaper-outline' },
-      // Board review (#588). Mission Control, beside Feed: both answer
-      // "what needs me?" — Feed for this workspace, Board for someone
-      // else's tracker.
-      { name: 'Board', label: 'Board', icon: 'clipboard-outline' },
+      // Software Factory review (#588, #1032). Mission Control, beside Feed:
+      // internal screen name stays 'Board' so deep links and tests stay stable.
+      { name: 'Board', label: 'Factory', icon: 'clipboard-outline' },
       { name: 'Tasks', label: 'Builds', icon: 'layers-outline' },
       // Security scans (#726) sit here for the same reason Board does: they
       // answer "what needs me?" — Board about someone else's tracker, this

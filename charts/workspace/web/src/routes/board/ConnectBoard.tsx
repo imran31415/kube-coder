@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Modal } from '../../components/Modal';
 import {
+  boardTab,
   boardTemplates,
   connectBoard,
   refreshTemplates,
   selectBoard,
+  setRunForm,
   templatesError,
   type ConnectOutcome,
 } from '../../store/boards';
 import type { BoardTemplate } from '../../api/boards';
+import { listWorkdirs, type WorkdirOption } from '../../api/tasks';
 
 /**
  * Connect a board from a starter template.
@@ -44,9 +47,15 @@ export function ConnectBoard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<ConnectOutcome | null>(null);
+  const [dirs, setDirs] = useState<WorkdirOption[]>([]);
+  const [repoWorkdir, setRepoWorkdir] = useState('');
 
   useEffect(() => {
-    if (open) void refreshTemplates();
+    if (!open) return;
+    void refreshTemplates();
+    listWorkdirs()
+      .then((d) => setDirs(Array.isArray(d) ? d.filter((x) => x.is_git_repo) : []))
+      .catch(() => setDirs([]));
   }, [open]);
 
   // A fresh dialog every time it opens. Reopening to a half-filled form from
@@ -58,6 +67,7 @@ export function ConnectBoard({
     setValues({});
     setSecret('');
     setUsername('');
+    setRepoWorkdir('');
     setError(null);
     setOutcome(null);
   }, [open]);
@@ -98,6 +108,16 @@ export function ConnectBoard({
       setError(res.error);
       return;
     }
+    if (res.outcome && repoWorkdir) {
+      // Fast-path Software Factory preset (#1032): pre-wire isolated worktrees,
+      // deterministic checks, and PR delivery for the selected repository.
+      setRunForm(res.outcome.boardId, {
+        workdir: repoWorkdir,
+        isolate: true,
+        verify: true,
+        deliver: 'pr',
+      });
+    }
     setOutcome(res.outcome);
   }
 
@@ -109,10 +129,10 @@ export function ConnectBoard({
       width={560}
       class="board-connect"
     >
-      <h2 id="connect-board-title">Connect a board</h2>
+      <h2 id="connect-board-title">Connect to Factory</h2>
 
       {outcome ? (
-        <Result outcome={outcome} onClose={onClose} />
+        <Result outcome={outcome} repoWorkdir={repoWorkdir} onClose={onClose} />
       ) : (
         <form onSubmit={submit}>
           <p class="board-subtitle">
@@ -211,6 +231,30 @@ export function ConnectBoard({
                 </p>
               )}
 
+              {dirs.length > 0 && (
+                <label class="board-run-field">
+                  <span>Workspace repository (optional — Software Factory preset)</span>
+                  <select
+                    value={repoWorkdir}
+                    aria-label="Workspace repository"
+                    onInput={(e) =>
+                      setRepoWorkdir((e.target as HTMLSelectElement).value)
+                    }
+                  >
+                    <option value="">None — tracker / ticket queue only</option>
+                    {dirs.map((d) => (
+                      <option key={d.path} value={d.path}>
+                        {d.label ?? d.path}
+                      </option>
+                    ))}
+                  </select>
+                  <small class="board-connect-help">
+                    Pre-wires isolated worktrees, deterministic checks, and PR
+                    delivery so you can run the Factory immediately.
+                  </small>
+                </label>
+              )}
+
               <details class="board-connect-steps">
                 <summary>Setup steps for {template.display_name}</summary>
                 <ol>
@@ -252,9 +296,11 @@ export function ConnectBoard({
  */
 function Result({
   outcome,
+  repoWorkdir,
   onClose,
 }: {
   outcome: ConnectOutcome;
+  repoWorkdir?: string;
   onClose: () => void;
 }) {
   const ok = !outcome.fetchError;
@@ -268,10 +314,9 @@ function Result({
             {outcome.complete ? '' : ' (listing incomplete)'}.
           </p>
           <p class="board-subtitle">
-            That is a real read through the same engine a run uses, so the
-            connector has demonstrated it works rather than been asserted to.
-            Writes are a separate question: nothing has been written, and in
-            propose mode nothing will be until you approve it.
+            {repoWorkdir
+              ? 'Isolated worktrees, project checks, and PR delivery are pre-wired for this repository. Start a Factory run whenever you are ready.'
+              : 'That is a real read through the same engine a run uses, so the connector has demonstrated it works rather than been asserted to. Writes are a separate question: nothing has been written, and in propose mode nothing will be until you approve it.'}
           </p>
         </>
       ) : (
@@ -288,9 +333,22 @@ function Result({
         </>
       )}
       <div class="board-connect-actions">
+        {ok && repoWorkdir && (
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            onClick={() => {
+              void selectBoard(outcome.boardId);
+              boardTab.value = 'runs';
+              onClose();
+            }}
+          >
+            Open Factory &amp; Run
+          </button>
+        )}
         <button
           type="button"
-          class="btn btn-primary btn-sm"
+          class={ok && repoWorkdir ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
           onClick={() => {
             void selectBoard(outcome.boardId);
             onClose();
