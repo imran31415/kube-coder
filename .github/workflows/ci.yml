@@ -438,8 +438,18 @@ jobs:
           push: false
           load: true
           tags: kube-coder:ci-test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=devlaptop
+          # One cache scope per image. All three images used to share the default
+          # `buildkit` scope, so whichever build exported last (the keeper) replaced
+          # the index the others read, and the next main build of this multi-GB
+          # image started cold (10-17 min instead of ~2).
+          #
+          # Only pushes to main write the cache. A PR can read its base branch's
+          # cache but no other ref can read the PR's, so every PR export (~2 GB) was
+          # wasted and pushed the repo past the 10 GB Actions cache cap, evicting
+          # main's layers. PRs still get main's cache; only the layers the PR
+          # itself changes rebuild.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=devlaptop' || '' }}
           # Build the runtime stage (no push). This still compiles the SPA
           # (runtime COPYs from the dashboard-builder stage, so a tsc/build
           # break fails here) and runs every install command — Ante, Claude
@@ -462,8 +472,8 @@ jobs:
           push: false
           load: true
           tags: kube-coder-provisioner:ci-test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=provisioner
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=provisioner' || '' }}
           # Until #422 the provisioner image was built ONLY by the release
           # workflow, so a break in it surfaced at release time — on the one
           # image that runs under a cluster-privileged ServiceAccount. It now
@@ -508,8 +518,8 @@ jobs:
           push: false
           load: true
           tags: kube-coder-keeper:ci-test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=keeper
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=keeper' || '' }}
 
       - name: Verify the keeper image runs non-root
         # The chart runs it with runAsNonRoot, so a Dockerfile edit that drops
@@ -549,15 +559,15 @@ jobs:
           push: false
           load: true
           tags: kube-coder-ci:latest
-          # Reuse the layers docker-build (this job's `needs:`) just pushed to
-          # the GHA cache — same default scope, so every layer is a hit and the
-          # image is rebuilt in seconds instead of ~2min. It also stops this
+          # Reuse docker-build's `devlaptop` cache scope (written by pushes to
+          # main; a PR reads its base branch's), so the shared layers are hits
+          # and only what the PR changed rebuilds. It also stops this
           # step from re-fetching every third-party install URL on each run,
           # which is how a transient upstream outage (deb.nodesource.com 403,
           # 2026-07-27) could fail Security Scanning while the identical
           # docker-build job stayed green on cache. Read-only: docker-build
           # owns `cache-to`, so the two jobs can't race on writes.
-          cache-from: type=gha
+          cache-from: type=gha,scope=devlaptop
           target: runtime
 
       - name: Docker Image Vulnerability Scanning
@@ -610,7 +620,7 @@ jobs:
         # the one thing without a checked-in bill of materials. (Released
         # provisioner images always carried a BuildKit-native SBOM attestation
         # via release.yml; this closes the per-PR artifact gap.) Layers are hot
-        # from docker-build's cache-to, so this is seconds.
+        # from the `provisioner` cache scope main writes, so this is seconds.
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         if: success() || failure()
         with:
@@ -620,7 +630,7 @@ jobs:
           push: false
           load: true
           tags: kube-coder-provisioner-ci:latest
-          cache-from: type=gha
+          cache-from: type=gha,scope=provisioner
 
       - name: Generate SBOM (Syft) — provisioner
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
@@ -635,7 +645,7 @@ jobs:
         id: scan-keeper
         # The keeper (#728) runs beside every workspace with a token that can
         # scale it; same per-PR bill of materials as the provisioner. Layers
-        # are hot from docker-build's cache-to.
+        # are hot from the `keeper` cache scope main writes.
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         if: success() || failure()
         with:
@@ -645,7 +655,7 @@ jobs:
           push: false
           load: true
           tags: kube-coder-keeper-ci:latest
-          cache-from: type=gha
+          cache-from: type=gha,scope=keeper
 
       - name: Generate SBOM (Syft) — keeper
         uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3

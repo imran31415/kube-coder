@@ -118,8 +118,11 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           # `keeper version` prints it; the other Dockerfiles declare no VERSION.
           build-args: VERSION=${{ steps.meta.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Read the per-image cache CI's pushes to main write (ci.yml
+          # docker-build). No cache-to: a tag ref's cache is readable by no
+          # other ref, so exporting here only spent the 10 GB Actions cache
+          # cap and evicted main's layers.
+          cache-from: type=gha,scope=${{ matrix.name }}
           # BuildKit attaches an in-toto SBOM + max-mode SLSA provenance
           # attestation to the image in the registry (OCI referrers).
           sbom: true
