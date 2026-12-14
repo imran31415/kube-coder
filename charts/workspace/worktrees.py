@@ -552,6 +552,55 @@ def resolve_base(repo, base_ref=None, base_sha=None):
     return 'HEAD', repo['head_sha']
 
 
+def _try_fetch_branch(root, remote, branch, *, timeout=15):
+    """Best-effort fetch of one remote branch; never fails a run offline."""
+    try:
+        _git(['fetch', '--no-tags', '--', remote, branch],
+             root, timeout=timeout, check=False)
+    except WorktreeError:
+        return False
+    return True
+
+
+def _ref_exists(root, ref):
+    probe = _git(['rev-parse', '--verify', '-q', '--end-of-options',
+                  f'{ref}^{{commit}}'], root, check=False)
+    return probe.returncode == 0
+
+
+def default_base_ref(repo, *, fetch=False, fetch_timeout=15):
+    """Resolve a repository's default base ref without inheriting feature HEAD.
+
+    Precedence:
+      1. `refs/remotes/origin/HEAD` (e.g. `origin/main` or `origin/master`),
+         with optional best-effort `git fetch --no-tags origin <branch>`.
+      2. Existing `origin/main` or `origin/master` remote-tracking branch.
+      3. Local `main` or `master` branch (for remote-less repositories).
+      4. `''` so callers fall back to `HEAD`.
+    """
+    root = repo['root'] if isinstance(repo, dict) else repo
+    sym = _git(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'],
+               root, check=False)
+    if sym.returncode == 0:
+        ref = sym.stdout.strip()
+        if ref:
+            if fetch and ref.startswith('origin/'):
+                _try_fetch_branch(root, 'origin', ref[len('origin/'):],
+                                  timeout=fetch_timeout)
+            if _ref_exists(root, ref):
+                return ref
+    for branch in ('main', 'master'):
+        ref = f'origin/{branch}'
+        if _ref_exists(root, ref):
+            if fetch:
+                _try_fetch_branch(root, 'origin', branch, timeout=fetch_timeout)
+            return ref
+    for branch in ('main', 'master'):
+        if _ref_exists(root, f'refs/heads/{branch}'):
+            return branch
+    return ''
+
+
 def _repo_key(wt_root, root):
     """The directory under `wt_root` that holds this repository's worktrees.
 

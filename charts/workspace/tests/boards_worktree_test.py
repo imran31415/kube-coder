@@ -34,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 from tests import git_fixtures as gf  # noqa: E402  (installs the fcntl shim)
-from tests.git_fixtures import commit, git, make_repo, write  # noqa: E402
+from tests.git_fixtures import commit, git, make_remote, make_repo, write  # noqa: E402
 import safe_http  # noqa: E402
 import server  # noqa: E402
 import worktrees  # noqa: E402
@@ -375,6 +375,77 @@ class IsolatedRunTests(_Base):
         row = self._row(run)
         self.assertEqual(row['state'], 'failed')
         self.assertIn('is not a directory', row['error'])
+
+    def test_omitted_base_ref_fetches_and_branches_from_origin_default_not_feature_head(self):
+        remote = make_remote(self.tmp, self.repo)
+        git(self.repo, 'push', '-q', 'origin', 'main')
+        git(self.repo, 'fetch', '-q', 'origin')
+        git(self.repo, 'remote', 'set-head', 'origin', 'main')
+
+        # Advance origin/main from another clone while the local checkout is
+        # parked on a divergent feature branch (the exact factory failure mode).
+        other = os.path.join(self.tmp, 'other-clone')
+        git(self.tmp, 'clone', '-q', remote, other)
+        git(other, 'config', 'user.email', 'test@example.com')
+        git(other, 'config', 'user.name', 'Test')
+        upstream_sha = commit(other, 'upstream.txt', 'from origin/main\n', 'upstream')
+        git(other, 'push', '-q', 'origin', 'main')
+
+        git(self.repo, 'checkout', '-q', '-b', 'feat/wip')
+        commit(self.repo, 'wip.txt', 'local feature work\n', 'wip')
+
+        run = self._isolated_run('46')
+        self.assertEqual(run['base_ref'], 'origin/main')
+        wt = self._meta(self._row(run)['task_id'])['worktree']
+        self.assertEqual(wt['base_ref'], 'origin/main')
+        self.assertEqual(wt['base_sha'], upstream_sha)
+        self.assertTrue(os.path.exists(os.path.join(wt['path'], 'upstream.txt')))
+        self.assertFalse(os.path.exists(os.path.join(wt['path'], 'wip.txt')))
+
+    def test_omitted_base_ref_survives_unreachable_origin_remote(self):
+        remote = make_remote(self.tmp, self.repo)
+        git(self.repo, 'push', '-q', 'origin', 'main')
+        git(self.repo, 'fetch', '-q', 'origin')
+        git(self.repo, 'remote', 'set-head', 'origin', 'main')
+        origin_main_sha = git(self.repo, 'rev-parse', 'origin/main')
+        shutil.rmtree(remote)  # origin is now unreachable / offline
+
+        git(self.repo, 'checkout', '-q', '-b', 'feat/wip')
+        commit(self.repo, 'wip.txt', 'local feature work\n', 'wip')
+
+        run = self._isolated_run('46')
+        self.assertEqual(run['base_ref'], 'origin/main')
+        wt = self._meta(self._row(run)['task_id'])['worktree']
+        self.assertEqual(wt['base_ref'], 'origin/main')
+        self.assertEqual(wt['base_sha'], origin_main_sha)
+        self.assertFalse(os.path.exists(os.path.join(wt['path'], 'wip.txt')))
+
+    def test_omitted_base_ref_uses_local_main_when_no_remote(self):
+        main_sha = git(self.repo, 'rev-parse', 'main')
+        git(self.repo, 'checkout', '-q', '-b', 'feat/wip')
+        commit(self.repo, 'wip.txt', 'local feature work\n', 'wip')
+
+        run = self._isolated_run('46')
+        self.assertEqual(run['base_ref'], 'main')
+        wt = self._meta(self._row(run)['task_id'])['worktree']
+        self.assertEqual(wt['base_ref'], 'main')
+        self.assertEqual(wt['base_sha'], main_sha)
+        self.assertFalse(os.path.exists(os.path.join(wt['path'], 'wip.txt')))
+
+    def test_explicit_base_ref_is_never_overridden(self):
+        make_remote(self.tmp, self.repo)
+        git(self.repo, 'push', '-q', 'origin', 'main')
+        git(self.repo, 'fetch', '-q', 'origin')
+        git(self.repo, 'remote', 'set-head', 'origin', 'main')
+        git(self.repo, 'checkout', '-q', '-b', 'feat/wip')
+        wip_sha = commit(self.repo, 'wip.txt', 'local feature work\n', 'wip')
+
+        run = self._isolated_run('46', base_ref='feat/wip')
+        self.assertEqual(run['base_ref'], 'feat/wip')
+        wt = self._meta(self._row(run)['task_id'])['worktree']
+        self.assertEqual(wt['base_ref'], 'feat/wip')
+        self.assertEqual(wt['base_sha'], wip_sha)
+        self.assertTrue(os.path.exists(os.path.join(wt['path'], 'wip.txt')))
 
 
 class SupersedeTests(_Base):

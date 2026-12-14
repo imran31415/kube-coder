@@ -249,8 +249,14 @@ make local-down DELETE=1     # also delete the minikube profile entirely
 
 ## Other local clusters
 
-The chart is cluster-agnostic; only the `make local-*` wrappers assume minikube.
-To use a different tool, replicate the four steps against it:
+The chart is cluster-agnostic; the `make local-*` wrappers default to minikube.
+
+- **Apple `container` (macOS 26, Apple silicon):** built in. Run
+  `make local LOCAL_DRIVER=apple` to use `container cluster` instead of Docker
+  Desktop + minikube. It is experimental; see
+  [getting-started-apple-container-macos.md](getting-started-apple-container-macos.md).
+
+For anything else, replicate the four steps against it:
 
 - **kind:** create the cluster, install `ingress-nginx`
   (`kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/kind/deploy.yaml`),

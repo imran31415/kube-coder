@@ -890,12 +890,19 @@ grafana-uninstall: ## Remove the standalone Grafana (dashboards stay with the co
 	helm uninstall $(GRAFANA_RELEASE) --namespace $(GRAFANA_NAMESPACE)
 
 # =============================================================================
-# Local development — run kube-coder on a local single-node cluster (minikube)
+# Local development — run kube-coder on a local single-node cluster
 # =============================================================================
-# No cloud dependencies: a locally-built image loaded into minikube, plain HTTP,
-# http basic auth, and the cluster-default storage class. Every command targets
-# the minikube context EXPLICITLY (--context / --kube-context) so these never
-# touch a real/remote cluster. Full guide: docs/local-development.md
+# No cloud dependencies: a locally-built image loaded into the cluster, plain
+# HTTP, http basic auth, and the cluster-default storage class. Every command
+# targets the local cluster's context EXPLICITLY (--context / --kube-context)
+# so these never touch a real/remote cluster. Full guide: docs/local-development.md
+#
+# Two cluster backends, picked by LOCAL_DRIVER (#879):
+#   minikube (default)  Docker Desktop/Engine + minikube — macOS, Linux, Intel
+#   apple               Apple's `container cluster` — macOS 26 + Apple silicon,
+#                       no Docker Desktop. Steps live in scripts/local-apple.sh;
+#                       guide: docs/getting-started-apple-container-macos.md
+# Pass the same LOCAL_DRIVER to every local-* target of one cluster.
 #
 #   make local          # one-shot: start cluster, build+load image, deploy
 #   make local-forward   # port-forward the ingress to localhost:8080 (blocking)
@@ -926,7 +933,30 @@ LOCAL_ARCH        := $(shell uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 LOCAL_KUBECTL     := kubectl --context $(LOCAL_PROFILE)
 LOCAL_HELM        := helm --kube-context $(LOCAL_PROFILE)
 
-local: local-up local-build local-secret local-deploy local-info ## Local one-shot: start minikube, build+load image, deploy, print access info
+LOCAL_DRIVER ?= minikube
+ifeq ($(filter $(LOCAL_DRIVER),minikube apple),)
+$(error LOCAL_DRIVER must be 'minikube' or 'apple' (got '$(LOCAL_DRIVER)'))
+endif
+# The apple backend's steps, with the settings they share with this file.
+LOCAL_APPLE = LOCAL_PROFILE=$(LOCAL_PROFILE) LOCAL_IMAGE=$(LOCAL_IMAGE) \
+	LOCAL_KEEPER_IMAGE=$(LOCAL_KEEPER_IMAGE) LOCAL_CNI=$(LOCAL_CNI) \
+	bash scripts/local-apple.sh
+# Pull policy. minikube: the image is loaded into the node and never pulled,
+# so the values file's IfNotPresent (and Never for the keeper) is right.
+# apple: --shared-image-store hands the node the Mac's local image, but with
+# IfNotPresent a node keeps the copy it already has, so a rebuilt :local tag
+# would be silently ignored even after the rollout restart. Always makes the
+# node re-read the local store (it still never reaches a registry for a tag
+# the local store has).
+ifeq ($(LOCAL_DRIVER),apple)
+local_pull_flags  := --set image.pullPolicy=Always
+LOCAL_KEEPER_PULL := Always
+else
+local_pull_flags  :=
+LOCAL_KEEPER_PULL := Never
+endif
+
+local: local-up local-build local-secret local-deploy local-info ## Local one-shot: start the cluster (LOCAL_DRIVER=minikube|apple), build+load image, deploy, print access info
 
 # NetworkPolicy enforcement: minikube's DEFAULT CNI accepts every
 # NetworkPolicy object and enforces NONE of them. Nothing errors, nothing warns
@@ -942,7 +972,10 @@ local: local-up local-build local-secret local-deploy local-info ## Local one-sh
 #   make local-up LOCAL_CNI=calico
 LOCAL_CNI ?=
 
-local-up: ## Start the local minikube cluster + nginx ingress (LOCAL_CNI=calico to enforce NetworkPolicy)
+local-up: ## Start the local cluster + nginx ingress (LOCAL_CNI=calico to enforce NetworkPolicy; LOCAL_DRIVER=apple for Apple container)
+ifeq ($(LOCAL_DRIVER),apple)
+	$(LOCAL_APPLE) up
+else
 	@command -v minikube >/dev/null || { echo "ERROR: minikube not found. Install it: 'brew install minikube' (macOS) or https://minikube.sigs.k8s.io/docs/start/"; exit 1; }
 	minikube start -p $(LOCAL_PROFILE) --driver=docker --cpus=4 --memory=6g \
 		$(if $(LOCAL_CNI),--cni=$(LOCAL_CNI),)
@@ -959,16 +992,24 @@ local-up: ## Start the local minikube cluster + nginx ingress (LOCAL_CNI=calico 
 		echo "      Any NetworkPolicy assertion here passes without being enforced."; \
 		echo "      For the real thing: make local-down DELETE=1 && make local-up LOCAL_CNI=calico"; \
 	fi
+endif
 
-keeper-build-local: ## Build the always-on keeper image inside minikube (#728)
+keeper-build-local: ## Build the always-on keeper image into the local cluster (#728)
+ifeq ($(LOCAL_DRIVER),apple)
+	$(LOCAL_APPLE) keeper-build
+else
 	@echo "Building $(LOCAL_KEEPER_IMAGE) inside minikube..."
 	# Same reasoning as local-build: the node's own builder, no host buildx.
 	minikube image build -t $(LOCAL_KEEPER_IMAGE) -f keeper/Dockerfile -p $(LOCAL_PROFILE) .
 	@echo ""
 	@echo "Deploy it with:"
 	@echo "  make local-deploy KEEPER=1"
+endif
 
 local-build: ## Build the workspace image for your host arch directly inside minikube (LOCAL_IMAGE_TARGET=core for the lean image)
+ifeq ($(LOCAL_DRIVER),apple)
+	$(LOCAL_APPLE) build
+else
 	@echo "Building $(LOCAL_IMAGE) ($(LOCAL_IMAGE_TARGET) target) for linux/$(LOCAL_ARCH) inside minikube..."
 	# Build INSIDE the minikube node rather than host `docker buildx ... --load`.
 	# On Docker Desktop the docker-container buildx driver reliably hangs the
@@ -980,6 +1021,7 @@ local-build: ## Build the workspace image for your host arch directly inside min
 	# `full` is the Dockerfile's last stage, so it needs no --build-opt.
 	minikube image build -t $(LOCAL_IMAGE) -f devlaptop/Dockerfile -p $(LOCAL_PROFILE) \
 		$(if $(filter-out full,$(LOCAL_IMAGE_TARGET)),--build-opt=target=$(LOCAL_IMAGE_TARGET),) .
+endif
 
 local-secret: ## Create the namespace + basic-auth secret (admin/admin) in the local cluster
 	$(LOCAL_KUBECTL) create namespace $(LOCAL_NS) --dry-run=client -o yaml | $(LOCAL_KUBECTL) apply -f -
@@ -992,16 +1034,17 @@ local-secret: ## Create the namespace + basic-auth secret (admin/admin) in the l
 # KEEPER=1 turns the always-on keeper on (#728), using the image
 # `make keeper-build-local` put in the node. Off by default, so the ordinary
 # local flow is unchanged.
-local_keeper_flags = $(if $(KEEPER),--set keeper.enabled=true --set keeper.sleep.enabled=true --set keeper.image=$(LOCAL_KEEPER_IMAGE) --set keeper.imagePullPolicy=Never,)
+local_keeper_flags = $(if $(KEEPER),--set keeper.enabled=true --set keeper.sleep.enabled=true --set keeper.image=$(LOCAL_KEEPER_IMAGE) --set keeper.imagePullPolicy=$(LOCAL_KEEPER_PULL),)
 
 local-deploy: ## Deploy base-infrastructure + the workspace to the local cluster (KEEPER=1 for #728)
 	$(LOCAL_HELM) upgrade base-infrastructure ./charts/base-infrastructure \
 		--namespace $(LOCAL_NS) --set namespace=$(LOCAL_NS) --install --wait --timeout 3m
 	$(LOCAL_HELM) upgrade $(LOCAL_RELEASE) ./charts/workspace \
-		-f $(LOCAL_VALUES) --namespace $(LOCAL_NS) $(local_keeper_flags) --install --wait --timeout 5m
+		-f $(LOCAL_VALUES) --namespace $(LOCAL_NS) $(local_pull_flags) $(local_keeper_flags) --install --wait --timeout 5m
 	# Force a rollout so a freshly `local-build`-loaded image is picked up:
 	# the tag (kube-coder:local) doesn't change, so helm sees no diff and the
 	# pod would otherwise keep the old image even though minikube reloaded it.
+	# (apple: this restart plus local_pull_flags' Always is what re-reads it.)
 	$(LOCAL_KUBECTL) -n $(LOCAL_NS) rollout restart deployment/ws-local
 	$(LOCAL_KUBECTL) -n $(LOCAL_NS) rollout status deployment/ws-local --timeout=180s
 
@@ -1022,7 +1065,11 @@ local-info: ## Print local access details (/etc/hosts line, URL, credentials)
 	@echo "Logs:  $(LOCAL_KUBECTL) -n $(LOCAL_NS) logs -f deploy/ws-local -c ide"
 	@echo "Shell: $(LOCAL_KUBECTL) -n $(LOCAL_NS) exec -it deploy/ws-local -c ide -- bash"
 
-local-down: ## Remove the local workspace (add DELETE=1 to also delete the minikube cluster)
+local-down: ## Remove the local workspace (add DELETE=1 to also delete the cluster)
 	-$(LOCAL_HELM) uninstall $(LOCAL_RELEASE) -n $(LOCAL_NS)
 	-$(LOCAL_HELM) uninstall base-infrastructure -n $(LOCAL_NS)
+ifeq ($(LOCAL_DRIVER),apple)
+	@if [ "$(DELETE)" = "1" ]; then $(LOCAL_APPLE) down-cluster; else echo "Cluster kept. Run 'make local-down LOCAL_DRIVER=apple DELETE=1' to delete the container cluster."; fi
+else
 	@if [ "$(DELETE)" = "1" ]; then echo "Deleting minikube profile $(LOCAL_PROFILE)..."; minikube delete -p $(LOCAL_PROFILE); else echo "Cluster kept. Run 'make local-down DELETE=1' to delete the minikube profile."; fi
+endif

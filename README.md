@@ -32,6 +32,7 @@ kube-coder runs two ways — pick the one that fits:
 
 > **📖 Follow-along walkthroughs:**
 > - [Getting started on a MacBook with minikube](docs/getting-started-minikube-macos.md) — clean laptop → local dashboard
+> - [Apple silicon without Docker Desktop](docs/getting-started-apple-container-macos.md) — experimental `make local LOCAL_DRIVER=apple` on Apple's `container` (macOS 26)
 > - [Deploying on Kubernetes (multi-tenant, OAuth + TLS)](docs/deploy-on-kubernetes.md) — cluster → per-user workspace
 
 ### Option A — Local (minikube)

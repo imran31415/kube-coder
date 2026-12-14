@@ -895,6 +895,14 @@ assistant:
   librefang:
     enabled: false                        # KC_LIBREFANG_ENABLED
     agent: "coder"                        # KC_LIBREFANG_AGENT
+  # On-demand agent harnesses (#1039). `kc-harnesses install <id>` installs a
+  # CLI from charts/workspace/harness_manifest.json onto the PVC
+  # (/home/dev/.local/harnesses), pinned and digest-verified, and its shim
+  # goes first on PATH. `preinstall` lists manifest ids start.sh installs at
+  # boot (in the background, idempotently) for a zero-click first run, e.g.
+  # ["claude"]. Empty = nothing is installed; image-baked CLIs still work.
+  harnesses:
+    preinstall: []                        # KC_PREINSTALL_HARNESSES (comma-joined)
   # OpenCode → any OpenAI-compatible endpoint
   # (e.g. a private proxy running on your own Digital Ocean droplet)
   fallback:

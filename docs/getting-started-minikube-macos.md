@@ -4,6 +4,10 @@
 
 Repo: https://github.com/imran31415/kube-coder
 
+> On macOS 26 with Apple silicon you can skip Docker Desktop and minikube:
+> [`make local LOCAL_DRIVER=apple`](getting-started-apple-container-macos.md)
+> runs the same workspace on Apple's `container` (experimental).
+
 ---
 
 ## What you're building

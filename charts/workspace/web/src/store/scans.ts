@@ -23,6 +23,7 @@ import {
   retryBody,
   type ConnectionView,
   type CreateScanBody,
+  type HostRefusal,
   type ScanDetail,
   type ScanSummary,
   type ScanTarget,
@@ -323,6 +324,23 @@ export async function startScan(body: CreateScanBody): Promise<string | null> {
     if (errorCode(err) === 'model_invalid') openModelSettings();
     return null;
   }
+}
+
+/**
+ * The line to paste and the sentence before it, when the server refused a
+ * start because the app turns the scanner away (#1019). Null for any other
+ * refusal, and for an older server that sent no `fix`.
+ */
+export function hostRefusal(err: unknown): HostRefusal | null {
+  if (errorCode(err) !== 'host_refused') return null;
+  const body = (err as ApiError).body as Partial<HostRefusal>;
+  if (typeof body.fix !== 'string' || !body.fix) return null;
+  return {
+    summary: typeof body.summary === 'string' ? body.summary : '',
+    fix: body.fix,
+    framework: typeof body.framework === 'string' ? body.framework : '',
+    settings_file: typeof body.settings_file === 'string' ? body.settings_file : '',
+  };
 }
 
 /** The server's stable error code, when it sent one. Never the message. */

@@ -60,7 +60,10 @@ class StubBackend(scan_backends.ScanBackend):
     def release(self, handle):
         self.released.append(handle)
 
-    def resolve_target(self, port):
+    def resolve_target(self, port, **kw):
+        self.resolve_kw = kw
+        if isinstance(self.resolve_error, Exception):
+            raise self.resolve_error
         if self.resolve_error:
             raise scan_backends.BackendError(self.resolve_error)
         return f'http://gateway.test:{port}'
@@ -201,6 +204,31 @@ class CreateTests(ManagerTestCase):
         self.assertEqual(self.backend.started, [])
         store = scans.ScansManager.scans_dir()
         self.assertEqual(os.listdir(store) if os.path.isdir(store) else [], [])
+
+    def test_a_host_refusal_keeps_its_code_and_leaves_nothing_behind(self):
+        """#1019: refused while it is free — no record, no spawn — and the
+        code and the line to paste reach the API beside the sentence."""
+        self.backend.resolve_error = scan_backends.HostRefused(
+            'Turned away:', 'ALLOWED_HOSTS = [...]', framework='django')
+        record, err = scans.ScansManager.create(self.spec())
+        self.assertIsNone(record)
+        self.assertEqual(err, 'Turned away: ALLOWED_HOSTS = [...]')
+        self.assertEqual(err.code, 'host_refused')
+        self.assertEqual(err.details['fix'], 'ALLOWED_HOSTS = [...]')
+        self.assertEqual(self.backend.started, [])
+        self.assertEqual(scans.ScansManager.list_scans(), [])
+
+    def test_the_host_check_runs_unless_the_user_chose_scan_anyway(self):
+        self.create()
+        self.assertEqual(self.backend.resolve_kw,
+                         {'check_host': True, 'owner_pid': None})
+        self.create(scan_anyway=True)
+        self.assertFalse(self.backend.resolve_kw['check_host'])
+
+    def test_a_plain_refusal_has_no_code(self):
+        self.backend.resolve_error = 'Could not work out the address.'
+        _, err = scans.ScansManager.create(self.spec())
+        self.assertEqual(err.code, '')
 
     def test_a_backend_that_cannot_start_records_a_failed_scan(self):
         """Not a silent nothing: the user gets a scan they can open and read."""

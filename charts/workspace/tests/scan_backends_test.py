@@ -61,6 +61,10 @@ class StubRunner:
         self.exit_code = exit_code
         self.inspected = []
         self.probed = []
+        self.http = None
+        self.requested = []
+        self.process = None
+        self.files = {}
         self.spawned = []
         self.terminated = []
 
@@ -81,6 +85,29 @@ class StubRunner:
         if isinstance(self.answers, dict):
             return self.answers.get(host, False)
         return self.answers
+
+    def http_get(self, host, port, host_header):
+        """`http` maps the `Host` header's name part ('localhost', or the
+        gateway) to `(status, body)`, or to None for no HTTP answer. Unset,
+        no request gets an HTTP answer, so the host check cannot tell and
+        never blocks (#1019)."""
+        self.requested.append((host, port, host_header))
+        name = host_header.rsplit(':', 1)[0]
+        answer = (self.http or {}).get(name)
+        if isinstance(answer, Exception):
+            raise answer
+        if answer is None:
+            return None
+        return {'status': answer[0], 'body': answer[1]}
+
+    def process_view(self, pid):
+        return self.process
+
+    def read_text(self, path, limit=64 * 1024):
+        return self.files.get(path, '')
+
+    def is_file(self, path):
+        return path in self.files
 
     def container_runtime_ready(self):
         return self.runtime
@@ -612,6 +639,255 @@ class LoopbackRelayTests(unittest.TestCase):
     def test_this_backend_says_it_reaches_loopback(self):
         self.assertTrue(scan_backends.LocalStrixBackend.reaches_loopback)
         self.assertFalse(scan_backends.ScanBackend.reaches_loopback)
+
+
+DJANGO_400 = ("<!DOCTYPE html><title>DisallowedHost at /</title>"
+              "Invalid HTTP_HOST header: '172.17.0.1:8000'. You may need to "
+              "add '172.17.0.1' to ALLOWED_HOSTS.")
+
+
+class HostCheckVerdictTests(unittest.TestCase):
+    """The pure rule behind the host check (#1019)."""
+
+    def verdict(self, scanner, local):
+        a = None if scanner is None else {'status': scanner, 'body': ''}
+        b = None if local is None else {'status': local, 'body': ''}
+        return scan_backends.host_check_verdict(a, b)[0]
+
+    def test_refused_only_for_the_scanner_is_a_refusal(self):
+        for refused in (400, 403, 421):
+            for served in (200, 302, 401, 404):
+                self.assertEqual(self.verdict(refused, served), 'refused',
+                                 (refused, served))
+
+    def test_an_app_that_serves_the_scanner_is_fine(self):
+        for status in (200, 301, 401, 404, 500):
+            self.assertEqual(self.verdict(status, None), 'fine', status)
+
+    def test_what_the_check_cannot_tell_never_blocks(self):
+        self.assertEqual(self.verdict(None, None), 'unclear')
+        self.assertEqual(self.verdict(400, None), 'unclear')
+        # The same answer both ways: a login wall, an API wanting parameters.
+        self.assertEqual(self.verdict(400, 400), 'unclear')
+        self.assertEqual(self.verdict(403, 400), 'unclear')
+        self.assertEqual(self.verdict(400, 500), 'unclear')
+        self.assertEqual(self.verdict(400, 503), 'unclear')
+
+
+class HostRefusedMessageTests(unittest.TestCase):
+
+    def test_django_gets_the_exact_line_with_the_real_gateway(self):
+        summary, fix = scan_backends.host_refused_message(
+            '172.18.0.1', django=True)
+        self.assertEqual(
+            fix, "ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.18.0.1']")
+        self.assertIn('Django', summary)
+        self.assertIn("your project's settings.py", summary)
+        self.assertNotIn('172.18.0.1', summary,
+                         'the address appears only in the line to paste')
+
+    def test_the_settings_file_is_named_when_known(self):
+        summary, _ = scan_backends.host_refused_message(
+            '172.17.0.1', django=True, settings_file='/home/dev/shop/shop/settings.py')
+        self.assertIn('at the end of /home/dev/shop/shop/settings.py', summary)
+
+    def test_any_other_app_gets_the_general_sentence(self):
+        summary, fix = scan_backends.host_refused_message(
+            '172.17.0.1', django=False)
+        self.assertIn('only accepts visits addressed to localhost', summary)
+        self.assertNotIn('Django', summary)
+        self.assertEqual(fix, '172.17.0.1')
+
+    def test_django_is_recognised_by_its_page_or_its_process(self):
+        self.assertTrue(scan_backends.is_django(DJANGO_400, None))
+        self.assertTrue(scan_backends.is_django(
+            'Bad Request (400)', {'argv': ['python', 'manage.py', 'runserver']}))
+        self.assertTrue(scan_backends.is_django(
+            '', {'argv': ['gunicorn', 'shop.wsgi'],
+                 'environ': {'DJANGO_SETTINGS_MODULE': 'shop.settings'}}))
+        self.assertFalse(scan_backends.is_django(
+            'Blocked request.', {'argv': ['node', 'vite']}))
+        self.assertFalse(scan_backends.is_django('', None))
+
+    def test_the_settings_module_follows_djangos_own_order(self):
+        manage = ("os.environ.setdefault('DJANGO_SETTINGS_MODULE', "
+                  "'shop.settings')")
+        mod = scan_backends.django_settings_module
+        self.assertEqual(mod({'argv': ['manage.py']}, manage), 'shop.settings')
+        self.assertEqual(mod({'argv': ['manage.py'],
+                              'environ': {'DJANGO_SETTINGS_MODULE': 'a.b'}},
+                             manage), 'a.b')
+        self.assertEqual(mod({'argv': ['manage.py', 'runserver',
+                                       '--settings=shop.dev']}, manage),
+                         'shop.dev')
+        self.assertEqual(mod({'argv': ['manage.py', '--settings', 'x.y']},
+                             manage), 'x.y')
+        self.assertEqual(mod({'argv': ['manage.py', '--settings=../etc']},
+                             ''), '', 'never a path')
+
+
+class HostCheckTests(unittest.TestCase):
+    """`resolve_target` notices an app that turns the scanner's address away
+    (#1019) — before a scan record exists or anything is spent."""
+
+    GATEWAY = '172.17.0.1'
+
+    def setUp(self):
+        self.log = io.StringIO()
+        quiet = contextlib.redirect_stderr(self.log)
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
+    def make(self, http, *, answers=None, process=None, files=None):
+        self.runner = StubRunner(answers=answers if answers is not None else True)
+        self.runner.http = http
+        self.runner.process = process
+        self.runner.files = files or {}
+        return backend(runner=self.runner, relays=FakePool(self.runner))
+
+    def events(self):
+        return [json.loads(line) for line in self.log.getvalue().splitlines()
+                if line.startswith('{')]
+
+    def refusal(self, b, port=8000, **kw):
+        with self.assertRaises(scan_backends.HostRefused) as ctx:
+            b.resolve_target(port, **kw)
+        return ctx.exception
+
+    def test_a_default_django_project_is_refused_with_the_line_to_add(self):
+        b = self.make({self.GATEWAY: (400, DJANGO_400),
+                       'localhost': (200, '<html>It worked!</html>')})
+        e = self.refusal(b)
+        self.assertEqual(e.code, 'host_refused')
+        self.assertEqual(
+            e.fix, "ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.17.0.1']")
+        self.assertEqual(e.framework, 'django')
+        self.assertIn(e.fix, str(e), 'the phone shows only the sentence')
+        self.assertNotIn('8000', str(e), 'no port in user-facing text')
+        self.assertIsInstance(e, scan_backends.BackendError)
+        # Asked as the scanner asks first, then as localhost.
+        self.assertEqual(self.runner.requested, [
+            (self.GATEWAY, 8000, '172.17.0.1:8000'),
+            (self.GATEWAY, 8000, 'localhost:8000')])
+        line = next(ev for ev in self.events()
+                    if ev.get('event') == 'scan_host_refused')
+        self.assertEqual((line['port'], line['scanner_status'],
+                          line['local_status'], line['framework']),
+                         (8000, 400, 200, 'django'))
+
+    def test_a_loopback_only_app_is_checked_where_the_relay_would_forward(self):
+        b = self.make({self.GATEWAY: (400, DJANGO_400),
+                       'localhost': (200, 'ok')},
+                      answers={self.GATEWAY: False, '127.0.0.1': True})
+        self.refusal(b)
+        self.assertEqual(self.runner.requested[0],
+                         ('127.0.0.1', 8000, '172.17.0.1:8000'))
+
+    def test_the_settings_file_is_found_from_the_process(self):
+        process = {'argv': ['/usr/bin/python3', 'manage.py', 'runserver'],
+                   'cwd': '/home/dev/myshop', 'environ': {}}
+        files = {'/home/dev/myshop/manage.py':
+                 "os.environ.setdefault('DJANGO_SETTINGS_MODULE', "
+                 "'myshop.settings')",
+                 '/home/dev/myshop/myshop/settings.py': 'DEBUG = False'}
+        b = self.make({self.GATEWAY: (400, 'Bad Request (400)'),
+                       'localhost': (200, 'ok')},
+                      process=process, files=files)
+        e = self.refusal(b, owner_pid=4242)
+        self.assertEqual(e.framework, 'django', 'DEBUG off: the process says')
+        self.assertEqual(e.settings_file, '/home/dev/myshop/myshop/settings.py')
+        self.assertIn('/home/dev/myshop/myshop/settings.py', e.summary)
+
+    def test_another_app_gets_the_general_sentence(self):
+        b = self.make({self.GATEWAY: (403, 'Blocked request.'),
+                       'localhost': (200, 'ok')})
+        e = self.refusal(b)
+        self.assertEqual(e.framework, '')
+        self.assertEqual(e.fix, self.GATEWAY)
+
+    def test_an_app_that_answers_the_scanner_starts_as_today(self):
+        b = self.make({self.GATEWAY: (200, 'ok'), 'localhost': (200, 'ok')})
+        self.assertEqual(b.resolve_target(8000), 'http://172.17.0.1:8000')
+        self.assertEqual(len(self.runner.requested), 1,
+                         'localhost is asked only after a refusal')
+
+    def test_the_same_answer_both_ways_is_not_a_refusal(self):
+        b = self.make({self.GATEWAY: (400, '{"error": "missing q"}'),
+                       'localhost': (400, '{"error": "missing q"}')})
+        self.assertEqual(b.resolve_target(8000), 'http://172.17.0.1:8000')
+        skipped = [ev for ev in self.events()
+                   if ev.get('event') == 'scan_host_check_skipped']
+        self.assertEqual(skipped[-1]['reason'], 'same_answer_both_ways')
+
+    def test_no_http_answer_never_blocks(self):
+        b = self.make(None)          # TLS, a database, a slow first page
+        self.assertEqual(b.resolve_target(8000), 'http://172.17.0.1:8000')
+        skipped = [ev for ev in self.events()
+                   if ev.get('event') == 'scan_host_check_skipped']
+        self.assertEqual(skipped[-1]['reason'], 'no_http_answer')
+
+    def test_a_check_that_breaks_never_blocks(self):
+        b = self.make({self.GATEWAY: RuntimeError('boom')})
+        self.assertEqual(b.resolve_target(8000), 'http://172.17.0.1:8000')
+
+    def test_scan_anyway_skips_the_check(self):
+        b = self.make({self.GATEWAY: (400, DJANGO_400),
+                       'localhost': (200, 'ok')})
+        self.assertEqual(b.resolve_target(8000, check_host=False),
+                         'http://172.17.0.1:8000')
+        self.assertEqual(self.runner.requested, [])
+
+
+class HostCheckRunnerTests(unittest.TestCase):
+    """The real `http_get`, against a loopback server this test owns that
+    checks `Host` the way Django does with its default settings."""
+
+    def setUp(self):
+        import http.server
+        import threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
+                ok = host in ('localhost', '127.0.0.1', '[::1]')
+                body = b'It worked!' if ok else DJANGO_400.encode()
+                self.send_response(200 if ok else 400)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        self.port = self.server.server_address[1]
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def test_the_host_header_is_the_one_asked_for(self):
+        runner = scan_backends._SubprocessRunner()
+        scanner = runner.http_get('127.0.0.1', self.port,
+                                  f'172.17.0.1:{self.port}')
+        local = runner.http_get('127.0.0.1', self.port,
+                                f'localhost:{self.port}')
+        self.assertEqual(scanner['status'], 400)
+        self.assertIn('DisallowedHost', scanner['body'])
+        self.assertEqual(local['status'], 200)
+        self.assertEqual(scan_backends.host_check_verdict(scanner, local),
+                         ('refused', ''))
+
+    def test_something_that_is_not_http_gives_no_answer(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(('127.0.0.1', 0))
+        server.listen(1)
+        port = server.getsockname()[1]
+        try:
+            self.assertIsNone(scan_backends._SubprocessRunner().http_get(
+                '127.0.0.1', port, 'x', timeout=0.3))
+        finally:
+            server.close()
 
 
 class ArtifactReadingTests(unittest.TestCase):

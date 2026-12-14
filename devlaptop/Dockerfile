@@ -306,6 +306,9 @@ COPY --from=dashboard-builder /web/dist /opt/dashboard-dist
 # backend changes now ship via an image rebuild (a release), not a config-only
 # helm upgrade — every release already rebuilds the image, so this is fine.
 COPY charts/workspace/*.py /opt/browser-src/
+# The on-demand harness manifest (#1039) is data, so `*.py` does not cover it;
+# harness_install.py reads it from its own directory.
+COPY charts/workspace/harness_manifest.json /opt/browser-src/
 COPY charts/workspace/memory /opt/browser-src/memory
 COPY charts/workspace/skills /opt/browser-src/skills
 COPY charts/workspace/adapters /opt/browser-src/adapters

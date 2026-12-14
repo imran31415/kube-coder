@@ -233,6 +233,13 @@ spec:
           value: {{ .Values.assistant.librefang.agent | quote }}
         {{- end }}
         {{- end }}
+        {{- /* On-demand harnesses (#1039): manifest ids start.sh installs onto
+               the PVC at boot (backgrounded, idempotent). Unset = install
+               nothing; the image-baked CLIs keep working as before. */}}
+        {{- with (dig "harnesses" "preinstall" list (.Values.assistant | default dict)) }}
+        - name: KC_PREINSTALL_HARNESSES
+          value: {{ join "," . | quote }}
+        {{- end }}
         {{- if .Values.assistant.fallback.baseUrl }}
         - name: KC_FALLBACK_BASE_URL
           valueFrom:

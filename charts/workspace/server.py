@@ -76,6 +76,7 @@ import page_watch
 # imported unguarded because a server that cannot name its runtimes cannot
 # launch a task at all.
 import runtimes
+import harness_install
 # Antigravity's settings file, Google sign-in probe and config paths (#958).
 # Pure stdlib and side-effect free at import, like runtimes.
 import agy_cli
@@ -5225,6 +5226,9 @@ class BoardRunsManager:
             if err:
                 return None, boards.runs.RunStartError(err, 'repository_unavailable')
             repo['workdir'] = workdir
+            if repo['isolate'] and not repo['base_ref'] and not resume:
+                repo['base_ref'] = boards.factory_ops.resolve_default_base_ref(
+                    sys.modules[__name__], workdir)
 
         requested = data.get('concurrency', 1)
         at_cap_live = ClaudeTaskManager.count_live_tasks()
@@ -12283,6 +12287,8 @@ projects_manager.bind(sys.modules[__name__])
 if __name__ == "__main__":
     # Change to the directory containing our files
     os.chdir('/tmp/browser')
+    # PVC-installed harness shims (#1039) first on PATH, for shutil.which and every spawned task.
+    harness_install.ensure_on_path()
 
     # Materialize the task-API bearer token before we accept any request
     # (issue #528). It used to be created lazily by GET /api/claude/auth/token,

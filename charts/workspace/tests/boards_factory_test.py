@@ -491,6 +491,108 @@ class PRDeliveryAndMergeTests(VerificationGateIntegrationTests):
         self.assertEqual(rec['state'], 'pending')
         self.assertIn('no changes', rec['reason'])
 
+    def _write_task_meta(self, task_id, *, status, tmux_session):
+        task_dir = os.path.join(CTM.TASKS_DIR, task_id)
+        os.makedirs(task_dir, exist_ok=True)
+        meta = {
+            'task_id': task_id,
+            'workdir': self.repo_dir,
+            'status': status,
+            'tmux_session': tmux_session,
+            'worktree': {
+                'path': self.repo_dir,
+                'branch': 'kc/b-acme-1',
+                'repo_root': self.repo_dir,
+            },
+        }
+        with open(os.path.join(task_dir, 'task.json'), 'w', encoding='utf-8') as f:
+            json.dump(meta, f)
+        return meta
+
+    def test_pr_delivery_ends_idle_build_session_and_passes_real_publish_idle_gate(self):
+        run_id = self._start_run(mode='autonomous', deliver='pr')
+        session = 'kube-coder-task-1'
+        self._write_task_meta('task-1', status='waiting-for-input', tmux_session=session)
+        live_sessions = {session}
+
+        def fake_tmux(argv, *a, **k):
+            if argv[:2] == ['tmux', 'list-sessions']:
+                return mock.Mock(returncode=0, stdout='\n'.join(sorted(live_sessions)) + '\n', stderr='')
+            if argv[:2] == ['tmux', 'kill-session']:
+                live_sessions.discard(argv[-1].lstrip('='))
+                return mock.Mock(returncode=0, stdout='', stderr='')
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        def real_idle_then_pr(task_id, **kw):
+            meta = CTM.read_meta(task_id)
+            server._publish_idle(meta)
+            return {
+                'number': 91, 'url': 'https://github.com/acme/repo/pull/91',
+                'repo': 'acme/repo', 'state': 'open', 'draft': False,
+                'head_sha': 'sha91',
+            }
+
+        fake_pub = mock.MagicMock()
+        fake_pub.publish_factory_pr.side_effect = real_idle_then_pr
+
+        with mock.patch('server.subprocess.run', side_effect=fake_tmux), \
+                mock.patch('task_manager.subprocess.run', side_effect=fake_tmux), \
+                mock.patch.object(CTM, 'task_status', return_value='waiting-for-input'), \
+                mock.patch.object(CTM, 'run_checks',
+                                  return_value=({'state': 'none', 'results': []}, None, 200)), \
+                mock.patch.object(server.WorktreeManager, 'snapshot_async', lambda *a, **k: None), \
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub):
+            RM._reap(run_id)
+
+        row = RM.get(run_id)['items']['1']
+        self.assertEqual(row['state'], 'done', row.get('error'))
+        self.assertEqual(row['pr']['number'], 91)
+        self.assertNotIn(session, live_sessions)
+        self.assertEqual(CTM.read_meta('task-1')['status'], 'completed')
+
+    def test_complete_for_publish_never_kills_running_build(self):
+        from publish_git import PublishError
+
+        session = 'kube-coder-task-running'
+        meta = self._write_task_meta('task-running', status='running', tmux_session=session)
+        live_sessions = {session}
+
+        def fake_tmux(argv, *a, **k):
+            if argv[:2] == ['tmux', 'list-sessions']:
+                return mock.Mock(returncode=0, stdout='\n'.join(sorted(live_sessions)) + '\n', stderr='')
+            if argv[:2] == ['tmux', 'kill-session']:
+                live_sessions.discard(argv[-1].lstrip('='))
+                return mock.Mock(returncode=0, stdout='', stderr='')
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        with mock.patch('server.subprocess.run', side_effect=fake_tmux), \
+                mock.patch('task_manager.subprocess.run', side_effect=fake_tmux):
+            CTM.complete_for_publish('task-running')
+            self.assertIn(session, live_sessions)
+            self.assertEqual(CTM.read_meta('task-running')['status'], 'running')
+            with self.assertRaises(PublishError) as cm:
+                server._publish_idle(meta)
+            self.assertEqual(cm.exception.code, 'writer_active')
+
+    def test_complete_for_publish_cleans_lingering_shell_on_completed_build(self):
+        session = 'kube-coder-task-done'
+        meta = self._write_task_meta('task-done', status='completed', tmux_session=session)
+        live_sessions = {session}
+
+        def fake_tmux(argv, *a, **k):
+            if argv[:2] == ['tmux', 'list-sessions']:
+                return mock.Mock(returncode=0, stdout='\n'.join(sorted(live_sessions)) + '\n', stderr='')
+            if argv[:2] == ['tmux', 'kill-session']:
+                live_sessions.discard(argv[-1].lstrip('='))
+                return mock.Mock(returncode=0, stdout='', stderr='')
+            return mock.Mock(returncode=0, stdout='', stderr='')
+
+        with mock.patch('server.subprocess.run', side_effect=fake_tmux), \
+                mock.patch('task_manager.subprocess.run', side_effect=fake_tmux):
+            CTM.complete_for_publish('task-done')
+            self.assertNotIn(session, live_sessions)
+            server._publish_idle(meta)
+
 
 class GitHubMergeUnitTests(unittest.TestCase):
     def test_merge_pr_guards_and_undraft(self):
