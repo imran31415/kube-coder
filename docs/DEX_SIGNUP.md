@@ -259,7 +259,7 @@ signup:
   waitlist:
     enabled: false
     maxEntries: 2000        # 1–5000
-  supportUrl: ""            # empty or https://…; "Contact support" on refusals
+  supportUrl: ""            # empty or https://…; "Contact support" on refusals, "Ask for access" when invite-only
 ```
 
 ### Who gets in
@@ -317,11 +317,11 @@ The controller decides on every visit, in this order:
 |---|---|
 | Can create | **Create workspace**; "It's your turn" when the seat came from the line |
 | Can join | "We're at capacity", **Join the waitlist** |
-| In line | "You're #N in line"; updates itself |
+| In line | "You're #N in line"; updates itself while open, and says to come back (nothing is sent when a seat frees) |
 | Full, waitlist off | "We're at capacity", **Check again** |
 | Too new | "You can sign up from <date>" |
 | Blocked | One line, and **Contact support** when `supportUrl` is set |
-| Allowlist only | "Signup is invite-only right now" |
+| Allowlist only | "Signup is invite-only right now", **Check again**, and **Ask for access** when `supportUrl` is set |
 | Setting up | Elapsed time and the usual time (median of the last 20 setups, from 3) |
 
 ### Events
