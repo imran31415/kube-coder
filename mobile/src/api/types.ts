@@ -1109,6 +1109,26 @@ export interface BoardSummary {
   vendor: string;
   credential_set?: boolean;
 }
+
+/** Factory throughput & decision metrics from `GET /api/boards/<id>/metrics`
+ *  (local ledger + run state only; zero outbound vendor calls). */
+export interface BoardMetrics {
+  board_id: string;
+  decided: number;
+  approved: number;
+  /** Null when nothing has been decided yet — never faked as 0. */
+  approval_rate: number | null;
+  open: number;
+  in_flight?: number;
+  shipped?: number;
+  verified_total?: number;
+  verified_first_pass?: number;
+  /** Null when no verified runs have settled yet — never faked as 0. */
+  first_pass_check_rate?: number | null;
+  check_pass_rate?: number | null;
+  prs_opened?: number;
+  prs_merged?: number;
+}
 export interface BoardHandoffRequest {
   id: string;
   state: 'pending' | 'rejected' | 'expired' | 'starting' | 'started' | 'failed' | 'interrupted';

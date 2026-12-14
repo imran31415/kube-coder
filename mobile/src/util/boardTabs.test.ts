@@ -5,6 +5,7 @@ import {
   classifyBoardRow,
   clearDot,
   decisionRequest,
+  factoryKpis,
   markRowRead,
   needsYouCount,
   splitRecent,
@@ -274,5 +275,61 @@ describe('approve / reject still work under the tabs', () => {
       merge_pr: true,
       pr_head_sha: 'deadbeef1234',
     });
+  });
+
+  it('formats Factory KPIs and honestly omits null rates', () => {
+    expect(factoryKpis(null)).toEqual([]);
+    expect(
+      factoryKpis({
+        board_id: 'b1',
+        decided: 0,
+        approved: 0,
+        approval_rate: null,
+        open: 0,
+        in_flight: 0,
+        shipped: 0,
+        prs_opened: 0,
+        prs_merged: 0,
+        first_pass_check_rate: null,
+      }),
+    ).toEqual([]);
+
+    // In-flight only: shows In flight + Shipped, omits null rates (never 0%).
+    expect(
+      factoryKpis({
+        board_id: 'b1',
+        decided: 0,
+        approved: 0,
+        approval_rate: null,
+        open: 0,
+        in_flight: 2,
+        shipped: 0,
+        first_pass_check_rate: null,
+      }),
+    ).toEqual([
+      { key: 'in_flight', value: '2', label: 'In flight' },
+      { key: 'shipped', value: '0', label: 'Shipped' },
+    ]);
+
+    // Full metrics: PR count + rounded rates.
+    expect(
+      factoryKpis({
+        board_id: 'b1',
+        decided: 4,
+        approved: 3,
+        approval_rate: 0.75,
+        open: 1,
+        in_flight: 1,
+        shipped: 3,
+        prs_opened: 3,
+        prs_merged: 2,
+        first_pass_check_rate: 2 / 3,
+      }),
+    ).toEqual([
+      { key: 'in_flight', value: '1', label: 'In flight' },
+      { key: 'shipped', value: '3', label: 'Shipped (2 PRs)' },
+      { key: 'first_pass', value: '67%', label: '1st-pass' },
+      { key: 'approval', value: '75%', label: 'Approved' },
+    ]);
   });
 });

@@ -13,7 +13,7 @@
  * - **Working** and **Done** come from `/recent`, one local read that joins
  *   each item's newest run row, its review state and its Feed read flag.
  */
-import type { BoardRecentRow, FeedItem } from '../api/types';
+import type { BoardMetrics, BoardRecentRow, FeedItem } from '../api/types';
 import type { QueuedApproval } from './approvalQueue';
 import { resolveFeedRef } from './feed';
 
@@ -148,4 +148,55 @@ export function tabA11yLabel(tab: BoardTab, count: number | null, unread = 0): s
       ? `${count} waiting`
       : `${count} ${count === 1 ? 'item' : 'items'}`;
   return unread > 0 ? `${name}, ${noun}, ${unread} unread` : `${name}, ${noun}`;
+}
+
+export interface FactoryKpi {
+  key: 'in_flight' | 'shipped' | 'first_pass' | 'approval';
+  value: string;
+  label: string;
+}
+
+/** Format Factory throughput KPIs for mobile's compact strip.
+ *  Returns `[]` when nothing has happened yet; omits rates when their
+ *  denominator is zero (null) rather than faking `0%`. */
+export function factoryKpis(m: BoardMetrics | null | undefined): FactoryKpi[] {
+  if (!m) return [];
+  const inFlight = m.in_flight ?? 0;
+  const shipped = m.shipped ?? 0;
+  const prsMerged = m.prs_merged ?? 0;
+  const prsOpened = m.prs_opened ?? 0;
+  const firstPass =
+    m.first_pass_check_rate !== null && m.first_pass_check_rate !== undefined
+      ? Math.round(m.first_pass_check_rate * 100)
+      : null;
+  const approval =
+    m.approval_rate !== null && m.approval_rate !== undefined
+      ? Math.round(m.approval_rate * 100)
+      : null;
+
+  if (
+    inFlight === 0 &&
+    shipped === 0 &&
+    prsOpened === 0 &&
+    firstPass === null &&
+    approval === null
+  ) {
+    return [];
+  }
+
+  const out: FactoryKpi[] = [
+    { key: 'in_flight', value: String(inFlight), label: 'In flight' },
+    {
+      key: 'shipped',
+      value: String(shipped),
+      label: prsMerged > 0 ? `Shipped (${prsMerged} PR${prsMerged === 1 ? '' : 's'})` : 'Shipped',
+    },
+  ];
+  if (firstPass !== null) {
+    out.push({ key: 'first_pass', value: `${firstPass}%`, label: '1st-pass' });
+  }
+  if (approval !== null) {
+    out.push({ key: 'approval', value: `${approval}%`, label: 'Approved' });
+  }
+  return out;
 }

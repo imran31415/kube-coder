@@ -147,6 +147,7 @@ import type {
   DocsManifest,
   DocsPage,
   BoardSummary,
+  BoardMetrics,
   BoardReviewGroup,
   BoardRecentRow,
   BoardReviewItem,
@@ -2204,6 +2205,30 @@ export async function getBoardRecent(boardId: string): Promise<BoardRecentRow[]>
     `/api/boards/${encodeURIComponent(boardId)}/recent`,
   );
   return d.rows ?? [];
+}
+
+/** Local-only Factory throughput metrics for one board (#1032). */
+export async function getBoardMetrics(boardId: string): Promise<BoardMetrics> {
+  if (getConfig().mock) {
+    await delay(80);
+    return {
+      board_id: boardId,
+      decided: 4,
+      approved: 3,
+      approval_rate: 0.75,
+      open: mockBoardReview.filter((i) => i.board_id === boardId && i.open).length,
+      in_flight: 1,
+      shipped: 3,
+      verified_total: 4,
+      verified_first_pass: 3,
+      first_pass_check_rate: 0.75,
+      prs_opened: 3,
+      prs_merged: 2,
+    };
+  }
+  return request<BoardMetrics>(
+    `/api/boards/${encodeURIComponent(boardId)}/metrics`,
+  );
 }
 
 /**

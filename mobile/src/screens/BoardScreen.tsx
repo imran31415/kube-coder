@@ -44,6 +44,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useNavigation } from '@react-navigation/native';
 import {
+  getBoardMetrics,
   getBoardRecent,
   getBoardReview,
   getBoardStanding,
@@ -73,6 +74,7 @@ import {
   BOARD_TABS,
   clearDot,
   decisionRequest,
+  factoryKpis,
   markRowRead,
   needsYouCount,
   splitRecent,
@@ -80,6 +82,7 @@ import {
   type BoardTab,
 } from '../util/boardTabs';
 import type {
+  BoardMetrics,
   BoardRecentRow,
   BoardReviewGroup,
   BoardReviewItem,
@@ -150,6 +153,15 @@ async function waitingOrNull(boardId: string): Promise<number | null> {
   }
 }
 
+/** Factory throughput metrics, or null on older workspaces or degraded reads. */
+async function metricsOrNull(boardId: string): Promise<BoardMetrics | null> {
+  try {
+    return await getBoardMetrics(boardId);
+  } catch {
+    return null;
+  }
+}
+
 /** Cross-tab navigation, as Mission Control types it. */
 type Nav = { navigate: (tab: string, opts?: object) => void };
 
@@ -186,6 +198,7 @@ export default function BoardScreen() {
   // What the board is DOING — see the banner below. Null while it has not been
   // read yet, or when the workspace is older than the endpoint (#712).
   const [standing, setStanding] = useState<BoardStanding | null>(null);
+  const [metrics, setMetrics] = useState<BoardMetrics | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   // Kept apart from `notice`, which carries queue errors and is meant to
   // persist. This one answers "I tapped a notification and nothing happened",
@@ -246,15 +259,20 @@ export default function BoardScreen() {
       const review = active ? await getBoardReview(active) : [];
       // Both in their own try, like standing: the newest reads, and a phone
       // on an older workspace keeps its review queue whatever they answer.
-      const [rows, count] = active
-        ? await Promise.all([recentOrNull(active), waitingOrNull(active)])
-        : [[], 0];
+      const [rows, count, nextMetrics] = active
+        ? await Promise.all([
+            recentOrNull(active),
+            waitingOrNull(active),
+            metricsOrNull(active),
+          ])
+        : [[], 0, null];
       setGroups(review);
       // A failed read keeps what was on screen (dimmed while away), and a
       // first one that fails is an empty tab — never a spinner that waits on
       // an endpoint an older workspace does not have.
       setRecent((prev) => rows ?? prev ?? []);
       setWaiting((prev) => count ?? prev);
+      setMetrics((prev) => (active ? (nextMetrics ?? prev) : null));
       setGroupsBoard(active);
       setSyncedAt(Date.now());
       setError(null);
@@ -477,7 +495,7 @@ export default function BoardScreen() {
               ? `${current.display_name} · ${openCount} awaiting your decision`
               : current.display_name
             : noBoards
-              ? 'No boards connected'
+              ? 'No Factory sources connected'
               : 'Nothing waiting for you'
         }
       />
@@ -496,6 +514,7 @@ export default function BoardScreen() {
                 setRecent(null);
                 setWaiting(null);
                 setStanding(null);
+                setMetrics(null);
                 void rememberBoard(AsyncStorage, b.id);
               }}
               accessibilityRole="button"
@@ -521,6 +540,9 @@ export default function BoardScreen() {
           empty on iOS" (#712): with nothing to review the screen used to carry
           one grey sentence and no way to tell a busy board from a broken one. */}
       {standing && <StandingBanner standing={standing} />}
+      {metrics && metrics.board_id === boardId && (
+        <FactoryMetricsStrip metrics={metrics} />
+      )}
 
       {!noBoards && boards && (
         <TabBar tab={tab} counts={counts} unreadDone={unreadDone} onSelect={setTab} />
@@ -537,8 +559,8 @@ export default function BoardScreen() {
       {noBoards ? (
         <EmptyState
           icon="clipboard-outline"
-          title="No boards connected"
-          subtitle="A board is an external tracker — Jira, GitHub, Linear, Zendesk. Connect one from the dashboard's Board page, then its items come here for review."
+          title="No Factory sources connected"
+          subtitle="Connect a GitHub repo, Jira project, or Zendesk queue from the dashboard's Factory page, then items and PRs arrive here for 1-tap review."
         />
       ) : tab !== 'needs_you' ? (
         <RecentList
@@ -566,8 +588,8 @@ export default function BoardScreen() {
           title="Nothing to review"
           subtitle={
             standing?.live
-              ? 'A run is working this board now. Anything an agent wants to write lands here for your approval.'
-              : 'When an agent works a board item in propose mode, its proposed writes land here for you to approve.'
+              ? 'A Factory run is in flight now. Verified PRs and proposed writes land here for your approval.'
+              : 'When the Factory works an item in propose mode, verified PRs and proposed writes land here for your approval.'
           }
         />
       ) : (
@@ -695,7 +717,7 @@ function StandingBanner({ standing }: { standing: BoardStanding }) {
     <View
       style={styles.standing}
       accessibilityRole="summary"
-      accessibilityLabel={`Board state: ${standing.label}. ${standing.detail}`}
+      accessibilityLabel={`Factory state: ${standing.label}. ${standing.detail}`}
     >
       <View style={styles.standingHead}>
         <View style={[styles.standingDot, { backgroundColor: rule }]} />
@@ -709,6 +731,27 @@ function StandingBanner({ standing }: { standing: BoardStanding }) {
         )}
       </View>
       <Text style={styles.standingDetail}>{standing.detail}</Text>
+    </View>
+  );
+}
+
+/** Compact Factory throughput KPIs (In flight · Shipped · 1st-pass · Approved).
+ *  Omitted when nothing has happened yet; rates are never faked as 0%. */
+function FactoryMetricsStrip({ metrics }: { metrics: BoardMetrics }) {
+  const kpis = factoryKpis(metrics);
+  if (kpis.length === 0) return null;
+  return (
+    <View
+      style={styles.metricsStrip}
+      accessibilityRole="summary"
+      accessibilityLabel={`Factory throughput: ${kpis.map((k) => `${k.label} ${k.value}`).join(', ')}`}
+    >
+      {kpis.map((k) => (
+        <View key={k.key} style={styles.metricItem}>
+          <Text style={styles.metricValue}>{k.value}</Text>
+          <Text style={styles.metricLabel}>{k.label}</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -769,12 +812,12 @@ function TabBar({
 const EMPTY: Record<'working' | 'done', { title: string; idle: string; live?: string }> = {
   working: {
     title: 'Nothing being worked',
-    idle: 'Runs start from the dashboard or a trigger. Items an agent is working on show here.',
-    live: 'A run is starting on this board. Items show here as agents pick them up.',
+    idle: 'Factory runs start from the dashboard or a trigger. Items an agent is working on show here.',
+    live: 'A Factory run is starting. Items show here as agents pick them up.',
   },
   done: {
     title: 'Nothing finished yet',
-    idle: 'Finished items show here with their result, newest first.',
+    idle: 'Finished items and merged PRs show here with their result, newest first.',
   },
 };
 
@@ -933,8 +976,39 @@ function DoneRow({
       </Pressable>
       {open && (
         <View style={styles.doneDetail}>
+          {row.verification && row.verification.state !== 'none' ? (
+            <Text
+              style={[
+                styles.wtStat,
+                {
+                  color:
+                    row.verification.state === 'passed'
+                      ? colors.success
+                      : colors.danger,
+                },
+              ]}
+            >
+              {row.verification.state === 'passed'
+                ? `Checks passed${row.verification.first_pass ? ' (1st pass)' : ''}`
+                : row.verification.state === 'timed_out'
+                  ? 'Checks timed out'
+                  : 'Checks failed'}
+            </Text>
+          ) : null}
           {!!detail && <Text style={styles.reason}>{detail}</Text>}
           <View style={styles.actions}>
+            {!!row.pr?.url && (
+              <Pressable
+                style={styles.btn}
+                accessibilityRole="link"
+                accessibilityLabel={`Open PR ${row.pr.number ?? ''}`.trim()}
+                onPress={() => void openLink(row.pr!.url)}
+              >
+                <Text style={styles.btnText}>
+                  {row.pr.number != null ? `Open PR #${row.pr.number} ↗` : 'Open PR ↗'}
+                </Text>
+              </Pressable>
+            )}
             {!!row.item_url && (
               <Pressable
                 style={styles.btn}
@@ -1210,6 +1284,27 @@ const styles = StyleSheet.create({
   },
   standingCount: { color: colors.warning, fontSize: font.size.xs },
   standingDetail: { color: colors.text, fontSize: font.size.sm },
+  metricsStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.md,
+    marginHorizontal: space.md,
+    marginBottom: space.sm,
+    paddingVertical: space.xs,
+    paddingHorizontal: space.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface2,
+  },
+  metricItem: { flexDirection: 'row', alignItems: 'baseline', gap: 4 },
+  metricValue: {
+    color: colors.text,
+    fontSize: font.size.sm,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  metricLabel: { color: colors.textMuted, fontSize: font.size.xs },
   focusNote: {
     color: colors.textMuted,
     fontSize: font.size.sm,
