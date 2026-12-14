@@ -22,6 +22,9 @@ Three modules, split by purity because that split is what makes this testable:
 - `templates` — PURE data. Starter connectors for GitHub, Jira and Zendesk.
               A template is a starting point, never a verified connector; only
               `test-fetch` earns that word.
+- `factory` — PURE. Software Factory v1 helpers: deterministic check-gate
+              config/retry decisions, PR delivery helpers, and Factory
+              throughput KPI aggregation (#1029-#1032).
 
 The connector is DATA, never code: no eval, no plugin import, no generated
 Python. An agent authors it at design time; this package executes it

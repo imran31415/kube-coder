@@ -162,6 +162,7 @@ handlers.bind(sys.modules[__name__])
 # degrades the /board surface rather than taking the whole dashboard down.
 try:
     import boards.engine
+    import boards.factory
     import boards.handoff
     import boards.limits
     import boards.outcome
@@ -5213,6 +5214,10 @@ class BoardRunsManager:
         repo, errors = boards.runs.validate_repo_config(data)
         if errors:
             return None, boards.runs.RunStartError('; '.join(errors), 'invalid_repository')
+        factory_cfg, f_errors = boards.factory.validate_factory_config(
+            data, has_workdir=bool(repo['workdir']), isolate=repo['isolate'])
+        if f_errors:
+            return None, boards.runs.RunStartError('; '.join(f_errors), 'invalid_options')
         if repo['workdir']:
             workdir, err = WorktreeManager.check_run_workdir(
                 repo['workdir'], isolate=repo['isolate'], base_ref=repo['base_ref'])
@@ -5286,6 +5291,9 @@ class BoardRunsManager:
             stop_on=stop_on, origin=origin, trigger=trigger,
             workdir=repo['workdir'],
             isolate=repo['isolate'], base_ref=repo['base_ref'],
+            verify=factory_cfg['verify'],
+            max_check_retries=factory_cfg['max_check_retries'],
+            deliver=factory_cfg['deliver'],
             warnings=boards.runs.shared_tree_warning(
                 repo['workdir'], repo['isolate'], effective))
         run['origin_request_id'] = origin_request_id
@@ -5830,41 +5838,143 @@ class BoardRunsManager:
             if status in task_status.FAILED_STATUSES:
                 cls._settle(run_id, row, leases, processed, 'failed',
                             f'the build ended as {status}')
-            elif not row.get('disposition'):
-                # The build reached a terminal status without ever reporting.
-                # A process exiting is not evidence that the item was worked —
-                # `completed` is supposed to be a checkable claim, and there is
-                # nothing here to check. Treating this as done would write a
-                # durable processed marker and suppress the item from every
-                # future run.
-                #
-                # Seen for real: with no agent CLI on PATH, each build died
-                # instantly with `claude: command not found`, reconciled to
-                # `completed`, and all six items were logged as completed
-                # having had no work done at all. Failing instead also feeds
-                # `stop_on.consecutive_failures`, so a systemically broken
-                # runtime halts the run loudly rather than quietly retiring a
-                # whole board.
-                meta = ClaudeTaskManager.read_meta(row['task_id']) or {}
-                if meta.get('prompt_delivered') is False:
-                    # A special case of the same thing, worth naming: the
-                    # prompt never reached the agent's input box, so the build
-                    # was never actually asked to do anything (#805). "Ended
-                    # without reporting" reads as an agent that worked and
-                    # stayed silent; this one never started. Either way it
-                    # feeds `stop_on.consecutive_failures`, so a run whose
-                    # deliveries are failing halts loudly instead of retiring
-                    # a whole board unworked.
-                    cls._settle(run_id, row, leases, processed, 'failed',
-                                'the prompt never reached the agent — it was '
-                                'left unsent in the build\'s input box, so '
-                                'nothing was worked on this item')
-                    continue
-                cls._settle(run_id, row, leases, processed, 'failed',
-                            f'the build ended as {status} without reporting a '
-                            f'disposition — nothing was recorded for this item')
             else:
+                effective_disp = row.get('disposition') or (
+                    row.get('pre_verify_disposition')
+                    if row.get('awaiting_check_retry') else None)
+                if not effective_disp:
+                    meta = ClaudeTaskManager.read_meta(row['task_id']) or {}
+                    if meta.get('prompt_delivered') is False:
+                        cls._settle(run_id, row, leases, processed, 'failed',
+                                    'the prompt never reached the agent — it was '
+                                    'left unsent in the build\'s input box, so '
+                                    'nothing was worked on this item')
+                        continue
+                    cls._settle(run_id, row, leases, processed, 'failed',
+                                f'the build ended as {status} without reporting a '
+                                f'disposition — nothing was recorded for this item')
+                    continue
+                if effective_disp != row.get('disposition'):
+                    row['disposition'] = effective_disp
+                    cls._set_item(run_id, row['id'], disposition=effective_disp,
+                                  awaiting_check_retry=False)
+                if (run.get('verify') and run.get('workdir')
+                        and effective_disp in ('completed', 'needs_review')):
+                    verdict, verification = cls._verify_item(run_id, run, row)
+                    if verdict == 'retry':
+                        continue
+                    if verdict == 'exhausted':
+                        summary_msg = boards.factory.failure_summary(verification)
+                        if run.get('mode') == 'autonomous':
+                            cls._settle(run_id, row, leases, processed, 'failed',
+                                        summary_msg)
+                        else:
+                            row['disposition'] = 'needs_review'
+                            row['reason'] = summary_msg
+                            cls._settle(run_id, row, leases, processed, 'done', '')
+                        continue
                 cls._settle(run_id, row, leases, processed, 'done', '')
+
+    @classmethod
+    def _verify_item(cls, run_id, run, row):
+        """Run deterministic project checks in the item's worktree (#1030).
+
+        Returns `(verdict, verification)` where `verdict` is `'pass'`,
+        `'retry'`, or `'exhausted'`. Keeps the item lease on `'retry'`.
+        """
+        board_id = run.get('board_id') or ''
+        item_id = row['id']
+        retries_used = int(row.get('check_retries') or 0)
+        max_retries = int(run.get('max_check_retries',
+                                  boards.factory.DEFAULT_MAX_CHECK_RETRIES))
+        attempt = retries_used + 1
+
+        res, err, status = ClaudeTaskManager.run_checks(row['task_id'])
+        if err:
+            if status == 503:
+                return 'pass', None
+            res = {
+                'state': 'failed',
+                'source': 'registry_error',
+                'results': [],
+                'blocking_failures': [{
+                    'name': 'check_registry', 'kind': 'test',
+                    'status': 'failed', 'tail': str(err),
+                }],
+                'error': str(err),
+            }
+
+        verification = boards.factory.compact_verification(
+            res, attempt=attempt, max_retries=max_retries)
+        cls._set_item(run_id, item_id, verification=verification,
+                      awaiting_check_retry=False)
+
+        decision = boards.factory.check_retry_decision(
+            verification, retries_used=retries_used, max_retries=max_retries)
+
+        if decision == 'pass':
+            BoardReviewManager.attach_verification(
+                board_id, item_id, verification, row=row, run_id=run_id)
+            if verification.get('state') != 'none':
+                BoardReviewManager.log_factory_event(
+                    board_id, item_id, state='verified', run_id=run_id,
+                    extra={
+                        'ok': True,
+                        'first_pass': verification.get('first_pass'),
+                        'verification_state': verification.get('state'),
+                        'attempt': attempt,
+                    })
+            return 'pass', verification
+
+        if decision == 'retry':
+            prompt = boards.factory.format_check_retry_prompt(
+                verification, attempt=attempt, max_retries=max_retries)
+            try:
+                updated, send_err = ClaudeTaskManager.send_followup(
+                    row['task_id'], prompt)
+            except Exception as e:
+                updated, send_err = None, str(e)
+            if updated and not send_err:
+                rec = cls._run_record(run_id)
+                prior_disp = row.get('disposition') or row.get('pre_verify_disposition')
+
+                def _mark_retry(r):
+                    it = (r.get('items') or {}).get(item_id)
+                    if it is None:
+                        return False
+                    it['check_retries'] = retries_used + 1
+                    it['awaiting_check_retry'] = True
+                    it['pre_verify_disposition'] = prior_disp
+                    it['disposition'] = None
+                    it['verification'] = verification
+                    it['updated_at'] = time.time()
+                    r['updated_at'] = it['updated_at']
+
+                rec.update(_mark_retry)
+                BoardReviewManager.attach_verification(
+                    board_id, item_id, verification, row=row, run_id=run_id)
+                EventBroker.publish('boards.run', {
+                    'op': 'verify_retry', 'id': run_id, 'board_id': board_id,
+                    'item': item_id, 'attempt': attempt,
+                })
+                return 'retry', verification
+
+        # Exhausted (or Build could not accept a follow-up): never claim
+        # `completed`. Surface the failing checks on the Review card.
+        summary_msg = boards.factory.failure_summary(verification)
+        BoardReviewManager.log_factory_event(
+            board_id, item_id, state='verified', run_id=run_id,
+            extra={
+                'ok': False,
+                'first_pass': False,
+                'verification_state': verification.get('state'),
+                'attempt': attempt,
+            })
+        reopen_as = None if run.get('mode') == 'autonomous' else 'needs_review'
+        BoardReviewManager.attach_verification(
+            board_id, item_id, verification, row=row, run_id=run_id,
+            reopen_as=reopen_as, reason=summary_msg)
+        return 'exhausted', verification
 
     @classmethod
     def _settle(cls, run_id, row, leases, processed, state, error):
@@ -5888,6 +5998,7 @@ class BoardRunsManager:
                              run_id=run_id, disposition=disposition)
         run = cls._set_item(run_id, item_id, state=state, error=error,
                             disposition=disposition or 'failed',
+                            reason=row.get('reason'),
                             bump_failures=(state == 'failed'),
                             clear_failures=(state == 'done'))
         leases.release(item_id, run_id)
@@ -6049,6 +6160,71 @@ class BoardReviewManager:
             })
         except Exception as e:
             legacy_log('workspace', f'[board-review] ledger append failed: {e}', file=sys.stderr)
+
+    @classmethod
+    def log_factory_event(cls, board_id, item_id, *, state, run_id='',
+                          extra=None):
+        """Append a Factory lifecycle event (`verified`, `pr_opened`,
+        `pr_merged`) to the board's append-only ledger (#1030-#1032)."""
+        if not board_id:
+            return
+        entry = {
+            't': int(time.time()),
+            'item_id': str(item_id or ''),
+            'state': state,
+            'run_id': run_id or '',
+        }
+        if isinstance(extra, dict):
+            entry.update(extra)
+        try:
+            cls.ledger(board_id).append(entry)
+        except Exception as e:
+            legacy_log('workspace', f'[board-review] factory ledger append failed: {e}',
+                       file=sys.stderr)
+
+    @classmethod
+    def attach_verification(cls, board_id, item_id, verification, *,
+                            row=None, run_id='', reopen_as=None, reason=''):
+        """Attach server-verified check results to an item's review record (#1030).
+
+        When `reopen_as` is set (e.g. `'needs_review'` after retries are
+        exhausted), ensures a review record exists, forces it open, and
+        notifies the human via the Feed/push path.
+        """
+        if not board_id or not item_id:
+            return None
+        book = cls._book(board_id)
+        existing = book.get(item_id)
+        if existing is None and reopen_as is None:
+            return None
+        if existing is None:
+            row = row or {}
+            rec = boards.review.new_record(
+                board_id,
+                {'id': str(item_id), 'key': row.get('key', ''),
+                 'title': row.get('title', ''), 'url': row.get('url', '')},
+                content_hash=row.get('content_hash', ''),
+                run_id=run_id, task_id=row.get('task_id', ''))
+            book.put(rec)
+
+        def mutate(rec):
+            boards.review.attach_verification(rec, verification)
+            if reopen_as:
+                rec['state'] = 'pending'
+                rec['disposition'] = reopen_as
+                if reason:
+                    rec['reason'] = reason[:boards.review.MAX_REASON]
+                rec['result'] = None
+
+        updated, _ = book.update(item_id, mutate)
+        if reopen_as and updated:
+            cfg = BoardsManager.get(board_id) or {'id': board_id}
+            cls._notify_if_waiting(cfg, updated)
+            EventBroker.publish('boards.review', {
+                'op': 'verify_failed', 'board_id': board_id,
+                'item': str(item_id),
+            })
+        return updated
 
     # ── who is allowed to write directly ───────────────────────────────────
 
@@ -6720,6 +6896,15 @@ class BoardReviewManager:
                            f'its agent could not be reached — send it back '
                            f'again once that run has finished'),
             }
+        placement = cls._send_back_placement(prior_run, prior_wt)
+        factory_opts = {}
+        if placement.get('workdir'):
+            if 'verify' in prior_run:
+                factory_opts['verify'] = bool(prior_run.get('verify'))
+            if 'max_check_retries' in prior_run:
+                factory_opts['max_check_retries'] = prior_run.get('max_check_retries')
+            if placement.get('isolate') and prior_run.get('deliver'):
+                factory_opts['deliver'] = prior_run.get('deliver')
         try:
             run, err = BoardRunsManager.create(
                 cfg,
@@ -6739,7 +6924,8 @@ class BoardReviewManager:
                     # re-worked item run in the shared /home/dev with none of
                     # its earlier commits — the collision isolation exists to
                     # prevent, at the moment a human asked for a correction.
-                    **cls._send_back_placement(prior_run, prior_wt),
+                    **placement,
+                    **factory_opts,
                 },
                 origin='send_back', resume=resume, allow_concurrent=True)
         except Exception as e:                  # pragma: no cover - defensive
@@ -6989,6 +7175,8 @@ class BoardMetricsManager:
 
         decided = sum(decisions.values())
         approved = sum(decisions.get(s, 0) for s in cls.APPROVING_STATES)
+        factory = boards.factory.aggregate_factory_metrics(
+            entries, runs=BoardRunsManager.list_runs(board_id))
         return {
             'board_id': board_id,
             'dispositions': dispositions,
@@ -7002,6 +7190,7 @@ class BoardMetricsManager:
             'edited_before_approval': edited,
             'open': len(BoardReviewManager.list_records(board_id,
                                                         open_only=True)),
+            **factory,
         }
 
     @classmethod

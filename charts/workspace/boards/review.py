@@ -109,6 +109,8 @@ def new_record(board_id, item, *, content_hash, run_id='', task_id='',
         'disposition': None,
         'reason': '',
         'evidence': {},
+        'verification': None,
+        'pr': None,
         'actions': [],
         'approval_id': '',
         'approved_at': 0,
@@ -179,8 +181,39 @@ def set_disposition(record, disposition, *, reason='', evidence=None,
     return record
 
 
-def check_approvable(record, *, echoed_hash, fresh_hash, approval_id):
-    """The three guards, in the order a failure is most likely.
+def attach_verification(record, verification, *, now=None):
+    """Attach server-verified deterministic check results to a review record (#1030)."""
+    now = time.time() if now is None else now
+    record['verification'] = dict(verification) if isinstance(verification, dict) else None
+    ev = dict(record.get('evidence') or {})
+    if record['verification']:
+        ev['verification'] = {
+            'state': record['verification'].get('state'),
+            'attempt': record['verification'].get('attempt'),
+            'first_pass': record['verification'].get('first_pass'),
+        }
+    record['evidence'] = ev
+    record['updated_at'] = now
+    return record
+
+
+def attach_pr(record, pr_info, *, now=None):
+    """Attach linked Pull Request metadata to a review record (#1031)."""
+    now = time.time() if now is None else now
+    record['pr'] = dict(pr_info) if isinstance(pr_info, dict) else None
+    ev = dict(record.get('evidence') or {})
+    if record['pr'] and record['pr'].get('url'):
+        ev['pr_url'] = record['pr']['url']
+        if record['pr'].get('number') is not None:
+            ev['pr_number'] = record['pr']['number']
+    record['evidence'] = ev
+    record['updated_at'] = now
+    return record
+
+
+def check_approvable(record, *, echoed_hash, fresh_hash, approval_id,
+                     expected_pr_head_sha=None):
+    """The guards, in the order a failure is most likely.
 
     Returns `('proceed', None)` or `('replay', stored_result)`. Raises
     ReviewError otherwise. Callers MUST run this inside the same lock that
@@ -218,6 +251,15 @@ def check_approvable(record, *, echoed_hash, fresh_hash, approval_id):
             'the ticket changed on the board after this action was staged — '
             'someone may have replied. Nothing was written; re-read the item '
             'and re-stage if it still applies')
+
+    if expected_pr_head_sha is not None:
+        pr = record.get('pr') or {}
+        actual_sha = str(pr.get('head_sha') or '')
+        if not actual_sha or str(expected_pr_head_sha) != actual_sha:
+            raise ReviewError(
+                'stale',
+                'the PR head commit changed since this card was drawn — '
+                'reload and review the latest diff before merging')
     return 'proceed', None
 
 

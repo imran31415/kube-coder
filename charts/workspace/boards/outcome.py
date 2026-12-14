@@ -88,6 +88,11 @@ def result_line(row, record, *, key=''):
         record.get('item_id') or row.get('id') or 'the item'
     state = record.get('state')
     if state == 'approved':
+        pr = record.get('pr') or row.get('pr') or {}
+        if pr.get('merged'):
+            num = pr.get('number')
+            label = f'PR #{num}' if num is not None else 'PR'
+            return _clip(f'{label} merged for {key}')
         written = _written(record)
         if written and all(_is_reply(a) for a in written):
             return _clip(f'Reply posted on {key}')
@@ -161,6 +166,8 @@ def recent_rows(runs, records, feed=None, *, limit=200):
                 'review_state': record.get('state') or None,
                 'reason': row.get('reason') or record.get('reason') or '',
                 'error': row.get('error') or '',
+                'verification': record.get('verification') or row.get('verification'),
+                'pr': record.get('pr') or row.get('pr'),
                 'result': result_line(row, record, key=key) if done else '',
                 'updated_at': max(row.get('updated_at') or 0,
                                   record.get('updated_at') or 0),
