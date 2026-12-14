@@ -5,17 +5,21 @@
 HEADERS frame (capped at 16384 bytes; apple/container#735, still open). After
 base64 + HPACK the raw limit is ~13.8-16.1 KB depending on content, and an
 oversized file fails with "Stream unexpectedly closed" or a 16384-byte error.
-devlaptop/Dockerfile is ~43 KB, mostly comments.
+devlaptop/Dockerfile is ~48 KB, mostly comments.
 
 This writes one or more smaller Dockerfiles that build the same image:
 
   1. Comments and blank lines are dropped and continuation lines un-indented
      (heredoc bodies are kept byte-for-byte).
-  2. If that is still over --max-bytes, the target stage is split into
-     chunks. Chunk N starts `FROM <chunk N-1's tag>`, which `container build`
-     resolves from the local image store, so image config (ENV, USER,
-     WORKDIR, ...) carries over. Each chunk re-declares the stage ARGs it
-     uses and includes only the earlier stages it COPYs --from.
+  2. The target stage and the chain of stages it is built FROM (e.g.
+     core-base -> full-base -> runtime -> full) are built in order, each
+     split into chunks of at most --max-bytes. A chunk starts `FROM <the
+     previous chunk's tag>`, which `container build` resolves from the local
+     image store, so image config (ENV, USER, WORKDIR, ...) carries over.
+     A new stage starts a new chunk, so ARG scope matches Docker's (per
+     stage); within a stage each chunk re-declares the ARGs it uses.
+     `COPY --from=<chain stage already built>` points at that stage's tag;
+     any other `--from` stage is included in the chunk that needs it.
 
 Prints one `<tag> <dockerfile>` line per build, in order. The last line is
 the requested tag. Build each from the original context directory.
@@ -119,62 +123,85 @@ def build_plan(text, target, tag, max_bytes):
             sys.exit("target stage %r not found" % target)
     else:
         idx = len(named) - 1
-    tgt = named[idx]
-    earlier = {s["name"].lower(): s for s in named[:idx] if s["name"]}
-    head = ([syntax] if syntax else []) + [g for s in globals_ for g in s["body"]]
+    by_name = {s["name"].lower(): (i, s) for i, s in enumerate(named) if s["name"]}
 
-    def deps(text_):
-        """Earlier stages `text_` needs, transitively, in Dockerfile order."""
+    # The FROM chain, root first: target, its base if that is a stage, ...
+    chain = [idx]
+    while named[chain[0]]["base"].lower() in by_name and by_name[named[chain[0]]["base"].lower()][0] < chain[0]:
+        chain.insert(0, by_name[named[chain[0]]["base"].lower()][0])
+    chain_names = {(named[i]["name"] or "").lower() for i in chain}
+    head = ([syntax] if syntax else []) + [g for s in globals_ for g in s["body"]]
+    repo, suffix = split_tag(tag)
+    built = {}  # chain stage name (lower) -> tag of its last chunk
+
+    def from_ref(name):
+        return built.get(name.lower(), name)
+
+    def rewrite(ins):
+        """COPY --from=<built chain stage> -> --from=<its tag>."""
+        return COPY_FROM.sub(lambda m: "--from=" + from_ref(m.group(1)), ins)
+
+    def deps(text_, before):
+        """Non-chain stages `text_` needs (transitively), in Dockerfile order."""
         need, todo = set(), [r.lower() for r in refs(text_)]
         while todo:
             n = todo.pop()
-            if n in earlier and n not in need:
+            if n in by_name and n not in need and n not in chain_names and by_name[n][0] < before:
                 need.add(n)
-                st = earlier[n]
+                st = by_name[n][1]
                 todo += [r.lower() for r in refs("\n".join(st["body"]))]
-                if st["base"].lower() in earlier:
-                    todo.append(st["base"].lower())
-        return [s for s in named[:idx] if s["name"] and s["name"].lower() in need]
+                todo.append(st["base"].lower())
+        out = []
+        for i, st in enumerate(named[:before]):
+            if st["name"] and st["name"].lower() in need:
+                fl = st["from"]
+                if st["base"].lower() in chain_names:  # FROM <chain stage>
+                    fl = re.sub(r"(^FROM\s+(?:--platform=\S+\s+)?)\S+", lambda m: m.group(1) + from_ref(st["base"]), fl, count=1, flags=re.I)
+                out += [fl] + [rewrite(b) for b in st["body"]]
+        return out
 
-    def render(from_line, carried_args, body):
+    def render(from_line, carried_args, body, before):
         body_text = "\n".join(body)
         args = [a for n, a in carried_args if re.search(r"\$\{?%s\b" % re.escape(n), body_text)]
-        parts = list(head)
-        for st in deps(body_text):
-            parts += [st["from"]] + st["body"]
-        parts += [from_line] + args + body
-        return "\n".join(parts) + "\n"
+        return "\n".join(list(head) + deps(body_text, before) + [from_line] + args + body) + "\n"
 
     def size(t):
         return len(t.encode())
 
-    tgt_name = tgt["name"]
-    repo, suffix = split_tag(tag)
-    chunks = []  # (from_line, carried_args, body)
-    from_line = tgt["from"]
-    carried = []  # ARGs declared in earlier chunks, in order
-    body = []
-    for ins in tgt["body"]:
-        if body and size(render(from_line, carried, body + [ins])) > max_bytes:
-            chunks.append((from_line, list(carried), body))
-            for b in body:
-                m = ARG_LINE.match(b)
-                if m:
-                    carried = [c for c in carried if c[0] != m.group(1)] + [(m.group(1), b)]
-            part_tag = "%s-part%d%s" % (repo, len(chunks), suffix)
-            from_line = "FROM %s" % part_tag + (" AS %s" % tgt_name if tgt_name else "")
-            body = []
-        body.append(ins)
-    chunks.append((from_line, list(carried), body))
+    plan = []  # (tag, text) without final-tag fix-up
+    for ci, si in enumerate(chain):
+        st = named[si]
+        name = st["name"]
+        as_ = (" AS %s" % name) if name else ""
+        if ci == 0:
+            from_line = st["from"]
+        else:
+            from_line = "FROM %s%s" % (plan[-1][0], as_)
+        carried, body = [], []
+        body_src = [rewrite(b) for b in st["body"]]
 
-    plan = []
-    for n, (fl, ca, bd) in enumerate(chunks, 1):
-        t = render(fl, ca, bd)
-        if size(t) > max_bytes:
-            sys.exit("a single instruction is too large for --max-bytes %d (chunk %d is %d bytes)"
-                     % (max_bytes, n, size(t)))
-        out_tag = tag if n == len(chunks) else "%s-part%d%s" % (repo, n, suffix)
-        plan.append((out_tag, t))
+        def close(fl, ca, bd):
+            t = render(fl, ca, bd, si)
+            if size(t) > max_bytes:
+                sys.exit("a single instruction is too large for --max-bytes %d (stage %s is %d bytes)"
+                         % (max_bytes, name, size(t)))
+            plan.append(("%s-part%d%s" % (repo, len(plan) + 1, suffix), t))
+
+        for ins in body_src:
+            if body and size(render(from_line, carried, body + [ins], si)) > max_bytes:
+                close(from_line, list(carried), body)
+                for b in body:
+                    m = ARG_LINE.match(b)
+                    if m:
+                        carried = [c for c in carried if c[0] != m.group(1)] + [(m.group(1), b)]
+                from_line = "FROM %s%s" % (plan[-1][0], as_)
+                body = []
+            body.append(ins)
+        close(from_line, list(carried), body)
+        if name:
+            built[name.lower()] = plan[-1][0]
+    last_tag, last_text = plan[-1]
+    plan[-1] = (tag, last_text)
     return plan
 
 

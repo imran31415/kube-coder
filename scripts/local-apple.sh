@@ -18,6 +18,7 @@
 #   LOCAL_PROFILE   cluster name == kubectl context name     (default kube-coder)
 #   LOCAL_IMAGE     workspace image tag                       (default kube-coder:local)
 #   LOCAL_KEEPER_IMAGE                                        (default kube-coder-keeper:local)
+#   LOCAL_IMAGE_TARGET  devlaptop/Dockerfile target: full | core (#1038)  (default full)
 #   LOCAL_CNI       empty (bundled kindnet, IGNORES NetworkPolicy), `calico`,
 #                   or a path to a plain CNI manifest
 #   LOCAL_CPUS / LOCAL_MEMORY   node size                     (default 4 / 6g)
@@ -34,6 +35,7 @@ set -euo pipefail
 LOCAL_PROFILE="${LOCAL_PROFILE:-kube-coder}"
 LOCAL_IMAGE="${LOCAL_IMAGE:-kube-coder:local}"
 LOCAL_KEEPER_IMAGE="${LOCAL_KEEPER_IMAGE:-kube-coder-keeper:local}"
+LOCAL_IMAGE_TARGET="${LOCAL_IMAGE_TARGET:-full}"
 LOCAL_CNI="${LOCAL_CNI:-}"
 LOCAL_CPUS="${LOCAL_CPUS:-4}"
 LOCAL_MEMORY="${LOCAL_MEMORY:-6g}"
@@ -190,8 +192,9 @@ cmd_up() {
 # `container build` sends the Dockerfile inside one HTTP/2 header frame, so
 # anything over ~13.8-16 KB fails ("Stream unexpectedly closed";
 # apple/container#735). devlaptop/Dockerfile is ~43 KB. apple_dockerfile_split.py
-# drops comments and, if needed, splits the target stage into chained builds
-# (each FROM the previous one's tag in the local store). Each build goes
+# drops comments and builds the target's FROM chain (core-base -> full-base ->
+# runtime -> full) as chained builds under the cap, each FROM the previous
+# one's tag in the local store. Each build goes
 # straight into the store the cluster shares (--shared-image-store), so there is
 # no separate load step.
 container_build() {
@@ -231,9 +234,9 @@ check_disk() {
 cmd_build() {
   require_container
   check_disk
-  echo "Building $LOCAL_IMAGE (native arm64) into the local image store..."
+  echo "Building $LOCAL_IMAGE ($LOCAL_IMAGE_TARGET target, native arm64) into the local image store..."
   # local-deploy's pull policy override makes the node re-read the rebuilt tag.
-  container_build devlaptop/Dockerfile "$LOCAL_IMAGE" runtime
+  container_build devlaptop/Dockerfile "$LOCAL_IMAGE" "$LOCAL_IMAGE_TARGET"
 }
 
 cmd_keeper_build() {

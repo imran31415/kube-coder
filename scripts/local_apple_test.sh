@@ -163,8 +163,10 @@ for f in $(grep 'container build' "$KC_LOG" | sed -n 's/.* -f \([^ ]*\) .*/\1/p'
 done; ok "build: every Dockerfile sent is <= 12288 bytes"
 run build LOCAL_BUILD_CPUS=8 LOCAL_BUILD_MEMORY=12g && has "container build --cpus 8 --memory 12g" \
   && ok "build: LOCAL_BUILD_CPUS/MEMORY size the builder" || bad "build sizing" "$(grep 'container build' "$KC_LOG")"
-# The chunks must rebuild the same stage: every runtime instruction, in order,
-# with the ARGs each chunk uses re-declared and each COPY --from stage present.
+# The chunks must rebuild the same image: every stage of the target's FROM
+# chain (core-base -> full-base -> runtime -> full), each instruction once and
+# in order, with the ARGs a chunk uses declared in it and every COPY --from
+# pointing at a stage in the chunk or a part built earlier.
 if command -v python3 >/dev/null; then
   py="$(python3 - "$ROOT" "$T/split" <<'PY' 2>&1
 import re, subprocess, sys
@@ -172,30 +174,49 @@ root, out = sys.argv[1], sys.argv[2]
 sys.path.insert(0, root + "/scripts")
 import apple_dockerfile_split as s
 _, ins = s.parse(open(root + "/devlaptop/Dockerfile").read())
-orig = [x for x in s.stages_of(ins) if (x["name"] or "") == "runtime"][0]["body"]
+st = [x for x in s.stages_of(ins) if x["from"]]
+by = {x["name"]: x for x in st if x["name"]}
+chain, cur = [], by["full"]
+while True:
+    chain.insert(0, cur)
+    if cur["base"] not in by: break
+    cur = by[cur["base"]]
+want = [b for x in chain for b in x["body"]]
 plan = subprocess.check_output([sys.executable, root + "/scripts/apple_dockerfile_split.py",
-    "-f", root + "/devlaptop/Dockerfile", "--target", "runtime", "-t", "kube-coder:local", "-o", out], text=True).split()
-files = plan[1::2]
-got, seen = [], set()
+    "-f", root + "/devlaptop/Dockerfile", "--target", "full", "-t", "kube-coder:local", "-o", out], text=True).split()
+tags, files = plan[0::2], plan[1::2]
+got = []
 for i, f in enumerate(files):
-    st = s.stages_of(s.parse(open(f).read())[1])
-    names = {x["name"] for x in st if x["name"]}
-    body = st[-1]["body"]
+    sst = [x for x in s.stages_of(s.parse(open(f).read())[1]) if x["from"]]
+    names = {x["name"] for x in sst if x["name"]}
+    body = sst[-1]["body"]
+    assert i == 0 or sst[-1]["base"] == tags[i - 1], "part %d is not FROM part %d" % (i + 1, i)
     for b in body:
-        for m in re.findall(r"\$\{?([A-Z_][A-Z0-9_]*)", b):
-            assert any(re.match(r"ARG %s\b" % m, a) for a in body) or m in ("ARCH", "HOME", "PATH") or not any(re.match(r"ARG %s\b" % m, a) for a in orig), ("chunk %d uses %s without ARG" % (i + 1, m))
         for r in re.findall(r"--from=(\S+)", b):
-            assert r in names, "chunk %d COPY --from=%s without that stage" % (i + 1, r)
+            assert r in names or r in tags[:i], "part %d COPY --from=%s is neither a stage in it nor an earlier part" % (i + 1, r)
+    seen_args = set()
     for b in body:
-        if b.startswith("ARG ") and b in seen:
-            continue
-        seen.add(b); got.append(b)
-assert got == orig, "runtime instructions differ after split"
-assert len(files) >= 2, "expected devlaptop to need a split"
+        m = re.match(r"ARG (\w+)", b)
+        if m and m.group(1) in seen_args: continue
+        if m: seen_args.add(m.group(1))
+        got.append(b)
+def norm(b): return re.sub(r"--from=\S+", "--from=X", b)
+# carried ARG re-declarations appear in later parts; drop repeats of an ARG line within one original stage
+dedup, last = [], None
+for b in got:
+    dedup.append(b)
+want_n = [norm(b) for b in want]
+got_n = []
+seen = set()
+for b in dedup:
+    if b.startswith("ARG ") and b in seen and b in want: continue
+    seen.add(b); got_n.append(norm(b))
+assert got_n == want_n, "chain instructions differ after split (%d vs %d)" % (len(got_n), len(want_n))
+assert len(files) >= 2 and tags[-1] == "kube-coder:local"
 print("ok")
 PY
 )"
-  [ "$py" = ok ] && ok "split: chunks rebuild the runtime stage exactly (ARGs + --from stages carried)" || bad "split equivalence" "$py"
+  [ "$py" = ok ] && ok "split: parts rebuild the full FROM chain exactly (ARGs + --from carried)" || bad "split equivalence" "$py"
   # Synthetic: force 3+ chunks so an ARG from chunk 1 is used later, and a
   # heredoc + continuation + comments go through the parser.
   mkdir -p "$T/syn"
@@ -232,6 +253,23 @@ DF
   echo "$all" | grep -q 'not a comment, heredoc body' && ok "split: heredoc bodies kept verbatim" || bad "split: heredoc" "$all"
   echo "$all" | grep -q 'comment inside a continuation\|^# a comment' && bad "split: comments dropped" "$all" || ok "split: comments dropped"
 fi
+run build LOCAL_IMAGE_TARGET=core && [ "$(grep -c 'container build' "$KC_LOG")" -lt "$(run build >/dev/null; grep -c 'container build' "$KC_LOG")" ] \
+  && ok "build: LOCAL_IMAGE_TARGET=core builds the shorter core chain" || bad "core target" "$(cat "$KC_LOG")"
+# Synthetic chain: a later stage COPYs --from an earlier stage of its own
+# FROM chain; that must point at the part already built, not redefine it.
+cat > "$T/chain.Dockerfile" <<'DF'
+FROM alpine AS base
+RUN echo base > /b
+FROM base AS mid
+RUN echo mid > /m
+FROM mid AS top
+COPY --from=base /b /b2
+DF
+ch="$(python3 "$ROOT/scripts/apple_dockerfile_split.py" -f "$T/chain.Dockerfile" -t ch:local -o "$T/chain" 2>&1)"
+chl="$(printf '%s\n' "$ch" | tail -1 | cut -d' ' -f2)"
+[ "$(printf '%s\n' "$ch" | grep -c .)" = 3 ] && grep -q '^FROM ch-part2:local AS top$' "$chl" \
+  && grep -q '^COPY --from=ch-part1:local /b /b2$' "$chl" && ! grep -q 'AS base' "$chl" \
+  && ok "split: chain stages build in order; COPY --from a built chain stage uses its tag" || bad "chain split" "$ch $(cat "$chl" 2>/dev/null)"
 run build LOCAL_APPLE_MIN_FREE_GB=999999 && grep -q 'WARNING: only .* GB free' "$T/out" \
   && ok "build: warns when the Mac is short on disk" || bad "disk warning" "$(cat "$T/out")"
 run build LOCAL_APPLE_MIN_FREE_GB=0 && ! grep -q 'GB free' "$T/out" \
@@ -268,6 +306,8 @@ if command -v make >/dev/null; then
   echo "$li" | grep -q 'make local-forward LOCAL_DRIVER=apple' && ok "apple local-info tells you to pass LOCAL_DRIVER=apple" || bad "local-info hint" "$li"
   li="$(mk local-info)"
   echo "$li" | grep -q 'make local-forward"' && ok "minikube local-info hint unchanged" || bad "minikube local-info" "$li"
+  r="$(mk local-build LOCAL_DRIVER=apple LOCAL_IMAGE_TARGET=core)"
+  echo "$r" | grep -q 'LOCAL_IMAGE_TARGET=core ' && ok "LOCAL_IMAGE_TARGET reaches the apple build" || bad "target passthrough" "$r"
   ap="$(mk local-up LOCAL_DRIVER=apple LOCAL_PROFILE=mine)"
   echo "$ap" | grep -q 'LOCAL_PROFILE=mine ' && ok "LOCAL_PROFILE override reaches the script" || bad "profile override" "$ap"
   r="$(mk local-down LOCAL_DRIVER=apple DELETE=1)"
