@@ -147,6 +147,14 @@ class ScanRoutes:
 
         record, error = scans.ScansManager.create(spec)
         if error:
+            # A refusal with a code is one the user can fix (#1019: the app
+            # turns the scanner's address away); its details carry the line
+            # to paste so the page can show it with a Copy button.
+            code = getattr(error, 'code', '')
+            if code:
+                self.send_json(dict(getattr(error, 'details', {}),
+                                    error=str(error), code=code), 409)
+                return
             self.send_json({'error': error}, 502)
             return
         self.send_json({'scan_id': record['id'], 'status': record['status'],

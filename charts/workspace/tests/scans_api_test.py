@@ -46,11 +46,15 @@ class StubBackend(scan_backends.ScanBackend):
     start_delay = 0.0
     state = None
     alive = True
+    resolve_error = None
 
     def preflight(self):
         return type(self).ready
 
-    def resolve_target(self, port):
+    def resolve_target(self, port, **kw):
+        type(self).resolve_kw = kw
+        if type(self).resolve_error is not None:
+            raise type(self).resolve_error
         return f'http://gateway.test:{port}'
 
     def start(self, spec):
@@ -121,6 +125,7 @@ class ApiTestCase(unittest.TestCase):
         StubBackend.start_delay = 0.0
         StubBackend.state = None
         StubBackend.alive = True
+        StubBackend.resolve_error = None
         # Each test starts from an empty workspace: nothing connected and no
         # scan history. Otherwise a test that connects leaves the next one
         # connected — so the not-connected gate can never be exercised — and
@@ -370,6 +375,33 @@ class CreateTests(ApiTestCase):
         self.assertTrue(scans.valid_scan_id(body['scan_id']))
         self.assertEqual(body['status'], 'running')
         self.assertEqual(body['target']['url'], 'http://gateway.test:3000')
+
+    def test_an_app_turning_the_scanner_away_is_refused_with_the_fix(self):
+        """#1019: the page needs the code, the sentence without the line,
+        and the line alone for its Copy button; the phone reads `error`."""
+        self.connect()
+        StubBackend.resolve_error = scan_backends.HostRefused(
+            'Your app is turning the scanner away:',
+            "ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.17.0.1']",
+            framework='django')
+        with contextlib.redirect_stderr(io.StringIO()):
+            status, body = self.start_scan()
+        self.assertEqual(status, 409, body)
+        self.assertEqual(body['code'], 'host_refused')
+        self.assertEqual(body['fix'],
+                         "ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.17.0.1']")
+        self.assertEqual(body['summary'], 'Your app is turning the scanner away:')
+        self.assertEqual(body['framework'], 'django')
+        self.assertIn(body['fix'], body['error'])
+        self.assertEqual(self.request('/api/scans')[1]['scans'], [],
+                         'no scan record, nothing spent')
+        self.assertTrue(StubBackend.resolve_kw['check_host'])
+
+    def test_scan_anyway_skips_the_host_check(self):
+        self.connect()
+        status, body = self.start_scan(scan_anyway=True)
+        self.assertEqual(status, 202, body)
+        self.assertFalse(StubBackend.resolve_kw['check_host'])
 
     def test_a_scan_carries_the_app_name_into_its_record(self):
         """The scan is titled by the app, not by the address it was reached on.
