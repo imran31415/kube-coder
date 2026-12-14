@@ -1,12 +1,35 @@
 # syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # devlaptop/Dockerfile
 #
-# Multi-stage:
-#   1. `dashboard-builder` — builds the next-generation dashboard SPA
-#      (charts/workspace/web/) with Vite. Heavy dev deps (~200MB) stay in
-#      this stage and never reach the final image.
-#   2. The main Ubuntu stage that runs in the workspace pod. It copies the
-#      built dist/ into /opt/dashboard-dist/, which server.py serves at /next.
+# Build stages:
+#   dashboard-builder  builds the dashboard SPA (charts/workspace/web/) with
+#                      Vite. Its ~200MB of dev deps never reach an image.
+#   node-dist,         digest-pinned official Node images the runtime copies
+#   node22-dist        its Node 20 (and dsh's side-by-side Node 22) from.
+#   app-src            the workspace's own files (dashboard dist + the Python
+#                      backend), gathered once and copied into both targets.
+#   core-base          the lean workspace: Ubuntu, Node 20, Python, git/gh,
+#                      tmux, ttyd, the agent CLIs, the MCP/memory deps, and
+#                      small shell tools (curl, jq, ripwire, herdr).
+#   full-base          core-base plus the heavy toolchains and desktop: the
+#                      language SDKs (JDK 17, Go, build-essential,
+#                      mysql-client), the Docker CLI + compose, kubectl,
+#                      code-server, T3 Code, and Firefox with Xvfb/noVNC.
+#
+# Image targets (#1038):
+#   core     `docker build --target core` (or `make build-core`). Dashboard,
+#            terminal and agents, without code-server, T3 or the browser
+#            desktop. start.sh notices which binaries are missing and turns
+#            those services off, so the dashboard hides their tabs instead of
+#            linking to dead ports. See docs/image-targets.md.
+#   runtime  everything. Kept under its historical name because CI and older
+#            build scripts pass `--target runtime`.
+#   full     alias for `runtime` and the LAST stage, so a build with no
+#            --target (make build, make push, release.yml, local-build) still
+#            produces the full image every existing Helm chart expects.
+#
+# Both targets end by copying app-src, so a backend-only edit rebuilds a
+# couple of small COPY layers, never the SDK or desktop layers below them.
 
 # Build the SPA on the NATIVE build platform (not the emulated target). The
 # dist/ output is architecture-independent static JS/CSS/HTML, so building it
@@ -47,7 +70,9 @@ FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d
 # PATH). Same digest-pinned-official-image supply chain as node-dist above.
 FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS node22-dist
 
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS runtime
+
+# ── core-base ─────────────────────────────────────────────────────────────
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS core-base
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Ride out Ubuntu mirror blips: "Unable to connect to archive.ubuntu.com" failed
@@ -58,13 +83,14 @@ RUN echo 'Acquire::Retries "8";' > /etc/apt/apt.conf.d/80-retries
 # `apt-get upgrade` patches base-image OS packages that ship with known CVEs
 # (e.g. libgnutls30t64, libgcrypt20) and auto-picks-up future base CVE fixes on
 # rebuild. See github.com/imran31415/kube-coder/issues/75.
+# Only what the lean `core` target needs. The language SDKs and the C toolchain
+# (openjdk-17-jdk, golang-go, build-essential, pkg-config, mysql-client) are
+# added in full-base. `wget` is here because the ttyd install below uses it.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     ca-certificates curl gnupg git openssh-server sudo jq unzip zip less vim nano tmux \
-    build-essential pkg-config make \
-    python3 python3-pip python3-venv openjdk-17-jdk \
-    golang-go \
-    apt-transport-https lsb-release \
-    mysql-client \
+    make wget \
+    python3 python3-pip python3-venv \
+    lsb-release \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js 20.x from the digest-pinned official image (no apt repo)
@@ -109,101 +135,6 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && retry npm install -g npm@${NPM_VERSION} \
     && retry npm install -g yarn@${YARN_VERSION} \
     && node --version && npm --version && yarn --version
-
-# Install Docker CLI and Docker Compose
-RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg \
-    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null \
-    && apt-get update \
-    && apt-get install -y docker-ce-cli docker-compose-plugin \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install standalone docker-compose for compatibility.
-# Pinned for reproducible builds — Renovate bumps COMPOSE_VERSION weekly
-# (github-releases datasource: docker/compose). To bump manually: edit + rebuild.
-# renovate: datasource=github-releases depName=docker/compose
-ARG COMPOSE_VERSION=v5.7.1
-# Checksum-verified against the vendor-published .sha256 before it is made
-# executable (supply-chain hardening, July 2026 review, finding 7).
-RUN ARCH=$(dpkg --print-architecture) \
-    && if [ "$ARCH" = "amd64" ]; then COMPOSE_ARCH="x86_64"; elif [ "$ARCH" = "arm64" ]; then COMPOSE_ARCH="aarch64"; else COMPOSE_ARCH="$ARCH"; fi \
-    && curl -fSL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-${COMPOSE_ARCH}" -o /usr/local/bin/docker-compose \
-    && curl -fsSL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-${COMPOSE_ARCH}.sha256" -o /tmp/compose.sha256 \
-    && echo "$(cut -d' ' -f1 /tmp/compose.sha256)  /usr/local/bin/docker-compose" | sha256sum -c - \
-    && rm -f /tmp/compose.sha256 \
-    && chmod +x /usr/local/bin/docker-compose
-
-# Install kubectl — pinned version + checksum-verified (supply-chain hardening,
-# July 2026 review, finding 7). Replaces the previous floating `stable.txt`
-# fetch, which pulled whatever the mutable "stable" pointer happened to name at
-# build time. The published per-arch kubectl.sha256 is fetched from the same
-# release path and verified before install, so a corrupted/tampered binary fails
-# the build (`sha256sum -c` exits non-zero). Bump KUBECTL_VERSION to update.
-# renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.2
-RUN ARCH=$(dpkg --print-architecture) \
-  && curl -fsSLO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" \
-  && curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl.sha256" -o kubectl.sha256 \
-  && echo "$(cat kubectl.sha256)  kubectl" | sha256sum -c - \
-  && chmod +x kubectl \
-  && mv kubectl /usr/local/bin/ \
-  && rm -f kubectl.sha256
-
-# code-server (VS Code in the browser, MIT-licensed)
-# https://github.com/coder/code-server
-# Pinned for reproducible builds. Bumped 4.125.0 -> 4.128.0 to ship patched
-# vendored deps Trivy flagged: undici 7.24.4 -> 7.28.0 (HIGH) + tar 7.5.13 ->
-# 7.5.16 (MEDIUM) + ws. Note: the deps bundled under lib/vscode/ (undici, ws,
-# tar) track the upstream VS Code build code-server vendors and only move when
-# code-server rebases onto a newer VS Code — so bumping code-server is the lever.
-# SUPPLY-CHAIN (finding 7, resolved): the release ships no SHA256SUMS/.sha256
-# asset, but GitHub's release API exposes a per-asset sha256 `digest` for each
-# .deb. We pin that digest per arch below and `sha256sum -c` the download before
-# apt installs it, so a tampered/MITM'd .deb fails the build. Because the digests
-# are arch-specific, both must be bumped together with CODE_SERVER_VERSION — read
-# the new values from
-#   curl -fsSL https://api.github.com/repos/coder/code-server/releases/tags/v<VER> \
-#     | jq -r '.assets[] | select(.name|endswith(".deb")) | "\(.name) \(.digest)"'
-# Renovate bumps the version, and its postUpgradeTask
-# (scripts/renovate/code-server-sha.mjs) re-pins both digests from the same API.
-# renovate: datasource=github-releases depName=coder/code-server
-ARG CODE_SERVER_VERSION=4.145.2
-ARG CODE_SERVER_SHA256_AMD64=7eddbdeaab34380bde3ac3bbadce58fe2f5722c4877f331ea593ae797c2517e1
-ARG CODE_SERVER_SHA256_ARM64=0fa9af7f602536b1e320a17d32bb1a85e4a924fdc09283898f1bea73d2a5c1e7
-RUN ARCH=$(dpkg --print-architecture) \
-  && case "$ARCH" in \
-       amd64) CS_SHA256="$CODE_SERVER_SHA256_AMD64" ;; \
-       arm64) CS_SHA256="$CODE_SERVER_SHA256_ARM64" ;; \
-       *) echo "FATAL: no pinned code-server sha256 for arch $ARCH" >&2; exit 1 ;; \
-     esac \
-  && curl -fsSL "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_${ARCH}.deb" -o /tmp/cs.deb \
-  && echo "${CS_SHA256}  /tmp/cs.deb" | sha256sum -c - \
-  && apt-get update && apt-get install -y /tmp/cs.deb && rm /tmp/cs.deb
-
-# T3 Code (web UI and control plane for AI coding agents, MIT-licensed)
-# https://github.com/pingdotgg/t3code
-# Self-contained executable + bundled web client distributed per arch on GitHub
-# Releases. Each tarball contains `t3` plus sibling `client/`, `lib/`,
-# `node_modules/`, and `resource-monitor/` directories, so we unpack into /opt/t3
-# and expose /usr/local/bin/t3 as a symlink. Both per-arch SHA-256 digests are
-# pinned from GitHub's release API (`assets[].digest`) and re-pinned by
-# Renovate's postUpgradeTask (scripts/renovate/t3-sha.mjs).
-# renovate: datasource=github-releases depName=pingdotgg/t3code
-ARG T3_VERSION=0.1.14
-ARG T3_SHA256_AMD64=fa7dac81fc43fe23a0fca9aff1dfbbd3aee1c34de8081a5c3055246153ced0d2
-ARG T3_SHA256_ARM64=33044030a98677fd09fc47eb2ad01eea166c53416be25fe46269c97fe27c82af
-RUN ARCH=$(dpkg --print-architecture) \
-  && case "$ARCH" in \
-       amd64) T3_ARCH=x64; T3_SHA256="$T3_SHA256_AMD64" ;; \
-       arm64) T3_ARCH=arm64; T3_SHA256="$T3_SHA256_ARM64" ;; \
-       *) echo "FATAL: no pinned t3 sha256 for arch $ARCH" >&2; exit 1 ;; \
-     esac \
-  && curl -fsSL "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-${T3_ARCH}.tar.gz" -o /tmp/t3.tar.gz \
-  && echo "${T3_SHA256}  /tmp/t3.tar.gz" | sha256sum -c - \
-  && mkdir -p /opt/t3 \
-  && tar -xzf /tmp/t3.tar.gz -C /opt/t3 --strip-components=1 \
-  && rm /tmp/t3.tar.gz \
-  && ln -s /opt/t3/t3 /usr/local/bin/t3 \
-  && test "$(t3 --version)" = "t3 v${T3_VERSION}"
 
 # Claude Code CLI (terminal assistant). Bring your own API key (or Bedrock/Vertex).
 # https://docs.anthropic.com/en/docs/claude-code/setup
@@ -607,6 +538,159 @@ COPY devlaptop/requirements.txt /tmp/requirements.txt
 RUN pip3 install --break-system-packages --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
 
+# Non-root dev user
+RUN useradd -m -s /bin/bash dev && echo "dev ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# Also give the base image's ubuntu user passwordless sudo
+RUN echo "ubuntu ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# Ensure shell always starts in /home/dev. Appending keeps the skel-copied
+# .bashrc owned by dev.
+RUN echo 'cd /home/dev' >> /home/dev/.bashrc
+
+# ── app-src: the workspace's own files ─────────────────────────────────────
+# Kept out of core-base/full-base on purpose: these change on nearly every PR,
+# and a COPY inside a base stage would invalidate every heavy layer after it.
+# Both targets take the result with two COPY lines at the very end. The files
+# are architecture-independent, so this stage runs on the build platform.
+FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS app-src
+
+# Next-generation dashboard SPA (Vite + Preact). Built in the
+# dashboard-builder stage above; server.py serves it at /next during the
+# migration and at / once Phase 6 cuts over.
+COPY --from=dashboard-builder /web/dist /opt/dashboard-dist
+
+# ── Workspace Python backend (server.py + memory/skills/adapters/gateway) ──
+# Baked into the image at /opt/browser-src. This used to be embedded in the
+# browser-config ConfigMap via {{ .Files.Get }}, but the sources (~1 MB) outgrew
+# BOTH the 1 MiB ConfigMap object limit AND the 1 MiB Helm-release-Secret limit,
+# which silently blocked every workspace `helm upgrade` (issue #430). start.sh
+# seeds /tmp/browser + /home/dev/.claude-memory from here at boot. Consequence:
+# backend changes now ship via an image rebuild (a release), not a config-only
+# helm upgrade — every release already rebuilds the image, so this is fine.
+COPY charts/workspace/*.py /opt/browser-src/
+COPY charts/workspace/memory /opt/browser-src/memory
+COPY charts/workspace/skills /opt/browser-src/skills
+COPY charts/workspace/adapters /opt/browser-src/adapters
+# `*.py` above is top-level only, so every PACKAGE needs its own COPY. Missing
+# one fails quietly rather than loudly: server.py guards these imports so a
+# broken install degrades one surface instead of taking the dashboard down —
+# which means a forgotten line here ships a workspace where /board simply is
+# not there (#588).
+COPY charts/workspace/boards /opt/browser-src/boards
+# handlers/ is the exception to the "fails quietly" note above: server.py
+# imports it unguarded because the route tables in it ARE the dispatch, so a
+# missing line here fails loudly at startup rather than hiding a surface.
+COPY charts/workspace/handlers /opt/browser-src/handlers
+RUN find /opt/browser-src -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; \
+    find /opt/browser-src -name '*.pyc' -delete 2>/dev/null; true
+
+# ── full-base: heavy toolchains + desktop on top of core-base ───────────────
+FROM core-base AS full-base
+
+# Language SDKs and the C toolchain. Not in core: together they are most of a
+# gigabyte, and the dashboard, terminal and agents need none of them.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential pkg-config \
+    openjdk-17-jdk \
+    golang-go \
+    apt-transport-https \
+    mysql-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Docker CLI and Docker Compose
+RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null \
+    && apt-get update \
+    && apt-get install -y docker-ce-cli docker-compose-plugin \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install standalone docker-compose for compatibility.
+# Pinned for reproducible builds — Renovate bumps COMPOSE_VERSION weekly
+# (github-releases datasource: docker/compose). To bump manually: edit + rebuild.
+# renovate: datasource=github-releases depName=docker/compose
+ARG COMPOSE_VERSION=v5.7.1
+# Checksum-verified against the vendor-published .sha256 before it is made
+# executable (supply-chain hardening, July 2026 review, finding 7).
+RUN ARCH=$(dpkg --print-architecture) \
+    && if [ "$ARCH" = "amd64" ]; then COMPOSE_ARCH="x86_64"; elif [ "$ARCH" = "arm64" ]; then COMPOSE_ARCH="aarch64"; else COMPOSE_ARCH="$ARCH"; fi \
+    && curl -fSL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-${COMPOSE_ARCH}" -o /usr/local/bin/docker-compose \
+    && curl -fsSL "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-${COMPOSE_ARCH}.sha256" -o /tmp/compose.sha256 \
+    && echo "$(cut -d' ' -f1 /tmp/compose.sha256)  /usr/local/bin/docker-compose" | sha256sum -c - \
+    && rm -f /tmp/compose.sha256 \
+    && chmod +x /usr/local/bin/docker-compose
+
+# Install kubectl — pinned version + checksum-verified (supply-chain hardening,
+# July 2026 review, finding 7). Replaces the previous floating `stable.txt`
+# fetch, which pulled whatever the mutable "stable" pointer happened to name at
+# build time. The published per-arch kubectl.sha256 is fetched from the same
+# release path and verified before install, so a corrupted/tampered binary fails
+# the build (`sha256sum -c` exits non-zero). Bump KUBECTL_VERSION to update.
+# renovate: datasource=github-releases depName=kubernetes/kubernetes
+ARG KUBECTL_VERSION=v1.37.2
+RUN ARCH=$(dpkg --print-architecture) \
+  && curl -fsSLO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" \
+  && curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl.sha256" -o kubectl.sha256 \
+  && echo "$(cat kubectl.sha256)  kubectl" | sha256sum -c - \
+  && chmod +x kubectl \
+  && mv kubectl /usr/local/bin/ \
+  && rm -f kubectl.sha256
+
+# code-server (VS Code in the browser, MIT-licensed)
+# https://github.com/coder/code-server
+# Pinned for reproducible builds. Bumped 4.125.0 -> 4.128.0 to ship patched
+# vendored deps Trivy flagged: undici 7.24.4 -> 7.28.0 (HIGH) + tar 7.5.13 ->
+# 7.5.16 (MEDIUM) + ws. Note: the deps bundled under lib/vscode/ (undici, ws,
+# tar) track the upstream VS Code build code-server vendors and only move when
+# code-server rebases onto a newer VS Code — so bumping code-server is the lever.
+# SUPPLY-CHAIN (finding 7, resolved): the release ships no SHA256SUMS/.sha256
+# asset, but GitHub's release API exposes a per-asset sha256 `digest` for each
+# .deb. We pin that digest per arch below and `sha256sum -c` the download before
+# apt installs it, so a tampered/MITM'd .deb fails the build. Because the digests
+# are arch-specific, both must be bumped together with CODE_SERVER_VERSION — read
+# the new values from
+#   curl -fsSL https://api.github.com/repos/coder/code-server/releases/tags/v<VER> \
+#     | jq -r '.assets[] | select(.name|endswith(".deb")) | "\(.name) \(.digest)"'
+# Renovate bumps the version, and its postUpgradeTask
+# (scripts/renovate/code-server-sha.mjs) re-pins both digests from the same API.
+# renovate: datasource=github-releases depName=coder/code-server
+ARG CODE_SERVER_VERSION=4.145.2
+ARG CODE_SERVER_SHA256_AMD64=7eddbdeaab34380bde3ac3bbadce58fe2f5722c4877f331ea593ae797c2517e1
+ARG CODE_SERVER_SHA256_ARM64=0fa9af7f602536b1e320a17d32bb1a85e4a924fdc09283898f1bea73d2a5c1e7
+RUN ARCH=$(dpkg --print-architecture) \
+  && case "$ARCH" in \
+       amd64) CS_SHA256="$CODE_SERVER_SHA256_AMD64" ;; \
+       arm64) CS_SHA256="$CODE_SERVER_SHA256_ARM64" ;; \
+       *) echo "FATAL: no pinned code-server sha256 for arch $ARCH" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL "https://github.com/coder/code-server/releases/download/v${CODE_SERVER_VERSION}/code-server_${CODE_SERVER_VERSION}_${ARCH}.deb" -o /tmp/cs.deb \
+  && echo "${CS_SHA256}  /tmp/cs.deb" | sha256sum -c - \
+  && apt-get update && apt-get install -y /tmp/cs.deb && rm /tmp/cs.deb
+
+# T3 Code (web UI and control plane for AI coding agents, MIT-licensed)
+# https://github.com/pingdotgg/t3code
+# Self-contained executable + bundled web client distributed per arch on GitHub
+# Releases. Each tarball contains `t3` plus sibling `client/`, `lib/`,
+# `node_modules/`, and `resource-monitor/` directories, so we unpack into /opt/t3
+# and expose /usr/local/bin/t3 as a symlink. Both per-arch SHA-256 digests are
+# pinned from GitHub's release API (`assets[].digest`) and re-pinned by
+# Renovate's postUpgradeTask (scripts/renovate/t3-sha.mjs).
+# renovate: datasource=github-releases depName=pingdotgg/t3code
+ARG T3_VERSION=0.1.14
+ARG T3_SHA256_AMD64=fa7dac81fc43fe23a0fca9aff1dfbbd3aee1c34de8081a5c3055246153ced0d2
+ARG T3_SHA256_ARM64=33044030a98677fd09fc47eb2ad01eea166c53416be25fe46269c97fe27c82af
+RUN ARCH=$(dpkg --print-architecture) \
+  && case "$ARCH" in \
+       amd64) T3_ARCH=x64; T3_SHA256="$T3_SHA256_AMD64" ;; \
+       arm64) T3_ARCH=arm64; T3_SHA256="$T3_SHA256_ARM64" ;; \
+       *) echo "FATAL: no pinned t3 sha256 for arch $ARCH" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL "https://github.com/pingdotgg/t3code/releases/download/v${T3_VERSION}/t3-${T3_VERSION}-linux-${T3_ARCH}.tar.gz" -o /tmp/t3.tar.gz \
+  && echo "${T3_SHA256}  /tmp/t3.tar.gz" | sha256sum -c - \
+  && mkdir -p /opt/t3 \
+  && tar -xzf /tmp/t3.tar.gz -C /opt/t3 --strip-components=1 \
+  && rm /tmp/t3.tar.gz \
+  && ln -s /opt/t3/t3 /usr/local/bin/t3 \
+  && test "$(t3 --version)" = "t3 v${T3_VERSION}"
+
 # Install browser with noVNC for web access.
 # `file` lets the post-download tarball check below work.
 # fluxbox is the X11 window manager driving the VNC viewer (without it the
@@ -660,44 +744,28 @@ SCRIPT
 chmod +x /opt/browser/start-browser.sh
 OUTER
 
-# Next-generation dashboard SPA (Vite + Preact). Built in the
-# dashboard-builder stage above; server.py serves it at /next during the
-# migration and at / once Phase 6 cuts over.
-COPY --from=dashboard-builder /web/dist /opt/dashboard-dist
-
-# ── Workspace Python backend (server.py + memory/skills/adapters/gateway) ──
-# Baked into the image at /opt/browser-src. This used to be embedded in the
-# browser-config ConfigMap via {{ .Files.Get }}, but the sources (~1 MB) outgrew
-# BOTH the 1 MiB ConfigMap object limit AND the 1 MiB Helm-release-Secret limit,
-# which silently blocked every workspace `helm upgrade` (issue #430). start.sh
-# seeds /tmp/browser + /home/dev/.claude-memory from here at boot. Consequence:
-# backend changes now ship via an image rebuild (a release), not a config-only
-# helm upgrade — every release already rebuilds the image, so this is fine.
-COPY charts/workspace/*.py /opt/browser-src/
-COPY charts/workspace/memory /opt/browser-src/memory
-COPY charts/workspace/skills /opt/browser-src/skills
-COPY charts/workspace/adapters /opt/browser-src/adapters
-# `*.py` above is top-level only, so every PACKAGE needs its own COPY. Missing
-# one fails quietly rather than loudly: server.py guards these imports so a
-# broken install degrades one surface instead of taking the dashboard down —
-# which means a forgotten line here ships a workspace where /board simply is
-# not there (#588).
-COPY charts/workspace/boards /opt/browser-src/boards
-# handlers/ is the exception to the "fails quietly" note above: server.py
-# imports it unguarded because the route tables in it ARE the dispatch, so a
-# missing line here fails loudly at startup rather than hiding a surface.
-COPY charts/workspace/handlers /opt/browser-src/handlers
-RUN find /opt/browser-src -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; \
-    find /opt/browser-src -name '*.pyc' -delete 2>/dev/null; true
-
-# Non-root dev user
-RUN useradd -m -s /bin/bash dev && echo "dev ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
-# Also give ubuntu user (created by code-server) passwordless sudo
-RUN echo "ubuntu ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+# ── core: lean target (#1038) ───────────────────────────────────────────────
+# Dashboard + terminal + agents, no SDKs, code-server, T3 or browser desktop.
+# KC_IMAGE_PROFILE is informational (docs, `env` in a terminal); start.sh and
+# the dashboard decide what to run from which binaries are present, not
+# from this label.
+FROM core-base AS core
+ENV KC_IMAGE_PROFILE=core
+COPY --from=app-src /opt/dashboard-dist /opt/dashboard-dist
+COPY --from=app-src /opt/browser-src /opt/browser-src
 USER dev
 WORKDIR /home/dev
 
-# Ensure shell always starts in /home/dev
-RUN echo 'cd /home/dev' >> ~/.bashrc
+# ── runtime: the full workspace image ─────────────────────────────────────
+FROM full-base AS runtime
+ENV KC_IMAGE_PROFILE=full
+COPY --from=app-src /opt/dashboard-dist /opt/dashboard-dist
+COPY --from=app-src /opt/browser-src /opt/browser-src
+USER dev
+WORKDIR /home/dev
 
 # Note: docker builds use the mounted 'docker-build' wrapper that spawns a Kaniko Job.
+
+# `full` is the name #1038 gives this target; `runtime` stays for existing
+# `--target runtime` callers. Last stage = the default build target.
+FROM runtime AS full

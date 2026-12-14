@@ -27,7 +27,7 @@ DISABLED = 'codeServer+t3 disabled'
 # A line only the codeServer.enabled=true branch renders, and one only the
 # t3.enabled=false branch renders. A syntax error after either must be caught
 # by exactly one of the two value sets.
-CODE_SERVER_ON_LINE = '  /home/dev > /tmp/code-server.log 2>&1 &\n{{- else }}\n'
+CODE_SERVER_ON_LINE = '    /home/dev > /tmp/code-server.log 2>&1 &\nfi\n{{- else }}\n'
 T3_OFF_LINE = 'log_stage "T3 Code disabled (t3.enabled=false); skipping launch"\n'
 BROKEN = 'if then fi ((\n'
 

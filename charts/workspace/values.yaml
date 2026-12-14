@@ -33,6 +33,17 @@ user:
       value: ""
 
 # Container image configuration
+#
+# Image profile (#1038): devlaptop/Dockerfile builds two targets, and `tag`
+# (with `repository`) is what selects one. There is no separate switch:
+#   full  — the default `devlaptop-v<X.Y.Z>` image: everything, including the
+#           language SDKs, code-server, T3 Code and the Firefox/noVNC desktop.
+#   core  — the lean target (GHCR: ghcr.io/imran31415/kube-coder/devlaptop-core,
+#           or `make build-core` / `make local LOCAL_IMAGE_TARGET=core`):
+#           dashboard, terminal and agents only.
+# On a core image start.sh sees that code-server, Xvfb/websockify and t3 are
+# missing, skips them, and the dashboard hides their tabs. codeServer.enabled,
+# browser.enabled and t3.enabled can stay at their defaults.
 image:
   repository: registry.digitalocean.com/resourceloop/coder
   tag: devlaptop-v1.97.0

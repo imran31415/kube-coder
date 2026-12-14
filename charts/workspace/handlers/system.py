@@ -43,6 +43,15 @@ from handlers.routing import RouteTable
 KEEPER_SECRET_HEADER = 'X-Keeper-Secret'
 
 
+def service_enabled(env_name):
+    """True unless the optional service's flag (CODE_SERVER_ENABLED,
+    BROWSER_ENABLED) is set to something other than 'true'. The chart sets the
+    flag from its values, and start.sh turns it off when the binary is missing
+    from the image (#1038). Unset counts as on, so test and legacy setups are
+    unchanged. Same rule /api/mode applies in handlers/workspace.py."""
+    return os.environ.get(env_name, 'true').lower() == 'true'
+
+
 def _keeper_secret_ok(headers):
     """True when `headers` carry the keeper's shared secret (#728 step 5).
 
@@ -97,14 +106,22 @@ class SystemRoutes:
 
     def send_health_check(self):
         """Overall health check endpoint - always returns 200 to avoid blocking"""
-        vscode_status = self.check_service_health('localhost', 8080)
         terminal_status = self.check_service_health('localhost', 7681)
-        browser_status = self.check_service_health('localhost', 6081)
-        
+        # A service that is off — by Helm value, or because start.sh found its
+        # binary missing in the lean `core` image (#1038) — is 'disabled', not
+        # 'down', and does not make the workspace 'degraded'.
+        vscode_on = service_enabled('CODE_SERVER_ENABLED')
+        browser_on = service_enabled('BROWSER_ENABLED')
+        vscode_status = vscode_on and self.check_service_health('localhost', 8080)
+        browser_status = browser_on and self.check_service_health('localhost', 6081)
+
+        def state(on, up):
+            return ('up' if up else 'down') if on else 'disabled'
+
         services = {
-            'vscode': {'status': 'up' if vscode_status else 'down', 'port': 8080},
-            'terminal': {'status': 'up' if terminal_status else 'down', 'port': 7681},
-            'browser': {'status': 'up' if browser_status else 'down', 'port': 6081},
+            'vscode': {'status': state(vscode_on, vscode_status), 'port': 8080},
+            'terminal': {'status': state(True, terminal_status), 'port': 7681},
+            'browser': {'status': state(browser_on, browser_status), 'port': 6081},
         }
         if handlers.server.T3_ENABLED and not handlers.server.READONLY_MODE:
             t3_status = self.check_service_health('localhost', handlers.server.T3_PORT)
@@ -113,7 +130,8 @@ class SystemRoutes:
                 'port': handlers.server.T3_PORT,
             }
         health_data = {
-            'status': 'healthy' if (terminal_status and browser_status) else 'degraded',
+            'status': ('healthy' if terminal_status and (browser_status or not browser_on)
+                       else 'degraded'),
             'services': services,
             'timestamp': time.time()
         }

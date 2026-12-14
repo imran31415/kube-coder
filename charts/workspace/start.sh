@@ -507,6 +507,30 @@ GHSHIM
   fi
 fi
 
+# ── Optional services vs. the image profile (#1038) ─────────────────────────
+# The lean `core` image target (devlaptop/Dockerfile) ships without
+# code-server, the Xvfb/noVNC browser desktop and T3 Code. Helm values still
+# default them on, so decide from the binaries actually present: turn a
+# missing service's flag off here, before anything launches. Every launch and
+# watchdog-restart below checks these, so a core image neither logs a
+# "command not found" per boot nor retries a dead service every 30s, and
+# server.py — started further down, inheriting this environment — reports them
+# off in /api/mode so the dashboard hides their tabs. A full image changes
+# nothing: every binary is there and the chart's values stand.
+if ! command -v code-server >/dev/null 2>&1; then
+  export CODE_SERVER_ENABLED=false
+  log_stage "code-server not in this image (core profile); VS Code tab hidden"
+fi
+if ! command -v Xvfb >/dev/null 2>&1 || ! command -v x11vnc >/dev/null 2>&1 \
+   || ! command -v websockify >/dev/null 2>&1; then
+  export BROWSER_ENABLED=false
+  log_stage "Xvfb/x11vnc/websockify not in this image (core profile); Browser tab hidden"
+fi
+if ! command -v t3 >/dev/null 2>&1; then
+  export T3_ENABLED=false
+  log_stage "t3 not in this image (core profile); T3 Code hidden"
+fi
+
 {{- if .Values.codeServer.enabled }}
 log_stage "seeding default code-server settings (first run only)"
 CS_USER_DIR=/home/dev/.local/share/code-server/User
@@ -530,12 +554,14 @@ if [ ! -f "$CS_USER_DIR/settings.json" ]; then
 JSON
 fi
 
-log_stage "starting code-server"
-NODE_OPTIONS="--max-old-space-size=1536" \
-  code-server --bind-addr 0.0.0.0:8080 --auth none \
-  --user-data-dir /home/dev/.local/share/code-server \
-  --extensions-dir /home/dev/.local/share/code-server/extensions \
-  /home/dev > /tmp/code-server.log 2>&1 &
+if [ "${CODE_SERVER_ENABLED:-true}" = "true" ]; then
+  log_stage "starting code-server"
+  NODE_OPTIONS="--max-old-space-size=1536" \
+    code-server --bind-addr 0.0.0.0:8080 --auth none \
+    --user-data-dir /home/dev/.local/share/code-server \
+    --extensions-dir /home/dev/.local/share/code-server/extensions \
+    /home/dev > /tmp/code-server.log 2>&1 &
+fi
 {{- else }}
 log_stage "code-server disabled (codeServer.enabled=false); skipping launch"
 {{- end }}
@@ -608,6 +634,7 @@ ttyd --port 7681 --interface 0.0.0.0 $TTYD_WRITABLE \
   /terminal-scripts/terminal-entry.sh > /tmp/ttyd.log 2>&1 &
 
 {{- if .Values.browser.enabled }}
+if [ "${BROWSER_ENABLED:-true}" = "true" ]; then
 log_stage "starting Xvfb / fluxbox / x11vnc"
 export DISPLAY=:99
 rm -f /tmp/.X99-lock
@@ -734,6 +761,7 @@ export KC_AGENT_DISPLAY=:98'
 {{- else }}
 log_stage "agent display disabled (browser.agentDisplay=false); skipping Xvfb :98"
 {{- end }}
+fi
 {{- else }}
 log_stage "browser/VNC stack disabled (browser.enabled=false); skipping Xvfb/fluxbox/x11vnc/websockify"
 {{- end }}
@@ -1294,7 +1322,7 @@ while true; do
     ( cd /tmp/browser && python3 server.py & )
   fi
   {{- if .Values.codeServer.enabled }}
-  if ! netstat -tln 2>/dev/null | grep -q :8080; then
+  if [ "${CODE_SERVER_ENABLED:-true}" = "true" ] && ! netstat -tln 2>/dev/null | grep -q :8080; then
     log_stage "restarting code-server (killing stale processes first)"
     pkill -f "code-server" 2>/dev/null || true
     sleep 1
@@ -1324,6 +1352,7 @@ while true; do
       /terminal-scripts/terminal-entry.sh >> /tmp/ttyd.log 2>&1 &
   fi
   {{- if .Values.browser.enabled }}
+  if [ "${BROWSER_ENABLED:-true}" = "true" ]; then
   if ! netstat -tln 2>/dev/null | grep -q :6081; then
     log_stage "restarting websockify"
     pkill -f websockify || true
@@ -1347,5 +1376,6 @@ while true; do
     ( ulimit -c 0; exec fluxbox -display :98 ) >> /tmp/fluxbox-98.log 2>&1 &
   fi
   {{- end }}
+  fi
   {{- end }}
 done

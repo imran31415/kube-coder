@@ -1,8 +1,9 @@
 # Release: build the release images, publish them to GHCR, and sign each with
 # keyless cosign (Sigstore OIDC — no long-lived keys, logged to Rekor) plus
-# BuildKit-native SBOM and SLSA provenance attestations. Three images are built
+# BuildKit-native SBOM and SLSA provenance attestations. Four images are built
 # from one matrix (identical sign/attest path):
 #   * devlaptop   — the general workspace/controller image.
+#   * devlaptop-core — the same Dockerfile's lean `core` target (#1038).
 #   * provisioner — the minimal tool-baked image the privileged provisioner Job
 #     runs (supply-chain finding 7). It is pinned by digest in the controller
 #     chart and verified at admission, so it MUST be signed here too.
@@ -54,7 +55,7 @@ jobs:
       id-token: write   # keyless cosign (Sigstore OIDC)
     strategy:
       fail-fast: false
-      # Three images share this identical build→sign→attest path:
+      # Four images share this identical build→sign→attest path:
       #   * devlaptop   — the general workspace/controller image.
       #   * provisioner — the minimal, tool-baked image the privileged
       #     provisioner Job runs (finding 7). Building it here means it is
@@ -67,6 +68,12 @@ jobs:
           - name: devlaptop
             file: devlaptop/Dockerfile
             target: runtime
+          # The lean core target of the same Dockerfile (#1038): dashboard,
+          # terminal and agents without the SDKs, code-server, T3 or browser
+          # desktop. Separate GHCR package, same sign/attest path.
+          - name: devlaptop-core
+            file: devlaptop/Dockerfile
+            target: core
           - name: provisioner
             file: provisioner/Dockerfile
             target: ""
