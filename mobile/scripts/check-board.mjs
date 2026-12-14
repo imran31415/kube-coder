@@ -83,13 +83,13 @@ async function fontSizeOf(page, text) {
   await revealWorkspace(page);
   // The badge is counted from the FEED (one waiting board item in the demo
   // data), never from the boards API — see NavDrawer's comment on why.
-  const badged = page.getByLabel(/Go to Board, \d+ waiting/);
+  const badged = page.getByLabel(/Go to Factory, \d+ waiting/);
   const hasBadge = (await visibleNth(badged)) >= 0;
-  report.check(hasBadge, 'Drawer shows a waiting count on Board');
+  report.check(hasBadge, 'Drawer shows a waiting count on Factory');
   await shot(page, 'b01-drawer-badge.png');
 
-  await page.getByLabel(/Go to Board/).first().scrollIntoViewIfNeeded();
-  await clickVisible(page.getByLabel(/Go to Board/), 'drawer item Board');
+  await page.getByLabel(/Go to Factory/).first().scrollIntoViewIfNeeded();
+  await clickVisible(page.getByLabel(/Go to Factory/), 'drawer item Factory');
   await sleep(1200);
 
   const onBoard = (await visibleNth(page.getByText('Needs review', { exact: true }))) >= 0;
@@ -190,7 +190,7 @@ async function fontSizeOf(page, text) {
 // ── 6. Three tabs — Needs you · Working · Done (#709 Part 3) ───────────────
 {
   const page = await freshPage(browser, port);
-  await openDrawerAndGo(page, 'Board');
+  await openDrawerAndGo(page, 'Factory');
   await sleep(800);
 
   /** The tab whose label starts with `name`, as a screen reader hears it. */
