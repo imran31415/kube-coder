@@ -155,6 +155,21 @@
   font-size: var(--text-md); line-height: 1.5;
 }
 
+/* The line to paste when the app turns the scanner away (#1019). Wraps
+   rather than scrolls, so the whole line is readable at phone width. */
+.scan-fix-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2);
+  max-width: 100%;
+}
+.scan-fix-line code {
+  flex: 1 1 16rem; min-width: 0;
+  padding: var(--size-1) var(--size-2);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--font-mono); font-size: var(--text-sm);
+  overflow-wrap: anywhere; white-space: pre-wrap;
+}
+
 .scan-note { color: var(--text-subtle); font-size: var(--text-sm); line-height: 1.5; }
 
 /* More options: closed by default, drawn like the scan page's Details. */

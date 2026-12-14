@@ -106,12 +106,23 @@ to reach the workspace, forwards only to your app on that same port, and
 closes when the scan ends. If the workspace server restarts mid-scan, the
 relay is opened again, or the scan ends as cut short.
 
-**Scanning a Django app needs one line.** Django only answers the names in
-its `ALLOWED_HOSTS` setting, and by default those are only local names like
-`localhost`. The scanner reaches your app as `172.17.0.1`, so Django refuses
-every request (`400 Bad Request`) and the scan has nothing to test. Add that
-address in your project's `settings.py`, keeping any names already in the
-list:
+**Scanning a Django app needs one line, and the Security page tells you
+which.** Django only answers the names in its `ALLOWED_HOSTS` setting, and by
+default those are only local names like `localhost`. The scanner reaches your
+app as `172.17.0.1`, so Django refuses every request (`400 Bad Request`) and
+the scan has nothing to test. You do not have to remember this: before a scan
+starts, the workspace asks your app for its front page twice, once addressed
+the way the scanner will address it and once addressed to `localhost`. If
+only the scanner is turned away, **Start scan** does not start anything (so
+nothing is spent) and shows the exact line to add, with the real address and,
+when it can find it, the settings file to add it to, plus a **Copy** button.
+The same check catches any other app that only answers visits addressed to
+`localhost`. If the check is wrong about your app, **Scan anyway** starts the
+scan regardless; if it cannot tell (a slow first page, an app that answers
+both requests the same way), the scan simply starts as usual.
+
+To fix it by hand, add that address in your project's `settings.py`, keeping
+any names already in the list:
 
 ```python
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.17.0.1']

@@ -29,6 +29,19 @@ address at the app's own port for the scan's lifetime: opened by `start`,
 given back by `release`, reopened by `resume` after a server restart. The scan
 URL is the same either way, so nothing above the seam knows a relay exists.
 
+## An app that turns the scanner's address away is caught first (#1019)
+
+The sandbox addresses the app as `<gateway>:<port>`, and the relay passes that
+`Host` header through unchanged. An app that only serves requests addressed to
+`localhost` — Django with its default `ALLOWED_HOSTS` is the common one —
+answers every scanner request with `400`, so a scan would run, spend, and test
+nothing. `resolve_target` therefore sends `GET /` addressed as the scanner
+sees the app and, only when that is refused, again addressed to localhost. A
+refusal for the scanner alone raises `HostRefused` carrying the exact line to
+add; anything the check cannot tell starts the scan as before. Rewriting the
+`Host` header in the relay is not the fix: Django also compares a form's
+`Origin` with `Host`, so every form and login would then be refused.
+
 ## The API key is never in our hands
 
 The scanner reads its own credentials from its own config file, which
@@ -39,6 +52,7 @@ any log this module writes. The subprocess reads the file itself.
 """
 
 import errno
+import http.client
 import ipaddress
 import json
 import logging
@@ -129,6 +143,24 @@ APP_NOT_ANSWERING = ('Your app stopped answering, so the scan was not '
 RELAY_FAILED = ('The scanner could not connect to your app, so the scan was '
                 'not started. Try again in a moment.')
 
+#: How long each request of the host check (#1019) may take. A first page
+#: that is slow to render is a reason to skip the check, never to wait on it.
+HOST_CHECK_TIMEOUT_SECONDS = 3
+#: How much of each answer is kept: enough for Django's error page to name
+#: `DisallowedHost`, never a whole page.
+HOST_CHECK_BODY_BYTES = 16 * 1024
+#: Answers that mean "I do not serve that name": Bad Request (Django and most
+#: host checks), Forbidden (Vite's and Rails' host checks), and Misdirected
+#: Request, the status made for exactly this.
+HOST_REFUSED_STATUSES = frozenset({400, 403, 421})
+#: Words only Django's own refusal page carries (shown while `DEBUG` is on).
+_DJANGO_REFUSAL_MARKERS = ('DisallowedHost', 'ALLOWED_HOSTS')
+#: `os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'myshop.settings')`, as
+#: `django-admin startproject` writes it into manage.py.
+_SETTINGS_DEFAULT_RE = re.compile(
+    r"""DJANGO_SETTINGS_MODULE['"]\s*,\s*['"]([A-Za-z_][\w.]*)['"]""")
+_MODULE_RE = re.compile(r'^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$')
+
 
 class ScanBackend(ABC):
     """One way of running a scan. See the module docstring for the contract."""
@@ -146,12 +178,17 @@ class ScanBackend(ABC):
         """
 
     @abstractmethod
-    def resolve_target(self, port):
+    def resolve_target(self, port, *, check_host=True, owner_pid=None):
         """An address this backend can reach the workspace's port on.
 
         Discovered at call time, and raises `BackendError` rather than return
         an address it cannot vouch for. A wrong address does not error on its
         own — it produces a clean report against nothing.
+
+        With `check_host`, an app that answers but turns away requests
+        addressed the way the scanner sends them raises `HostRefused`
+        (#1019); the user's "Scan anyway" passes False. `owner_pid` is the
+        process holding the port when known, which can name the file to fix.
         """
 
     @abstractmethod
@@ -213,6 +250,108 @@ class ScanBackend(ABC):
 
 
 # ── pure helpers (unit-tested without a scanner, a daemon or a network) ─────
+
+def host_check_verdict(scanner, local):
+    """`(verdict, why)` for the two answers of the host check (#1019).
+
+    `scanner` is the app's answer to `GET /` addressed as the scanner
+    addresses it, `local` the answer addressed to localhost; each is
+    `{'status': int, 'body': str}`, or None when no HTTP answer came back
+    (a timeout, TLS, not HTTP). `local` may be None when `scanner` was not
+    refused, because it is then never asked.
+
+    `verdict` is 'refused' only when the scanner's name is turned away
+    (`HOST_REFUSED_STATUSES`) while localhost gets an answer that is neither
+    a refusal nor a server error; 'unclear' when the check cannot tell, so
+    the scan starts as it always did; 'fine' otherwise. An app that answers
+    both the same way — a login wall, an API that wants parameters — is not
+    refusing the scanner. `why` names the unclear case for the log.
+    """
+    if scanner is None:
+        return 'unclear', 'no_http_answer'
+    if scanner.get('status') not in HOST_REFUSED_STATUSES:
+        return 'fine', ''
+    if local is None:
+        return 'unclear', 'no_http_answer_for_localhost'
+    status = local.get('status')
+    if status == scanner.get('status'):
+        return 'unclear', 'same_answer_both_ways'
+    if status in HOST_REFUSED_STATUSES:
+        return 'unclear', 'refused_both_ways'
+    if not isinstance(status, int) or status >= 500:
+        return 'unclear', 'localhost_server_error'
+    return 'refused', ''
+
+
+def is_django(body, process):
+    """Is the app refusing the scanner a Django project?
+
+    Its refusal page says so while `DEBUG` is on; otherwise the process
+    does — it runs `manage.py`, or names a settings module.
+    """
+    if any(marker in (body or '') for marker in _DJANGO_REFUSAL_MARKERS):
+        return True
+    if not process:
+        return False
+    if (process.get('environ') or {}).get('DJANGO_SETTINGS_MODULE'):
+        return True
+    return any(os.path.basename(arg) in ('manage.py', 'django-admin')
+               for arg in process.get('argv') or [])
+
+
+def django_settings_module(process, manage_py_text=''):
+    """The dotted settings module a Django process runs with, or ''.
+
+    In Django's own order: `--settings` on the command line, then the
+    environment, then the default manage.py sets.
+    """
+    argv = (process or {}).get('argv') or []
+    module = ''
+    for i, arg in enumerate(argv):
+        if arg.startswith('--settings='):
+            module = arg.split('=', 1)[1]
+        elif arg == '--settings' and i + 1 < len(argv):
+            module = argv[i + 1]
+    if not module:
+        module = ((process or {}).get('environ') or {}).get(
+            'DJANGO_SETTINGS_MODULE', '')
+    if not module:
+        found = _SETTINGS_DEFAULT_RE.search(manage_py_text or '')
+        module = found.group(1) if found else ''
+    return module if _MODULE_RE.match(module or '') else ''
+
+
+def manage_py_path(process):
+    """Absolute path of the manage.py a process runs, or ''."""
+    process = process or {}
+    for arg in process.get('argv') or []:
+        if os.path.basename(arg) == 'manage.py':
+            return os.path.normpath(os.path.join(process.get('cwd') or '/', arg))
+    return ''
+
+
+def host_refused_message(gateway, *, django, settings_file=''):
+    """`(summary, fix)` for an app that turns the scanner away (#1019).
+
+    `fix` is the exact text to paste, and the only place the gateway address
+    appears; no port appears anywhere (#1008). `summary` ends in a colon so
+    the two read as one sentence, which is how the phone app shows them.
+    """
+    if django:
+        where = (f'at the end of {settings_file}' if settings_file
+                 else "at the end of your project's settings.py")
+        return (
+            'Your app is turning the scanner away, so the scan was not '
+            'started: Django only answers visits addressed to localhost '
+            f'unless it is told otherwise. Add this line {where}, then start '
+            'the scan again:',
+            f"ALLOWED_HOSTS = ['localhost', '127.0.0.1', '{gateway}']")
+    return (
+        'Your app is turning the scanner away, so the scan was not started: '
+        'it only accepts visits addressed to localhost. Allow this address '
+        "in the app's settings, then start the scan again:",
+        gateway)
+
 
 def _usable_gateway(value):
     """Is this an IPv4 address a sandbox could reach the workspace on?
@@ -700,7 +839,7 @@ class LocalStrixBackend(ScanBackend):
                     'detail': problem}
         return {'ok': True, 'reason': '', 'detail': ''}
 
-    def resolve_target(self, port):
+    def resolve_target(self, port, *, check_host=True, owner_pid=None):
         gateway, problem = self._gateway()
         if problem:
             raise BackendError(problem)
@@ -712,12 +851,81 @@ class LocalStrixBackend(ScanBackend):
         # or a relay held for another scan of it does — or it answers on
         # loopback, and `start` opens a relay for it. No side effects here.
         if (self._relays.holds((gateway, port))
-                or self._runner.port_answers(gateway, port)
-                or self._loopback_upstream(port)):
-            return f'http://{gateway}:{port}'
-        event('workspace', 'scan_target_unreachable', logging.WARNING,
-              port=port, tried=[gateway, *LOOPBACK_HOSTS])
-        raise BackendError(APP_NOT_ANSWERING)
+                or self._runner.port_answers(gateway, port)):
+            via = gateway
+        else:
+            via = self._loopback_upstream(port)
+        if via is None:
+            event('workspace', 'scan_target_unreachable', logging.WARNING,
+                  port=port, tried=[gateway, *LOOPBACK_HOSTS])
+            raise BackendError(APP_NOT_ANSWERING)
+        if check_host:
+            self._check_host(gateway, port, via, owner_pid)
+        return f'http://{gateway}:{port}'
+
+    def _check_host(self, gateway, port, via, owner_pid):
+        """Raise `HostRefused` when the app turns the scanner's name away.
+
+        Talks to `via` — the gateway, or the loopback address a relay would
+        forward to, which passes the same bytes — with the `Host` header the
+        scanner will send, so the answer is the one the scanner would get.
+        Never raises anything else: a check that cannot tell must not block
+        a scan (#1019).
+        """
+        scanner = local = None
+        try:
+            scanner = self._runner.http_get(via, port, f'{gateway}:{port}')
+            if scanner is not None and \
+                    scanner.get('status') in HOST_REFUSED_STATUSES:
+                local = self._runner.http_get(via, port, f'localhost:{port}')
+            verdict, why = host_check_verdict(scanner, local)
+            if verdict != 'refused':
+                if verdict == 'unclear':
+                    event('workspace', 'scan_host_check_skipped',
+                          logging.INFO, port=port, reason=why,
+                          scanner_status=(scanner or {}).get('status'),
+                          local_status=(local or {}).get('status'))
+                return
+            process = (self._runner.process_view(owner_pid)
+                       if owner_pid else None)
+            django = is_django(scanner.get('body'), process)
+            settings_file = (self._django_settings_file(process)
+                             if django and process else '')
+        except Exception as e:      # the check itself broke: never block
+            event('workspace', 'scan_host_check_skipped', logging.INFO,
+                  port=port, reason=f'check_failed: {type(e).__name__}')
+            return
+        framework = 'django' if django else ''
+        event('workspace', 'scan_host_refused', logging.WARNING, port=port,
+              scanner_status=scanner.get('status'),
+              local_status=local.get('status'), framework=framework,
+              settings_file=settings_file)
+        summary, fix = host_refused_message(gateway, django=django,
+                                            settings_file=settings_file)
+        raise HostRefused(summary, fix, framework=framework,
+                          settings_file=settings_file)
+
+    def _django_settings_file(self, process):
+        """The settings file a Django process reads, or '' when not found.
+
+        Looked for beside its manage.py and in its working directory, which
+        is where `runserver` puts the project on the import path.
+        """
+        manage = manage_py_path(process)
+        text = self._runner.read_text(manage) if manage else ''
+        module = django_settings_module(process, text)
+        if not module:
+            return ''
+        parts = module.split('.')
+        bases = [os.path.dirname(manage)] if manage else []
+        if process.get('cwd'):
+            bases.append(process['cwd'])
+        for base in bases:
+            for candidate in (os.path.join(base, *parts) + '.py',
+                              os.path.join(base, *parts, '__init__.py')):
+                if self._runner.is_file(candidate):
+                    return candidate
+        return ''
 
     def _loopback_upstream(self, port):
         """The loopback address the app answers on, or None."""
@@ -1013,6 +1221,30 @@ class BackendError(Exception):
     """A scan could not be started, with a sentence fit to show a user."""
 
 
+class HostRefused(BackendError):
+    """The app turns away requests addressed the way the scanner sends them.
+
+    `str()` is the whole message — the sentence and the line to paste — for
+    a client that shows only the server's sentence (the phone app). `summary`
+    and `fix` are the two halves, for a page that shows the line apart with a
+    Copy button.
+    """
+
+    code = 'host_refused'
+
+    def __init__(self, summary, fix, *, framework='', settings_file=''):
+        super().__init__(f'{summary} {fix}')
+        self.summary = summary
+        self.fix = fix
+        self.framework = framework
+        self.settings_file = settings_file
+
+    def details(self):
+        return {'summary': self.summary, 'fix': self.fix,
+                'framework': self.framework,
+                'settings_file': self.settings_file}
+
+
 class _SubprocessRunner:
     """Every OS call the local backend makes, in one injectable place.
 
@@ -1078,6 +1310,63 @@ class _SubprocessRunner:
                 return True
         except OSError:
             return False
+
+    def http_get(self, host, port, host_header, *,
+                 timeout=HOST_CHECK_TIMEOUT_SECONDS):
+        """`{'status', 'body'}` for `GET /` sent to `host:port` with
+        `host_header` as its `Host`, or None when no HTTP answer came back.
+
+        The body is cut at `HOST_CHECK_BODY_BYTES`. Redirects are not
+        followed: a redirect is an answer, not a refusal.
+        """
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        try:
+            conn.request('GET', '/', headers={
+                'Host': host_header, 'User-Agent': 'kube-coder-scan-check',
+                'Accept': 'text/html,*/*', 'Connection': 'close'})
+            resp = conn.getresponse()
+            body = resp.read(HOST_CHECK_BODY_BYTES)
+            return {'status': resp.status,
+                    'body': body.decode('utf-8', 'replace')}
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        finally:
+            conn.close()
+
+    def process_view(self, pid):
+        """`{'argv', 'cwd', 'environ'}` of a process, or None.
+
+        `environ` holds only `DJANGO_SETTINGS_MODULE`: nothing else is
+        needed, and a process's environment can hold its secrets.
+        """
+        base = os.path.join('/proc', str(int(pid)))
+        try:
+            with open(os.path.join(base, 'cmdline'), 'rb') as f:
+                argv = [a.decode('utf-8', 'replace')
+                        for a in f.read(64 * 1024).split(b'\0') if a]
+            cwd = os.readlink(os.path.join(base, 'cwd'))
+        except (OSError, ValueError):
+            return None
+        environ = {}
+        try:
+            with open(os.path.join(base, 'environ'), 'rb') as f:
+                for entry in f.read(256 * 1024).split(b'\0'):
+                    if entry.startswith(b'DJANGO_SETTINGS_MODULE='):
+                        environ['DJANGO_SETTINGS_MODULE'] = entry.split(
+                            b'=', 1)[1].decode('utf-8', 'replace')
+        except OSError:
+            pass
+        return {'argv': argv, 'cwd': cwd, 'environ': environ}
+
+    def read_text(self, path, limit=64 * 1024):
+        try:
+            with open(path, 'rb') as f:
+                return f.read(limit).decode('utf-8', 'replace')
+        except OSError:
+            return ''
+
+    def is_file(self, path):
+        return os.path.isfile(path)
 
     def container_runtime_ready(self):
         try:

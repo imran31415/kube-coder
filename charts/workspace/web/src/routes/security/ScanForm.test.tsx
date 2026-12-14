@@ -322,6 +322,67 @@ describe('ScanForm start', () => {
     expect(modelSettingsOpen.value).toBe(true);
   });
 
+  describe('an app that turns the scanner away (#1019)', () => {
+    const fix = "ALLOWED_HOSTS = ['localhost', '127.0.0.1', '172.17.0.1']";
+    const summary =
+      "Your app is turning the scanner away, so the scan was not started: Django only answers visits addressed to localhost unless it is told otherwise. Add this line at the end of your project's settings.py, then start the scan again:";
+    const refusal = () =>
+      new ApiError(`${summary} ${fix}`, 409, {
+        error: `${summary} ${fix}`,
+        code: 'host_refused',
+        summary,
+        fix,
+        framework: 'django',
+        settings_file: '',
+      });
+
+    it('shows the sentence and the exact line, once, with Copy', async () => {
+      vi.spyOn(api, 'createScan').mockRejectedValue(refusal());
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText },
+        configurable: true,
+      });
+      render(<ScanForm />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Start scan' }));
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toContain(summary);
+      expect(within(alert).getByText(fix).tagName).toBe('CODE');
+      expect(alert.textContent?.split(fix).length).toBe(2);
+      await userEvent.click(within(alert).getByRole('button', { name: 'Copy the line' }));
+      expect(writeText).toHaveBeenCalledWith(fix);
+      expect(within(alert).getByText('Copied')).toBeTruthy();
+    });
+
+    it('Scan anyway starts the scan with the check skipped', async () => {
+      const create = vi
+        .spyOn(api, 'createScan')
+        .mockRejectedValueOnce(refusal())
+        .mockResolvedValueOnce({ scan_id: 'anyway' } as never);
+      render(<ScanForm />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Start scan' }));
+      const alert = await screen.findByRole('alert');
+      await userEvent.click(within(alert).getByRole('button', { name: 'Scan anyway' }));
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create.mock.calls[0][0]).not.toHaveProperty('scan_anyway');
+      expect(create.mock.calls[1][0]).toMatchObject({ scan_anyway: true });
+      expect(currentPath.value).toBe('/security/anyway');
+    });
+
+    it('Try again, after the line is added, asks with the check on', async () => {
+      const create = vi
+        .spyOn(api, 'createScan')
+        .mockRejectedValueOnce(refusal())
+        .mockResolvedValueOnce({ scan_id: 'fixed' } as never);
+      render(<ScanForm />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Start scan' }));
+      await screen.findByRole('alert');
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(create.mock.calls[1][0]).not.toHaveProperty('scan_anyway');
+      expect(currentPath.value).toBe('/security/fixed');
+    });
+  });
+
   it('hides Start on a read-only deploy', async () => {
     serverMode.value = { readOnly: true, authed: true, authMode: 'basic', demoShowAll: false };
     render(<ScanForm />);

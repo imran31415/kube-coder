@@ -8,12 +8,14 @@ import {
   parseBudget,
   pickDefaultTarget,
   scanSummaryLine,
+  type HostRefusal,
 } from '../../api/scans';
 import {
   beginScan,
   connection,
   connectionResult,
   errorCode,
+  hostRefusal,
   loadTargets,
   openModelSettings,
   requestedPort,
@@ -35,6 +37,12 @@ import { ScanOptions, type ScanOptionsValue } from './ScanOptions';
  * The server refuses anything that cannot run (an app that stopped, one the
  * scanner cannot reach, an unknown model), and that refusal is shown beside
  * the button that was pressed, with the button offering to try again.
+ *
+ * One refusal comes with its fix (#1019): an app that only answers visits
+ * addressed to localhost — Django with its default settings — would turn
+ * every scanner request away, so a scan would run, cost money and test
+ * nothing. The card shows the exact line to add, with Copy, and "Scan anyway"
+ * in case the check is wrong.
  */
 
 /** How often the app list is re-read while the card is on screen: an app
@@ -53,7 +61,11 @@ export function ScanForm() {
   const [chosenPort, setChosenPort] = useState<number | null>(null);
   const [options, setOptions] = useState<ScanOptionsValue>(DEFAULT_OPTIONS);
   const [starting, setStarting] = useState(false);
-  const [failure, setFailure] = useState<{ message: string; code: string } | null>(null);
+  const [failure, setFailure] = useState<{
+    message: string;
+    code: string;
+    host: HostRefusal | null;
+  } | null>(null);
 
   useEffect(() => {
     void loadTargets();
@@ -97,8 +109,7 @@ export function ScanForm() {
   const settingUp = conn?.install?.state === 'installing';
   const ready = !!conn?.configured && !settingUp && selected.reachable && !budgetInvalid;
 
-  async function submit(e: Event) {
-    e.preventDefault();
+  async function start(scanAnyway: boolean) {
     // `ready` already rules out a bad spending limit.
     if (!selected || !ready || starting) return;
     setStarting(true);
@@ -109,16 +120,23 @@ export function ScanForm() {
         mode: options.mode,
         budget_usd: parsedBudget,
         instruction: options.instruction.trim(),
+        ...(scanAnyway ? { scan_anyway: true } : {}),
       });
       navigate(`/security/${id}`);
     } catch (err) {
       setFailure({
         message: err instanceof Error ? err.message : String(err),
         code: errorCode(err),
+        host: hostRefusal(err),
       });
     } finally {
       setStarting(false);
     }
+  }
+
+  function submit(e: Event) {
+    e.preventDefault();
+    void start(false);
   }
 
   return (
@@ -156,7 +174,13 @@ export function ScanForm() {
           </p>
         </div>
 
-        {failure ? (
+        {failure?.host ? (
+          <HostRefusedNote
+            refusal={failure.host}
+            starting={starting}
+            onScanAnyway={() => void start(true)}
+          />
+        ) : failure ? (
           <div class="scan-start-error" role="alert">
             <p>{failure.message}</p>
             {/* The fix for a refused model name is in one place (#886). */}
@@ -178,6 +202,48 @@ export function ScanForm() {
         <p class="scan-note">Only scan apps you own. A scan sends real attack traffic.</p>
       </form>
     </section>
+  );
+}
+
+/**
+ * The app turns the scanner away (#1019): one sentence, the exact line to
+ * add with a Copy button, and "Scan anyway" in case the check is wrong.
+ * After the line is added, the main button ("Try again") starts the scan.
+ */
+function HostRefusedNote({
+  refusal,
+  starting,
+  onScanAnyway,
+}: {
+  refusal: HostRefusal;
+  starting: boolean;
+  onScanAnyway: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(refusal.fix);
+      setCopied(true);
+    } catch {
+      /* no clipboard (an insecure origin): the line is on screen to select */
+    }
+  }
+  return (
+    <div class="scan-start-error scan-host-refused" role="alert">
+      <p>{refusal.summary}</p>
+      <div class="scan-fix-line">
+        <code>{refusal.fix}</code>
+        <Button size="sm" onClick={() => void copy()} aria-label="Copy the line">
+          <Icon name={copied ? 'check' : 'copy'} size={12} />
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </Button>
+      </div>
+      <MutatorOnly>
+        <Button size="sm" variant="ghost" disabled={starting} onClick={onScanAnyway}>
+          Scan anyway
+        </Button>
+      </MutatorOnly>
+    </div>
   );
 }
 

@@ -173,6 +173,23 @@ export interface CreateScanBody {
   /** Null or omitted means no cap, exactly as the scanner has it. */
   budget_usd?: number | null;
   instruction?: string;
+  /** Start even though the app was found turning the scanner away
+   *  (`host_refused`, #1019) — the user's "Scan anyway". */
+  scan_anyway?: boolean;
+}
+
+/**
+ * The extra fields of a `host_refused` refusal (#1019): the app answers
+ * requests addressed to localhost but turns away the scanner's. `summary`
+ * is the sentence without the line to paste; `fix` is that line alone,
+ * for a Copy button. The refusal's `error` carries both, for clients that
+ * show only the sentence.
+ */
+export interface HostRefusal {
+  summary: string;
+  fix: string;
+  framework?: string;
+  settings_file?: string;
 }
 
 export const listScans = () => apiGet<{ scans: ScanSummary[] }>('/api/scans');
