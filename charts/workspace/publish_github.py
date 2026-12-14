@@ -75,8 +75,8 @@ class GitHub:
                     payload = json.loads(e.read().decode('utf-8', errors='replace'))
                     if isinstance(payload, dict):
                         msg = str(payload.get('message') or '')
-                except Exception:
-                    pass
+                except (OSError, ValueError):
+                    msg = ''
                 raise PublishError('merge_conflict',
                                    msg or 'GitHub refused to merge this PR (conflict, checks pending, or head moved).',
                                    409) from e
