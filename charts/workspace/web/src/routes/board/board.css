@@ -625,6 +625,16 @@
   color: var(--text-subtle);
 }
 .board-review-partial { color: var(--warn); }
+.board-review-delivery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-2);
+  margin: var(--size-3) 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+}
+.board-review-delivery-hint { color: var(--text-subtle); }
 .board-review-card-foot {
   display: flex;
   gap: var(--size-2);

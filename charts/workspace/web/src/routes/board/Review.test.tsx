@@ -204,6 +204,26 @@ describe('/board Review', () => {
     expect(screen.queryByText('Reject')).toBeNull();
   });
 
+  it('a card the run is still checking offers no decision yet (#1058)', () => {
+    seedReview([mkRecord({ delivery: 'checks' })]);
+    render(<ReviewPanel />);
+    expect(screen.getByRole('status')).toHaveTextContent('Running checks');
+    expect(screen.queryByText('Approve')).toBeNull();
+    expect(screen.queryByText('Reject')).toBeNull();
+    expect(screen.queryByText('Send back')).toBeNull();
+  });
+
+  it('says the PR is being opened, then offers the buttons once it is (#1058)', () => {
+    seedReview([mkRecord({ delivery: 'pr' })]);
+    const { rerender } = render(<ReviewPanel />);
+    expect(screen.getByRole('status')).toHaveTextContent('Opening PR');
+    seedReview([mkRecord({ delivery: null })]);
+    rerender(<ReviewPanel />);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByText('Approve')).toBeInTheDocument();
+    expect(screen.getByText('Reject')).toBeInTheDocument();
+  });
+
   it('a partial outcome says some writes failed rather than looking approved', () => {
     seedReview([mkRecord({ open: false, state: 'partial' })]);
     render(<ReviewPanel />);

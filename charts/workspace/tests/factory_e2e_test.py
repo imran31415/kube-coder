@@ -168,11 +168,11 @@ class FactoryE2ETest(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read().decode('utf-8'))
 
-    def _init_repo(self):
-        repo = os.path.join(self.tmp, 'calc-repo')
+    def _init_repo(self, name='calc-repo', *, buggy=True):
+        repo = os.path.join(self.tmp, name)
         os.makedirs(os.path.join(repo, '.kc'), exist_ok=True)
         with open(os.path.join(repo, 'calc.py'), 'w', encoding='utf-8') as f:
-            f.write('def add(a, b):\n    return a + b + 1\n')
+            f.write('def add(a, b):\n    return a + b%s\n' % (' + 1' if buggy else ''))
         with open(os.path.join(repo, 'test_calc.py'), 'w', encoding='utf-8') as f:
             f.write(
                 'import calc\n'
@@ -374,6 +374,178 @@ class FactoryE2ETest(unittest.TestCase):
             self.assertEqual(st_re, 201)
             self.assertEqual(len(rerun['items']), 0)
             self.assertEqual(rerun['skipped_already_processed'], 1)
+
+
+class FactoryEarlyDecisionTest(FactoryE2ETest):
+    """A Factory card cannot be decided before its checks and PR (#1058).
+
+    The review card used to open as soon as the agent reported. Approving then
+    posted the tracker comment before the checks ran; rejecting then was
+    ignored and the PR was opened anyway, putting the card back to pending.
+    """
+
+    test_full_software_factory_loop = None      # the parent's loop, not re-run
+
+    def _start(self, board_id, task_id, repo, deliver='pr'):
+        """Board + propose run with verify and PR delivery; the agent stages a
+        comment and reports `completed`. Returns `(run_id, fake_pub, feed)`."""
+        BCM.set('GH_STUB', 'stub-token', fmt='token')
+        connector, fill_err = btemplates.fill(
+            'github-issues', {'OWNER': 'acme', 'REPO': 'calc'},
+            board_id=board_id, display_name='acme/calc')
+        self.assertIsNone(fill_err)
+        connector['base_url'] = f'http://127.0.0.1:{self.vendor_port}'
+        connector['allow_internal'] = True
+        connector['credential_ref'] = '@board-creds/GH_STUB'
+        status, created = self._api('POST', '/api/boards', connector)
+        self.assertEqual(status, 201, created)
+
+        task_dir = os.path.join(CTM.TASKS_DIR, task_id)
+        os.makedirs(task_dir, exist_ok=True)
+        with open(os.path.join(task_dir, 'task.json'), 'w', encoding='utf-8') as f:
+            json.dump({'task_id': task_id, 'workdir': repo, 'status': 'running',
+                       'worktree': {'path': repo, 'branch': f'kc/b-{board_id}-5001',
+                                    'repo_root': repo}}, f)
+        fake_pub = mock.MagicMock()
+        fake_pub.publish_factory_pr.return_value = {
+            'number': 91, 'url': 'https://github.com/acme/calc/pull/91',
+            'repo': 'acme/calc', 'state': 'open', 'draft': False,
+            'head_sha': 'sha-pr-91',
+        }
+        feed = []
+        for patch in (
+                mock.patch.object(RM, '_spawn_driver', lambda *a, **k: None),
+                mock.patch.object(CTM, 'count_live_tasks', lambda: 0),
+                mock.patch.object(server.WorktreeManager, 'check_run_workdir',
+                                  classmethod(lambda cls, wd, **k: (wd, ''))),
+                mock.patch.object(server.WorktreeManager, 'clamp_run_items',
+                                  classmethod(lambda cls, bid, wd, items: (items, 0, ''))),
+                mock.patch.object(server.FeedManager, 'emit', classmethod(
+                    lambda cls, *a, **k: feed.append(k) or {'id': 'feed-1', **k})),
+                mock.patch.object(server, 'build_publisher', return_value=fake_pub),
+                mock.patch.object(CTM, 'task_status', return_value='waiting-for-input')):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        status, run = self._api('POST', f'/api/boards/{board_id}/runs', {
+            'mode': 'propose', 'workdir': repo, 'isolate': True,
+            'verify': True, 'deliver': deliver})
+        self.assertEqual(status, 201, run)
+        with mock.patch.object(CTM, 'create_task',
+                               return_value={'task_id': task_id, 'status': 'running'}):
+            RM._dispatch(run['id'])
+        st, _ = self._api('POST', f'/api/boards/{board_id}/items/5001/actions', {
+            'action': 'comment', 'params': {'body': 'Fixed add() in PR #91'}})
+        self.assertEqual(st, 202)
+        st, _ = self._api('POST', f'/api/boards/{board_id}/items/5001/disposition', {
+            'disposition': 'completed', 'reason': 'Fixed calculator bug'})
+        self.assertEqual(st, 200)
+        return run['id'], fake_pub, feed
+
+    def _card(self, board_id):
+        st, rev = self._api('GET', f'/api/boards/{board_id}/review')
+        self.assertEqual(st, 200, rev)
+        return rev['groups'][0]['items'][0]
+
+    def _waiting(self, feed):
+        return [k for k in feed if k.get('waiting')]
+
+    def test_decisions_are_refused_until_checks_and_pr_are_done(self):
+        board_id = 'calc-early'
+        repo = self._init_repo('calc-repo-early', buggy=False)
+        run_id, fake_pub, feed = self._start(board_id, 'factory-early-1', repo)
+        comments_before = len(self.vendor.comments)
+
+        # Reported, but the run has neither checked it nor opened its PR: the
+        # card says so and nobody has been told it is waiting on them.
+        card = self._card(board_id)
+        self.assertEqual(card['delivery'], 'checks')
+        self.assertTrue(card['open'])
+        self.assertEqual(self._waiting(feed), [])
+
+        st, err = self._api('POST', f'/api/boards/{board_id}/staged/5001/approve', {
+            'content_hash': card['content_hash'], 'approval_id': 'early-approve-1'})
+        self.assertEqual((st, err['code']), (409, 'still_checking'), err)
+        self.assertEqual(len(self.vendor.comments), comments_before)
+
+        st, err = self._api('POST', f'/api/boards/{board_id}/staged/5001/reject', {
+            'approval_id': 'early-reject-1'})
+        self.assertEqual((st, err['code']), (409, 'still_checking'), err)
+
+        st, err = self._api('POST', f'/api/boards/{board_id}/staged/5001/send-back', {
+            'approval_id': 'early-sendback-1', 'note': 'try again'})
+        self.assertEqual((st, err['code']), (409, 'still_checking'), err)
+
+        card = self._card(board_id)
+        self.assertEqual(card['state'], 'pending')
+
+        # The reap runs the checks (they pass) and opens the PR. Now the card
+        # can be decided, and the human is told.
+        RM._reap(run_id)
+        fake_pub.publish_factory_pr.assert_called_once()
+        self.assertEqual(RM.get(run_id)['items']['5001']['state'], 'done')
+        card = self._card(board_id)
+        self.assertIsNone(card['delivery'])
+        self.assertEqual(card['state'], 'pending')
+        self.assertEqual(card['pr']['number'], 91)
+        self.assertEqual(len(self._waiting(feed)), 1)
+
+        # Deciding after the PR is attached works as it always has.
+        st, out = self._api('POST', f'/api/boards/{board_id}/staged/5001/reject', {
+            'approval_id': 'late-reject-1', 'reason': 'not wanted'})
+        self.assertEqual(st, 200, out)
+        self.assertEqual(self._card(board_id)['state'], 'rejected')
+        self.assertEqual(len(self.vendor.comments), comments_before)
+
+    def test_checks_only_run_notifies_once_the_checks_pass(self):
+        board_id = 'calc-early-branch'
+        repo = self._init_repo('calc-repo-branch', buggy=False)
+        run_id, fake_pub, feed = self._start(
+            board_id, 'factory-early-3', repo, deliver='branch')
+        self.assertEqual(self._card(board_id)['delivery'], 'checks')
+        self.assertEqual(self._waiting(feed), [])
+
+        RM._reap(run_id)
+        fake_pub.publish_factory_pr.assert_not_called()
+        card = self._card(board_id)
+        self.assertIsNone(card['delivery'])
+        self.assertEqual(card['verification']['state'], 'passed')
+        self.assertEqual(len(self._waiting(feed)), 1)
+
+        st, out = self._api('POST', f'/api/boards/{board_id}/staged/5001/approve', {
+            'content_hash': card['content_hash'], 'approval_id': 'branch-approve-1'})
+        self.assertEqual(st, 200, out)
+
+    def test_a_rejection_that_got_through_stops_delivery(self):
+        """Safety net: if a rejection is on record before the reap, no checks
+        run, no PR is opened and the card does not come back."""
+        board_id = 'calc-early-net'
+        repo = self._init_repo('calc-repo-net', buggy=False)
+        run_id, fake_pub, feed = self._start(board_id, 'factory-early-2', repo)
+
+        def reject(rec):
+            server.boards.review.consume(
+                rec, 'net-reject-1', state='rejected', decided_by='test',
+                result={'ok': True, 'detail': 'rejected'})
+        server.BoardReviewManager._book(board_id).update('5001', reject)
+
+        with mock.patch.object(CTM, 'run_checks') as run_checks:
+            RM._reap(run_id)
+        run_checks.assert_not_called()
+        fake_pub.publish_factory_pr.assert_not_called()
+        self.assertEqual(RM.get(run_id)['items']['5001']['state'], 'done')
+        card = self._card(board_id)
+        self.assertEqual(card['state'], 'rejected')
+        self.assertIsNone(card['delivery'])
+        self.assertEqual(self._waiting(feed), [])
+
+        # And a PR attached to a declined record leaves the decision alone.
+        server.BoardReviewManager.attach_pr(
+            board_id, '5001', {'number': 92, 'url': 'https://x/pull/92',
+                               'repo': 'acme/calc', 'head_sha': 's'},
+            run_id=run_id, reopen_open=True)
+        self.assertEqual(self._card(board_id)['state'], 'rejected')
+        self.assertEqual(self._waiting(feed), [])
 
 
 if __name__ == '__main__':

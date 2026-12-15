@@ -274,6 +274,8 @@ export interface ReviewWorktree {
   } | null;
 }
 
+export type ReviewDelivery = 'agent' | 'checks' | 'pr';
+
 export interface StagedRecord {
   board_id: string;
   item_id: string;
@@ -292,6 +294,10 @@ export interface StagedRecord {
   verification?: VerificationSummary | null;
   /** Linked Pull Request opened by Factory delivery (#1031). */
   pr?: BoardPrInfo | null;
+  /** What the run still owes this item before it can be decided (#1058):
+   *  the agent's report, the project checks, or the PR. The server refuses
+   *  every decision until it is null. */
+  delivery?: ReviewDelivery | null;
   state: 'pending' | 'approved' | 'rejected' | 'sent_back' | 'partial';
   disposition: Disposition | null;
   reason: string;

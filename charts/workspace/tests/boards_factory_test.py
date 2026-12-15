@@ -141,6 +141,56 @@ class FactoryPureTests(unittest.TestCase):
         self.assertEqual(m['in_flight'], 3)
 
 
+class OwedDeliveryTests(unittest.TestCase):
+    """`factory.owed_delivery` — what a run still owes an item before its
+    review card can be decided (#1058)."""
+
+    RUN = {'status': 'running', 'verify': True, 'workdir': '/repo',
+           'isolate': True, 'deliver': 'pr'}
+
+    def owed(self, run_over=None, **row):
+        run = dict(self.RUN, **(run_over or {}))
+        return factory.owed_delivery(run, dict({'state': 'working'}, **row))
+
+    def test_stages_in_order(self):
+        self.assertEqual(self.owed(), 'agent')
+        self.assertEqual(self.owed(disposition='completed'), 'checks')
+        passed = {'state': 'passed'}
+        self.assertEqual(self.owed(disposition='completed', verification=passed), 'pr')
+        self.assertIsNone(self.owed(disposition='completed', verification=passed,
+                                    pr={'number': 1}))
+
+    def test_check_retry_still_owes_checks(self):
+        # The agent is fixing a failed check: its disposition was parked.
+        self.assertEqual(self.owed(awaiting_check_retry=True,
+                                   pre_verify_disposition='needs_review',
+                                   verification={'state': 'failed'}), 'checks')
+
+    def test_exhausted_checks_owe_nothing(self):
+        self.assertIsNone(self.owed(disposition='completed',
+                                    verification={'state': 'failed'}))
+
+    def test_dispositions_without_delivery_are_decidable_at_once(self):
+        for disp in ('blocked', 'needs_rescoping', 'rejected', 'failed'):
+            self.assertIsNone(self.owed(disposition=disp), disp)
+
+    def test_no_checks_or_pr_owes_nothing(self):
+        self.assertIsNone(self.owed({'verify': False, 'deliver': 'branch'},
+                                    disposition='completed'))
+        self.assertIsNone(self.owed({'workdir': ''}, disposition='completed'))
+
+    def test_verify_only_and_pr_only(self):
+        self.assertIsNone(self.owed({'deliver': 'branch'}, disposition='completed',
+                                    verification={'state': 'none'}))
+        self.assertEqual(self.owed({'verify': False}, disposition='completed'), 'pr')
+
+    def test_a_stopped_run_or_released_item_owes_nothing(self):
+        self.assertIsNone(self.owed({'status': 'stopped'}, disposition='completed'))
+        self.assertIsNone(self.owed(disposition='completed', state='done'))
+        self.assertIsNone(factory.owed_delivery(None, {'state': 'working'}))
+        self.assertIsNone(factory.owed_delivery(self.RUN, None))
+
+
 class VerificationGateIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix='kc-factory-')

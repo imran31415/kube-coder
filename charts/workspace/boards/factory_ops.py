@@ -65,8 +65,11 @@ def reap_quiescent(srv, run_id, run, row, leases, processed, status):
         if verification is not None:
             row['verification'] = verification
 
+    pr_notified = False
     if b_factory.will_deliver_pr(run) and delivers:
         pr_ok, pr_err = deliver_pr(srv, run_id, run, row)
+        # A propose-mode PR reopens the card, and `attach_pr` notifies then.
+        pr_notified = pr_ok and run.get('mode') == 'propose'
         if not pr_ok:
             if run.get('mode') == 'autonomous':
                 RM._settle(run_id, row, leases, processed, 'failed', pr_err)
@@ -77,11 +80,10 @@ def reap_quiescent(srv, run_id, run, row, leases, processed, status):
             return
 
     RM._settle(run_id, row, leases, processed, 'done', '')
-    if delivers and (b_factory.will_verify(run)
-                     or b_factory.will_deliver_pr(run)):
+    if delivers and not pr_notified and (b_factory.will_verify(run)
+                                         or b_factory.will_deliver_pr(run)):
         # The report did not notify, because the card could not be decided
-        # yet (#1058). Now it can. A propose-mode PR already notified from
-        # `attach_pr`; the Feed coalesces the repeat on the item's key.
+        # yet (#1058). Now it can.
         notify_ready(srv, run.get('board_id') or '', row['id'])
 
 
@@ -143,6 +145,9 @@ def notify_ready(srv, board_id, item_id):
         return
     cfg = srv.BoardsManager.get(board_id) or {'id': board_id}
     srv.BoardReviewManager._notify_if_waiting(cfg, rec)
+    # The open card swaps its "Running checks" line for the buttons.
+    srv.EventBroker.publish('boards.review', {
+        'op': 'ready', 'board_id': board_id, 'item': str(item_id)})
 
 
 def verify_item(srv, run_id, run, row):
