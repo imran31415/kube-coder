@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { createTask, selectTask } from '../../store/tasks';
 import { listAssistants, listWorkdirs, renameTask, type AssistantOption, type WorkdirOption } from '../../api/tasks';
+import { installHarness, listHarnesses, type HarnessStatus } from '../../api/harnesses';
+import { HARNESS_PREFIX } from '../../components/AssistantPicker';
 import { Button } from '../../components/primitives/Button';
 import { Input } from '../../components/primitives/Input';
 import { Icon } from '../../components/Icon';
@@ -42,6 +44,8 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
   const [assistant, setAssistant] = useState('');
   const [dirs, setDirs] = useState<WorkdirOption[]>([]);
   const [assistants, setAssistants] = useState<AssistantOption[]>([]);
+  const [harnesses, setHarnesses] = useState<HarnessStatus[]>([]);
+  const [installingHarness, setInstallingHarness] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isolate, setIsolate] = useState(false);
@@ -60,7 +64,62 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
       const def = list.find((a) => a.default) ?? list[0];
       if (def) setAssistant(def.id);
     }).catch(() => setAssistants([]));
+    listHarnesses().then(setHarnesses).catch(() => setHarnesses([]));
   }, []);
+
+  const installableHarnesses = harnesses.filter(
+    (h) => h.state === 'available' || h.state === 'installing' || h.installing,
+  );
+  const selectedHarnessId = assistant.startsWith(HARNESS_PREFIX)
+    ? assistant.slice(HARNESS_PREFIX.length)
+    : null;
+  const selectedHarness = selectedHarnessId
+    ? installableHarnesses.find((h) => h.id === selectedHarnessId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (!harnesses.some((h) => h.installing || h.state === 'installing')) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const next = await listHarnesses();
+        setHarnesses(next);
+        if (selectedHarnessId) {
+          const cur = next.find((h) => h.id === selectedHarnessId);
+          if (cur && !cur.installing && cur.state !== 'installing' && cur.state !== 'available') {
+            const refreshed = await listAssistants();
+            setAssistants(refreshed);
+            const firstAssistant = cur.assistants[0];
+            if (firstAssistant && refreshed.some((a) => a.id === firstAssistant)) {
+              setAssistant(firstAssistant);
+            }
+          }
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [harnesses, selectedHarnessId]);
+
+  async function onInstallSelectedHarness(hid: string) {
+    setInstallingHarness(true);
+    setError(null);
+    try {
+      const res = await installHarness(hid);
+      setHarnesses((prev) =>
+        prev.map((h) =>
+          h.id === hid
+            ? { ...h, ...(res.harness || {}), state: 'installing', installing: true, error: null }
+            : h,
+        ),
+      );
+      pushToast(`Installing ${hid}…`, { kind: 'info' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Could not install ${hid}`);
+    } finally {
+      setInstallingHarness(false);
+    }
+  }
 
   async function onSubmit(e: Event) {
     e.preventDefault();
@@ -139,7 +198,7 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
   // The currently-selected assistant (for the free/training-disclosure note),
   // and the label to show as the default before the list resolves. Falls back
   // to 'claude' only when the server list hasn't loaded yet.
-  const selectedAssistant = assistants.find((a) => a.id === assistant);
+  const selectedAssistant = selectedHarness ? undefined : assistants.find((a) => a.id === assistant);
   const defaultAssistantLabel =
     (assistants.find((a) => a.default) ?? assistants[0])?.label ?? 'claude';
   // An agent that is installed but has no provider key (#702) stays in the
@@ -149,7 +208,7 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
   // mount, so saving the key in Settings makes it startable next time the
   // dialog opens, with no redeploy.
   const missingKey = missingKeyMessage(selectedAssistant);
-  const notReady = !isAssistantReady(selectedAssistant);
+  const notReady = Boolean(selectedHarness) || !isAssistantReady(selectedAssistant);
 
   return (
     <form class="ntf" onSubmit={onSubmit}>
@@ -220,7 +279,37 @@ export function NewTaskForm({ onClose }: { onClose: () => void }) {
                 {assistantMarker(a)}
               </option>
             ))}
+            {installableHarnesses.length > 0 && (
+              <optgroup label="Available to install">
+                {installableHarnesses.map((h) => (
+                  <option key={h.id} value={`${HARNESS_PREFIX}${h.id}`}>
+                    {h.title}
+                    {h.installing || h.state === 'installing'
+                      ? ' · installing…'
+                      : ' · install on demand'}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
+          {selectedHarness && (
+            <span class="ntf-hint" role="status">
+              {selectedHarness.installing || selectedHarness.state === 'installing'
+                ? `Installing ${selectedHarness.title} ${selectedHarness.pinned_version}…${selectedHarness.log ? ` (${selectedHarness.log})` : ''}`
+                : `${selectedHarness.title} (${selectedHarness.pinned_version}) is not installed yet.`}{' '}
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={installingHarness || Boolean(selectedHarness.installing || selectedHarness.state === 'installing')}
+                onClick={() => void onInstallSelectedHarness(selectedHarness.id)}
+              >
+                {selectedHarness.installing || selectedHarness.state === 'installing'
+                  ? 'Installing…'
+                  : `Install ${selectedHarness.title}`}
+              </Button>
+            </span>
+          )}
           {missingKey && (
             <span class="ntf-hint ntf-needs-key" role="alert">
               {missingKey}{' '}

@@ -16,6 +16,11 @@ vi.mock('../../api/tasks', () => ({
   renameTask: vi.fn(async () => ({})),
 }));
 
+vi.mock('../../api/harnesses', () => ({
+  listHarnesses: vi.fn(async () => []),
+  installHarness: vi.fn(),
+}));
+
 const createTaskMock = vi.mocked(createTask);
 const renameTaskMock = vi.mocked(renameTask);
 const listWorkdirsMock = vi.mocked(listWorkdirs);

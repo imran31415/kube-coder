@@ -8,6 +8,7 @@ import { Icon, type IconName } from '../../components/Icon';
 import { GitSection } from './GitSection';
 import { ProviderKeysSection } from './ProviderKeysSection';
 import { DefaultAgentSection } from './DefaultAgentSection';
+import { HarnessesSection } from './HarnessesSection';
 import { McpServersSection } from './McpServersSection';
 import { MessagingSection } from './MessagingSection';
 import { BrowserSection } from './BrowserSection';
@@ -48,7 +49,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     slug: 'providers',
     title: 'Providers',
-    blurb: 'AI provider keys, subscriptions, and MCP servers.',
+    blurb: 'Agent harnesses, AI provider keys, subscriptions, and MCP servers.',
     icon: 'apps',
   },
   {
@@ -70,6 +71,7 @@ const HASH_GROUP: Record<string, string> = {
   mobile: 'account',
   github: 'account',
   providers: 'providers',
+  harnesses: 'providers',
   mcp: 'providers',
   messaging: 'integrations',
   updates: 'workspace',
@@ -253,6 +255,7 @@ function GroupSections({ slug }: { slug: string }) {
       return (
         <>
           <Anchor id="default-agent"><DefaultAgentSection /></Anchor>
+          <Anchor id="harnesses"><HarnessesSection /></Anchor>
           <Anchor id="providers"><ProviderKeysSection /></Anchor>
           <Anchor id="mcp"><McpServersSection /></Anchor>
         </>

@@ -1,11 +1,16 @@
 import type { HypervisorAssistant } from '../api/hypervisor';
+import type { HarnessStatus } from '../api/harnesses';
 import { routeHref } from '../store/router';
+import { Button } from './primitives/Button';
 import {
   assistantMarker,
   missingKeyMessage,
   PROVIDER_KEYS_PATH,
 } from '../util/assistantReady';
 import './AssistantPicker.css';
+
+export const HARNESS_PREFIX = 'harness:';
+export const HARNESSES_SETTINGS_PATH = '/settings/providers#harnesses';
 
 /**
  * The shared assistant / model / effort picker.
@@ -45,6 +50,12 @@ export interface AssistantPickerProps {
   showAssistant?: boolean;
   /** Unique per instance so two pickers on one page don't share label ids. */
   idPrefix?: string;
+  /** Optional catalog of manifest harnesses (#1039). Uninstalled entries
+   *  (`available` / `installing`) appear under "Available to install" with an
+   *  inline Install button so pickers distinguish installed vs installable. */
+  harnesses?: HarnessStatus[];
+  /** Trigger on-demand installation of a manifest harness id. */
+  onInstallHarness?: (id: string) => void | Promise<void>;
 }
 
 /** Sentence-case label for a canonical effort level. `xhigh` reads as "X-High"
@@ -116,8 +127,19 @@ export function AssistantPicker({
   disabled,
   showAssistant = true,
   idPrefix = 'ap',
+  harnesses = [],
+  onInstallHarness,
 }: AssistantPickerProps) {
-  const current = assistants.find((a) => a.id === assistant);
+  const installable = harnesses.filter(
+    (h) => h.state === 'available' || h.state === 'installing' || h.installing,
+  );
+  const selectedHarnessId = assistant.startsWith(HARNESS_PREFIX)
+    ? assistant.slice(HARNESS_PREFIX.length)
+    : null;
+  const selectedHarness = selectedHarnessId
+    ? installable.find((h) => h.id === selectedHarnessId) ?? null
+    : null;
+  const current = selectedHarness ? undefined : assistants.find((a) => a.id === assistant);
   const models = current?.models ?? [];
   const efforts = current?.efforts ?? [];
   // Non-null when the picked agent is installed but has no provider key (#702).
@@ -140,7 +162,7 @@ export function AssistantPicker({
                 the first option — a project can name a provider this workspace
                 no longer has a key for, and hiding that would make the picker
                 lie about what is stored. */}
-            {assistant && !assistants.some((a) => a.id === assistant) && (
+            {assistant && !selectedHarness && !assistants.some((a) => a.id === assistant) && (
               <option value={assistant}>{assistant} (unavailable)</option>
             )}
             {assistants.map((a) => (
@@ -150,8 +172,46 @@ export function AssistantPicker({
                 {assistantMarker(a)}
               </option>
             ))}
+            {installable.length > 0 && (
+              <optgroup label="Available to install">
+                {installable.map((h) => (
+                  <option key={h.id} value={`${HARNESS_PREFIX}${h.id}`}>
+                    {h.title}
+                    {h.installing || h.state === 'installing'
+                      ? ' · installing…'
+                      : ' · install on demand'}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
+      )}
+
+      {selectedHarness && (
+        <div class="ap-note" role="status">
+          <span>
+            {selectedHarness.installing || selectedHarness.state === 'installing'
+              ? `Installing ${selectedHarness.title} ${selectedHarness.pinned_version}…${selectedHarness.log ? ` (${selectedHarness.log})` : ''}`
+              : `${selectedHarness.title} (${selectedHarness.pinned_version}) is not installed on this workspace yet.`}
+          </span>{' '}
+          {onInstallHarness ? (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={Boolean(selectedHarness.installing || selectedHarness.state === 'installing')}
+              onClick={() => void onInstallHarness(selectedHarness.id)}
+            >
+              {selectedHarness.installing || selectedHarness.state === 'installing'
+                ? 'Installing…'
+                : `Install ${selectedHarness.title}`}
+            </Button>
+          ) : (
+            <a href={routeHref(HARNESSES_SETTINGS_PATH)} target="_blank" rel="noopener noreferrer">
+              Install in Settings
+            </a>
+          )}
+        </div>
       )}
 
       {needsKey && (

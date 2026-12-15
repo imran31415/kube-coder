@@ -8,6 +8,7 @@ import { GitIdentityCard } from '../components/GitIdentityCard';
 import { McpServersCard } from '../components/McpServersCard';
 import { NotificationsCard } from '../components/NotificationsCard';
 import { ProviderKeysCard } from '../components/ProviderKeysCard';
+import { HarnessesCard } from '../components/HarnessesCard';
 import { MessagingCard } from '../components/MessagingCard';
 import { UpdatesCard } from '../components/UpdatesCard';
 import { mockSleep } from '../mock/mockData';
@@ -148,6 +149,8 @@ export default function SettingsScreen() {
         {/* Read-only on the public demo. In demo mode every card is live
             against the mock backend, so a reviewer can use each of them. */}
         <ProviderKeysCard readOnly={isDemo} />
+
+        <HarnessesCard readOnly={isDemo} />
 
         <McpServersCard readOnly={isDemo} />
 

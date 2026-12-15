@@ -58,6 +58,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -582,6 +583,113 @@ def status(manifest=None, root=None, path=None):
             'image_provided': image, 'state': state,
         })
     return out
+
+
+# ───────────────────────── async job manager (#1039) ─────────────────────────
+
+class HarnessManager:
+    """In-process async installer for dashboard/mobile Settings (#1039 slice 2).
+
+    Installing an npm harness (especially `dsh` with its side-by-side Node
+    runtime) can outlast the HTTP server's 60s request timeout, so POST
+    `/api/harnesses/<id>/install` starts a background thread and returns 202.
+    GET `/api/harnesses` merges live job state (`installing`, `log`, `error`)
+    onto `status()` so clients poll cleanly until completion.
+    """
+
+    _lock = threading.Lock()
+    # hid -> {'installing': bool, 'log': str, 'error': Optional[str], 'updated_at': float}
+    _jobs = {}
+
+    @classmethod
+    def reset(cls):
+        """Clear in-memory job state (for tests)."""
+        with cls._lock:
+            cls._jobs.clear()
+
+    @classmethod
+    def _merge(cls, row):
+        with cls._lock:
+            job = dict(cls._jobs.get(row['id']) or {})
+        installing = bool(job.get('installing'))
+        merged = dict(row)
+        if installing:
+            merged['state'] = 'installing'
+        merged['installing'] = installing
+        merged['log'] = job.get('log') or ''
+        merged['error'] = job.get('error')
+        return merged
+
+    @classmethod
+    def list_status(cls, manifest=None, root=None, path=None):
+        rows = status(manifest=manifest, root=root, path=path)
+        return [cls._merge(r) for r in rows]
+
+    @classmethod
+    def start_install(cls, hid, manifest=None, root=None, path=None, installer=None):
+        """Kick off an async install for `hid`.
+
+        Returns `(ok, payload, http_status)`. Idempotent while an install for
+        `hid` is already running.
+        """
+        m = manifest or load_manifest()
+        if hid not in m.get('harnesses', {}):
+            return False, f'unknown harness {hid!r}', 404
+        resolved_root = root or root_dir()
+        ensure_on_path(root=resolved_root)
+        run_install = installer or install
+
+        with cls._lock:
+            existing = cls._jobs.get(hid)
+            already = bool(existing and existing.get('installing'))
+            if not already:
+                cls._jobs[hid] = {
+                    'installing': True,
+                    'log': f'Starting install of {hid}…',
+                    'error': None,
+                    'updated_at': time.time(),
+                }
+
+        if not already:
+            def _on_log(msg):
+                with cls._lock:
+                    cur = cls._jobs.get(hid)
+                    if cur is not None:
+                        cur['log'] = str(msg)
+                        cur['updated_at'] = time.time()
+
+            def _worker():
+                try:
+                    res = run_install(hid, manifest=m, root=resolved_root, log=_on_log)
+                    ensure_on_path(root=resolved_root)
+                    ver = res.get('version') if isinstance(res, dict) else ''
+                    changed = res.get('changed', True) if isinstance(res, dict) else True
+                    summary = (
+                        f'Installed {hid} {ver}'.strip()
+                        if changed else f'{hid} {ver} already installed'.strip()
+                    )
+                    with cls._lock:
+                        cls._jobs[hid] = {
+                            'installing': False,
+                            'log': summary,
+                            'error': None,
+                            'updated_at': time.time(),
+                        }
+                except Exception as exc:
+                    with cls._lock:
+                        cls._jobs[hid] = {
+                            'installing': False,
+                            'log': '',
+                            'error': str(exc) or exc.__class__.__name__,
+                            'updated_at': time.time(),
+                        }
+
+            t = threading.Thread(target=_worker, name=f'harness-install-{hid}', daemon=True)
+            t.start()
+
+        rows = cls.list_status(manifest=m, root=resolved_root, path=path)
+        row = next((r for r in rows if r['id'] == hid), None)
+        return True, {'ok': True, 'harness': row}, 202
 
 
 # ───────────────────────── CLI ─────────────────────────

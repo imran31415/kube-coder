@@ -240,6 +240,17 @@ export async function refreshWorkspaceTasks(): Promise<void> {
   }
 }
 
+/** Re-fetch `/api/hypervisor/config` (e.g. after installing a harness on demand,
+ *  #1039) so every Chat / CTO assistant picker picks up newly available CLIs
+ *  without a full page reload. */
+export async function refreshHypervisorConfig(): Promise<void> {
+  try {
+    config.value = await getHypervisorConfig();
+  } catch {
+    /* keep last-good config */
+  }
+}
+
 let pollTimer: number | null = null;
 
 export async function initHypervisor(): Promise<void> {
