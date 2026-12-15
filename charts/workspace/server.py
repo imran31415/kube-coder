@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from observability_logging import legacy_log
-from observability_http import ObservedHTTP
+from observability_http import BacklogThreadingHTTPServer as WorkspaceHTTPServer, ObservedHTTP
 from observability_metrics import ProcessCounters, REGISTRY
 from observability_logging import problem
 import app_probe
@@ -11753,9 +11753,9 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                     self.wfile.write(chunk)
                     try:
                         self.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
+                    except (BrokenPipeError, ConnectionResetError, TimeoutError):
                         break
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
                 pass
         try:
             conn.close()
@@ -12695,5 +12695,5 @@ if __name__ == "__main__":
             raise SystemExit('KC_METRICS_PORT must not be the dashboard/API port 6080')
         metrics_listener.start(PrometheusMetricsCollector.scrape, metrics_port)
 
-    with http.server.ThreadingHTTPServer(("", 6080), BrowserHandler) as httpd:
+    with WorkspaceHTTPServer(("", 6080), BrowserHandler) as httpd:
         httpd.serve_forever()

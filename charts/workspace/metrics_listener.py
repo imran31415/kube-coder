@@ -23,6 +23,7 @@ import secrets
 import sys
 import threading
 
+from observability_http import BacklogThreadingHTTPServer, DEFAULT_REQUEST_TIMEOUT
 from observability_logging import event, problem
 
 PATH = '/metrics/prometheus'
@@ -65,6 +66,7 @@ def handler_for(render):
     class MetricsScrapeHandler(http.server.BaseHTTPRequestHandler):
         server_version = 'kube-coder-metrics'
         sys_version = ''
+        timeout = DEFAULT_REQUEST_TIMEOUT
 
         def _send(self, status, body, content_type='text/plain; charset=utf-8', extra=()):
             body = body.encode('utf-8') if isinstance(body, str) else body
@@ -111,7 +113,7 @@ def handler_for(render):
 
 def start(render, port, host=''):
     """Serve on a daemon thread; returns the server so tests can stop it."""
-    httpd = http.server.ThreadingHTTPServer((host, port), handler_for(render))
+    httpd = BacklogThreadingHTTPServer((host, port), handler_for(render))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, name='metrics-listener', daemon=True).start()
     event('workspace', 'metrics_listener_started', port=httpd.server_address[1])

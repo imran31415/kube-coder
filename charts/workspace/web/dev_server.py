@@ -133,7 +133,7 @@ print(f'[dev_server] cwd={os.getcwd()}')
 print(f'[dev_server] listening on http://{BIND}:{PORT}')
 print(f'[dev_server] dashboard SPA: http://127.0.0.1:{PORT}/')
 
-httpd = http.server.ThreadingHTTPServer((BIND, PORT), server.BrowserHandler)
+httpd = server.WorkspaceHTTPServer((BIND, PORT), server.BrowserHandler)
 try:
     httpd.serve_forever()
 except KeyboardInterrupt:

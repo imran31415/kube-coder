@@ -27,6 +27,23 @@ SIGNUP_LIST_ROUTE = re.compile(r'^/api/allowlist/(waitlist|blocked)/[0-9]+(/admi
 #: paths, ids or probes arrive.
 OTHER_ROUTE = 'other'
 
+#: Listen backlog for ThreadingHTTPServer listeners (#1050). Python's
+#: socketserver.TCPServer defaults to 5, which overflows under small bursts
+#: and triggers 1-30 s kernel SYN/ACK retransmit stalls. The kernel clamps
+#: this to net.core.somaxconn (4096 on modern Linux).
+DEFAULT_REQUEST_QUEUE_SIZE = 128
+
+#: Per-socket read/write inactivity timeout on request handlers (#1050),
+#: applied by StreamRequestHandler.setup(). Drops silent or half-open clients
+#: instead of pinning a ThreadingHTTPServer worker forever. WebSocket tunnels
+#: clear this once upgraded; SSE and chunked uploads stay active per frame.
+DEFAULT_REQUEST_TIMEOUT = 60
+
+
+class BacklogThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    """ThreadingHTTPServer with a 128-slot listen backlog (#1050)."""
+    request_queue_size = DEFAULT_REQUEST_QUEUE_SIZE
+
 
 def route_identity(path):
     path = urlsplit(path).path
@@ -77,6 +94,7 @@ def remaining_timeout(default):
 
 class ObservedHTTP:
     telemetry_service = 'workspace'
+    timeout = DEFAULT_REQUEST_TIMEOUT
 
     def handle_one_request(self):
         self._obs_status = None
@@ -185,6 +203,7 @@ class ObservedHTTP:
 
 class MetricsHandler(http.server.BaseHTTPRequestHandler):
     """Separate listener: never shares the proxy-trusting admin handler."""
+    timeout = DEFAULT_REQUEST_TIMEOUT
     def do_GET(self):
         if self.path != '/metrics':
             self.send_error(404)
