@@ -99,11 +99,11 @@ class ShippedManifestTest(unittest.TestCase):
                 if e['strategy'] == 'tarball':
                     self.assertEqual(set(e['artifacts']), {'amd64', 'arm64'}, eid)
 
-    def test_dsh_runs_on_node22_with_the_image_overrides(self):
+    def test_dsh_runs_on_node24_with_the_image_overrides(self):
         dsh = self.m['harnesses']['dsh']
-        self.assertEqual(dsh['runtime'], 'node22')
-        self.assertEqual(self.m['runtimes']['node22']['min_major'], 22)
-        self.assertEqual(set(dsh['overrides']), {'undici', 'fflate', '@modelcontextprotocol/client'})
+        self.assertEqual(dsh['runtime'], 'node24')
+        self.assertEqual(self.m['runtimes']['node24']['min_major'], 24)
+        self.assertEqual(set(dsh['overrides']), {'fflate', '@modelcontextprotocol/client'})
 
     def test_versions_mirror_the_dockerfile_while_it_still_bakes_them(self):
         # Until #1038's core/full split drops the baked CLIs, two pins exist for

@@ -1128,11 +1128,10 @@ class CodexAdapter(_StructuredCliAdapter):
         if not resume:
             opts += ['-C', ctx.get('workdir') or WORKSPACE_HOME]
         # A per-thread model (#308) wins over the pod default (KC_CODEX_MODEL);
-        # read fresh each turn so a mid-session switch takes effect. Codex has no
-        # in-chat model list by default (its ids move fast) — this only fires
-        # when an operator populates KC_CODEX_MODELS.
+        # read fresh each turn so a mid-session switch takes effect. `default`
+        # is the "let codex pick its own default" sentinel, so omit `--model`.
         model = (ctx.get('model') or os.environ.get('KC_CODEX_MODEL', '')).strip()
-        if model:
+        if model and model != 'default':
             opts += ['--model', model]
         # Reasoning effort (#362): codex takes it as a `-c` config override. The
         # value is a fixed enum (low/medium/high/xhigh — `max` clamps to xhigh),

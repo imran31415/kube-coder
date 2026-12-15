@@ -115,6 +115,9 @@ _OPENCODE_ZEN_FREE_MODELS = runtimes.OPENCODE_ZEN_FREE_MODELS
 _OPENCODE_ZEN_DEFAULT_MODEL = runtimes.OPENCODE_ZEN_DEFAULT_MODEL
 _DSH_MODELS = runtimes.DSH_MODELS
 _DSH_DEFAULT_MODEL = runtimes.DSH_DEFAULT_MODEL
+_CODEX_MODELS = runtimes.CODEX_MODELS
+_OPENROUTER_MODELS = runtimes.OPENROUTER_MODELS
+_OPENROUTER_DEFAULT_MODEL = runtimes.OPENROUTER_DEFAULT_MODEL
 
 
 # Defensive cap on the (unused) hook response body we read, so a hostile
@@ -668,29 +671,23 @@ class ClaudeTaskManager:
         if runtimes.is_enabled('librefang') and shutil.which('librefang'):
             out.append(dict(ClaudeTaskManager.ASSISTANTS['librefang']))
         has_opencode = shutil.which('opencode') is not None
-        if keys.get('OPENROUTER_API_KEY') and has_opencode:
-            out.append(dict(
-                ClaudeTaskManager.ASSISTANTS['opencode-openrouter'],
-                model=os.environ.get('KC_OPENROUTER_MODEL', 'anthropic/claude-sonnet-4'),
+        # All three OpenCode-backed providers follow the same #702 rule: listed
+        # whenever the `opencode` binary is installed, and marked `ready=False`
+        # with `needs` until their API key is saved in Settings or pod env, so
+        # no provider silently disappears from the picker.
+        if has_opencode:
+            out.append(_entry(
+                'opencode-openrouter', 'OPENROUTER_API_KEY',
+                model=os.environ.get('KC_OPENROUTER_MODEL', _OPENROUTER_DEFAULT_MODEL),
             ))
-        # DeepSeek via OpenCode — same #702 treatment as the harness above, and
-        # for the same reported reason (both DeepSeek entries disappeared
-        # together): listed whenever `opencode` is installed, not-ready until
-        # the key is set. It used to be listed on the key alone as well, but a
-        # key cannot launch an `opencode` the core image (#1038) doesn't have.
         if has_opencode:
             out.append(_entry(
                 'opencode-deepseek', 'DEEPSEEK_API_KEY',
                 model=os.environ.get('KC_DEEPSEEK_MODEL', 'deepseek-chat'),
             ))
-        # OpenCode Zen (issue #395) — OpenCode's hosted gateway of free coding
-        # models. Unlike OpenRouter/DeepSeek it is NOT a first-class
-        # auto-discovered provider: start.sh writes an explicit opencode.json
-        # provider stanza when OPENCODE_API_KEY is set (a per-user or a shared
-        # platform key), which is the same signal we gate the dropdown on here.
-        if keys.get('OPENCODE_API_KEY') and has_opencode:
-            out.append(dict(
-                ClaudeTaskManager.ASSISTANTS['opencode-zen'],
+        if has_opencode:
+            out.append(_entry(
+                'opencode-zen', 'OPENCODE_API_KEY',
                 model=os.environ.get('KC_OPENCODE_ZEN_MODEL', _OPENCODE_ZEN_DEFAULT_MODEL),
             ))
         if os.environ.get('KC_FALLBACK_BASE_URL'):
@@ -758,15 +755,13 @@ class ClaudeTaskManager:
     # honour ctx['model'] too but ship no default list — their ids move fast, so
     # they only get a switcher when the operator sets the env var.
     #
-    # Fable 5 (#361) rides as the full model id — Claude Code has no short
-    # alias for it — and sits last so it can never become the fallback default
-    # (resolve_model falls back to the first entry): it's priced above Opus
-    # tier ($10/$50 per MTok) and behaves differently at the API (always-on
-    # thinking, safety-classifier refusals, 30-day data-retention requirement),
-    # so it must stay an explicit per-thread opt-in. Those API differences are
-    # handled inside the Claude Code CLI itself; this layer only passes
-    # `--model claude-fable-5` through.
-    _CLAUDE_MODELS = ('default', 'opus', 'sonnet', 'haiku', 'claude-fable-5')
+    # Fable 5.2 (#361) rides as the full model id and sits last so it can never
+    # become the fallback default (resolve_model falls back to the first entry):
+    # it's priced above Opus tier and behaves differently at the API (always-on
+    # adaptive thinking), so it must stay an explicit per-thread opt-in. Those
+    # API differences are handled inside the Claude Code CLI itself; this layer
+    # only passes `--model claude-fable-5-2` through.
+    _CLAUDE_MODELS = ('default', 'opus', 'sonnet', 'haiku', 'claude-fable-5-2')
 
     # assistant id → env var that (when set) fully replaces its model list.
     _MODEL_LIST_ENV = {
@@ -787,16 +782,23 @@ class ClaudeTaskManager:
         if assistant_id == 'claude':
             return list(ClaudeTaskManager._CLAUDE_MODELS)
         if assistant_id == 'opencode-openrouter':
-            # First = the workspace's configured default (unchanged behaviour);
-            # then the free DeepSeek chat model so it's one tap away. These are
-            # OpenRouter model ids; the opencode adapter prepends `openrouter/`.
-            default = os.environ.get('KC_OPENROUTER_MODEL', 'anthropic/claude-sonnet-4')
-            return _dedup_keep_order(
-                [default, 'deepseek/deepseek-chat-v3-0324:free'])
+            # First = the workspace's configured default; then current flagship
+            # Anthropic, DeepSeek, OpenAI, and free OpenRouter coding models.
+            # The opencode adapter prepends `openrouter/`.
+            default = os.environ.get('KC_OPENROUTER_MODEL', _OPENROUTER_DEFAULT_MODEL)
+            return _dedup_keep_order([default, *_OPENROUTER_MODELS])
         if assistant_id == 'opencode-deepseek':
-            # Native DeepSeek API ids; the opencode adapter prepends `deepseek/`.
+            # Native DeepSeek API ids (`deepseek-flash` maps to DeepSeek-V4.1-Flash);
+            # the opencode adapter prepends `deepseek/`.
             default = os.environ.get('KC_DEEPSEEK_MODEL', 'deepseek-chat')
-            return _dedup_keep_order([default, 'deepseek-chat', 'deepseek-reasoner'])
+            return _dedup_keep_order(
+                [default, 'deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'])
+        if assistant_id == 'codex':
+            # Codex GPT-6 lineup with `default` sentinel first so the CLI picks
+            # its own account default unless the user or KC_CODEX_MODEL chooses.
+            pinned = (os.environ.get('KC_CODEX_MODEL') or '').strip()
+            return _dedup_keep_order(
+                ([pinned] if pinned else []) + list(_CODEX_MODELS))
         if assistant_id == 'opencode-zen':
             # Zen's free model ids; the opencode adapter prepends `opencode-zen/`.
             # Configured default first (unchanged behaviour), then the rest of

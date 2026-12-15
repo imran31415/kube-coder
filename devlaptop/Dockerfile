@@ -5,7 +5,7 @@
 #   dashboard-builder  builds the dashboard SPA (charts/workspace/web/) with
 #                      Vite. Its ~200MB of dev deps never reach an image.
 #   node-dist,         digest-pinned official Node images the runtime copies
-#   node22-dist        its Node 20 (and dsh's side-by-side Node 22) from.
+#   node24-dist        its Node 20 (and dsh's side-by-side Node 24) from.
 #   app-src            the workspace's own files (dashboard dist + the Python
 #                      backend), gathered once and copied into both targets.
 #   core-base          the lean workspace: Ubuntu, Node 20, Python, git/gh,
@@ -60,17 +60,14 @@ RUN yarn build
 FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS node-dist
 
 # DeepSeek Harness (`dsh`, issue #639) needs a NEWER Node than the rest of the
-# workspace: its plugin tree imports `node:zlib`'s `createZstdDecompress`
-# (Node >= 22.15) and `Promise.withResolvers` (Node >= 22.0), so booting it on
-# the runtime's Node 20 fails outright at plugin load, not at first use:
-#   Error: dsh: plugin tree failed to load: … The requested module 'node:zlib'
-#   does not provide an export named 'createZstdDecompress'
-#   Error: … (@deepseek-ai/dsh-agent-loop): Promise.withResolvers is not a function
-# Bumping the whole image to Node 22 would move Claude Code, OpenCode, Codex and
-# the dashboard SPA build under it at the same time, so instead we ship a SECOND,
-# side-by-side Node purely for `dsh` (installed under /opt/node22 below, never on
-# PATH). Same digest-pinned-official-image supply chain as node-dist above.
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node22-dist
+# workspace: 0.3.0-rc.2 declares `engines.node: "^24.22.3 || >=26.13.1"` (its
+# earlier 0.2.x line already required Node >= 22.15 for `createZstdDecompress`
+# and `Promise.withResolvers`, and 0.3.x moved up to Node 24). Bumping the whole
+# image to Node 24 would move Claude Code, OpenCode, Codex and the dashboard SPA
+# build under it at the same time, so instead we ship a SECOND, side-by-side
+# Node purely for `dsh` (installed under /opt/node24 below, never on PATH). Same
+# digest-pinned-official-image supply chain as node-dist above.
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS node24-dist
 
 
 # ── core-base ─────────────────────────────────────────────────────────────
@@ -143,7 +140,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Version is pinned for reproducible builds. To bump: update CLAUDE_CODE_VERSION,
 # rebuild the image (`make push`), and roll out the new image tag via Helm.
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.325
+ARG CLAUDE_CODE_VERSION=2.1.347
 RUN retry npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 # Install ttyd for mobile-friendly terminal access.
@@ -350,7 +347,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # proxy on a Digital Ocean droplet) via on-disk config written at pod start.
 # https://opencode.ai
 # renovate: datasource=npm depName=opencode-ai
-ARG OPENCODE_VERSION=1.19.5
+ARG OPENCODE_VERSION=1.19.6
 RUN retry npm install -g opencode-ai@${OPENCODE_VERSION}
 
 # Codex CLI — OpenAI's terminal-native coding agent. Surfaces in the dashboard
@@ -360,7 +357,7 @@ RUN retry npm install -g opencode-ai@${OPENCODE_VERSION}
 # persists on the PVC (same pattern as ~/.claude). npm-global install, so no
 # PVC-binary symlink is needed (unlike agy/ante). https://github.com/openai/codex
 # renovate: datasource=npm depName=@openai/codex
-ARG CODEX_VERSION=0.169.0
+ARG CODEX_VERSION=0.177.4
 RUN retry npm install -g @openai/codex@${CODEX_VERSION}
 
 # DeepSeek Harness (`dsh`) — DeepSeek's own open-source agent harness, MIT and
@@ -373,13 +370,14 @@ RUN retry npm install -g @openai/codex@${CODEX_VERSION}
 #
 # TWO things make this install unlike the npm one-liners above:
 #
-#  1. NODE 22. The harness does not run on the image's Node 20 (see the
-#     node22-dist stage for the exact import failures), so we copy a second
-#     Node + npm into /opt/node22, install the CLI with THAT npm into its own
-#     /opt/dsh prefix, and ship a wrapper on PATH that execs it under Node 22.
-#     /opt/node22 is deliberately NOT on PATH: nothing else in the image should
-#     silently change Node version. npm's own `dsh` bin shim is bypassed for the
-#     same reason (its `#!/usr/bin/env node` would resolve to Node 20).
+#  1. NODE 24. The harness does not run on the image's Node 20 (0.3.0-rc.2
+#     declares `engines.node: "^24.22.3 || >=26.13.1"`, see the node24-dist
+#     stage), so we copy a second Node + npm into /opt/node24, install the CLI
+#     with THAT npm into its own /opt/dsh prefix, and ship a wrapper on PATH
+#     that execs it under Node 24. /opt/node24 is deliberately NOT on PATH:
+#     nothing else in the image should silently change Node version. npm's own
+#     `dsh` bin shim is bypassed for the same reason (its `#!/usr/bin/env node`
+#     would resolve to Node 20).
 #
 #  2. ONE package, not two. The ACP server lives in `@deepseek-ai/dsh-acp`, but
 #     it is a Cordis plugin with no bin of its own: `dsh` depends on
@@ -387,26 +385,20 @@ RUN retry npm install -g @openai/codex@${CODEX_VERSION}
 #     acp` boots that bundle out of the dsh installation. Installing dsh-acp at
 #     top level would add a second, unused copy.
 #
-#  3. npm OVERRIDES, so NOT `npm install -g`. dsh's own sub-packages pin three
-#     dependencies EXACTLY at versions with open advisories (Trivy, 2026-11-07):
-#       undici 8.11.2                  (dsh-http-proxy, dsh-web-fetch-http)
-#                                      4 high + 4 medium, fixed in 8.12.2
-#       fflate 0.8.2                   (libreoffice-kit, every published
-#                                      version of it) 1 high, fixed in 0.8.3
+#  3. npm OVERRIDES, so NOT `npm install -g`. dsh's own sub-packages pin two
+#     dependencies at versions with open advisories (undici moved natively to
+#     8.12.4 in 0.3.0-rc.2, so its old override was dropped):
+#       fflate 0.8.2                   (transitive alongside 0.8.4) 1 high,
+#                                      pinned to 0.8.4 to eliminate 0.8.2
 #       @modelcontextprotocol/client 2.2.0  (dsh-mcp-client) 1 medium, fixed
 #                                      in 2.3.0 (pulls core 2.3.x with it)
-#     No published dsh moves them: 0.2.2-rc.1 (`latest`/`next`) and
-#     0.2.2-alpha.3 still pin all three, and 0.2.2-rc.1 also needs Node >=24.9,
-#     so a bump would have moved this Node to 24 for zero fixed alerts.
 #     Overrides only apply at a project ROOT, never to `-g`, so /opt/dsh/lib is
 #     installed as a tiny private project whose only dependency is dsh. The
 #     `shallow` install strategy is exactly the global layout (dsh at top
 #     level, its whole tree nested under dsh/node_modules), so every path, the
 #     wrapper's included, is unchanged from the old `-g --prefix /opt/dsh`.
-#     A plain rebuild and this one differ in exactly those four packages
-#     (undici, fflate, MCP client + core); see VERSION PIN below for the
-#     ACP check. When bumping DSH_VERSION, re-read the new version's own pins
-#     (`npm view @deepseek-ai/dsh-http-proxy@<ver> dependencies` etc.) and
+#     When bumping DSH_VERSION, re-read the new version's own pins
+#     (`npm view @deepseek-ai/dsh-mcp-client@<ver> dependencies` etc.) and
 #     DROP every override it no longer needs: an override forces its version
 #     even when dsh has moved past it, so a stale one is a silent downgrade.
 #
@@ -415,67 +407,47 @@ RUN retry npm install -g @openai/codex@${CODEX_VERSION}
 # and has no `acp` profile at all (0.1.2-rc.1 was the first that did). Pin an
 # exact version, never a tag.
 #
-# 0.2.1-rc.5 (`latest` and `next` on 2026-10-31, #810) was verified under
-# /opt/node22, driven by the real acp_bridge.py, with 0.1.2-rc.1 run the same
-# way as a baseline; the two behaved identically on every method the bridge
-# uses: `initialize` (protocolVersion 1, authMethods [], close/list/resume
-# session capabilities), session/new with the curated MCP set, the `model`
-# (grouped, JSON-encoded values) and `reasoning_effort` (off/low/high/max)
-# config options, session/set_config_option, a real tool-using session/prompt
-# (permission request auto-approved, `end_turn`), session/close, and
-# session/resume, including resuming a 0.1.2-rc.1 session from a ~/.dsh that
-# 0.1.2-rc.1 initialized (the PVC upgrade path). One difference to know: the
+# 0.3.0-rc.2 (`latest` and `next` on 2026-12-15) was verified under Node
+# v24.24.0 against a throwaway DSH_HOME: `dsh --profile acp` answered
+# `initialize` (protocolVersion 1, authMethods [], close/list/resume session
+# capabilities) and `session/new` (grouped JSON-encoded `model` option
+# defaulting to `deepseek-v4-flash`, and `reasoning_effort` off/low/high/max
+# defaulting to `high`) identically to the 0.2.1-rc.5 contract. Note: the
 # `model` list is fetched from api.deepseek.com/models, so WITHOUT a
 # DEEPSEEK_API_KEY only the deepseek-v4-flash default is offered; with a key
 # both runtimes.DSH_MODELS (v4-flash, v4-pro) are.
 #
-# The overrides in (3) were verified the same way on 2026-11-07: this exact
-# install (0.2.1-rc.5 + overrides, /opt/node22 v22.23.4, npm 11.21.2) against
-# the shipping 0.2.1-rc.5, both driven by the real acp_bridge.py with a
-# throwaway DSH_HOME. Identical on every method above (initialize result
-# byte-identical; same model/reasoning_effort options and set_config_option
-# results; real tool-using prompt `end_turn`; close; resume from a fresh
-# process with history kept; no-key `-32603`), plus the two paths the
-# overrides actually touch: an MCP `tools/call` through the curated memory
-# server (MCP client 2.3.1) and a `web_fetch` tool call (undici 8.12.4's own
-# Agent/fetch). Upgrade path: resuming a session that the shipping build
-# created in its ~/.dsh worked, with history kept and profiles byte-identical.
-# Not exercised: dsh-http-proxy's ProxyAgent, which only engages under a proxy
-# policy this workspace does not set.
-#
 # Renovate tracks the marker below, but while the current version is unstable
-# it only proposes newer prereleases of the SAME x.y.z (0.2.1-rc.N) or a stable
+# it only proposes newer prereleases of the SAME x.y.z (0.3.0-rc.N) or a stable
 # release. Upstream starts a new x.y.z prerelease line every week or two, so
 # expect to bump by hand. Any bump MUST repeat the check above, at minimum
 # `dsh --profile acp` answering an ACP `initialize` and opening a session.
 # renovate: datasource=npm depName=@deepseek-ai/dsh
-ARG DSH_VERSION=0.2.1-rc.5
+ARG DSH_VERSION=0.3.0-rc.2
 # Exact versions, see (3) above. Each is a stopgap that should disappear with a
 # dsh bump. Renovate tracks them (non-major only) in the same group as dsh, so a
 # newer fix is still proposed, and its PR notes say to drop any override the new
 # dsh no longer needs and to repeat the ACP check.
-# renovate: datasource=npm depName=undici
-ARG DSH_OVERRIDE_UNDICI=8.12.4
 # renovate: datasource=npm depName=fflate
-ARG DSH_OVERRIDE_FFLATE=0.8.3
+ARG DSH_OVERRIDE_FFLATE=0.8.4
 # renovate: datasource=npm depName=@modelcontextprotocol/client
 ARG DSH_OVERRIDE_MCP_CLIENT=2.3.1
-COPY --from=node22-dist /usr/local/bin/node /opt/node22/bin/node
-COPY --from=node22-dist /usr/local/lib/node_modules/npm /opt/node22/lib/node_modules/npm
-RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node22/bin/npm \
-    && /opt/node22/bin/node --version \
-    # This npm arrives verbatim from node:22-slim, so NPM_VERSION above never
+COPY --from=node24-dist /usr/local/bin/node /opt/node24/bin/node
+COPY --from=node24-dist /usr/local/lib/node_modules/npm /opt/node24/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node24/bin/npm \
+    && /opt/node24/bin/node --version \
+    # This npm arrives verbatim from node:24-slim, so NPM_VERSION above never
     # reached it and Trivy saw TWO npm trees with two sets of CVEs. Pin it to
     # the same version as the main one so they cannot drift apart again.
-    && PATH=/opt/node22/bin:$PATH retry npm install -g --prefix /opt/node22 npm@${NPM_VERSION} \
+    && PATH=/opt/node24/bin:$PATH retry npm install -g --prefix /opt/node24 npm@${NPM_VERSION} \
     && mkdir -p /opt/dsh/lib \
-    && printf '{"private":true,"dependencies":{"@deepseek-ai/dsh":"%s"},"overrides":{"undici":"%s","fflate":"%s","@modelcontextprotocol/client":"%s"}}\n' \
-         "${DSH_VERSION}" "${DSH_OVERRIDE_UNDICI}" "${DSH_OVERRIDE_FFLATE}" \
+    && printf '{"private":true,"dependencies":{"@deepseek-ai/dsh":"%s"},"overrides":{"fflate":"%s","@modelcontextprotocol/client":"%s"}}\n' \
+         "${DSH_VERSION}" "${DSH_OVERRIDE_FFLATE}" \
          "${DSH_OVERRIDE_MCP_CLIENT}" > /opt/dsh/lib/package.json \
-    && PATH=/opt/node22/bin:$PATH retry npm install --prefix /opt/dsh/lib \
+    && PATH=/opt/node24/bin:$PATH retry npm install --prefix /opt/dsh/lib \
          --install-strategy=shallow --no-package-lock --no-audit --no-fund \
     && printf '%s\n' '#!/bin/sh' \
-         'exec /opt/node22/bin/node /opt/dsh/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"' \
+         'exec /opt/node24/bin/node /opt/dsh/lib/node_modules/@deepseek-ai/dsh/lib/bin.js "$@"' \
          > /usr/local/bin/dsh \
     && chmod 755 /usr/local/bin/dsh \
     && dsh --help >/dev/null
@@ -498,10 +470,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node22/bin/npm \
 # AGY_VERSION, AGY_BUILD (the number after the version in `url`) and both
 # digests together. Not yet wired to Renovate: the path carries a build number
 # the version alone does not give.
-ARG AGY_VERSION=1.5.24
-ARG AGY_BUILD=5270640559783936
-ARG AGY_SHA512_AMD64=00366289579d1e30e65a8b98ffff59ede938f3c2faf0b216701e2c78f0e9b71406026a93fced86aec98746e52f4c509cf7f5a2a96831d0441de1f34da1e20fe4
-ARG AGY_SHA512_ARM64=5349ccec3d7bafc36cbdd06237a190717c24df57288cbcc26636fec4b9d2f366ff7337cc1c64c50e028ad251de2a48e1b83baaa0682fba7921e5e3149936186c
+ARG AGY_VERSION=1.5.31
+ARG AGY_BUILD=6688508300099584
+ARG AGY_SHA512_AMD64=b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b
+ARG AGY_SHA512_ARM64=1d9356f01104f43ad851009ad0afd28edf909fe8e3d217469714841a44e38f788617468fa46990b95a53d3e56b7fe3602b76dc8781364215ddd6d498cd1527b9
 RUN ARCH=$(dpkg --print-architecture) \
     && case "$ARCH" in \
          amd64) AGY_PLAT=linux-x64/cli_linux_x64; AGY_SHA512="$AGY_SHA512_AMD64" ;; \
@@ -538,7 +510,7 @@ RUN ARCH=$(dpkg --print-architecture) \
 # binary. Nothing is executed before it is verified. The manifest keys linux
 # builds as linux-x86_64 / linux-arm64.
 # renovate: datasource=custom.ante depName=ante versioning=loose
-ARG ANTE_VERSION=v0.3.5
+ARG ANTE_VERSION=v0.4.8
 RUN ARCH=$(dpkg --print-architecture) \
     && case "$ARCH" in \
          amd64) ANTE_PLAT=linux-x86_64 ;; \

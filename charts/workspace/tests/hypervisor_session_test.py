@@ -1133,6 +1133,15 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual(spec2['cwd'], ctx['workdir'])
         self.assertIn('-C', spec['argv'])
 
+    def test_build_model_default_sentinel_omits_flag_and_explicit_passes_it(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('KC_CODEX_MODEL', None)
+            spec_default = self.a.build({'workdir': '/home/dev', 'model': 'default'}, 'hi', first=True)
+            self.assertNotIn('--model', spec_default['argv'])
+            spec_explicit = self.a.build({'workdir': '/home/dev', 'model': 'gpt-6.2-sol'}, 'hi', first=True)
+            idx = spec_explicit['argv'].index('--model')
+            self.assertEqual(spec_explicit['argv'][idx + 1], 'gpt-6.2-sol')
+
     def test_build_prefers_ctx_model_over_env(self):
         # A per-thread model (#308) beats KC_CODEX_MODEL.
         ctx = {'workdir': '/home/dev', 'model': 'gpt-5-codex'}
