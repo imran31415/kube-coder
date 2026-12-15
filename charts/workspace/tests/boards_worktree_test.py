@@ -565,7 +565,9 @@ class SendBackTests(_Base):
         self.assertEqual(self.created[-1]['worktree_slug'], wt['slug'])
 
     def test_tier_1_talks_to_the_live_agent_in_its_own_folder(self):
-        run = self._isolated_run()
+        # No checks: a run that owes checks or a PR refuses the send-back until
+        # they are done (#1058) — see the test below.
+        run = self._isolated_run(verify=False)
         self._stage_comment()
         self._report()
         launches = len(self.created)
@@ -575,6 +577,17 @@ class SendBackTests(_Base):
         self.assertEqual(status, 200, body)
         self.assertEqual(len(self.created), launches)
         self.assertEqual(self._row(run)['resume_tier'], 'followup')
+
+    def test_a_send_back_waits_for_the_runs_checks(self):
+        # Sending back unchecked work races the checks and PR the run is about
+        # to deliver for it, so it is refused until they are done (#1058).
+        self._isolated_run()
+        self._stage_comment()
+        self._report()
+        launches = len(self.created)
+        status, body = self._send_back()
+        self.assertEqual((status, body.get('code')), (409, 'still_checking'), body)
+        self.assertEqual(len(self.created), launches)
 
     def test_tier_1_after_the_run_ended_names_the_worktree_on_the_row(self):
         # Found live: the run had finished but the agent's REPL was still
