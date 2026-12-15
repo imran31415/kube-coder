@@ -42,8 +42,14 @@ def reap_quiescent(srv, run_id, run, row, leases, processed, status):
         RM._set_item(run_id, row['id'], disposition=effective_disp,
                      awaiting_check_retry=False)
 
-    if (run.get('verify') and run.get('workdir')
-            and effective_disp in ('completed', 'needs_review')):
+    delivers = effective_disp in b_factory.DELIVERY_DISPOSITIONS
+    if delivers and declined_by_reviewer(srv, run_id, run, row):
+        # A reviewer already turned this work down (#1058): checking it and
+        # opening a PR for it would overrule them.
+        RM._settle(run_id, row, leases, processed, 'done', '')
+        return
+
+    if b_factory.will_verify(run) and delivers:
         verdict, verification = verify_item(srv, run_id, run, row)
         if verdict == 'retry':
             return
@@ -59,10 +65,11 @@ def reap_quiescent(srv, run_id, run, row, leases, processed, status):
         if verification is not None:
             row['verification'] = verification
 
-    if (run.get('deliver') in b_factory.PR_DELIVER_MODES
-            and run.get('workdir') and run.get('isolate')
-            and effective_disp in ('completed', 'needs_review')):
+    pr_notified = False
+    if b_factory.will_deliver_pr(run) and delivers:
         pr_ok, pr_err = deliver_pr(srv, run_id, run, row)
+        # A propose-mode PR reopens the card, and `attach_pr` notifies then.
+        pr_notified = pr_ok and run.get('mode') == 'propose'
         if not pr_ok:
             if run.get('mode') == 'autonomous':
                 RM._settle(run_id, row, leases, processed, 'failed', pr_err)
@@ -73,6 +80,74 @@ def reap_quiescent(srv, run_id, run, row, leases, processed, status):
             return
 
     RM._settle(run_id, row, leases, processed, 'done', '')
+    if delivers and not pr_notified and (b_factory.will_verify(run)
+                                         or b_factory.will_deliver_pr(run)):
+        # The report did not notify, because the card could not be decided
+        # yet (#1058). Now it can.
+        notify_ready(srv, run.get('board_id') or '', row['id'])
+
+
+def delivery_stage(srv, record, *, runs=None):
+    """What the run still owes this review record's item (#1058): `'agent'`,
+    `'checks'`, `'pr'`, or `None` when it can be decided. `runs` caches run
+    records by id across a listing."""
+    run_id = (record or {}).get('run_id') or ''
+    if not run_id or record.get('state') not in b_review.OPEN_STATES:
+        return None
+    if runs is not None and run_id in runs:
+        run = runs[run_id]
+    else:
+        run = srv.BoardRunsManager.get(run_id)
+        if runs is not None:
+            runs[run_id] = run
+    row = ((run or {}).get('items') or {}).get(str(record.get('item_id')))
+    return b_factory.owed_delivery(run, row)
+
+
+#: What the review card and a refused decision say for each stage.
+DELIVERY_LABELS = {
+    'agent': 'the agent is still working on it',
+    'checks': 'the project checks have not finished',
+    'pr': 'the pull request is still being opened',
+}
+
+
+def check_decidable(srv, record):
+    """Raise `ReviewError('still_checking')` while the run owes this item
+    checks or a PR (#1058). Approve, reject and send-back all go through it,
+    so the web app, the phone and WhatsApp replies are covered by one guard."""
+    stage = delivery_stage(srv, record)
+    if stage:
+        raise b_review.ReviewError(
+            'still_checking',
+            f'this item cannot be decided yet: {DELIVERY_LABELS[stage]}. '
+            f'It will be ready for review when the run has checked it and '
+            f'opened its PR')
+
+
+def declined_by_reviewer(srv, run_id, run, row):
+    """True when this run's own review record was already rejected or sent
+    back. A record left by an earlier run does not count."""
+    try:
+        rec = srv.BoardReviewManager.get(run.get('board_id') or '', row['id'])
+    except Exception:
+        return False
+    return bool(rec and rec.get('run_id') == run_id
+                and rec.get('state') in ('rejected', 'sent_back'))
+
+
+def notify_ready(srv, board_id, item_id):
+    """Put a record that is now decidable in front of a human."""
+    if not board_id:
+        return
+    rec = srv.BoardReviewManager.get(board_id, item_id)
+    if not rec or rec.get('state') not in b_review.OPEN_STATES:
+        return
+    cfg = srv.BoardsManager.get(board_id) or {'id': board_id}
+    srv.BoardReviewManager._notify_if_waiting(cfg, rec)
+    # The open card swaps its "Running checks" line for the buttons.
+    srv.EventBroker.publish('boards.review', {
+        'op': 'ready', 'board_id': board_id, 'item': str(item_id)})
 
 
 def verify_item(srv, run_id, run, row):
@@ -337,11 +412,16 @@ def attach_pr(srv, board_id, item_id, pr_info, *, row=None, run_id='',
         if row.get('verification'):
             b_review.attach_verification(rec, row['verification'])
         book.put(rec)
+    outcome = {}
 
     def mutate(rec):
         if pr_info is not None:
             b_review.attach_pr(rec, pr_info)
-        if reopen_open:
+        if reopen_open and rec.get('state') in ('rejected', 'sent_back'):
+            # A reviewer turned this down (#1058). A PR opened afterwards
+            # must not undo that and put the card back in the queue.
+            outcome['declined'] = True
+        elif reopen_open:
             rec['state'] = 'pending'
             rec['result'] = None
             if reopen_disposition:
@@ -352,7 +432,7 @@ def attach_pr(srv, board_id, item_id, pr_info, *, row=None, run_id='',
                 rec['reason'] = reason[:b_review.MAX_REASON]
 
     updated, _ = book.update(item_id, mutate)
-    if reopen_open and updated:
+    if reopen_open and updated and not outcome.get('declined'):
         cfg = srv.BoardsManager.get(board_id) or {'id': board_id}
         BRM._notify_if_waiting(cfg, updated)
         srv.EventBroker.publish('boards.review', {
@@ -413,6 +493,7 @@ def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
             outcome['replay'] = stored
             return False
         try:
+            check_decidable(srv, rec)
             b_review.check_proposal(rec, proposal_digest)
         except b_review.ReviewError as e:
             outcome['error'] = e

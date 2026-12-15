@@ -6069,7 +6069,7 @@ class BoardReviewManager:
 
     @classmethod
     def list_records(cls, board_id, *, open_only=False):
-        out = []
+        out, runs = [], {}
         try:
             names = sorted(os.listdir(cls.staged_dir(board_id)))
         except OSError:
@@ -6083,7 +6083,11 @@ class BoardReviewManager:
                 continue
             if open_only and rec.get('state') not in boards.review.OPEN_STATES:
                 continue
-            out.append(boards.review.public_view(rec))
+            view = boards.review.public_view(rec)
+            # What the run still owes before the card can be decided (#1058).
+            view['delivery'] = boards.factory_ops.delivery_stage(
+                sys.modules[__name__], rec, runs=runs)
+            out.append(view)
         return out
 
     @classmethod
@@ -6246,7 +6250,10 @@ class BoardReviewManager:
                 load_trace_fn=tt.load_trace if _TOOL_TRACE_AVAILABLE else None)
         record = cls._maybe_ask_on_source(cfg, item, record,
                                           run_id=run_id, task_id=task_id)
-        cls._notify_if_waiting(cfg, record)
+        # A Factory item is not ready for a human until the run has checked it
+        # and opened its PR; the reap notifies then (#1058).
+        if not boards.factory_ops.delivery_stage(sys.modules[__name__], record):
+            cls._notify_if_waiting(cfg, record)
         EventBroker.publish('boards.review', {
             'op': 'report', 'board_id': cfg['id'], 'item': item['id'],
             'disposition': disposition})
@@ -6478,6 +6485,7 @@ class BoardReviewManager:
             # A reject from a card that showed an older proposal must not
             # discard the newer one nobody has read (#709).
             try:
+                boards.factory_ops.check_decidable(sys.modules[__name__], rec)
                 boards.review.check_proposal(rec, proposal_digest)
             except boards.review.ReviewError as e:
                 outcome['error'] = e

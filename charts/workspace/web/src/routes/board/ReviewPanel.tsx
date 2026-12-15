@@ -18,6 +18,7 @@ import { MutatorOnly } from '../../components/MutatorOnly';
 import { dispositionLabel, evidenceValueLabel } from '../../api/boards';
 import type {
   BoardPrInfo,
+  ReviewDelivery,
   ReviewWorktree,
   StagedAction,
   StagedRecord,
@@ -56,6 +57,14 @@ const DECIDED_LABEL: Record<string, string> = {
   sent_back: 'sent back',
   partial: 'partial',
   pending: 'pending',
+};
+
+/** What a card says in place of its buttons while the run still owes it
+ *  checks or a PR (#1058). Deciding then would be deciding unchecked work. */
+const DELIVERY_LABEL: Record<ReviewDelivery, string> = {
+  agent: 'Agent still working',
+  checks: 'Running checks',
+  pr: 'Opening PR',
 };
 
 type EditTarget = { record: StagedRecord; action: StagedAction };
@@ -471,7 +480,17 @@ function ReviewCard({
         </p>
       )}
 
-      {record.open && (
+      {record.open && record.delivery && (
+        <p class="board-review-delivery" role="status">
+          <span class="board-spinner" aria-hidden="true" />
+          {DELIVERY_LABEL[record.delivery] ?? 'Still being checked'}
+          <span class="board-review-delivery-hint">
+            — it can be decided once the run has finished with it
+          </span>
+        </p>
+      )}
+
+      {record.open && !record.delivery && (
         <MutatorOnly>
           <footer class="board-review-card-foot">
             {hasOpenPr ? (

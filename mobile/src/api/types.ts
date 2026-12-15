@@ -1021,6 +1021,10 @@ export interface BoardReviewItem {
   verification?: BoardVerification | null;
   /** Linked Pull Request opened by Factory delivery (#1031). */
   pr?: BoardPrInfo | null;
+  /** What the run still owes this item before it can be decided (#1058):
+   *  the agent's report, the checks, or the PR. Decisions are refused
+   *  until it is null. Absent on older servers. */
+  delivery?: 'agent' | 'checks' | 'pr' | null;
   state: 'pending' | 'approved' | 'rejected' | 'sent_back' | 'partial';
   disposition: string | null;
   reason: string;

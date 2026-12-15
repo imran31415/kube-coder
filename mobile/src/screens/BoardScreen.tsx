@@ -1174,6 +1174,13 @@ function ReviewCard({
         <Text style={styles.queued}>
           Queued — will send as soon as the workspace is reachable.
         </Text>
+      ) : item.open && item.delivery ? (
+        // The run still owes this item its checks or PR (#1058); the server
+        // refuses a decision until then, so there is nothing to press yet.
+        <Text style={styles.queued} accessibilityRole="text">
+          {DELIVERY_LABEL[item.delivery] ?? 'Still being checked'} — it can be
+          decided once the run has finished with it.
+        </Text>
       ) : (
         item.open && (
           <View style={styles.actions}>
@@ -1226,6 +1233,14 @@ function ReviewCard({
     </Card>
   );
 }
+
+/** What a review card says in place of its buttons while the run is still
+ *  checking the item or opening its PR (#1058). */
+const DELIVERY_LABEL: Record<string, string> = {
+  agent: 'Agent still working',
+  checks: 'Running checks',
+  pr: 'Opening PR',
+};
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
