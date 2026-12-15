@@ -145,7 +145,7 @@ def build_config(
             'name': env.get('KC_FALLBACK_PROVIDER_NAME') or 'Kube-Coder Fallback',
             'options': options,
             'models': {
-                env.get('KC_FALLBACK_MODEL') or 'anthropic/claude-sonnet-4': {
+                env.get('KC_FALLBACK_MODEL') or runtimes.OPENROUTER_DEFAULT_MODEL: {
                     'tool_call': True,
                 },
             },

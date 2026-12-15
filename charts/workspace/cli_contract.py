@@ -114,8 +114,8 @@ def _collect_from_hypervisor(contracts: Dict[Tuple[str, ...], set]) -> None:
         ],
         'opencode': [
             ({'preamble': 'p',
-              'cli_cmd': "opencode --model 'openrouter/anthropic/claude-sonnet-4'",
-              'model': 'anthropic/claude-sonnet-4',
+              'cli_cmd': "opencode --model 'openrouter/anthropic/claude-sonnet-5.5'",
+              'model': 'anthropic/claude-sonnet-5.5',
               'opencode_session_id': 'sid-1',
               'workdir': '/tmp'}, True),
         ],

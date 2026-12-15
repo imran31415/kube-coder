@@ -102,6 +102,30 @@ OPENCODE_ZEN_DEFAULT_MODEL = OPENCODE_ZEN_FREE_MODELS[0]
 DSH_MODELS = ('deepseek-v4-flash', 'deepseek-v4-pro')
 DSH_DEFAULT_MODEL = DSH_MODELS[0]
 
+# Codex CLI default model picker lineup (OpenAI GPT-6 family, verified against
+# @openai/codex 0.177.4). `default` stays first as the "let codex pick its
+# own default" sentinel so existing workspaces keep working on any account tier.
+CODEX_MODELS = (
+    'default',
+    'gpt-6.2-sol',
+    'gpt-6.3-astra',
+    'gpt-6.1-sol',
+    'gpt-6.1-terra',
+    'gpt-6-luna',
+)
+
+# OpenRouter curated model picker lineup (verified against OpenRouter's live
+# /api/v1/models catalog). Default stays first unless overridden by
+# KC_OPENROUTER_MODEL; operators can fully replace via KC_OPENROUTER_MODELS.
+OPENROUTER_MODELS = (
+    'anthropic/claude-sonnet-5.5',
+    'anthropic/claude-opus-5.5',
+    'deepseek/deepseek-v4.1-flash',
+    'openai/gpt-6.2-sol',
+    'z-ai/glm-5.3:free',
+)
+OPENROUTER_DEFAULT_MODEL = OPENROUTER_MODELS[0]
+
 # Antigravity (#958) model ids, as `agy models` lists them without their
 # effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`; agy 1.5.15 accepts
 # the bare id with a separate `--effort`). Which of these an account may use
@@ -319,6 +343,7 @@ RUNTIMES = {
         'auth_help': 'Open the workspace terminal and run codex login to connect your ChatGPT account, or use codex login --with-api-key to configure an OpenAI API key through stdin.',
         'model_env': 'KC_CODEX_MODEL',
         'model_default': None,
+        'model_sentinels': ('default',),
         'skip_permissions_flag': '--dangerously-bypass-approvals-and-sandbox',
         'launch_args': ['codex', SKIP, ['--model', MODEL], EFFORT],
         # DIVERGENCE (pre-existing, frozen deliberately): the orchestrator's
@@ -413,7 +438,7 @@ RUNTIMES = {
         'label': 'OpenRouter',
         'auth_help': 'Save or replace your OpenRouter API key below. This agent runs OpenCode with OpenRouter.',
         'model_env': 'KC_OPENROUTER_MODEL',
-        'model_default': 'anthropic/claude-sonnet-4',
+        'model_default': OPENROUTER_DEFAULT_MODEL,
         'model_prefix': 'openrouter/',
         'skip_permissions_flag': None,
         'launch_args': ['opencode', '--model', MODEL],

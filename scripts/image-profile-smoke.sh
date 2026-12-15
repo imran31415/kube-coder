@@ -44,7 +44,7 @@ if ! run "$core" '
            opencode codex dsh; do
     if command -v "$t" >/dev/null; then echo "PRESENT (core must not ship it): $t"; bad=1; fi
   done
-  for f in /opt/ante /opt/antigravity /opt/librefang /opt/dsh /opt/node22 /opt/t3 /opt/firefox; do
+  for f in /opt/ante /opt/antigravity /opt/librefang /opt/dsh /opt/node24 /opt/t3 /opt/firefox; do
     if [ -e "$f" ]; then echo "PRESENT (core must not ship it): $f"; bad=1; fi
   done
   [ "${KC_IMAGE_PROFILE:-}" = core ] || { echo "KC_IMAGE_PROFILE=${KC_IMAGE_PROFILE:-unset}, want core"; bad=1; }

@@ -530,9 +530,17 @@ class AssistantSelectionTests(unittest.TestCase):
         # Built-in default model, overridable via KC_OPENCODE_ZEN_MODEL.
         self.assertEqual(match[0]['model'], 'deepseek-v4.1-flash-free')
 
-    def test_zen_not_listed_without_key(self):
-        ids = [a['id'] for a in server.ClaudeTaskManager.available_assistants()]
-        self.assertNotIn('opencode-zen', ids)
+    def test_zen_and_openrouter_listed_as_not_ready_without_key(self):
+        # #702: when opencode is installed, all three OpenCode providers stay
+        # visible in pickers with ready=False + needs so users can discover them
+        # and save a key in Settings, rather than vanishing silently.
+        avail = {a['id']: a for a in server.ClaudeTaskManager.available_assistants()}
+        self.assertIn('opencode-zen', avail)
+        self.assertIs(avail['opencode-zen']['ready'], False)
+        self.assertEqual(avail['opencode-zen']['needs'], 'OPENCODE_API_KEY')
+        self.assertIn('opencode-openrouter', avail)
+        self.assertIs(avail['opencode-openrouter']['ready'], False)
+        self.assertEqual(avail['opencode-openrouter']['needs'], 'OPENROUTER_API_KEY')
 
     def test_zen_is_default_when_configured_and_enabled(self):
         os.environ['OPENCODE_API_KEY'] = 'sk-zen-test'
@@ -718,39 +726,44 @@ class HypervisorModelSelectionTests(unittest.TestCase):
         self.assertIn('opus', models)
         self.assertIn('sonnet', models)
 
-    def test_claude_offers_fable_5_as_non_default_opt_in(self):
-        """Fable 5 (#361) is selectable but never the fallback: it's priced
+    def test_claude_offers_fable_5_2_as_non_default_opt_in(self):
+        """Fable 5.2 (#361) is selectable but never the fallback: it's priced
         above Opus tier, so resolve_model must not land on it unless the user
         explicitly picked it."""
         models = server.ClaudeTaskManager.available_models('claude')
-        self.assertIn('claude-fable-5', models)
-        self.assertNotEqual(models[0], 'claude-fable-5')
+        self.assertIn('claude-fable-5-2', models)
+        self.assertNotEqual(models[0], 'claude-fable-5-2')
         self.assertEqual(
-            server.ClaudeTaskManager.resolve_model('claude', 'claude-fable-5'),
-            'claude-fable-5')
+            server.ClaudeTaskManager.resolve_model('claude', 'claude-fable-5-2'),
+            'claude-fable-5-2')
 
-    def test_openrouter_lists_configured_default_first_then_free_deepseek(self):
+    def test_openrouter_lists_configured_default_first_then_curated_models(self):
         models = server.ClaudeTaskManager.available_models('opencode-openrouter')
-        self.assertEqual(models[0], 'anthropic/claude-sonnet-4')  # unchanged default
-        self.assertIn('deepseek/deepseek-chat-v3-0324:free', models)  # the ask
+        self.assertEqual(models[0], 'anthropic/claude-sonnet-5.5')
+        self.assertIn('deepseek/deepseek-v4.1-flash', models)
+        self.assertIn('z-ai/glm-5.3:free', models)
 
     def test_openrouter_respects_configured_default(self):
         os.environ['KC_OPENROUTER_MODEL'] = 'meta-llama/llama-4'
         models = server.ClaudeTaskManager.available_models('opencode-openrouter')
         self.assertEqual(models[0], 'meta-llama/llama-4')
-        self.assertIn('deepseek/deepseek-chat-v3-0324:free', models)
+        self.assertIn('deepseek/deepseek-v4.1-flash', models)
 
-    def test_deepseek_native_lists_chat_and_reasoner(self):
+    def test_deepseek_native_lists_flash_chat_and_reasoner(self):
         models = server.ClaudeTaskManager.available_models('opencode-deepseek')
         self.assertEqual(models[0], 'deepseek-chat')
+        self.assertIn('deepseek-flash', models)
         self.assertIn('deepseek-reasoner', models)
 
-    def test_codex_has_no_default_list_but_env_populates(self):
-        self.assertEqual(server.ClaudeTaskManager.available_models('codex'), [])
-        os.environ['KC_CODEX_MODELS'] = 'gpt-5-codex, o4-mini'
+    def test_codex_offers_builtin_gpt6_lineup_and_env_overrides(self):
+        models = server.ClaudeTaskManager.available_models('codex')
+        self.assertEqual(models[0], 'default')
+        self.assertIn('gpt-6.2-sol', models)
+        self.assertIn('gpt-6.3-astra', models)
+        os.environ['KC_CODEX_MODELS'] = 'gpt-6.2-sol, gpt-6-luna'
         self.assertEqual(
             server.ClaudeTaskManager.available_models('codex'),
-            ['gpt-5-codex', 'o4-mini'],
+            ['gpt-6.2-sol', 'gpt-6-luna'],
         )
 
     def test_non_model_assistant_has_empty_list(self):
@@ -779,15 +792,15 @@ class HypervisorModelSelectionTests(unittest.TestCase):
         claude = [a for a in avail if a['id'] == 'claude'][0]
         self.assertEqual(claude['models'][0], 'default')
         router = [a for a in avail if a['id'] == 'opencode-openrouter'][0]
-        self.assertIn('deepseek/deepseek-chat-v3-0324:free', router['models'])
+        self.assertIn('deepseek/deepseek-v4.1-flash', router['models'])
 
     def test_resolve_model_accepts_listed_value(self):
         self.assertEqual(
             server.ClaudeTaskManager.resolve_model('claude', 'opus'), 'opus')
         self.assertEqual(
             server.ClaudeTaskManager.resolve_model(
-                'opencode-openrouter', 'deepseek/deepseek-chat-v3-0324:free'),
-            'deepseek/deepseek-chat-v3-0324:free')
+                'opencode-openrouter', 'deepseek/deepseek-v4.1-flash'),
+            'deepseek/deepseek-v4.1-flash')
 
     def test_resolve_model_falls_back_to_default_on_junk(self):
         self.assertEqual(
@@ -797,7 +810,7 @@ class HypervisorModelSelectionTests(unittest.TestCase):
         # OpenRouter junk → its configured default (first entry), not free.
         self.assertEqual(
             server.ClaudeTaskManager.resolve_model('opencode-openrouter', 'nope'),
-            'anthropic/claude-sonnet-4')
+            'anthropic/claude-sonnet-5.5')
 
     def test_resolve_model_empty_when_assistant_has_no_choice(self):
         self.assertEqual(

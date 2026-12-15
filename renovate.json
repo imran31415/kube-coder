@@ -209,19 +209,19 @@
     {
       "description": "dsh and the npm overrides that patch its pinned dependencies (devlaptop/Dockerfile, #851) move together and need the ACP re-check, so they get their own group and a reminder instead of riding along with the weekly CLI bump.",
       "matchFileNames": ["devlaptop/Dockerfile"],
-      "matchDepNames": ["@deepseek-ai/dsh", "undici", "fflate", "@modelcontextprotocol/client"],
+      "matchDepNames": ["@deepseek-ai/dsh", "fflate", "@modelcontextprotocol/client"],
       "groupName": "dsh and its dependency overrides",
       "prBodyNotes": ["**dsh bump checklist** (see the comment above `ARG DSH_VERSION` in devlaptop/Dockerfile): drop every `DSH_OVERRIDE_*` the new dsh no longer needs, since a stale override silently pins an older version; then repeat the ACP check (`dsh --profile acp` answering `initialize`, opening a session, and resuming one made by the previous version) before merging."]
     },
     {
-      "description": "The dsh overrides only take security fixes within the line dsh was verified against; a major undici/fflate/MCP-client jump needs its own ACP verification, not a routine PR.",
+      "description": "The dsh overrides only take security fixes within the line dsh was verified against; a major fflate/MCP-client jump needs its own ACP verification, not a routine PR.",
       "matchFileNames": ["devlaptop/Dockerfile"],
-      "matchDepNames": ["undici", "fflate", "@modelcontextprotocol/client"],
+      "matchDepNames": ["fflate", "@modelcontextprotocol/client"],
       "matchUpdateTypes": ["major"],
       "enabled": false
     },
     {
-      "description": "The image's Node versions are deliberate: node-dist is the runtime every CLI uses, and node22-dist is the separate Node only dsh runs on. Keep their digests and minor/patch releases current, but a major (e.g. 22 -> 24) is a runtime change that needs its own verification, not a weekly PR.",
+      "description": "The image's Node versions are deliberate: node-dist is the runtime every CLI uses, and node24-dist is the separate Node only dsh runs on. Keep their digests and minor/patch releases current, but a major (e.g. 24 -> 26) is a runtime change that needs its own verification, not a weekly PR.",
       "matchManagers": ["dockerfile"],
       "matchFileNames": ["devlaptop/Dockerfile"],
       "matchDepNames": ["node"],

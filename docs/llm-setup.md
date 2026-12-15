@@ -184,10 +184,9 @@ which shares the key and disappeared alongside it.
 
 ### Wiring
 
-- The CLI is installed in the image under its **own Node 22** at
-  `/opt/node22`, with a wrapper on PATH. It does not run on the image's
-  Node 20 — its plugin tree needs `node:zlib`'s `createZstdDecompress`
-  (≥ 22.15) and `Promise.withResolvers` (≥ 22.0). See
+- The CLI is installed in the image under its **own Node 24** at
+  `/opt/node24`, with a wrapper on PATH. It does not run on the image's
+  Node 20 — `dsh@0.3.0-rc.2` requires Node `^24.22.3 || >=26.13.1`. See
   `devlaptop/Dockerfile` before bumping the pin.
 - `start.sh` points `~/.dsh` at the PVC. That one directory holds the
   harness's sessions, its auto-initialized profiles and its
