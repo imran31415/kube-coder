@@ -18,7 +18,7 @@ Stdlib only — no third-party deps, so it runs on the unmodified coder image.
 """
 from observability_logging import legacy_log
 import functools
-from observability_http import ObservedHTTP, MetricsHandler, RequestDeadlineExceeded, remaining_timeout, without_deadline
+from observability_http import BacklogThreadingHTTPServer, ObservedHTTP, MetricsHandler, RequestDeadlineExceeded, remaining_timeout, without_deadline
 from observability_metrics import REGISTRY
 from observability_logging import event, event_every, problem, safe_text
 import base64
@@ -3263,7 +3263,7 @@ def main():
                 raise ValueError('Signup requires an HTTPS origin and a CSRF secret of at least 32 characters')
             with open(os.path.join(DIST_DIR, 'index.html'), 'rb') as f:
                 html = signup_html(f.read())
-            signup_httpd = http.server.ThreadingHTTPServer(('0.0.0.0', 8082),
+            signup_httpd = BacklogThreadingHTTPServer(('0.0.0.0', 8082),
                 signup_handler(SIGNUP_SERVICE, origin, secret, html, support_url))
             signup_httpd.signup = True
             threading.Thread(target=signup_httpd.serve_forever, daemon=True).start()
@@ -3271,7 +3271,7 @@ def main():
         port = int(os.environ.get('CONTROLLER_METRICS_PORT', '9091'))
         if port in (PORT, SELF_SERVE_PORT):
             raise ValueError('metrics port must be separate from admin/self-serve ports')
-        metrics_httpd = http.server.ThreadingHTTPServer(('0.0.0.0', port), MetricsHandler)
+        metrics_httpd = BacklogThreadingHTTPServer(('0.0.0.0', port), MetricsHandler)
         threading.Thread(target=metrics_httpd.serve_forever, daemon=True).start()
 
     legacy_log('controller', f'[controller] namespace={NAMESPACE} prefix={WORKSPACE_PREFIX!r} '
@@ -3284,7 +3284,7 @@ def main():
     # separate port so workspace pods can self-update without ever being able
     # to reach the header-trusting admin API. Only started when a token is set.
     if SELF_SERVE_TOKEN:
-        self_httpd = http.server.ThreadingHTTPServer(('0.0.0.0', SELF_SERVE_PORT), Handler)
+        self_httpd = BacklogThreadingHTTPServer(('0.0.0.0', SELF_SERVE_PORT), Handler)
         self_httpd.restricted = True
         t = threading.Thread(target=self_httpd.serve_forever, daemon=True)
         t.start()
@@ -3299,7 +3299,7 @@ def main():
     else:
         legacy_log('controller', '[controller] self-serve disabled (SELF_SERVE_TOKEN unset)', file=sys.stderr)
 
-    httpd = http.server.ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
+    httpd = BacklogThreadingHTTPServer(('0.0.0.0', PORT), Handler)
     legacy_log('controller', f'[controller] listening on 0.0.0.0:{PORT}', file=sys.stderr)
     try:
         httpd.serve_forever()
