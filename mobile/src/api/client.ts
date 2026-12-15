@@ -93,6 +93,8 @@ import {
   demoGatewayCredentials,
   demoGatewayLinks,
   demoGenerateSshKey,
+  demoInstallHarness,
+  demoListHarnesses,
   demoGithubStatus,
   demoListMcp,
   demoPutGatewayCredentials,
@@ -1632,6 +1634,43 @@ export async function setDefaultAssistant(assistant: string): Promise<DefaultAss
     method: 'POST',
     body: { assistant },
   });
+}
+
+// ---- On-demand agent harnesses (#1039) -------------------------------------
+
+export type HarnessState =
+  | 'installed'
+  | 'outdated'
+  | 'image'
+  | 'available'
+  | 'installing';
+
+export interface HarnessStatus {
+  id: string;
+  title: string;
+  assistants: string[];
+  bins: string[];
+  pinned_version: string;
+  installed_version: string | null;
+  image_provided: boolean;
+  state: HarnessState;
+  installing?: boolean;
+  log?: string;
+  error?: string | null;
+}
+
+export async function listHarnesses(): Promise<HarnessStatus[]> {
+  if (getConfig().mock) return demoListHarnesses();
+  const r = await request<{ harnesses: HarnessStatus[] }>('/api/harnesses');
+  return r.harnesses ?? [];
+}
+
+export async function installHarness(id: string): Promise<{ ok: true; harness: HarnessStatus }> {
+  if (getConfig().mock) return { ok: true, harness: demoInstallHarness(id) };
+  return request<{ ok: true; harness: HarnessStatus }>(
+    `/api/harnesses/${encodeURIComponent(id)}/install`,
+    { method: 'POST' },
+  );
 }
 
 // ---- MCP servers -----------------------------------------------------------

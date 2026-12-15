@@ -321,6 +321,82 @@ export function demoRolling(at = Date.now()): boolean {
   return at < demoUpdate.rollingUntil;
 }
 
+// ---- On-demand agent harnesses (#1039) -------------------------------------------
+
+export interface DemoHarnessStatus {
+  id: string;
+  title: string;
+  assistants: string[];
+  bins: string[];
+  pinned_version: string;
+  installed_version: string | null;
+  image_provided: boolean;
+  state: 'installed' | 'outdated' | 'image' | 'available' | 'installing';
+  installing?: boolean;
+  log?: string;
+  error?: string | null;
+}
+
+function seedHarnesses(): DemoHarnessStatus[] {
+  return [
+    {
+      id: 'claude',
+      title: 'Claude Code',
+      assistants: ['claude'],
+      bins: ['claude'],
+      pinned_version: '2.1.347',
+      installed_version: '2.1.347',
+      image_provided: true,
+      state: 'installed',
+      installing: false,
+      log: '',
+      error: null,
+    },
+    {
+      id: 'codex',
+      title: 'Codex',
+      assistants: ['codex'],
+      bins: ['codex'],
+      pinned_version: '0.177.4',
+      installed_version: null,
+      image_provided: false,
+      state: 'available',
+      installing: false,
+      log: '',
+      error: null,
+    },
+    {
+      id: 'dsh',
+      title: 'DeepSeek Harness',
+      assistants: ['deepseek-harness'],
+      bins: ['dsh'],
+      pinned_version: '0.3.0-rc.2',
+      installed_version: '0.2.1-rc.5',
+      image_provided: false,
+      state: 'outdated',
+      installing: false,
+      log: '',
+      error: null,
+    },
+  ];
+}
+let harnesses = seedHarnesses();
+
+export function demoListHarnesses(): DemoHarnessStatus[] {
+  return JSON.parse(JSON.stringify(harnesses)) as DemoHarnessStatus[];
+}
+
+export function demoInstallHarness(id: string): DemoHarnessStatus {
+  const row = harnesses.find((h) => h.id === id);
+  if (!row) throw new Error(`unknown harness '${id}'`);
+  row.installed_version = row.pinned_version;
+  row.state = 'installed';
+  row.installing = false;
+  row.error = null;
+  row.log = `${SIMULATED}: installed ${row.title} ${row.pinned_version}`;
+  return JSON.parse(JSON.stringify(row)) as DemoHarnessStatus;
+}
+
 /** Back to the seeded state (tests, and a fresh demo session). */
 export function resetDemoSettings(): void {
   keys = seedKeys();
@@ -328,6 +404,7 @@ export function resetDemoSettings(): void {
   credentials = seedCredentials();
   links = seedLinks();
   github = seedGithub();
+  harnesses = seedHarnesses();
   keySeq = 0;
   demoUpdate.version = 'v1.89.0';
   demoUpdate.rollingUntil = 0;

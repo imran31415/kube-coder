@@ -77,6 +77,7 @@ import page_watch
 # launch a task at all.
 import runtimes
 import harness_install
+HarnessManager = harness_install.HarnessManager
 # Antigravity's settings file, Google sign-in probe and config paths (#958).
 # Pure stdlib and side-effect free at import, like runtimes.
 import agy_cli

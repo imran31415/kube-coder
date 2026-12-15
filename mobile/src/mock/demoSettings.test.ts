@@ -15,6 +15,8 @@ import {
   demoGatewayLinks,
   demoGenerateSshKey,
   demoGithubStatus,
+  demoInstallHarness,
+  demoListHarnesses,
   demoListMcp,
   demoProviderKeys,
   demoPutGatewayCredentials,
@@ -101,5 +103,15 @@ describe('demoSettings', () => {
     expect(demoRolling(at + DEMO_ROLL_MS)).toBe(false);
     expect(demoWorkspaceVersion()).toMatchObject({ version: 'v1.90.0', updateAvailable: false });
     expect(demoRunUpdate(at)).toMatchObject({ rolled: false });
+  });
+
+  it('Harnesses: lists installed/available/outdated and installs on demand', () => {
+    const before = demoListHarnesses();
+    expect(before.find((h) => h.id === 'codex')?.state).toBe('available');
+    expect(before.find((h) => h.id === 'dsh')?.state).toBe('outdated');
+    const res = demoInstallHarness('codex');
+    expect(res.state).toBe('installed');
+    expect(res.installed_version).toBe(res.pinned_version);
+    expect(demoListHarnesses().find((h) => h.id === 'codex')?.state).toBe('installed');
   });
 });

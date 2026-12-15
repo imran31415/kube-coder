@@ -425,5 +425,136 @@ class CliTest(_Root):
             self.assertEqual(hi.main(['install', '--from-env']), 0)
 
 
+class HarnessManagerTest(_Root):
+    def setUp(self):
+        super().setUp()
+        hi.HarnessManager.reset()
+
+    def tearDown(self):
+        hi.HarnessManager.reset()
+        super().tearDown()
+
+    def test_unknown_harness_returns_404(self):
+        blob = _tarball({'tool': _script('echo ok')})
+        m = _tar_manifest('1.0', blob)
+        ok, payload, code = hi.HarnessManager.start_install('missing', manifest=m, root=self.root, path='')
+        self.assertFalse(ok)
+        self.assertEqual(code, 404)
+        self.assertIn('missing', payload)
+
+    def test_async_install_transitions_state_and_is_idempotent(self):
+        import threading
+        import time
+
+        blob = _tarball({'tool': _script('echo ok')})
+        m = _tar_manifest('1.0', blob)
+        gate = threading.Event()
+        calls = []
+
+        def fake_install(hid, manifest=None, root=None, log=None):
+            calls.append(hid)
+            if log:
+                log('downloading tool 1.0')
+            gate.wait(timeout=5)
+            with mock.patch.object(hi, '_open_url', _Served({'https://example.invalid/tool-1.0.tgz': blob})):
+                return hi.install(hid, manifest=manifest, root=root, arch='amd64', log=log)
+
+        ok, payload, code = hi.HarnessManager.start_install(
+            'tool', manifest=m, root=self.root, path='', installer=fake_install)
+        self.assertTrue(ok)
+        self.assertEqual(code, 202)
+        self.assertEqual(payload['harness']['state'], 'installing')
+        self.assertTrue(payload['harness']['installing'])
+
+        # Second call while still running does not launch a second worker.
+        ok2, payload2, code2 = hi.HarnessManager.start_install(
+            'tool', manifest=m, root=self.root, path='', installer=fake_install)
+        self.assertTrue(ok2)
+        self.assertEqual(code2, 202)
+        self.assertEqual(payload2['harness']['state'], 'installing')
+
+        gate.set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = hi.HarnessManager.list_status(manifest=m, root=self.root, path='')[0]
+            if not row['installing']:
+                break
+            time.sleep(0.02)
+
+        self.assertEqual(calls, ['tool'])
+        self.assertEqual(row['state'], 'installed')
+        self.assertEqual(row['installed_version'], '1.0')
+        self.assertIsNone(row['error'])
+
+    def test_async_install_records_error_on_failure(self):
+        import time
+
+        blob = _tarball({'tool': _script('echo ok')})
+        m = _tar_manifest('1.0', blob)
+
+        def boom(*_a, **_kw):
+            raise hi.ChecksumMismatch('digest mismatch')
+
+        ok, _, code = hi.HarnessManager.start_install(
+            'tool', manifest=m, root=self.root, path='', installer=boom)
+        self.assertTrue(ok)
+        self.assertEqual(code, 202)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = hi.HarnessManager.list_status(manifest=m, root=self.root, path='')[0]
+            if not row['installing']:
+                break
+            time.sleep(0.02)
+        self.assertEqual(row['state'], 'available')
+        self.assertIn('digest mismatch', row['error'])
+
+
+class HarnessRoutesTest(unittest.TestCase):
+    def _fake_handler(self, authed=True):
+        import handlers
+        from handlers import settings as settings_mod
+
+        class _Stub(settings_mod.SettingsRoutes):
+            def __init__(self):
+                self.replies = []
+
+            def check_claude_auth(self, allow_none_mode=True):
+                return authed
+
+            def send_json(self, body, status=200):
+                self.replies.append((status, body))
+
+        return _Stub(), handlers, settings_mod
+
+    def test_routes_registered_and_auth_gated(self):
+        stub, _, settings_mod = self._fake_handler(authed=False)
+        get_match = settings_mod.ROUTES.match('GET', '/api/harnesses', '/api/harnesses')
+        self.assertIsNotNone(get_match)
+        self.assertEqual(get_match[0].handler, 'handle_harnesses_list')
+        post_match = settings_mod.ROUTES.match(
+            'POST', '/api/harnesses/codex/install', '/api/harnesses/codex/install')
+        self.assertIsNotNone(post_match)
+        self.assertEqual(post_match[0].handler, 'handle_harness_install')
+        self.assertEqual(post_match[1], ('codex',))
+        stub.handle_harnesses_list()
+        stub.handle_harness_install('codex')
+        self.assertEqual([s for s, _ in stub.replies], [401, 401])
+
+    def test_get_and_post_delegate_to_manager(self):
+        stub, handlers, _ = self._fake_handler(authed=True)
+        fake_row = {'id': 'codex', 'state': 'available', 'installing': False}
+        fake_mgr = mock.Mock()
+        fake_mgr.list_status.return_value = [fake_row]
+        fake_mgr.start_install.return_value = (True, {'ok': True, 'harness': {**fake_row, 'state': 'installing'}}, 202)
+        fake_server = mock.Mock(HarnessManager=fake_mgr)
+        with mock.patch.object(handlers, 'server', fake_server):
+            stub.handle_harnesses_list()
+            stub.handle_harness_install('codex')
+        self.assertEqual(stub.replies[0], (200, {'harnesses': [fake_row]}))
+        self.assertEqual(stub.replies[1][0], 202)
+        self.assertTrue(stub.replies[1][1]['ok'])
+        fake_mgr.start_install.assert_called_once_with('codex')
+
+
 if __name__ == '__main__':
     unittest.main()

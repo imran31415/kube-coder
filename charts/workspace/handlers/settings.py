@@ -261,6 +261,35 @@ class SettingsRoutes:
         self.send_json({'ok': True,
                         **handlers.server.UserPreferencesManager.public_view()})
 
+    # --- On-demand agent harnesses (#1039 slice 2) ---
+    # Installs pinned, digest-verified CLIs onto the workspace PVC. Gated like
+    # the rest of Settings so the unauth public demo cannot trigger downloads.
+
+    def handle_harnesses_list(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            rows = handlers.server.HarnessManager.list_status()
+        except Exception as e:
+            self.send_json({'error': str(e)}, 503)
+            return
+        self.send_json({'harnesses': rows})
+
+    def handle_harness_install(self, hid):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            ok, payload, status_code = handlers.server.HarnessManager.start_install(hid)
+        except Exception as e:
+            self.send_json({'error': str(e)}, 503)
+            return
+        if not ok:
+            self.send_json({'error': payload}, status_code)
+            return
+        self.send_json(payload, status_code)
+
 
 ROUTES = RouteTable()
 
@@ -269,11 +298,13 @@ ROUTES = RouteTable()
 _ENV = r'([A-Z_]+)'
 _MCP = r'([A-Za-z0-9_-]+)'
 _PROVIDER = r'([a-z]+)'
+_HARNESS = r'([a-z][a-z0-9-]{0,31})'
 
 ROUTES.add('GET', '/api/provider-keys', 'handle_provider_keys_list')
 ROUTES.add('GET', '/api/mcp-servers', 'handle_mcp_servers_list')
 ROUTES.add('GET', '/api/subscriptions', 'handle_subscriptions_list')
 ROUTES.add('GET', '/api/settings/default-assistant', 'handle_default_assistant_get')
+ROUTES.add('GET', '/api/harnesses', 'handle_harnesses_list')
 
 ROUTES.add('POST', '/api/provider-keys', 'handle_provider_keys_set')
 ROUTES.add('POST', '/api/mcp-servers', 'handle_mcp_servers_set')
@@ -299,6 +330,8 @@ ROUTES.add('POST', '/api/subscriptions/antigravity/login/cancel',
            'handle_agy_login_cancel')
 ROUTES.add('POST', '/api/settings/default-assistant',
            'handle_default_assistant_set')
+ROUTES.add('POST', re.compile(rf'^/api/harnesses/{_HARNESS}/install$'),
+           'handle_harness_install')
 
 ROUTES.add('DELETE', re.compile(rf'^/api/provider-keys/{_ENV}$'),
            'handle_provider_keys_delete')
