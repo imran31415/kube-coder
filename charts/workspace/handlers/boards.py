@@ -442,7 +442,7 @@ class BoardRoutes:
         """Map a ReviewError to a status. `stale` and `hash_mismatch` are 409
         because they are conflicts a reload resolves; the rest are 400."""
         status = {'stale': 409, 'hash_mismatch': 409, 'already_decided': 409,
-                  'conflict': 409, 'not_found': 404, 'item_gone': 404,
+                  'conflict': 409, 'still_checking': 409, 'not_found': 404, 'item_gone': 404,
                   'fetch_failed': 502}.get(err.code, 400)
         # `note_required` is a 400: the body is wrong, and a client that omits
         # the note should fix the request rather than reload and retry.

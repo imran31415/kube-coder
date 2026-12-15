@@ -176,6 +176,67 @@ def check_retry_decision(verification, *, retries_used,
     return 'exhausted'
 
 
+# ── what a run still owes an item before review (#1058) ───────────────────
+
+#: Dispositions the Factory verifies and delivers. Anything else (`blocked`,
+#: `needs_rescoping`, …) gets no checks and no PR, so it goes straight to a
+#: human.
+DELIVERY_DISPOSITIONS = ('completed', 'needs_review')
+
+#: Run-item states in which the run still holds the item.
+_HELD_STATES = ('claimed', 'working')
+
+
+def will_verify(run):
+    """Whether this run runs project checks on a delivered item."""
+    run = run or {}
+    return bool(run.get('verify') and run.get('workdir'))
+
+
+def will_deliver_pr(run):
+    """Whether this run pushes the item branch and opens a PR."""
+    run = run or {}
+    return bool(run.get('deliver') in PR_DELIVER_MODES
+                and run.get('workdir') and run.get('isolate'))
+
+
+def owed_delivery(run, row):
+    """What the run still owes an item before a human can decide it (#1058).
+
+    Returns `'agent'` (it has not reported yet), `'checks'` (the project checks
+    have not passed yet) or `'pr'` (the PR is not open yet), or `None` once
+    nothing is owed. A decision made before then is a decision about work
+    nobody has checked: an approval posts a comment the checks may disprove,
+    and a rejection is overtaken by the PR the run opens anyway.
+
+    Nothing is owed by a run that has stopped (it will never deliver), for an
+    item it no longer holds, or for a disposition that gets no checks or PR.
+    """
+    if not run or not row or run.get('status') != 'running':
+        return None
+    if row.get('state') not in _HELD_STATES:
+        return None
+    verify, pr = will_verify(run), will_deliver_pr(run)
+    if not (verify or pr):
+        return None
+    awaiting_retry = bool(row.get('awaiting_check_retry'))
+    disposition = row.get('disposition') or (
+        row.get('pre_verify_disposition') if awaiting_retry else None)
+    if not disposition:
+        return 'agent'
+    if disposition not in DELIVERY_DISPOSITIONS:
+        return None
+    if verify and (awaiting_retry or not row.get('verification')):
+        return 'checks'
+    if verify and check_retry_decision(
+            row.get('verification'), retries_used=0, max_retries=0) != 'pass':
+        # Checks are exhausted: the item goes back to a human without a PR.
+        return None
+    if pr and not row.get('pr'):
+        return 'pr'
+    return None
+
+
 def failure_summary(verification):
     """One-line human-readable summary of blocking check failures."""
     v = verification or {}
