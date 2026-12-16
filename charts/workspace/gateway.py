@@ -151,6 +151,9 @@ class OutboundMessage:
     # loopback preview (#474) uses this to scope the Walkie-Talkie view to the
     # live conversation and never bleed a stale/foreign thread's reply into it.
     thread_id: str = ''
+    # Optional extra metadata propagated to loopback preview cards (e.g.
+    # instant zero-LLM voice commands & confirmation prompts, #1066).
+    meta: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -943,7 +946,8 @@ class ConversationGateway:
                  window_seconds: float = 24 * 3600,
                  window_probe: Optional[Callable[[str], Optional[bool]]] = None,
                  send_ack: bool = True,
-                 review_handler: Optional[Callable[..., Optional['InboundResult']]] = None):
+                 review_handler: Optional[Callable[..., Optional['InboundResult']]] = None,
+                 instant_router: Any = None):
         self.registry = registry or IdentityRegistry()
         self.client_factory = client_factory
         self.token_verifier = token_verifier or (lambda _t: True)
@@ -961,6 +965,9 @@ class ConversationGateway:
         # review tap (#709) is answered here and never reaches the agent; None
         # means "not a review tap", and routing carries on as before.
         self.review_handler = review_handler
+        # Optional WalkieCommandRouter (#1066) for zero-LLM instant voice
+        # commands and two-step confirmations before dispatching to the LLM.
+        self.instant_router = instant_router
         self.sequencer = OutboundSequencer()
         # Idempotency for inbound (provider msg id), mirroring _ReplayCache.
         self._replay_lock = threading.Lock()
@@ -1085,6 +1092,20 @@ class ConversationGateway:
             if handled is not None:
                 return handled
 
+        # ── Pending confirmation for a destructive instant command (#1066).
+        # Evaluated BEFORE keyword commands so "cancel" cancels the staged
+        # confirmation rather than stopping a chat turn.
+        if self.instant_router is not None and self.instant_router.has_pending_confirmation(identity):
+            pending_out = self.instant_router.handle_pending_only(identity, text)
+            if pending_out is not None:
+                self._send(
+                    adapter, identity, pending_out.text,
+                    quick_replies=pending_out.quick_replies,
+                    meta={'instant': True, 'command': pending_out.command,
+                          'confirm_pending': pending_out.confirm_pending},
+                )
+                return InboundResult(status=200, action='instant', detail=pending_out.command)
+
         # ── Pure keyword commands (no message body needed).
         if cmd.command == 'unlink':
             self.registry.revoke(rec['identity_hash'])
@@ -1114,6 +1135,26 @@ class ConversationGateway:
         message = cmd.remainder
         if cmd.command == 'new_chat':
             thread_id = None  # force a fresh thread; the body (if any) is the msg
+
+        # ── Zero-LLM instant voice commands (#1066) — <1 ms, no LLM turn.
+        if self.instant_router is not None and cmd.command is None and message:
+            instant_out = self.instant_router.handle(identity, message)
+            if instant_out is not None:
+                if instant_out.forward_text:
+                    # Spoken "pick option N" resolved to an actual choice text;
+                    # feed that choice into the active thread like a button tap.
+                    message = instant_out.forward_text
+                else:
+                    self._send(
+                        adapter, identity, instant_out.text,
+                        quick_replies=instant_out.quick_replies,
+                        meta={'instant': True, 'command': instant_out.command,
+                              'confirm_pending': instant_out.confirm_pending},
+                    )
+                    return InboundResult(
+                        status=200, action='instant', detail=instant_out.command,
+                        thread_id=thread_id,
+                    )
 
         # ── Mid-turn message → QUEUE (D4). The send facade 409s a concurrent
         # send; we buffer and dispatch on the idle transition. "In flight" is
@@ -1282,13 +1323,15 @@ class ConversationGateway:
     def _send(self, adapter: ChannelAdapter, identity: str, text: str,
               quick_replies: Optional[List[str]] = None,
               thread_id: str = '',
-              msg: Optional[OutboundMessage] = None) -> DeliveryResult:
+              msg: Optional[OutboundMessage] = None,
+              meta: Optional[Dict[str, Any]] = None) -> DeliveryResult:
         """Send `text`, or a prebuilt `msg` (its seq is stamped here)."""
         if msg is None:
             msg = OutboundMessage(
                 channel_identity=identity, text=text,
                 quick_replies=quick_replies or [],
                 thread_id=thread_id,
+                meta=dict(meta or {}),
             )
         msg.seq = self.sequencer.next(identity)
         try:

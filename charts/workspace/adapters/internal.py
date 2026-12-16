@@ -70,7 +70,8 @@ class LoopbackAdapter:
             'out', msg.text, wire=wire, quick_replies=list(msg.quick_replies),
             kind=kind, meta={'provider': self.wire_provider.name,
                              'seq': msg.seq,
-                             'thread_id': msg.thread_id})
+                             'thread_id': msg.thread_id,
+                             **(msg.meta or {})})
         if self.publish is not None:
             try:
                 self.publish('gateway.preview', {'seq': item['seq']})
