@@ -13,6 +13,14 @@ The first `up` builds the workspace image from `devlaptop/Dockerfile`, which tak
 
 Needs Docker Engine 26+ or Docker Desktop 4.29+ (for volume `subpath` mounts). Give Docker at least 4 GB of memory.
 
+> **Alternative lightweight runtime — Kiri (`>= v0.3.1`, opt-in, `#1049`):**
+> [Kiri](https://github.com/libracoder/kiri) (Apache-2.0, macOS / Linux / Windows WSL 2) supports volume `subpath` starting in **v0.3.1**:
+> ```bash
+> docker --context kiri compose up -d --build --wait
+> ```
+> For local Kubernetes without Docker Desktop or minikube, kube-coder also supports `make local LOCAL_DRIVER=kiri` (which runs `kiri k8s start` with built-in NetworkPolicy enforcement and persistent `local-path` PVCs).
+> **Security note:** Do **not** use `kiri share` to expose a kube-coder workspace — it routes through an external tunnel and bypasses kube-coder's own authentication boundary. Keep `KC_BIND_ADDR=127.0.0.1` (or deploy the Helm chart with OAuth2 + TLS for remote access).
+
 ## What you get
 
 | | |
