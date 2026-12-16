@@ -338,13 +338,77 @@ class WebLoginDriveTests(unittest.TestCase):
         # We must answer gh's "Press Enter" prompt so it starts polling.
         self.assertTrue(any('Enter' in s for s in sent))
 
-    def test_start_times_out_raises(self):
-        with mock.patch.object(GH, '_tmux', return_value=_proc(0, stdout='...')), \
+    def test_start_times_out_raises_with_last_pane_output(self):
+        with mock.patch.object(GH, '_tmux', return_value=_proc(0, stdout='? Some unexpected prompt')), \
              mock.patch.object(server.time, 'sleep'), \
              mock.patch.object(server.time, 'time', side_effect=[0, 1, 999]), \
              mock.patch.object(server.os.path, 'exists', return_value=True):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(RuntimeError) as ctx:
                 GH.start_web_login(timeout=5)
+        self.assertIn('Some unexpected prompt', str(ctx.exception))
+        self.assertNotIn('network access', str(ctx.exception))
+
+    def test_start_answers_git_credentials_prompt_once_then_returns_code(self):
+        # Issue #1054: fresh workspaces (and App-mode workspaces) pause on
+        # "? Authenticate Git with your GitHub credentials? (Y/n)" before gh
+        # prints the one-time device code.
+        prompt_pane = '? Authenticate Git with your GitHub credentials? (Y/n)\n'
+        code_pane = (
+            '? Authenticate Git with your GitHub credentials? Yes\n'
+            '! First copy your one-time code: 9Z8Y-7X6W\n'
+            'Press Enter to open https://github.com/login/device in your browser...'
+        )
+        panes = iter([prompt_pane, prompt_pane, code_pane])
+        sent = []
+
+        def fake_tmux(*args):
+            if args[0] == 'capture-pane':
+                return _proc(0, stdout=next(panes))
+            if args[0] == 'send-keys':
+                sent.append(args[3:])
+            return _proc(0)
+
+        with mock.patch.object(GH, '_tmux', side_effect=fake_tmux), \
+             mock.patch.object(server.time, 'sleep'), \
+             mock.patch.object(server.os.path, 'exists', return_value=True):
+            out = GH.start_web_login(timeout=5)
+        self.assertEqual(out['code'], '9Z8Y-7X6W')
+        self.assertTrue(out['in_progress'])
+        # Answered the credentials prompt once (even though it appeared on two
+        # polls) plus once for "Press Enter to open in your browser".
+        self.assertEqual(sent, [('Enter',), ('Enter',)])
+
+    def test_start_answers_reauthenticate_prompt_with_yes_then_git_creds(self):
+        panes = iter([
+            "You're already logged into github.com as octocat. Do you want to re-authenticate? (y/N)\n",
+            '? Authenticate Git with your GitHub credentials? (Y/n)\n',
+            '! First copy your one-time code: AB12-CD34\n',
+        ])
+        sent = []
+
+        def fake_tmux(*args):
+            if args[0] == 'capture-pane':
+                return _proc(0, stdout=next(panes))
+            if args[0] == 'send-keys':
+                sent.append(args[3:])
+            return _proc(0)
+
+        with mock.patch.object(GH, '_tmux', side_effect=fake_tmux), \
+             mock.patch.object(server.time, 'sleep'), \
+             mock.patch.object(server.os.path, 'exists', return_value=True):
+            out = GH.start_web_login(timeout=5)
+        self.assertEqual(out['code'], 'AB12-CD34')
+        self.assertEqual(sent, [('y', 'Enter'), ('Enter',), ('Enter',)])
+
+    def test_start_fails_fast_when_gh_exits_early(self):
+        pane = 'error connecting to github.com\n__KC_GH_EXIT__:1\n'
+        with mock.patch.object(GH, '_tmux', return_value=_proc(0, stdout=pane)), \
+             mock.patch.object(server.time, 'sleep'), \
+             mock.patch.object(server.os.path, 'exists', return_value=True):
+            with self.assertRaises(RuntimeError) as ctx:
+                GH.start_web_login(timeout=25)
+        self.assertIn('exited before issuing a sign-in code', str(ctx.exception))
+        self.assertIn('error connecting to github.com', str(ctx.exception))
 
     def test_poll_success_switches_to_personal(self):
         pane = '✓ Logged in as octocat\n__KC_GH_EXIT__:0\n'
