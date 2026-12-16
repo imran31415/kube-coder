@@ -1263,6 +1263,10 @@ log_stage "syncing user MCP servers to provider configs"
 python3 /opt/browser-src/mcp_registry.py --sync || \
   log_stage "WARNING: mcp_registry.py sync failed (user MCP servers not re-applied)"
 
+log_stage "syncing user remote GPU server SSH config & env"
+python3 /opt/browser-src/gpu_registry.py --sync || \
+  log_stage "WARNING: gpu_registry.py sync failed (remote GPU config not re-applied)"
+
 log_stage "starting browser/Claude API server on :6080"
 mkdir -p /tmp/browser  # server.py + subsystems already seeded from /opt/browser-src above
 # Symlink HTML/CSS/JS from the separate (non-checksummed) browser-html
