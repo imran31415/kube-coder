@@ -1875,6 +1875,15 @@ class GitHubManager:
     # after the process ends (the session lingers via `sleep`, see below).
     _GH_EXIT_RE = re.compile(r'__KC_GH_EXIT__:(\d+)')
     _LOGGED_IN_RE = re.compile(r'Logged in as\s+(\S+)', re.IGNORECASE)
+    # Interactive confirmation prompts `gh auth login --web` can stop on before
+    # printing the device code (#1054). Each entry is (key, regex, tmux keys):
+    # - re-authenticate defaults to (y/N), so it needs explicit 'y' + Enter.
+    # - git credentials defaults to (Y/n), so Enter accepts it.
+    _GH_PRE_CODE_PROMPTS = (
+        ('reauth', re.compile(r'Do you want to re-authenticate\?', re.IGNORECASE), ('y', 'Enter')),
+        ('git_creds', re.compile(r'Authenticate Git with your GitHub credentials\?', re.IGNORECASE), ('Enter',)),
+    )
+    _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 
     @staticmethod
     def _tmux(*args):
@@ -1925,6 +1934,19 @@ class GitHubManager:
         return 'success' if m.group(1) == '0' else 'failed'
 
     @staticmethod
+    def _last_pane_excerpt(pane, max_chars=240):
+        """Compact, ANSI-free summary of the last non-empty lines from gh."""
+        clean = GitHubManager._ANSI_RE.sub('', pane or '')
+        lines = [
+            ln.strip() for ln in clean.splitlines()
+            if ln.strip() and not GitHubManager._GH_EXIT_RE.search(ln)
+        ]
+        if not lines:
+            return ''
+        excerpt = ' | '.join(lines[-3:])
+        return excerpt if len(excerpt) <= max_chars else excerpt[-max_chars:]
+
+    @staticmethod
     def start_web_login(timeout=25):
         """Kick off `gh auth login --web` in a background tmux session and return
         the one-time device code for the dashboard to display. We deliberately
@@ -1949,9 +1971,13 @@ class GitHubManager:
             raise RuntimeError(
                 (started.stderr or 'could not start login session').strip())
         deadline = time.time() + timeout
+        answered = set()
+        last_pane = ''
         while time.time() < deadline:
-            parsed = GitHubManager.parse_device_code(
-                GitHubManager._capture_web_login_pane())
+            pane = GitHubManager._capture_web_login_pane()
+            if pane:
+                last_pane = pane
+            parsed = GitHubManager.parse_device_code(pane)
             if parsed:
                 # gh waits on "Press Enter to open in your browser" — answer it
                 # so gh proceeds to poll GitHub for authorization.
@@ -1959,11 +1985,26 @@ class GitHubManager:
                     'send-keys', '-t', GitHubManager.WEB_LOGIN_SESSION, 'Enter')
                 parsed['in_progress'] = True
                 return parsed
+            # Answer known pre-code confirmation prompts once each (#1054).
+            for key, pattern, keys in GitHubManager._GH_PRE_CODE_PROMPTS:
+                if key not in answered and pattern.search(pane or ''):
+                    answered.add(key)
+                    GitHubManager._tmux(
+                        'send-keys', '-t', GitHubManager.WEB_LOGIN_SESSION, *keys)
+            if GitHubManager._GH_EXIT_RE.search(pane or ''):
+                GitHubManager.cancel_web_login()
+                excerpt = GitHubManager._last_pane_excerpt(last_pane)
+                detail = f' Last gh output: {excerpt}' if excerpt else ''
+                raise RuntimeError(
+                    f'gh auth login exited before issuing a sign-in code.{detail}')
             time.sleep(0.5)
         GitHubManager.cancel_web_login()
+        excerpt = GitHubManager._last_pane_excerpt(last_pane)
+        if excerpt:
+            raise RuntimeError(
+                f'Timed out waiting for GitHub to issue a sign-in code. Last gh output: {excerpt}')
         raise RuntimeError(
-            'Timed out waiting for GitHub to issue a sign-in code. Check the '
-            "workspace's network access and try again.")
+            'Timed out waiting for GitHub to issue a sign-in code (no output from gh).')
 
     @staticmethod
     def poll_web_login():
