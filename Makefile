@@ -897,11 +897,14 @@ grafana-uninstall: ## Remove the standalone Grafana (dashboards stay with the co
 # targets the local cluster's context EXPLICITLY (--context / --kube-context)
 # so these never touch a real/remote cluster. Full guide: docs/local-development.md
 #
-# Two cluster backends, picked by LOCAL_DRIVER (#879):
+# Three cluster backends, picked by LOCAL_DRIVER (#879, #1049):
 #   minikube (default)  Docker Desktop/Engine + minikube — macOS, Linux, Intel
 #   apple               Apple's `container cluster` — macOS 26 + Apple silicon,
 #                       no Docker Desktop. Steps live in scripts/local-apple.sh;
 #                       guide: docs/getting-started-apple-container-macos.md
+#   kiri                Kiri (libracoder/kiri >= v0.3.1, opt-in) — lightweight
+#                       single-node k3s across macOS, Linux, and Windows/WSL 2.
+#                       Steps live in scripts/local-kiri.sh.
 # Pass the same LOCAL_DRIVER to every local-* target of one cluster.
 #
 #   make local          # one-shot: start cluster, build+load image, deploy
@@ -910,14 +913,16 @@ grafana-uninstall: ## Remove the standalone Grafana (dashboards stay with the co
 #   make local-down      # remove the workspace (DELETE=1 also deletes the cluster)
 
 LOCAL_DRIVER ?= minikube
-ifeq ($(filter $(LOCAL_DRIVER),minikube apple),)
-$(error LOCAL_DRIVER must be 'minikube' or 'apple' (got '$(LOCAL_DRIVER)'))
+ifeq ($(filter $(LOCAL_DRIVER),minikube apple kiri),)
+$(error LOCAL_DRIVER must be 'minikube', 'apple', or 'kiri' (got '$(LOCAL_DRIVER)'))
 endif
-# Cluster name == kubectl context name. The apple driver gets its own default
-# so it never collides with (or is fooled by) a minikube `kube-coder` context
-# on the same Mac. Override with LOCAL_PROFILE=<name>, on every local-* target.
+# Cluster name == kubectl context name. Each non-minikube driver gets its own
+# default so it never collides with a minikube `kube-coder` context on the same
+# machine. Override with LOCAL_PROFILE=<name>, on every local-* target.
 ifeq ($(LOCAL_DRIVER),apple)
 LOCAL_PROFILE     ?= kube-coder-apple
+else ifeq ($(LOCAL_DRIVER),kiri)
+LOCAL_PROFILE     ?= kiri
 else
 LOCAL_PROFILE     ?= kube-coder
 endif
@@ -950,8 +955,13 @@ LOCAL_APPLE = LOCAL_PROFILE=$(LOCAL_PROFILE) LOCAL_IMAGE=$(LOCAL_IMAGE) \
 	LOCAL_CPUS=$(LOCAL_CPUS) LOCAL_MEMORY=$(LOCAL_MEMORY) \
 	LOCAL_BUILD_CPUS=$(LOCAL_BUILD_CPUS) LOCAL_BUILD_MEMORY=$(LOCAL_BUILD_MEMORY) \
 	bash scripts/local-apple.sh
+LOCAL_KIRI = LOCAL_PROFILE=$(LOCAL_PROFILE) LOCAL_IMAGE=$(LOCAL_IMAGE) \
+	LOCAL_KEEPER_IMAGE=$(LOCAL_KEEPER_IMAGE) LOCAL_IMAGE_TARGET=$(LOCAL_IMAGE_TARGET) \
+	bash scripts/local-kiri.sh
 # Pull policy. minikube: the image is loaded into the node and never pulled,
 # so the values file's IfNotPresent (and Never for the keeper) is right.
+# kiri: images are imported directly into k3s's embedded containerd via
+# `ctr images import`, so Never prevents attempting to pull `:local` from Docker Hub.
 # apple: --shared-image-store hands the node the Mac's local image, but with
 # IfNotPresent a node keeps the copy it already has, so a rebuilt :local tag
 # would be silently ignored even after the rollout restart. Always makes the
@@ -960,12 +970,15 @@ LOCAL_APPLE = LOCAL_PROFILE=$(LOCAL_PROFILE) LOCAL_IMAGE=$(LOCAL_IMAGE) \
 ifeq ($(LOCAL_DRIVER),apple)
 local_pull_flags  := --set image.pullPolicy=Always
 LOCAL_KEEPER_PULL := Always
+else ifeq ($(LOCAL_DRIVER),kiri)
+local_pull_flags  := --set image.pullPolicy=Never
+LOCAL_KEEPER_PULL := Never
 else
 local_pull_flags  :=
 LOCAL_KEEPER_PULL := Never
 endif
 
-local: local-up local-build local-secret local-deploy local-info ## Local one-shot: start the cluster (LOCAL_DRIVER=minikube|apple), build+load image, deploy, print access info
+local: local-up local-build local-secret local-deploy local-info ## Local one-shot: start the cluster (LOCAL_DRIVER=minikube|apple|kiri), build+load image, deploy, print access info
 
 # NetworkPolicy enforcement: minikube's DEFAULT CNI accepts every
 # NetworkPolicy object and enforces NONE of them. Nothing errors, nothing warns
@@ -981,9 +994,11 @@ local: local-up local-build local-secret local-deploy local-info ## Local one-sh
 #   make local-up LOCAL_CNI=calico
 LOCAL_CNI ?=
 
-local-up: ## Start the local cluster + nginx ingress (LOCAL_CNI=calico to enforce NetworkPolicy; LOCAL_DRIVER=apple for Apple container)
+local-up: ## Start the local cluster + nginx ingress (LOCAL_CNI=calico to enforce NetworkPolicy; LOCAL_DRIVER=minikube|apple|kiri)
 ifeq ($(LOCAL_DRIVER),apple)
 	$(LOCAL_APPLE) up
+else ifeq ($(LOCAL_DRIVER),kiri)
+	$(LOCAL_KIRI) up
 else
 	@command -v minikube >/dev/null || { echo "ERROR: minikube not found. Install it: 'brew install minikube' (macOS) or https://minikube.sigs.k8s.io/docs/start/"; exit 1; }
 	minikube start -p $(LOCAL_PROFILE) --driver=docker --cpus=4 --memory=6g \
@@ -1006,6 +1021,8 @@ endif
 keeper-build-local: ## Build the always-on keeper image into the local cluster (#728)
 ifeq ($(LOCAL_DRIVER),apple)
 	$(LOCAL_APPLE) keeper-build
+else ifeq ($(LOCAL_DRIVER),kiri)
+	$(LOCAL_KIRI) keeper-build
 else
 	@echo "Building $(LOCAL_KEEPER_IMAGE) inside minikube..."
 	# Same reasoning as local-build: the node's own builder, no host buildx.
@@ -1015,9 +1032,11 @@ else
 	@echo "  make local-deploy KEEPER=1"
 endif
 
-local-build: ## Build the workspace image for your host arch directly inside minikube (LOCAL_IMAGE_TARGET=core for the lean image)
+local-build: ## Build the workspace image for your host arch directly inside the local cluster (LOCAL_IMAGE_TARGET=core for the lean image)
 ifeq ($(LOCAL_DRIVER),apple)
 	$(LOCAL_APPLE) build
+else ifeq ($(LOCAL_DRIVER),kiri)
+	$(LOCAL_KIRI) build
 else
 	@echo "Building $(LOCAL_IMAGE) ($(LOCAL_IMAGE_TARGET) target) for linux/$(LOCAL_ARCH) inside minikube..."
 	# Build INSIDE the minikube node rather than host `docker buildx ... --load`.
@@ -1067,7 +1086,7 @@ local-info: ## Print local access details (/etc/hosts line, URL, credentials)
 	@echo "1. Map the host once (needs sudo):"
 	@echo "     echo '127.0.0.1  $(LOCAL_HOST)' | sudo tee -a /etc/hosts"
 	@echo "2. Forward the ingress (keep this running in a terminal):"
-	@echo "     make local-forward$(if $(filter apple,$(LOCAL_DRIVER)), LOCAL_DRIVER=apple,)$(if $(filter command line,$(origin LOCAL_PROFILE)), LOCAL_PROFILE=$(LOCAL_PROFILE),)"
+	@echo "     make local-forward$(if $(filter-out minikube,$(LOCAL_DRIVER)), LOCAL_DRIVER=$(LOCAL_DRIVER),)$(if $(filter command line,$(origin LOCAL_PROFILE)), LOCAL_PROFILE=$(LOCAL_PROFILE),)"
 	@echo "3. Open:        http://$(LOCAL_HOST):8080/"
 	@echo "4. Basic auth:  $(LOCAL_AUTH_USER) / $(LOCAL_AUTH_PASS)"
 	@echo ""
@@ -1079,6 +1098,8 @@ local-down: ## Remove the local workspace (add DELETE=1 to also delete the clust
 	-$(LOCAL_HELM) uninstall base-infrastructure -n $(LOCAL_NS)
 ifeq ($(LOCAL_DRIVER),apple)
 	@if [ "$(DELETE)" = "1" ]; then $(LOCAL_APPLE) down-cluster; else echo "Cluster kept. Run 'make local-down LOCAL_DRIVER=apple DELETE=1' to delete the container cluster."; fi
+else ifeq ($(LOCAL_DRIVER),kiri)
+	@if [ "$(DELETE)" = "1" ]; then $(LOCAL_KIRI) down-cluster; else echo "Cluster kept. Run 'make local-down LOCAL_DRIVER=kiri DELETE=1' to delete the Kiri Kubernetes cluster."; fi
 else
 	@if [ "$(DELETE)" = "1" ]; then echo "Deleting minikube profile $(LOCAL_PROFILE)..."; minikube delete -p $(LOCAL_PROFILE); else echo "Cluster kept. Run 'make local-down DELETE=1' to delete the minikube profile."; fi
 endif

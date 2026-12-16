@@ -288,6 +288,12 @@ jobs:
         # routing via `make -n`. Offline, seconds.
         run: bash -n scripts/local-apple.sh && bash scripts/local_apple_test.sh
 
+      - name: make local LOCAL_DRIVER=kiri tests (#1049)
+        # Offline tests for the opt-in Kiri local-k8s driver: shims kiri/docker/kubectl
+        # and verifies context preservation, image import into kiri-k8s containerd,
+        # and Makefile LOCAL_DRIVER=kiri routing.
+        run: bash -n scripts/local-kiri.sh && bash scripts/local_kiri_test.sh
+
   keeper-tests:
     name: Keeper Go Tests
     runs-on: ubuntu-latest
