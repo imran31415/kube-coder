@@ -19,13 +19,17 @@ from signup_access import Access
 from signup_allowlist import Blocklist, Waitlist
 from signup_errors import SignupError
 
-STAGES = ('identity', 'configuration', 'deployment', 'readiness')
+WORK_STAGES = ('identity', 'configuration', 'deployment')
+STAGES = (*WORK_STAGES, 'readiness')
 READY_RECHECK_SECONDS = 60
-# Per tick (every 3 s, under the Lease): how many setups advance one step and
-# how many ready workspaces are re-checked. A launch spike of 50 signups used
-# to advance one setup per tick, ~2.5 minutes per step each. New work stops
-# starting once the budget is spent; the Lease (600 s) outlasts any step.
+# Per tick (every 3 s, under the Lease): how many work steps advance (oldest
+# signup first, running identity -> configuration -> deployment back-to-back so
+# signups finish in arrival order instead of round-robin, #1053), how many
+# waiting workspaces are polled for readiness in their own lane, and how many
+# ready workspaces are re-checked. New work stops starting once the budget is
+# spent; the Lease (600 s) outlasts any step.
 SETUPS_PER_TICK = 10
+READINESS_PER_TICK = 20
 RECHECKS_PER_TICK = 10
 TICK_BUDGET_SECONDS = 30
 READINESS_LIMIT_SECONDS = 1200
@@ -131,6 +135,7 @@ class Provisioning:
         if not record or record['stage'] not in ('failed', 'deleted'):
             return record
         if record['stage'] == 'deleted':
+            record.pop('readinessSince', None)
             record.update(stage='identity', attempt=record['attempt'] + 1,
                           startedAt=time.time(), updatedAt=time.time(), error=None)
             try:
@@ -154,40 +159,93 @@ class Provisioning:
                 record['stage'] = 'deployment'
             elif not self.backend.job(record):
                 record['stage'] = 'deployment'
-        record.update(error=None, startedAt=time.time(), updatedAt=time.time())
+        now = time.time()
+        if record['stage'] == 'readiness':
+            record['readinessSince'] = now
+        else:
+            record.pop('readinessSince', None)
+        record.update(error=None, startedAt=now, updatedAt=now)
         try:
             return self.store.save('owner-' + owner, record)
         except Conflict:
             return self.get(owner)
 
     def tick(self):
-        """One iteration under the Lease: advance up to SETUPS_PER_TICK setups
-        one step each, oldest first, then re-check up to RECHECKS_PER_TICK
-        ready workspaces, starting nothing new past TICK_BUDGET_SECONDS. The
-        oldest setup and one re-check always run, so setups keep moving and
-        deletions are still noticed under load. A failing record is logged and the others go on; the first
-        failure is re-raised at the end for reconcile_forever to log."""
+        """One iteration under the Lease (#1053):
+        1. Work lane (identity -> configuration -> deployment): oldest signup
+           first (`startedAt`), advancing the same setup through consecutive
+           work stages up to SETUPS_PER_TICK steps so bursts finish in signup
+           order instead of round-robin.
+        2. Readiness lane (`stage == 'readiness'`): separate per-tick budget
+           (READINESS_PER_TICK), ordered by `updatedAt` (least recently polled),
+           so waiting on pods never steals slots from new signups.
+        3. Ready rechecks: up to RECHECKS_PER_TICK stale ready workspaces.
+
+        Nothing new starts past TICK_BUDGET_SECONDS, except the first setup
+        step (oldest work setup, or oldest readiness check when no work setup
+        exists) and the first re-check always run so progress and deletion
+        detection never stall under load. A failing record is logged and the
+        others go on; the first failure is re-raised at the end."""
         with self.store.leader() as acquired:
             if not acquired:
                 return
             started, now = time.monotonic(), time.time()
-            records = sorted(self.store.operations(), key=lambda item: item[1]['updatedAt'])
-            setups = [(n, r) for n, r in records if r['stage'] in STAGES][:SETUPS_PER_TICK]
-            stale = [(n, r) for n, r in records if r['stage'] == 'ready'
-                     and now - r['updatedAt'] > READY_RECHECK_SECONDS][:RECHECKS_PER_TICK]
-            steps = [(self.advance, item) for item in setups] + [(self._recheck, item) for item in stale]
-            always = {0, len(setups)}   # the oldest setup and the first re-check
+            ops = list(self.store.operations())
+            work = sorted(
+                ((n, r) for n, r in ops if r['stage'] in WORK_STAGES),
+                key=lambda item: (item[1]['startedAt'], item[1]['updatedAt'], item[0]),
+            )
+            waiting = sorted(
+                ((n, r) for n, r in ops if r['stage'] == 'readiness'),
+                key=lambda item: (item[1]['updatedAt'], item[0]),
+            )[:READINESS_PER_TICK]
+            stale = sorted(
+                ((n, r) for n, r in ops if r['stage'] == 'ready'
+                 and now - r['updatedAt'] > READY_RECHECK_SECONDS),
+                key=lambda item: (item[1]['updatedAt'], item[0]),
+            )[:RECHECKS_PER_TICK]
+
             failure = None
-            for index, (step, (name, record)) in enumerate(steps):
-                if time.monotonic() - started > TICK_BUDGET_SECONDS and index not in always:
-                    continue
+
+            def run_step(step, name, record):
+                nonlocal failure
                 try:
                     step(name, record)
+                    return True
                 except Exception as exc:   # one record must not hold up the rest
                     event('controller', 'signup_step_failed', logging.WARNING,
                           operation_id=record.get('operationId'), stage=record.get('stage'),
                           exception_type=type(exc).__name__)
                     failure = failure or exc
+                    return False
+
+            # 1. Work lane: finish what you start, oldest signup first.
+            work_steps = 0
+            for name, record in work:
+                if work_steps >= SETUPS_PER_TICK:
+                    break
+                while record['stage'] in WORK_STAGES and work_steps < SETUPS_PER_TICK:
+                    if time.monotonic() - started > TICK_BUDGET_SECONDS and work_steps > 0:
+                        break
+                    work_steps += 1
+                    if not run_step(self.advance, name, record):
+                        break
+                if time.monotonic() - started > TICK_BUDGET_SECONDS and work_steps > 0:
+                    break
+
+            # 2. Readiness lane: own budget so waiting for pods never blocks new signups.
+            for index, (name, record) in enumerate(waiting):
+                must_run = (work_steps == 0 and index == 0)
+                if time.monotonic() - started > TICK_BUDGET_SECONDS and not must_run:
+                    break
+                run_step(self.advance, name, record)
+
+            # 3. Ready workspace deletion re-checks (first one always runs).
+            for index, (name, record) in enumerate(stale):
+                if time.monotonic() - started > TICK_BUDGET_SECONDS and index > 0:
+                    break
+                run_step(self._recheck, name, record)
+
             if failure:
                 raise failure
 
@@ -248,6 +306,7 @@ class Provisioning:
             elif stage == 'deployment':
                 self.backend.deploy(record)
                 record['stage'] = 'readiness'
+                record['readinessSince'] = time.time()
             elif stage == 'readiness':
                 waiting = self.backend.pending(record)
                 if waiting is None:
@@ -255,7 +314,10 @@ class Provisioning:
                     record.update(stage='ready', readyAt=time.time())
                 else:
                     record['waitingFor'] = waiting
-                    if time.time() - record['startedAt'] > READINESS_LIMIT_SECONDS:
+                    # Measure readiness timeout from when readiness began (#1053),
+                    # falling back to startedAt for records already in flight.
+                    since = record.get('readinessSince', record['startedAt'])
+                    if time.time() - since > READINESS_LIMIT_SECONDS:
                         raise SignupError('readiness_timeout')
             record['error'] = None
         except SignupError as exc:
@@ -273,7 +335,10 @@ class Provisioning:
         finally:
             DEADLINE.reset(deadline)
         record['updatedAt'] = time.time()
-        self.store.save(name, record)
+        saved = self.store.save(name, record)
+        if isinstance(saved, dict) and saved is not record:
+            record.clear()
+            record.update(saved)
         event('controller', 'signup_stage', operation_id=record['operationId'],
               workspace=record['slug'], stage=stage, result=record['stage'],
               duration_ms=round((time.monotonic() - started) * 1000))
