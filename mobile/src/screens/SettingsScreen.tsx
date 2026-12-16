@@ -9,6 +9,7 @@ import { McpServersCard } from '../components/McpServersCard';
 import { NotificationsCard } from '../components/NotificationsCard';
 import { ProviderKeysCard } from '../components/ProviderKeysCard';
 import { HarnessesCard } from '../components/HarnessesCard';
+import { VoiceSettingsCard } from '../components/VoiceSettingsCard';
 import { MessagingCard } from '../components/MessagingCard';
 import { UpdatesCard } from '../components/UpdatesCard';
 import { mockSleep } from '../mock/mockData';
@@ -151,6 +152,8 @@ export default function SettingsScreen() {
         <ProviderKeysCard readOnly={isDemo} />
 
         <HarnessesCard readOnly={isDemo} />
+
+        <VoiceSettingsCard readOnly={isDemo} />
 
         <McpServersCard readOnly={isDemo} />
 

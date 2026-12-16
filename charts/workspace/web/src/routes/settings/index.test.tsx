@@ -9,6 +9,9 @@ vi.mock('./MobileSection', () => ({ MobileSection: () => <div data-testid="sec-m
 vi.mock('./ProviderKeysSection', () => ({
   ProviderKeysSection: () => <div data-testid="sec-provider-keys" />,
 }));
+vi.mock('./VoiceSection', () => ({
+  VoiceSection: () => <div data-testid="sec-voice" />,
+}));
 vi.mock('./DefaultAgentSection', () => ({
   DefaultAgentSection: () => <div data-testid="sec-default-agent" />,
 }));
@@ -37,6 +40,7 @@ const ALL_SECTIONS = [
   'sec-default-agent',
   'sec-harnesses',
   'sec-provider-keys',
+  'sec-voice',
   'sec-mcp',
   'sec-messaging',
   'sec-updates',
@@ -91,6 +95,7 @@ describe('SettingsRoute shell (#439)', () => {
     expect(screen.getByTestId('sec-default-agent')).toBeInTheDocument();
     expect(screen.getByTestId('sec-harnesses')).toBeInTheDocument();
     expect(screen.getByTestId('sec-provider-keys')).toBeInTheDocument();
+    expect(screen.getByTestId('sec-voice')).toBeInTheDocument();
     expect(screen.getByTestId('sec-mcp')).toBeInTheDocument();
     expect(screen.queryByTestId('sec-git')).not.toBeInTheDocument();
     expect(activePill()).toBe('Providers');

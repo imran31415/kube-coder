@@ -548,6 +548,54 @@ export interface HypervisorAssistant {
   needs?: string;
 }
 
+export interface HypervisorRealtimeVoice {
+  enabled: boolean;
+  available: boolean;
+  provider: 'openai' | 'gemini';
+  voice: string;
+  model: string;
+}
+
+export interface VoiceSettingsView {
+  stt_mode: 'auto' | 'local' | 'cloud';
+  local_stt_url: string;
+  local_stt_model: string;
+  realtime_enabled: boolean;
+  realtime_provider: 'openai' | 'gemini';
+  realtime_voice: string;
+  realtime_model: string;
+  stt: {
+    effective_mode: 'local' | 'cloud';
+    available: boolean;
+    url: string;
+    model: string;
+    loopback_guarded: boolean;
+    error: string | null;
+    default_local_url: string;
+  };
+  realtime: {
+    enabled: boolean;
+    available: boolean;
+    provider: 'openai' | 'gemini';
+    voice: string;
+    model: string;
+    providers: Record<'openai' | 'gemini', {
+      ready: boolean;
+      needs: string;
+      default_model: string;
+      voices: string[];
+    }>;
+  };
+  readOnly?: boolean;
+}
+
+export interface LocalSttProbeResult {
+  ok: boolean;
+  reachable: boolean;
+  url?: string;
+  error?: string;
+}
+
 export interface HypervisorConfig {
   authHelp?: Record<string, { label: string; instructions: string }>;
   enabled: boolean;
@@ -555,9 +603,11 @@ export interface HypervisorConfig {
   workdir: string;
   readOnly: boolean;
   assistants: HypervisorAssistant[];
-  /** Whether POST /api/hypervisor/transcribe has an STT provider key (issue
-   *  #396) — gates the composer mic on clients without SpeechRecognition. */
+  /** Whether POST /api/hypervisor/transcribe has an STT provider key or local
+   *  loopback Whisper endpoint (#396, #1066 slice 2). */
   stt?: boolean;
+  sttMode?: 'local' | 'cloud';
+  realtimeVoice?: HypervisorRealtimeVoice;
 }
 
 export interface HypervisorThread {

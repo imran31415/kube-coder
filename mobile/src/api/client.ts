@@ -2325,3 +2325,109 @@ export const buildPublishAction = (id: string, action: string, body: unknown = {
   getConfig().mock ? Promise.resolve().then(() => mockPublishAction(id, action, body)) : request<PublishStatus>(publishPath(id) + (action ? '/' + action : ''), { method: 'POST', body });
 export const getBuildPublishDiff = (id: string, preparation: string, file: string) =>
   getConfig().mock ? Promise.resolve({ diff: `diff --git a/${file} b/${file}\n+Health check implementation`, truncated: false }) : request<{ diff: string; truncated: boolean }>(publishPath(id) + '/diff', { query: { preparation_id: preparation, file } });
+
+// Walkie-Talkie voice settings: loopback local Whisper STT + opt-in Realtime Voice (#1066 slice 2).
+import type { LocalSttProbeResult, VoiceSettingsView } from './types';
+
+let _mockVoiceSettings: VoiceSettingsView = {
+  stt_mode: 'auto',
+  local_stt_url: '',
+  local_stt_model: 'whisper-1',
+  realtime_enabled: false,
+  realtime_provider: 'openai',
+  realtime_voice: 'alloy',
+  realtime_model: '',
+  stt: {
+    effective_mode: 'cloud',
+    available: true,
+    url: 'https://api.openai.com/v1/audio/transcriptions',
+    model: 'whisper-1',
+    loopback_guarded: false,
+    error: null,
+    default_local_url: 'http://127.0.0.1:8178/v1/audio/transcriptions',
+  },
+  realtime: {
+    enabled: false,
+    available: false,
+    provider: 'openai',
+    voice: 'alloy',
+    model: 'gpt-4o-realtime-preview',
+    providers: {
+      openai: {
+        ready: true,
+        needs: 'OPENAI_API_KEY',
+        default_model: 'gpt-4o-realtime-preview',
+        voices: ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'],
+      },
+      gemini: {
+        ready: false,
+        needs: 'GEMINI_API_KEY',
+        default_model: 'models/gemini-2.5-flash-native-audio-preview-12-2025',
+        voices: ['Aoede', 'Charon', 'Fenrir', 'Kore', 'Puck'],
+      },
+    },
+  },
+};
+
+export async function getVoiceSettings(): Promise<VoiceSettingsView> {
+  if (getConfig().mock) {
+    await delay(60);
+    return _mockVoiceSettings;
+  }
+  return request<VoiceSettingsView>('/api/settings/voice');
+}
+
+export async function updateVoiceSettings(
+  patch: Partial<Pick<
+    VoiceSettingsView,
+    | 'stt_mode'
+    | 'local_stt_url'
+    | 'local_stt_model'
+    | 'realtime_enabled'
+    | 'realtime_provider'
+    | 'realtime_voice'
+    | 'realtime_model'
+  >>,
+): Promise<VoiceSettingsView> {
+  if (getConfig().mock) {
+    await delay(80);
+    const nextMode = patch.stt_mode ?? _mockVoiceSettings.stt_mode;
+    const nextUrl = patch.local_stt_url ?? _mockVoiceSettings.local_stt_url;
+    const isLocal = nextMode === 'local' || (nextMode === 'auto' && !!nextUrl);
+    const nextProvider = patch.realtime_provider ?? _mockVoiceSettings.realtime_provider;
+    const nextRtOn = patch.realtime_enabled ?? _mockVoiceSettings.realtime_enabled;
+    _mockVoiceSettings = {
+      ..._mockVoiceSettings,
+      ...patch,
+      stt: {
+        ..._mockVoiceSettings.stt,
+        effective_mode: isLocal ? 'local' : 'cloud',
+        url: isLocal ? (nextUrl || _mockVoiceSettings.stt.default_local_url) : 'https://api.openai.com/v1/audio/transcriptions',
+        loopback_guarded: isLocal,
+      },
+      realtime: {
+        ..._mockVoiceSettings.realtime,
+        enabled: nextRtOn,
+        provider: nextProvider,
+        available: nextRtOn && _mockVoiceSettings.realtime.providers[nextProvider].ready,
+      },
+    };
+    return _mockVoiceSettings;
+  }
+  return request<VoiceSettingsView>('/api/settings/voice', { method: 'POST', body: patch });
+}
+
+export async function testLocalStt(url?: string): Promise<LocalSttProbeResult> {
+  if (getConfig().mock) {
+    await delay(80);
+    return {
+      ok: true,
+      reachable: true,
+      url: url || _mockVoiceSettings.stt.default_local_url,
+    };
+  }
+  return request<LocalSttProbeResult>('/api/settings/voice/stt/test', {
+    method: 'POST',
+    body: url ? { url } : {},
+  });
+}
