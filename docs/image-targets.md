@@ -14,7 +14,7 @@ Helm chart keeps getting the full image without changing anything.
 
 | Left out | Roughly | What happens on a core workspace |
 |----------|---------|----------------------------------|
-| OpenCode, Codex, DeepSeek Harness (+ its Node 22), Antigravity, Ante, LibreFang | ~2.8 GB | They drop out of every assistant picker. The dashboard lists an assistant only when its CLI resolves (`task_manager.available_assistants`). |
+| OpenCode, Codex, DeepSeek Harness (+ its Node 24), Antigravity, Ante, LibreFang | ~2.8 GB | Not baked into `core`; install any of them on demand onto the workspace PVC via **Settings → Providers → Agent harnesses**, inline from the Build/Assistant picker, or `kc-harnesses install <id>` (#1039). |
 | code-server (VS Code) | ~0.5 GB | start.sh skips it; the VS Code tab is hidden. |
 | Firefox, Xvfb, x11vnc, websockify, fluxbox, GTK | ~0.4 GB | start.sh skips the desktop and the agent display `:98`; the Browser tab is hidden; `kc-gui` is not installed. |
 | T3 Code | ~0.2 GB | start.sh skips it; the T3 tab is hidden. |
@@ -74,6 +74,28 @@ digest-pinned. Every download is checksum- or digest-verified (`sha256sum -c`
 verbatim. CI's *Docker Build Smoke Test* builds both targets. It runs the
 agent-CLI contract on `runtime`, and `scripts/image-profile-smoke.sh` on
 `core`, which checks the contents, the boot, and the size.
+
+## On-demand agent harnesses (`#1039`)
+
+A `core` workspace ships with Claude Code baked in and can install or update any
+of the 7 declared harnesses (`claude`, `opencode`, `codex`, `dsh`, `agy`,
+`ante`, `librefang`) onto `/home/dev/.local/harnesses` on demand — without
+rebuilding or restarting the workspace image:
+
+- **Web & Mobile UI:** open **Settings → Providers → Agent harnesses** (or pick
+  an entry under *Available to install* in the New Build / Assistant picker) to
+  install or update with live progress. Backed by `GET /api/harnesses` and
+  `POST /api/harnesses/<id>/install`.
+- **CLI:** `kc-harnesses list`, `kc-harnesses status --json`,
+  `kc-harnesses install <id>` (verifies npm SRI `integrity` or per-arch
+  `sha256`/`sha512` fail-closed before extracting; shims prepend `PATH` so PVC
+  installs override image-baked versions and persist across restarts).
+- **Preinstall at boot:** set Helm value `assistant.harnesses.preinstall`
+  (`KC_PREINSTALL_HARNESSES`), e.g. `["codex", "dsh"]`.
+- **Version bumps:** `charts/workspace/harness_manifest.json` mirrors the pinned
+  ARGs in `devlaptop/Dockerfile` (enforced by `harness_install_test.py`).
+  Renovate runs `node scripts/renovate/harness-manifest-sync.mjs` automatically
+  on harness bumps; run it by hand after manual edits too.
 
 ## Layer layout
 
