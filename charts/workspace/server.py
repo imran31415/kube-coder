@@ -7227,12 +7227,10 @@ class UserPreferencesManager:
 
     @classmethod
     def voice_settings(cls):
-        """Normalized Walkie-Talkie voice settings (#1066, slice 2)."""
         return voice_runtime.normalize_voice_settings(cls._read().get('voice'))
 
     @classmethod
     def set_voice_settings(cls, patch):
-        """Validate and persist a partial update to Walkie-Talkie voice settings."""
         data = cls._read()
         current = data.get('voice') if isinstance(data.get('voice'), dict) else {}
         merged, err = voice_runtime.validate_voice_settings_patch(patch, current)
@@ -7244,51 +7242,22 @@ class UserPreferencesManager:
 
     @classmethod
     def voice_public_view(cls):
-        """Settings payload for GET/POST /api/settings/voice (never leaks keys)."""
         cfg = cls.voice_settings()
-        stt = SpeechTranscriber.resolved_target(settings=cfg)
-        rt = voice_runtime.realtime_status(
-            cfg,
+        return voice_runtime.build_voice_public_view(
+            cfg, stt=SpeechTranscriber.resolved_target(settings=cfg),
             openai_key=SpeechTranscriber.api_key(),
             gemini_key=SpeechTranscriber.gemini_api_key(),
-        )
-        return {
-            **cfg,
-            'stt': {
-                'effective_mode': stt['effective_mode'],
-                'available': stt['available'],
-                'url': stt['url'],
-                'model': stt['model'],
-                'loopback_guarded': stt['loopback_guarded'],
-                'error': stt['error'],
-                'default_local_url': voice_runtime.DEFAULT_LOCAL_STT_URL,
-            },
-            'realtime': rt,
-            'readOnly': READONLY_MODE,
-        }
+            readonly=READONLY_MODE)
 
 
 class SpeechTranscriber:
-    """Server-side speech-to-text for the voice interface (issue #396, tier 1;
-    loopback local Whisper STT upgrade in #1066 slice 2).
+    """Server-side speech-to-text (#396, #1066 slice 2): loopback local Whisper
+    or OpenAI Cloud, delegated to voice_runtime.transcribe_audio."""
 
-    Supports two backends:
-    - **Local loopback Whisper** (e.g. ``whisper.cpp`` server on
-      ``127.0.0.1:8178``): explicitly loopback-guarded against SSRF, blocks HTTP
-      redirects, requires no cloud API key, and never forwards ``OPENAI_API_KEY``.
-    - **Cloud OpenAI Whisper**: uses ``OPENAI_API_KEY`` from Settings → Provider
-      keys with the pod env as fallback.
-    """
-
-    # Both overridable for self-hosted / compatible providers (e.g. a local
-    # whisper.cpp server exposing the OpenAI transcriptions API shape).
     API_URL = os.environ.get(
         'HYPERVISOR_STT_URL', 'https://api.openai.com/v1/audio/transcriptions')
     MODEL = os.environ.get('HYPERVISOR_STT_MODEL', 'whisper-1')
-    MAX_AUDIO_BYTES = 25 * 1024 * 1024  # the OpenAI API's own per-file cap
-
-    # Extension by MIME type so the provider can sniff the container format —
-    # Expo records m4a on iOS/Android; browsers upload webm/ogg.
+    MAX_AUDIO_BYTES = 25 * 1024 * 1024
     _EXT = {
         'audio/m4a': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mp4': 'm4a',
         'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3',
@@ -7311,117 +7280,21 @@ class SpeechTranscriber:
 
     @classmethod
     def resolved_target(cls, settings=None):
-        """Return the resolved STT target dict (mode, url, model, available)."""
         cfg = settings if settings is not None else UserPreferencesManager.voice_settings()
         return voice_runtime.resolve_stt_target(
-            cfg,
-            openai_key=cls.api_key(),
-            env=os.environ,
-            class_api_url=cls.API_URL,
-            class_model=cls.MODEL,
-        )
+            cfg, openai_key=cls.api_key(), env=os.environ,
+            class_api_url=cls.API_URL, class_model=cls.MODEL)
 
     @classmethod
     def available(cls):
-        """Whether a client mic should even be offered the server STT path."""
         return bool(cls.resolved_target()['available'])
 
     @classmethod
-    def transcribe(cls, audio, content_type='application/octet-stream',
-                   filename=None):
-        """Returns (text, None) on success or (None, (status, message)) on
-        failure — the handler maps the tuple straight onto the response."""
-        target = cls.resolved_target()
-        if not target['available']:
-            if target['error']:
-                return None, (400, target['error'])
-            return None, (503, 'No speech-to-text provider is configured — '
-                               'set an OpenAI API key under Settings → '
-                               'Provider keys (or OPENAI_API_KEY in the pod '
-                               'env), or enable Local Whisper under Settings → '
-                               'Providers → Voice.')
-        if not filename:
-            filename = 'audio.' + cls._EXT.get(content_type, 'm4a')
-        boundary = uuid.uuid4().hex
-        parts = []
-        parts.append(f'--{boundary}\r\n'
-                     'Content-Disposition: form-data; name="model"\r\n\r\n'
-                     f'{target["model"]}\r\n'.encode())
-        parts.append(f'--{boundary}\r\n'
-                     'Content-Disposition: form-data; name="file"; '
-                     f'filename="{filename}"\r\n'
-                     f'Content-Type: {content_type}\r\n\r\n'.encode())
-        parts.append(audio)
-        parts.append(f'\r\n--{boundary}--\r\n'.encode())
-        body = b''.join(parts)
-        headers = {
-            'Content-Type': f'multipart/form-data; boundary={boundary}',
-        }
-        if target['send_auth']:
-            key = cls.api_key()
-            if key:
-                headers['Authorization'] = f'Bearer {key}'
-        req = urllib.request.Request(
-            target['url'], data=body, method='POST', headers=headers)
-        try:
-            if target['loopback_guarded']:
-                with voice_runtime.open_loopback_request(req, timeout=60) as resp:
-                    data = json.loads(resp.read().decode('utf-8'))
-            else:
-                with urllib.request.urlopen(req, timeout=60) as resp:
-                    data = json.loads(resp.read().decode('utf-8'))
-        except ValueError as e:
-            return None, (400, str(e))
-        except urllib.error.HTTPError as e:
-            detail = ''
-            try:
-                detail = e.read().decode('utf-8', 'replace')[:300]
-            except Exception:
-                pass
-            return None, (502, f'transcription provider error ({e.code}): '
-                               f'{detail}')
-        except Exception as e:
-            return None, (502, f'transcription request failed: {e}')
-        text = (data.get('text') or '').strip() if isinstance(data, dict) else ''
-        return text, None
-
-
-def get_realtime_tool_bridge():
-    """Build the curated Realtime Voice tool bridge bound to workspace managers."""
-    def _send_to_hypervisor(message):
-        gw = get_gateway()
-        preview = _GATEWAY_PREVIEW
-        loop = _GATEWAY_LOOPBACK
-        if gw is None or preview is None or loop is None:
-            raise RuntimeError('Walkie-Talkie gateway is unavailable.')
-        item = preview.transcript.add('in', message, kind='message', wire={
-            'inbound': {'from': INTERNAL_IDENTITY, 'text': message, 'button': ''},
-        })
-        raw = RawRequest(method='POST', form={
-            'from': INTERNAL_IDENTITY, 'text': message, 'button': '',
-        })
-        result = gw.handle_inbound(loop, raw)
-        if result.thread_id:
-            preview.transcript.set_meta(item['seq'], {'thread_id': result.thread_id})
-        return {
-            'action': result.action,
-            'thread_id': result.thread_id or '',
-            'cursor': preview.transcript.cursor(),
-        }
-
-    search_fn = MemoryManager.search if _MEMORY_AVAILABLE and MemoryManager is not None else None
-    add_fn = MemoryManager.upsert if _MEMORY_AVAILABLE and MemoryManager is not None else None
-    return voice_runtime.RealtimeToolBridge(
-        list_tasks=ClaudeTaskManager.list_tasks,
-        kill_task=lambda tid: ClaudeTaskManager.delete_task(tid, actor='walkie-realtime'),
-        list_projects=ProjectsManager.list_projects,
-        list_assistants=ClaudeTaskManager.available_assistants,
-        set_default_assistant=UserPreferencesManager.set_default_assistant,
-        search_memory=search_fn,
-        add_memory=add_fn,
-        send_to_hypervisor=_send_to_hypervisor,
-        readonly_mode=READONLY_MODE,
-    )
+    def transcribe(cls, audio, content_type='application/octet-stream', filename=None):
+        return voice_runtime.transcribe_audio(
+            audio, target=cls.resolved_target(), content_type=content_type,
+            filename=filename, ext_map=cls._EXT, api_key=cls.api_key(),
+            urlopen=urllib.request.urlopen)
 
 
 class GatewayCredentialsManager:

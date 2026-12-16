@@ -19,6 +19,7 @@ Pure-stdlib module covering two opt-in voice upgrades:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import ipaddress
 import json
@@ -27,6 +28,7 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 
@@ -181,10 +183,8 @@ def probe_loopback_stt(
     port = parsed.port or (443 if parsed.scheme == 'https' else 80)
     try:
         sock = connect_fn((host, port), timeout=timeout)
-        try:
+        with contextlib.suppress(OSError):
             sock.close()
-        except Exception:
-            pass
     except OSError as exc:
         return {
             'ok': False,
@@ -461,6 +461,103 @@ def resolve_stt_target(
         'send_auth': True,
         'loopback_guarded': False,
         'error': None,
+    }
+
+
+def _read_http_error_detail(exc: urllib.error.HTTPError) -> str:
+    """Safely extract up to 300 chars from an HTTPError body."""
+    try:
+        return exc.read().decode('utf-8', 'replace')[:300]
+    except (OSError, ValueError):
+        return ''
+
+
+def transcribe_audio(
+    audio: bytes,
+    *,
+    target: Mapping[str, Any],
+    content_type: str = 'application/octet-stream',
+    filename: Optional[str] = None,
+    ext_map: Mapping[str, str] = (),
+    api_key: Optional[str] = None,
+    urlopen: Callable[..., Any] = urllib.request.urlopen,
+) -> Tuple[Optional[str], Optional[Tuple[int, str]]]:
+    """POST multipart audio to a resolved loopback or cloud Whisper target."""
+    if not target.get('available'):
+        if target.get('error'):
+            return None, (400, str(target['error']))
+        return None, (
+            503,
+            'No speech-to-text provider is configured — set an OpenAI API key '
+            'under Settings → Provider keys (or OPENAI_API_KEY in the pod '
+            'env), or enable Local Whisper under Settings → Providers → Voice.',
+        )
+    if not filename:
+        ext = ext_map.get(content_type, 'm4a') if isinstance(ext_map, Mapping) else 'm4a'
+        filename = f'audio.{ext}'
+    boundary = uuid.uuid4().hex
+    parts = [
+        (
+            f'--{boundary}\r\n'
+            'Content-Disposition: form-data; name="model"\r\n\r\n'
+            f'{target["model"]}\r\n'
+        ).encode(),
+        (
+            f'--{boundary}\r\n'
+            'Content-Disposition: form-data; name="file"; '
+            f'filename="{filename}"\r\n'
+            f'Content-Type: {content_type}\r\n\r\n'
+        ).encode(),
+        audio,
+        f'\r\n--{boundary}--\r\n'.encode(),
+    ]
+    headers = {'Content-Type': f'multipart/form-data; boundary={boundary}'}
+    if target.get('send_auth') and api_key:
+        headers['Authorization'] = f'Bearer {api_key}'
+    req = urllib.request.Request(
+        target['url'], data=b''.join(parts), method='POST', headers=headers,
+    )
+    try:
+        if target.get('loopback_guarded'):
+            with open_loopback_request(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+        else:
+            with urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode('utf-8'))
+    except ValueError as exc:
+        return None, (400, str(exc))
+    except urllib.error.HTTPError as exc:
+        detail = _read_http_error_detail(exc)
+        return None, (502, f'transcription provider error ({exc.code}): {detail}')
+    except Exception as exc:
+        return None, (502, f'transcription request failed: {exc}')
+    text = (data.get('text') or '').strip() if isinstance(data, dict) else ''
+    return text, None
+
+
+def build_voice_public_view(
+    cfg: Mapping[str, Any],
+    *,
+    stt: Mapping[str, Any],
+    openai_key: Optional[str],
+    gemini_key: Optional[str],
+    readonly: bool,
+) -> Dict[str, Any]:
+    """Assemble the redacted GET/POST /api/settings/voice response payload."""
+    rt = realtime_status(cfg, openai_key=openai_key, gemini_key=gemini_key)
+    return {
+        **cfg,
+        'stt': {
+            'effective_mode': stt['effective_mode'],
+            'available': stt['available'],
+            'url': stt['url'],
+            'model': stt['model'],
+            'loopback_guarded': stt['loopback_guarded'],
+            'error': stt['error'],
+            'default_local_url': DEFAULT_LOCAL_STT_URL,
+        },
+        'realtime': rt,
+        'readOnly': bool(readonly),
     }
 
 
@@ -764,11 +861,7 @@ def mint_realtime_session(
             with urlopen(req, timeout=20) as resp:
                 data = json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as exc:
-            detail = ''
-            try:
-                detail = exc.read().decode('utf-8', 'replace')[:300]
-            except Exception:
-                pass
+            detail = _read_http_error_detail(exc)
             return None, (502, f'OpenAI Realtime session error ({exc.code}): {detail}')
         except Exception as exc:
             return None, (502, f'OpenAI Realtime session request failed: {exc}')
@@ -848,11 +941,7 @@ def mint_realtime_session(
         with urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode('utf-8'))
     except urllib.error.HTTPError as exc:
-        detail = ''
-        try:
-            detail = exc.read().decode('utf-8', 'replace')[:300]
-        except Exception:
-            pass
+        detail = _read_http_error_detail(exc)
         return None, (502, f'Gemini Live token error ({exc.code}): {detail}')
     except Exception as exc:
         return None, (502, f'Gemini Live token request failed: {exc}')

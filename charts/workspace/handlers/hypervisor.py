@@ -543,9 +543,48 @@ class HypervisorRoutes:
             return
         name = body.get('name')
         arguments = body.get('arguments')
-        bridge = handlers.server.get_realtime_tool_bridge()
+        bridge = self._realtime_tool_bridge()
         result, status = bridge.execute(name, arguments)
         self.send_json(result, status)
+
+    @staticmethod
+    def _realtime_tool_bridge():
+        srv = handlers.server
+
+        def _send_to_hypervisor(message):
+            gw = srv.get_gateway()
+            preview = srv._GATEWAY_PREVIEW
+            loop = srv._GATEWAY_LOOPBACK
+            if gw is None or preview is None or loop is None:
+                raise RuntimeError('Walkie-Talkie gateway is unavailable.')
+            item = preview.transcript.add('in', message, kind='message', wire={
+                'inbound': {'from': srv.INTERNAL_IDENTITY, 'text': message, 'button': ''},
+            })
+            raw = srv.RawRequest(method='POST', form={
+                'from': srv.INTERNAL_IDENTITY, 'text': message, 'button': '',
+            })
+            result = gw.handle_inbound(loop, raw)
+            if result.thread_id:
+                preview.transcript.set_meta(item['seq'], {'thread_id': result.thread_id})
+            return {
+                'action': result.action,
+                'thread_id': result.thread_id or '',
+                'cursor': preview.transcript.cursor(),
+            }
+
+        search_fn = srv.MemoryManager.search if srv._MEMORY_AVAILABLE and srv.MemoryManager is not None else None
+        add_fn = srv.MemoryManager.upsert if srv._MEMORY_AVAILABLE and srv.MemoryManager is not None else None
+        return srv.voice_runtime.RealtimeToolBridge(
+            list_tasks=srv.ClaudeTaskManager.list_tasks,
+            kill_task=lambda tid: srv.ClaudeTaskManager.delete_task(tid, actor='walkie-realtime'),
+            list_projects=srv.ProjectsManager.list_projects,
+            list_assistants=srv.ClaudeTaskManager.available_assistants,
+            set_default_assistant=srv.UserPreferencesManager.set_default_assistant,
+            search_memory=search_fn,
+            add_memory=add_fn,
+            send_to_hypervisor=_send_to_hypervisor,
+            readonly_mode=srv.READONLY_MODE,
+        )
 
     def handle_hypervisor_stop(self, thread_id):
         if not self.check_claude_auth():
