@@ -101,10 +101,13 @@ class WorkflowTest(unittest.TestCase):
 
     def test_resume_after_every_stage_reuses_credentials(self):
         self.service.create('123', 'octocat')
-        for stage in ('configuration', 'deployment', 'readiness', 'ready'):
-            self.service.tick()
-            self.assertEqual(self.service.get('123')['stage'], stage)
-            self.service = Provisioning(self.service.store, self.service.dex, self.service.backend, 'example.test', Allowlist(self.service.store, {'123'}))
+        # Simulate process restart after each individual stage by capping
+        # SETUPS_PER_TICK to 1 for the work stages, then letting readiness run.
+        with patch('provisioning.SETUPS_PER_TICK', 1):
+            for stage in ('configuration', 'deployment', 'readiness', 'ready'):
+                self.service.tick()
+                self.assertEqual(self.service.get('123')['stage'], stage)
+                self.service = Provisioning(self.service.store, self.service.dex, self.service.backend, 'example.test', Allowlist(self.service.store, {'123'}))
         self.service.dex.ensure.assert_called_once()
         self.service.backend.deploy.assert_called_once()
         self.assertEqual(self.service.public(self.service.get('123'))['url'], 'https://octocat.example.test/')
@@ -150,7 +153,6 @@ class WorkflowTest(unittest.TestCase):
 
     def test_lost_job_response_retries_same_attempt(self):
         self.service.create('123', 'octocat')
-        self.service.tick(); self.service.tick()
         self.service.backend.deploy.side_effect = SignupError('deploy_failed')
         self.service.tick()
         record = self.service.get('123')
@@ -160,7 +162,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_missing_job_retry_returns_to_deployment(self):
         self.service.create('123', 'octocat')
-        for _ in range(3): self.service.tick()
+        self.service.tick()   # identity -> configuration -> deployment -> readiness
         self.service.backend.pending.side_effect = SignupError('deploy_failed')
         self.service.tick()
         record = self.service.get('123')
@@ -175,7 +177,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_failed_job_retry_uses_new_attempt_and_cooldown(self):
         self.service.create('123', 'octocat')
-        for _ in range(3): self.service.tick()
+        self.service.tick()   # identity -> configuration -> deployment -> readiness
         self.service.backend.pending.side_effect = SignupError('deploy_failed')
         self.service.tick()
         with self.assertRaises(SignupError) as caught:
@@ -224,7 +226,7 @@ class WorkflowTest(unittest.TestCase):
         self.service.tick()
         self.assertEqual(self.service.dex.ensure.call_count, 2)
         self.assertEqual(self.service.dex.ensure.call_args_list[0], self.service.dex.ensure.call_args_list[1])
-        self.assertEqual(self.service.get('123')['stage'], 'configuration')
+        self.assertEqual(self.service.get('123')['stage'], 'readiness')
 
     def test_cleanup_never_deletes_live_workspace_identity(self):
         self.service.create('123', 'octocat')
@@ -247,9 +249,9 @@ class WorkflowTest(unittest.TestCase):
 
     def test_incomplete_readiness_times_out_without_open_link(self):
         self.service.create('123', 'octocat')
-        for _ in range(3): self.service.tick()
+        self.service.tick()   # reaches readiness and stamps readinessSince
         record = self.service.get('123')
-        record['startedAt'] -= 1300
+        record['readinessSince'] -= 1300
         self.service.store.save('owner-123', record)
         self.service.backend.pending.return_value = 'workspace'
         self.service.tick()
@@ -495,7 +497,7 @@ class WorkerTest(unittest.TestCase):
 
         with patch.object(self.service, 'advance', side_effect=advance),                 patch('provisioning.event') as logged, self.assertRaises(RuntimeError):
             self.service.tick()
-        self.assertEqual(self.service.get('5')['stage'], 'configuration')
+        self.assertEqual(self.service.get('5')['stage'], 'readiness')
         failed = [c.kwargs for c in logged.call_args_list if c.args[1] == 'signup_step_failed']
         self.assertEqual([f['exception_type'] for f in failed], ['RuntimeError'])
 
@@ -518,13 +520,12 @@ class WorkerTest(unittest.TestCase):
 
     def test_ready_records_their_time_and_the_wait_names_what_is_missing(self):
         self.service.create('123', 'octocat')
-        for _ in range(3):
-            self.service.tick()
+        self.service.tick()   # identity -> configuration -> deployment -> readiness
         self.service.backend.pending.return_value = 'certificate'
         self.service.tick()
         self.assertEqual(self.service.get('123')['waitingFor'], 'certificate')
         record = self.service.get('123')
-        record['startedAt'] -= 1300
+        record['readinessSince'] -= 1300
         self.service.store.save('owner-123', record)
         with patch('signup_errors.event') as logged:
             self.service.tick()
@@ -533,13 +534,101 @@ class WorkerTest(unittest.TestCase):
         self.service.backend.pending.return_value = None
         fail(self.service, '123')
         record = self.service.get('123')
-        record.update(stage='readiness', startedAt=time.time())
+        record.update(stage='readiness', startedAt=time.time(), readinessSince=time.time())
         self.service.store.save('owner-123', record)
         self.service.tick()
         done = self.service.get('123')
         self.assertEqual(done['stage'], 'ready')
         self.assertNotIn('waitingFor', done)
         self.assertGreaterEqual(done['readyAt'], done['startedAt'])
+
+    def test_burst_finishes_in_signup_order_not_round_robin(self):
+        # Issue #1053 Part 1: in a burst of 100, the first signup becomes ready
+        # within a few passes (2) instead of 31, and signups finish in arrival order.
+        service = auto_fixture(seats=200)
+        service.backend.deleted.return_value = False
+        clock = [1_000_000.0]
+        with patch('time.time', lambda: clock[0]):
+            for i in range(100):
+                clock[0] += 0.01
+                service.create(str(1000 + i), f'u{1000 + i}')
+            first_ready_pass = None
+            for passes in range(1, 50):
+                clock[0] += 3.0
+                service.tick()
+                ready = [r for _, r in service.store.operations() if r['stage'] == 'ready']
+                if ready and first_ready_pass is None:
+                    first_ready_pass = passes
+                if len(ready) == 100:
+                    break
+        self.assertLessEqual(first_ready_pass, 3)
+        ready_order = sorted(
+            (r for _, r in service.store.operations() if r['stage'] == 'ready'),
+            key=lambda r: (r['readyAt'], int(r['owner'])),
+        )
+        self.assertEqual(len(ready_order), 100)
+        # First 10 signups finish before the last 10 signups.
+        self.assertLess(max(r['readyAt'] for r in ready_order[:10]),
+                        min(r['readyAt'] for r in ready_order[-10:]))
+
+    def test_burst_queue_wait_does_not_trigger_readiness_timeout(self):
+        # Issue #1053 Part 2: a burst of 300 where each workspace is pending on
+        # its first check and passes take 15 s must produce 0 readiness_timeout
+        # failures because the readiness clock starts when entering readiness.
+        service = auto_fixture(seats=400)
+        service.backend.deleted.return_value = False
+        clock = [1_000_000.0]
+        seen = set()
+
+        def pending(record):
+            if record['owner'] in seen:
+                return None
+            seen.add(record['owner'])
+            return 'workspace'
+
+        service.backend.pending.side_effect = pending
+        with patch('time.time', lambda: clock[0]):
+            for i in range(300):
+                clock[0] += 0.001
+                service.create(str(1000 + i), f'u{1000 + i}')
+            for _ in range(500):
+                service.tick()
+                clock[0] += 15.0
+                done = sum(1 for _, r in service.store.operations() if r['stage'] in ('ready', 'failed'))
+                if done == 300:
+                    break
+        failed = [r for _, r in service.store.operations() if r['stage'] == 'failed']
+        self.assertEqual(failed, [])
+        self.assertEqual(sum(1 for _, r in service.store.operations() if r['stage'] == 'ready'), 300)
+
+    def test_inflight_readiness_without_readiness_since_falls_back_to_started_at(self):
+        # Records created before this deploy lack readinessSince and still time out
+        # cleanly against startedAt without crashing.
+        self.service.store.save('owner-123', {
+            'owner': '123', 'login': 'octocat', 'slug': 'octocat', 'operationId': 'op1',
+            'stage': 'readiness', 'attempt': 1, 'startedAt': time.time() - 1300,
+            'updatedAt': time.time() - 10, 'error': None, 'migrate': False,
+        })
+        self.service.backend.pending.return_value = 'workspace'
+        self.service.tick()
+        self.assertEqual(self.service.get('123')['error']['code'], 'readiness_timeout')
+
+    def test_readiness_lane_does_not_steal_work_slots_from_new_signups(self):
+        # Even with 15 workspaces waiting in readiness, a brand-new signup still
+        # advances through all work stages on the very next tick.
+        service = auto_fixture(seats=50)
+        service.backend.deleted.return_value = False
+        service.backend.pending.return_value = 'workspace'
+        now = time.time()
+        for i in range(15):
+            service.store.save(f'owner-5{i:02d}', {
+                'owner': f'5{i:02d}', 'login': f'w{i}', 'slug': f'w{i}', 'operationId': f'op{i}',
+                'stage': 'readiness', 'attempt': 1, 'startedAt': now - 100,
+                'readinessSince': now - 50, 'updatedAt': now - 10 - i, 'error': None, 'migrate': False,
+            })
+        service.create('999', 'u999')
+        service.tick()
+        self.assertEqual(service.get('999')['stage'], 'readiness')
 
     def test_typical_setup_time(self):
         self.assertIsNone(self.service.typical_seconds())
