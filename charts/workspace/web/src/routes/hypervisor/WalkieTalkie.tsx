@@ -887,6 +887,15 @@ export function WalkieTalkie() {
               {card.kind === 'template' && (
                 <span class="wt-tag">TEMPLATE · out-of-window</span>
               )}
+              {card.meta?.instant === true && (
+                <span
+                  class={`wt-tag ${card.meta?.confirm_pending ? 'wt-tag-confirm' : 'wt-tag-instant'}`}
+                >
+                  {card.meta?.confirm_pending
+                    ? 'CONFIRM REQUIRED · 0 tokens'
+                    : 'INSTANT · 0 tokens'}
+                </span>
+              )}
               <div class="wt-card-text">{card.text}</div>
               {card.quick_replies.length > 0 && (
                 <div class="wt-replies">

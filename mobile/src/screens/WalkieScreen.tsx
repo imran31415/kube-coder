@@ -718,6 +718,18 @@ export default function WalkieScreen() {
             )}
             <View style={[styles.card, card.kind === 'template' && styles.cardTemplate]}>
               {card.kind === 'template' && <Text style={styles.tmplTag}>TEMPLATE · out-of-window</Text>}
+              {card.meta?.instant === true && (
+                <Text
+                  style={[
+                    styles.tmplTag,
+                    !card.meta?.confirm_pending && styles.instantTag,
+                  ]}
+                >
+                  {card.meta?.confirm_pending
+                    ? 'CONFIRM REQUIRED · 0 tokens'
+                    : 'INSTANT · 0 tokens'}
+                </Text>
+              )}
               <Text style={styles.cardText}>{card.text}</Text>
               {card.quick_replies.length > 0 && (
                 <View style={styles.replies}>
@@ -1036,6 +1048,9 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     marginBottom: 4,
     textTransform: 'uppercase',
+  },
+  instantTag: {
+    color: colors.accent,
   },
   welcome: { paddingVertical: space.xl },
 

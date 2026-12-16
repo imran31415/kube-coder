@@ -78,6 +78,7 @@ import page_watch
 import runtimes
 import harness_install
 HarnessManager = harness_install.HarnessManager
+import walkie_commands
 # Antigravity's settings file, Google sign-in probe and config paths (#958).
 # Pure stdlib and side-effect free at import, like runtimes.
 import agy_cli
@@ -902,11 +903,43 @@ def get_gateway():
     with _GATEWAY_LOCK:
         if _GATEWAY is None:
             preview = GatewayPreview()
+
+            def _continue_task_adapter(task_id):
+                new_meta, err = ClaudeTaskManager.continue_task(task_id, actor='walkie')
+                return (new_meta is not None and err is None), (err or '')
+
+            def _last_reply_for(_identity):
+                items = preview.transcript.since(0)
+                for row in reversed(items):
+                    if row.get('direction') == 'out' and not (row.get('meta') or {}).get('instant'):
+                        return row
+                for row in reversed(items):
+                    if row.get('direction') == 'out':
+                        return row
+                return None
+
+            def _clear_walkie_chat(identity):
+                preview.transcript.clear()
+                gw.registry.set_default_thread(identity, preview.workspace, '')
+                return 'Cleared the current Walkie-Talkie chat.'
+
+            instant_router = walkie_commands.WalkieCommandRouter(
+                list_tasks=ClaudeTaskManager.list_tasks,
+                kill_task=lambda tid: ClaudeTaskManager.delete_task(tid, actor='walkie'),
+                continue_task=_continue_task_adapter,
+                list_assistants=ClaudeTaskManager.available_assistants,
+                set_default_assistant=UserPreferencesManager.set_default_assistant,
+                list_projects=ProjectsManager.list_projects,
+                last_reply_getter=_last_reply_for,
+                clear_chat=_clear_walkie_chat,
+                readonly_mode=READONLY_MODE,
+            )
             gw = ConversationGateway(
                 registry=IdentityRegistry(),
                 client_factory=_gateway_client_factory,
                 token_verifier=ClaudeTaskManager.verify_token,
-                window_probe=preview.window_probe)
+                window_probe=preview.window_probe,
+                instant_router=instant_router)
             gw.install_turn_observer()
             _GATEWAY = gw
             _GATEWAY_ADAPTER = _build_gateway_adapter()

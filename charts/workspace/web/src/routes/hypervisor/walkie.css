@@ -299,6 +299,14 @@
   margin-bottom: 4px;
 }
 
+.wt-tag-instant {
+  color: var(--accent, var(--success));
+}
+
+.wt-tag-confirm {
+  color: var(--warn);
+}
+
 .wt-empty {
   margin: auto auto var(--size-4);
   text-align: center;
