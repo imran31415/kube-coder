@@ -116,6 +116,7 @@ from projects_manager import ProjectsManager  # noqa: F401
 # hooked into FeedManager.emit below. Stdlib-only and self-contained, so it
 # never affects server startup.
 import push_notify
+import voice_runtime
 
 # Security scanning (#726). Three modules, split by what they are allowed to
 # touch: `scans` owns what a scan IS (lifecycle, findings, events) and reaches
@@ -7224,28 +7225,39 @@ class UserPreferencesManager:
                 'effective': effective,
                 'workspace_default': WORKSPACE_DEFAULT_ASSISTANT}
 
+    @classmethod
+    def voice_settings(cls):
+        return voice_runtime.normalize_voice_settings(cls._read().get('voice'))
+
+    @classmethod
+    def set_voice_settings(cls, patch):
+        data = cls._read()
+        current = data.get('voice') if isinstance(data.get('voice'), dict) else {}
+        merged, err = voice_runtime.validate_voice_settings_patch(patch, current)
+        if err is not None:
+            return False, err
+        data['voice'] = merged
+        cls._write(data)
+        return True, None
+
+    @classmethod
+    def voice_public_view(cls):
+        cfg = cls.voice_settings()
+        return voice_runtime.build_voice_public_view(
+            cfg, stt=SpeechTranscriber.resolved_target(settings=cfg),
+            openai_key=SpeechTranscriber.api_key(),
+            gemini_key=SpeechTranscriber.gemini_api_key(),
+            readonly=READONLY_MODE)
+
 
 class SpeechTranscriber:
-    """Server-side speech-to-text for the voice interface (issue #396, tier 1).
+    """Server-side speech-to-text (#396, #1066 slice 2): loopback local Whisper
+    or OpenAI Cloud, delegated to voice_runtime.transcribe_audio."""
 
-    The web dashboard's tier-0 path uses the browser's own SpeechRecognition
-    and never touches the server; native mobile (React Native) has no such
-    API, so the Expo app records audio and POSTs it to
-    /api/hypervisor/transcribe, which forwards to an OpenAI-compatible
-    transcription endpoint. The key comes from the per-workspace provider-key
-    store (Settings → Provider keys) with the pod env as fallback — same
-    precedence as every CLI spawn's env overlay.
-    """
-
-    # Both overridable for self-hosted / compatible providers (e.g. a local
-    # whisper.cpp server exposing the OpenAI transcriptions API shape).
     API_URL = os.environ.get(
         'HYPERVISOR_STT_URL', 'https://api.openai.com/v1/audio/transcriptions')
     MODEL = os.environ.get('HYPERVISOR_STT_MODEL', 'whisper-1')
-    MAX_AUDIO_BYTES = 25 * 1024 * 1024  # the OpenAI API's own per-file cap
-
-    # Extension by MIME type so the provider can sniff the container format —
-    # Expo records m4a on iOS/Android; browsers upload webm/ogg.
+    MAX_AUDIO_BYTES = 25 * 1024 * 1024
     _EXT = {
         'audio/m4a': 'm4a', 'audio/x-m4a': 'm4a', 'audio/mp4': 'm4a',
         'audio/aac': 'aac', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3',
@@ -7254,60 +7266,35 @@ class SpeechTranscriber:
     }
 
     @classmethod
+    def _provider_key(cls, env_var):
+        key = ProviderKeysManager.env_overlay().get(env_var)
+        return key or os.environ.get(env_var, '').strip() or None
+
+    @classmethod
     def api_key(cls):
-        key = ProviderKeysManager.env_overlay().get('OPENAI_API_KEY')
-        return key or os.environ.get('OPENAI_API_KEY', '').strip() or None
+        return cls._provider_key('OPENAI_API_KEY')
+
+    @classmethod
+    def gemini_api_key(cls):
+        return cls._provider_key('GEMINI_API_KEY')
+
+    @classmethod
+    def resolved_target(cls, settings=None):
+        cfg = settings if settings is not None else UserPreferencesManager.voice_settings()
+        return voice_runtime.resolve_stt_target(
+            cfg, openai_key=cls.api_key(), env=os.environ,
+            class_api_url=cls.API_URL, class_model=cls.MODEL)
 
     @classmethod
     def available(cls):
-        """Whether a client mic should even be offered the server STT path."""
-        return bool(cls.api_key())
+        return bool(cls.resolved_target()['available'])
 
     @classmethod
-    def transcribe(cls, audio, content_type='application/octet-stream',
-                   filename=None):
-        """Returns (text, None) on success or (None, (status, message)) on
-        failure — the handler maps the tuple straight onto the response."""
-        key = cls.api_key()
-        if not key:
-            return None, (503, 'No speech-to-text provider is configured — '
-                               'set an OpenAI API key under Settings → '
-                               'Provider keys (or OPENAI_API_KEY in the pod '
-                               'env).')
-        if not filename:
-            filename = 'audio.' + cls._EXT.get(content_type, 'm4a')
-        boundary = uuid.uuid4().hex
-        parts = []
-        parts.append(f'--{boundary}\r\n'
-                     'Content-Disposition: form-data; name="model"\r\n\r\n'
-                     f'{cls.MODEL}\r\n'.encode())
-        parts.append(f'--{boundary}\r\n'
-                     'Content-Disposition: form-data; name="file"; '
-                     f'filename="{filename}"\r\n'
-                     f'Content-Type: {content_type}\r\n\r\n'.encode())
-        parts.append(audio)
-        parts.append(f'\r\n--{boundary}--\r\n'.encode())
-        body = b''.join(parts)
-        req = urllib.request.Request(
-            cls.API_URL, data=body, method='POST', headers={
-                'Authorization': f'Bearer {key}',
-                'Content-Type': f'multipart/form-data; boundary={boundary}',
-            })
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                data = json.loads(resp.read().decode('utf-8'))
-        except urllib.error.HTTPError as e:
-            detail = ''
-            try:
-                detail = e.read().decode('utf-8', 'replace')[:300]
-            except Exception:
-                pass
-            return None, (502, f'transcription provider error ({e.code}): '
-                               f'{detail}')
-        except Exception as e:
-            return None, (502, f'transcription request failed: {e}')
-        text = (data.get('text') or '').strip() if isinstance(data, dict) else ''
-        return text, None
+    def transcribe(cls, audio, content_type='application/octet-stream', filename=None):
+        return voice_runtime.transcribe_audio(
+            audio, target=cls.resolved_target(), content_type=content_type,
+            filename=filename, ext_map=cls._EXT, api_key=cls.api_key(),
+            urlopen=urllib.request.urlopen)
 
 
 class GatewayCredentialsManager:

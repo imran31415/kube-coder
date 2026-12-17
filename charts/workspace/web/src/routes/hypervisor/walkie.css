@@ -307,6 +307,99 @@
   color: var(--warn);
 }
 
+/* ── Slice 2 (#1066): Local Whisper chip + opt-in Realtime Voice controls ── */
+.wt-chip-local {
+  border-color: color-mix(in srgb, var(--ok, #4ade80) 45%, var(--border));
+  color: var(--ok, #4ade80);
+}
+.wt-rt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-2);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.wt-rt-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wt-rt-btn.is-live {
+  border-color: color-mix(in srgb, var(--ok, #4ade80) 60%, var(--border));
+  background: color-mix(in srgb, var(--ok, #4ade80) 14%, var(--surface));
+  color: var(--ok, #4ade80);
+}
+.wt-rt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.wt-rt-panel {
+  width: 100%;
+  max-width: 560px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg, 14px);
+  border: 1px solid color-mix(in srgb, var(--ok, #4ade80) 40%, var(--border));
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wt-rt-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wt-rt-detail {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.wt-rt-stop {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+  background: none;
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.wt-rt-log {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.wt-rt-line {
+  font-size: var(--text-sm);
+  display: flex;
+  gap: 6px;
+}
+.wt-rt-role {
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+  min-width: 42px;
+}
+.wt-rt-line-tool {
+  color: var(--accent);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--text-xs);
+}
+.wt-rt-empty {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
 .wt-empty {
   margin: auto auto var(--size-4);
   text-align: center;

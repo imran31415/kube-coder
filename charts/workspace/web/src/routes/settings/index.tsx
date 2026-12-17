@@ -7,6 +7,7 @@ import { Button } from '../../components/primitives/Button';
 import { Icon, type IconName } from '../../components/Icon';
 import { GitSection } from './GitSection';
 import { ProviderKeysSection } from './ProviderKeysSection';
+import { VoiceSection } from './VoiceSection';
 import { DefaultAgentSection } from './DefaultAgentSection';
 import { HarnessesSection } from './HarnessesSection';
 import { McpServersSection } from './McpServersSection';
@@ -71,6 +72,7 @@ const HASH_GROUP: Record<string, string> = {
   mobile: 'account',
   github: 'account',
   providers: 'providers',
+  voice: 'providers',
   harnesses: 'providers',
   mcp: 'providers',
   messaging: 'integrations',
@@ -257,6 +259,7 @@ function GroupSections({ slug }: { slug: string }) {
           <Anchor id="default-agent"><DefaultAgentSection /></Anchor>
           <Anchor id="harnesses"><HarnessesSection /></Anchor>
           <Anchor id="providers"><ProviderKeysSection /></Anchor>
+          <Anchor id="voice"><VoiceSection /></Anchor>
           <Anchor id="mcp"><McpServersSection /></Anchor>
         </>
       );

@@ -111,6 +111,13 @@ class HypervisorRoutes:
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
+        stt_target = handlers.server.SpeechTranscriber.resolved_target()
+        voice_cfg = handlers.server.UserPreferencesManager.voice_settings()
+        rt_status = handlers.server.voice_runtime.realtime_status(
+            voice_cfg,
+            openai_key=handlers.server.SpeechTranscriber.api_key(),
+            gemini_key=handlers.server.SpeechTranscriber.gemini_api_key(),
+        )
         self.send_json({
             'enabled': handlers.server.HYPERVISOR_ENABLED and handlers.server._HYPERVISOR_AVAILABLE,
             # AI CTO gate (#467) — the SPA hides the /cto nav item and the CTO
@@ -133,10 +140,17 @@ class HypervisorRoutes:
             # is a follow-up: the source can grow a `systems` filter without a
             # client redesign.
             'commands': self._hypervisor_commands(),
-            # Whether POST /api/hypervisor/transcribe has a provider key to
-            # work with (issue #396) — clients without a browser SpeechRecognition
-            # (the mobile app) show the mic only when this is true.
-            'stt': handlers.server.SpeechTranscriber.available(),
+            # Whether POST /api/hypervisor/transcribe has a provider key or a
+            # loopback local Whisper endpoint to work with (#396, #1066 slice 2).
+            'stt': bool(stt_target['available']),
+            'sttMode': stt_target['effective_mode'],
+            'realtimeVoice': {
+                'enabled': rt_status['enabled'],
+                'available': rt_status['available'],
+                'provider': rt_status['provider'],
+                'voice': rt_status['voice'],
+                'model': rt_status['model'],
+            },
         })
 
     @staticmethod
@@ -485,6 +499,93 @@ class HypervisorRoutes:
             return
         self.send_json({'text': text})
 
+    def handle_voice_realtime_session(self):
+        """POST /api/voice/realtime/session (#1066, slice 2) — mint a short-lived
+        ephemeral OpenAI Realtime or Gemini Live token so long-lived provider
+        API keys never reach the browser."""
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            body = self.read_json_body() if int(self.headers.get('Content-Length', 0) or 0) > 0 else {}
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        provider_override = body.get('provider') if isinstance(body, dict) else None
+        if provider_override is not None and not isinstance(provider_override, str):
+            self.send_json({'error': 'provider must be a string'}, 400)
+            return
+        cfg = handlers.server.UserPreferencesManager.voice_settings()
+        session, err = handlers.server.voice_runtime.mint_realtime_session(
+            cfg,
+            openai_key=handlers.server.SpeechTranscriber.api_key(),
+            gemini_key=handlers.server.SpeechTranscriber.gemini_api_key(),
+            provider_override=provider_override,
+        )
+        if err is not None:
+            self.send_json({'error': err[1]}, err[0])
+            return
+        self.send_json(session, 200)
+
+    def handle_voice_realtime_tool(self):
+        """POST /api/voice/realtime/tool (#1066, slice 2) — execute one curated
+        workspace tool call initiated by an active Realtime Voice session."""
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            body = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        if not isinstance(body, dict):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        name = body.get('name')
+        arguments = body.get('arguments')
+        bridge = self._realtime_tool_bridge()
+        result, status = bridge.execute(name, arguments)
+        self.send_json(result, status)
+
+    @staticmethod
+    def _realtime_tool_bridge():
+        srv = handlers.server
+
+        def _send_to_hypervisor(message):
+            gw = srv.get_gateway()
+            preview = srv._GATEWAY_PREVIEW
+            loop = srv._GATEWAY_LOOPBACK
+            if gw is None or preview is None or loop is None:
+                raise RuntimeError('Walkie-Talkie gateway is unavailable.')
+            item = preview.transcript.add('in', message, kind='message', wire={
+                'inbound': {'from': srv.INTERNAL_IDENTITY, 'text': message, 'button': ''},
+            })
+            raw = srv.RawRequest(method='POST', form={
+                'from': srv.INTERNAL_IDENTITY, 'text': message, 'button': '',
+            })
+            result = gw.handle_inbound(loop, raw)
+            if result.thread_id:
+                preview.transcript.set_meta(item['seq'], {'thread_id': result.thread_id})
+            return {
+                'action': result.action,
+                'thread_id': result.thread_id or '',
+                'cursor': preview.transcript.cursor(),
+            }
+
+        search_fn = srv.MemoryManager.search if srv._MEMORY_AVAILABLE and srv.MemoryManager is not None else None
+        add_fn = srv.MemoryManager.upsert if srv._MEMORY_AVAILABLE and srv.MemoryManager is not None else None
+        return srv.voice_runtime.RealtimeToolBridge(
+            list_tasks=srv.ClaudeTaskManager.list_tasks,
+            kill_task=lambda tid: srv.ClaudeTaskManager.delete_task(tid, actor='walkie-realtime'),
+            list_projects=srv.ProjectsManager.list_projects,
+            list_assistants=srv.ClaudeTaskManager.available_assistants,
+            set_default_assistant=srv.UserPreferencesManager.set_default_assistant,
+            search_memory=search_fn,
+            add_memory=add_fn,
+            send_to_hypervisor=_send_to_hypervisor,
+            readonly_mode=srv.READONLY_MODE,
+        )
+
     def handle_hypervisor_stop(self, thread_id):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
@@ -715,8 +816,10 @@ ROUTES.add('GET', re.compile(_THREADS + r'$'), 'handle_hypervisor_get_thread')
 
 # --- creates -------------------------------------------------------------
 ROUTES.add('POST', '/api/hypervisor/threads', 'handle_hypervisor_create_thread')
-# Voice interface (#396): server-side speech-to-text.
+# Voice interface (#396, #1066 slice 2): server-side STT + opt-in Realtime Voice.
 ROUTES.add('POST', '/api/hypervisor/transcribe', 'handle_hypervisor_transcribe')
+ROUTES.add('POST', '/api/voice/realtime/session', 'handle_voice_realtime_session')
+ROUTES.add('POST', '/api/voice/realtime/tool', 'handle_voice_realtime_tool')
 
 # --- per-thread actions --------------------------------------------------
 ROUTES.add('POST', re.compile(_THREADS + r'/messages$'),

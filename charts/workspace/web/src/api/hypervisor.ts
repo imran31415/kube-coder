@@ -51,6 +51,14 @@ export interface HypervisorCommand {
   scope: string;
 }
 
+export interface HypervisorRealtimeVoice {
+  enabled: boolean;
+  available: boolean;
+  provider: 'openai' | 'gemini';
+  voice: string;
+  model: string;
+}
+
 export interface HypervisorConfig {
   authHelp?: Record<string, { label: string; instructions: string }>;
   enabled: boolean;
@@ -61,6 +69,12 @@ export interface HypervisorConfig {
   /** Slash-command / skill picker source (issue #302). Claude-scoped today —
    *  the composer shows the picker only when the selected agent is `claude`. */
   commands?: HypervisorCommand[];
+  /** Server-side speech-to-text availability (cloud OpenAI or loopback local Whisper). */
+  stt?: boolean;
+  /** Resolved server STT mode (#1066, slice 2). */
+  sttMode?: 'local' | 'cloud';
+  /** Opt-in Realtime Voice mode status (#1066, slice 2). */
+  realtimeVoice?: HypervisorRealtimeVoice;
 }
 
 export type ThreadStatus = 'idle' | 'running' | 'error' | 'unknown';

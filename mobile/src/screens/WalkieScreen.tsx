@@ -110,6 +110,7 @@ export default function WalkieScreen() {
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const phaseRef = useRef<VoicePhase>('idle');
   const [sttOn, setSttOn] = useState(false);
+  const [sttMode, setSttMode] = useState<'local' | 'cloud'>('cloud');
   const [speakOn, setSpeakOn] = useState(false);
   const [handsFreeOn, setHandsFreeOn] = useState(false);
   const [micDenied, setMicDenied] = useState(false);
@@ -173,7 +174,11 @@ export default function WalkieScreen() {
   useEffect(() => {
     let dead = false;
     void getHypervisorConfig()
-      .then((c) => !dead && setSttOn(!!c.stt))
+      .then((c) => {
+        if (dead) return;
+        setSttOn(!!c.stt);
+        if (c.sttMode === 'local' || c.sttMode === 'cloud') setSttMode(c.sttMode);
+      })
       .catch(() => undefined);
     void readSpeakPref().then((v) => !dead && setSpeakOn(v));
     void readHandsFreePref().then((v) => !dead && setHandsFreeOn(v));
@@ -609,6 +614,10 @@ export default function WalkieScreen() {
               <Text style={styles.readoutLine}>
                 <Text style={styles.readoutLabel}>WINDOW </Text>
                 {state.simulate_out_of_window ? 'CLOSED (sim)' : 'OPEN'}
+              </Text>
+              <Text style={styles.readoutLine}>
+                <Text style={styles.readoutLabel}>STT </Text>
+                {!sttOn ? 'OFF' : sttMode === 'local' ? 'LOCAL WHISPER' : 'CLOUD'}
               </Text>
             </View>
             <Pressable style={styles.switchRow} onPress={toggleHandsFree} accessibilityRole="switch">

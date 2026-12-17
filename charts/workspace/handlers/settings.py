@@ -290,6 +290,50 @@ class SettingsRoutes:
             return
         self.send_json(payload, status_code)
 
+    # --- Walkie-Talkie voice settings: local Whisper STT & Realtime Voice (#1066, slice 2) ---
+
+    def handle_voice_settings_get(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        self.send_json(handlers.server.UserPreferencesManager.voice_public_view())
+
+    def handle_voice_settings_set(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if handlers.server.READONLY_MODE:
+            self.send_json({'error': 'Workspace is in read-only mode'}, 403)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        ok, err = handlers.server.UserPreferencesManager.set_voice_settings(data)
+        if not ok:
+            self.send_json({'error': err}, 400)
+            return
+        self.send_json({'ok': True,
+                        **handlers.server.UserPreferencesManager.voice_public_view()})
+
+    def handle_voice_stt_test(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        try:
+            data = self.read_json_body() if int(self.headers.get('Content-Length', 0) or 0) > 0 else {}
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        raw_url = (data.get('url') if isinstance(data, dict) else None) or ''
+        if not raw_url:
+            cfg = handlers.server.UserPreferencesManager.voice_settings()
+            raw_url = cfg.get('local_stt_url') or handlers.server.voice_runtime.DEFAULT_LOCAL_STT_URL
+        res = handlers.server.voice_runtime.probe_loopback_stt(raw_url)
+        status = 200 if res.get('ok') else (400 if 'loopback' in (res.get('error') or '').lower() else 200)
+        self.send_json(res, status)
+
 
 ROUTES = RouteTable()
 
@@ -304,6 +348,7 @@ ROUTES.add('GET', '/api/provider-keys', 'handle_provider_keys_list')
 ROUTES.add('GET', '/api/mcp-servers', 'handle_mcp_servers_list')
 ROUTES.add('GET', '/api/subscriptions', 'handle_subscriptions_list')
 ROUTES.add('GET', '/api/settings/default-assistant', 'handle_default_assistant_get')
+ROUTES.add('GET', '/api/settings/voice', 'handle_voice_settings_get')
 ROUTES.add('GET', '/api/harnesses', 'handle_harnesses_list')
 
 ROUTES.add('POST', '/api/provider-keys', 'handle_provider_keys_set')
@@ -330,6 +375,8 @@ ROUTES.add('POST', '/api/subscriptions/antigravity/login/cancel',
            'handle_agy_login_cancel')
 ROUTES.add('POST', '/api/settings/default-assistant',
            'handle_default_assistant_set')
+ROUTES.add('POST', '/api/settings/voice/stt/test', 'handle_voice_stt_test')
+ROUTES.add('POST', '/api/settings/voice', 'handle_voice_settings_set')
 ROUTES.add('POST', re.compile(rf'^/api/harnesses/{_HARNESS}/install$'),
            'handle_harness_install')
 

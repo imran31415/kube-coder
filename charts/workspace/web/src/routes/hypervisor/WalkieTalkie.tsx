@@ -9,7 +9,14 @@ import {
   type PreviewMessage,
   type PreviewState,
 } from '../../api/gatewayPreview';
+import { getHypervisorConfig, type HypervisorRealtimeVoice } from '../../api/hypervisor';
+import { transcribeAudioBlob } from '../../api/voiceSettings';
 import { Icon } from '../../components/Icon';
+import {
+  RealtimeVoiceClient,
+  type RealtimeState,
+  type RealtimeTranscriptEntry,
+} from './realtimeVoice';
 import {
   recognitionCtor,
   sttSupported,
@@ -118,6 +125,18 @@ export function WalkieTalkie() {
   // The level tap is live (drives the MIC OPEN chip while it's open outside a
   // capture — an always-on mic must be visible, never implied).
   const [micOpen, setMicOpen] = useState(false);
+  // Server voice capabilities (#1066 slice 2): loopback local Whisper STT and
+  // opt-in Realtime Voice (OpenAI Realtime / Gemini Live).
+  const [serverStt, setServerStt] = useState(false);
+  const [sttMode, setSttMode] = useState<'local' | 'cloud'>('cloud');
+  const [rtConfig, setRtConfig] = useState<HypervisorRealtimeVoice | null>(null);
+  const [rtState, setRtState] = useState<RealtimeState>('idle');
+  const [rtDetail, setRtDetail] = useState('');
+  const [rtEntries, setRtEntries] = useState<RealtimeTranscriptEntry[]>([]);
+  const rtClientRef = useRef<RealtimeVoiceClient | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderStreamRef = useRef<MediaStream | null>(null);
+  const recorderChunksRef = useRef<Blob[]>([]);
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const interimElRef = useRef<HTMLDivElement>(null);
@@ -182,6 +201,20 @@ export function WalkieTalkie() {
 
   useEffect(() => {
     void refresh();
+    void getHypervisorConfig()
+      .then((cfg) => {
+        if (!cfg || typeof cfg !== 'object') return;
+        const hasServerStt = Boolean(cfg.stt);
+        setServerStt(hasServerStt);
+        if (cfg.sttMode === 'local' || cfg.sttMode === 'cloud') {
+          setSttMode(cfg.sttMode);
+        }
+        if (cfg.realtimeVoice) setRtConfig(cfg.realtimeVoice);
+        if (!sttSupported() && hasServerStt) setShowText(false);
+      })
+      .catch(() => {
+        /* config unavailable or unmocked in isolated unit tests */
+      });
     const unsub = subscribeEvents((ev) => {
       if (ev.type === 'gateway.preview') void refresh();
     });
@@ -446,6 +479,10 @@ export function WalkieTalkie() {
         // Auto end-of-speech: same path as tap-to-stop — onend assembles the
         // transcript and auto-sends (or dispatches 'empty').
         dispatch('voice-end');
+        if (recorderRef.current) {
+          stopMediaRecorder(false);
+          return;
+        }
         try {
           recRef.current?.stop();
         } catch {
@@ -457,8 +494,139 @@ export function WalkieTalkie() {
     }
   }
 
+  // Whether Web capture should record audio and POST to /api/hypervisor/transcribe:
+  // true when the user explicitly chose loopback local Whisper (privacy: audio
+  // never leaves the host/pod) OR when the browser lacks SpeechRecognition but
+  // server STT is configured.
+  const useServerStt =
+    typeof MediaRecorder !== 'undefined' &&
+    ((sttMode === 'local' && serverStt) || (!sttSupported() && serverStt));
+  const anySttAvailable = sttSupported() || useServerStt;
+
+  function stopMediaRecorder(abort = false) {
+    const mr = recorderRef.current;
+    if (mr) {
+      if (abort) {
+        mr.onstop = null;
+        mr.ondataavailable = null;
+      }
+      try {
+        if (mr.state !== 'inactive') mr.stop();
+      } catch {
+        /* already stopped */
+      }
+      if (abort) recorderRef.current = null;
+    }
+    if (abort && recorderStreamRef.current) {
+      recorderStreamRef.current.getTracks().forEach((t) => t.stop());
+      recorderStreamRef.current = null;
+    }
+  }
+
+  async function startServerSttCapture(signal: 'press' | 'voice-start') {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceHint('Audio recording is not supported in this browser.');
+      return;
+    }
+    stopSpeaking();
+    if (speechTimer.current) {
+      clearInterval(speechTimer.current);
+      speechTimer.current = null;
+    }
+    setVoiceHint('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+      recorderStreamRef.current = stream;
+      recorderChunksRef.current = [];
+      const mr = new MediaRecorder(stream);
+      recorderRef.current = mr;
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recorderChunksRef.current.push(ev.data);
+      };
+      mr.onstop = () => {
+        recorderRef.current = null;
+        recorderStreamRef.current?.getTracks().forEach((t) => t.stop());
+        recorderStreamRef.current = null;
+        stopLevels();
+        const blob = new Blob(recorderChunksRef.current, {
+          type: mr.mimeType || 'audio/webm',
+        });
+        recorderChunksRef.current = [];
+        if (blob.size === 0) {
+          dispatch('empty');
+          setVoiceHint('Didn’t catch that — tap and try again');
+          return;
+        }
+        setVoiceHint(sttMode === 'local' ? 'Transcribing locally…' : 'Transcribing…');
+        void transcribeAudioBlob(blob)
+          .then(({ text }) => {
+            const clean = text.trim();
+            setVoiceHint('');
+            if (clean) {
+              dispatch('captured');
+              void sendVoice(clean);
+            } else {
+              dispatch('empty');
+              setVoiceHint('Didn’t catch that — tap and try again');
+            }
+          })
+          .catch((err) => {
+            setVoiceHint(err instanceof Error ? err.message : 'Transcription failed');
+            dispatch('cancel');
+          });
+      };
+      mr.start();
+      dispatch(signal);
+      void startLevels();
+    } catch {
+      setMicDenied(true);
+    }
+  }
+
+  function startRealtimeVoice() {
+    if (!rtConfig?.enabled) return;
+    stopSpeaking();
+    stopMediaRecorder(true);
+    try {
+      recRef.current?.abort();
+    } catch {
+      /* noop */
+    }
+    setRtEntries([]);
+    setVoiceHint('');
+    const client = new RealtimeVoiceClient({
+      onState: (next, detail) => {
+        setRtState(next);
+        if (detail !== undefined) setRtDetail(detail);
+      },
+      onEntry: (entry) => {
+        setRtEntries((prev) => [...prev.slice(-11), entry]);
+      },
+      onError: (msg) => {
+        // Automatic fallback: surface the error and drop back to standard STT.
+        setVoiceHint(`${msg} — fell back to standard Walkie-Talkie.`);
+      },
+    });
+    rtClientRef.current = client;
+    void client.connect(rtConfig.provider);
+  }
+
+  function stopRealtimeVoice() {
+    const c = rtClientRef.current;
+    rtClientRef.current = null;
+    c?.disconnect();
+    setRtState('idle');
+    setRtDetail('');
+  }
+
   // ── push-to-talk ──────────────────────────────────────────────────────────
   function startListening(signal: 'press' | 'voice-start' = 'press') {
+    if (useServerStt) {
+      void startServerSttCapture(signal);
+      return;
+    }
     const Ctor = recognitionCtor();
     if (!Ctor) return;
     stopSpeaking(); // barge-in: pressing the orb always wins
@@ -545,6 +713,10 @@ export function WalkieTalkie() {
   function stopCapture() {
     if (phaseRef.current !== 'listening') return;
     dispatch('press'); // → transcribing; onend delivers the transcript
+    if (recorderRef.current) {
+      stopMediaRecorder(false);
+      return;
+    }
     try {
       recRef.current?.stop();
     } catch {
@@ -620,6 +792,8 @@ export function WalkieTalkie() {
     } catch {
       /* noop */
     }
+    stopMediaRecorder(true);
+    stopRealtimeVoice();
     stopSpeaking();
     stopLevels();
     setInterim('');
@@ -641,6 +815,9 @@ export function WalkieTalkie() {
       } catch {
         /* noop */
       }
+      stopMediaRecorder(true);
+      rtClientRef.current?.disconnect();
+      rtClientRef.current = null;
       stopSpeaking();
       closeTap();
       if (speechTimer.current) clearInterval(speechTimer.current);
@@ -700,7 +877,7 @@ export function WalkieTalkie() {
   const copy = orbCopy(phase, {
     available: !!state?.available,
     linked,
-    stt: sttSupported(),
+    stt: anySttAvailable,
     micDenied,
     handsFree: handsFreeOn,
     // Only promise voice wake-up when the open mic can actually deliver it.
@@ -744,6 +921,35 @@ export function WalkieTalkie() {
               <span class="wt-led wt-led-mic" aria-hidden="true" />
               <span class="wt-chip-label">MIC OPEN</span>
             </div>
+          )}
+          {sttMode === 'local' && serverStt && (
+            <div class="wt-chip wt-chip-local" role="status" title="Audio stays on loopback local Whisper">
+              <span class="wt-chip-label">LOCAL WHISPER</span>
+            </div>
+          )}
+          {rtConfig?.enabled && (
+            <button
+              type="button"
+              class={`wt-rt-btn ${rtState === 'live' || rtState === 'connecting' || rtState === 'tool' ? 'is-live' : ''}`}
+              aria-pressed={rtState === 'live' || rtState === 'connecting' || rtState === 'tool'}
+              disabled={!rtConfig.available && rtState === 'idle'}
+              title={
+                rtConfig.available
+                  ? `Toggle ${rtConfig.provider === 'gemini' ? 'Gemini Live' : 'OpenAI Realtime'} voice session`
+                  : `Add ${rtConfig.provider === 'gemini' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY'} in Settings → Provider keys`
+              }
+              onClick={() => {
+                if (rtState === 'idle' || rtState === 'error') startRealtimeVoice();
+                else stopRealtimeVoice();
+              }}
+            >
+              <span class="wt-rt-dot" aria-hidden="true" />
+              {rtState === 'connecting'
+                ? 'Connecting…'
+                : rtState === 'live' || rtState === 'tool'
+                  ? 'End Realtime'
+                  : 'Realtime Voice'}
+            </button>
           )}
         </div>
         <div class="wt-menu-wrap">
@@ -813,6 +1019,33 @@ export function WalkieTalkie() {
       {/* ── response stage: latest exchange, history behind a toggle ── */}
       <div class="wt-main">
         {error && <div class="wt-error">{error}</div>}
+        {(rtState === 'connecting' || rtState === 'live' || rtState === 'tool') && (
+          <div class="wt-rt-panel" role="status" aria-live="polite">
+            <div class="wt-rt-panel-head">
+              <span class="wt-tag wt-tag-instant">
+                {rtState === 'tool' ? 'REALTIME · RUNNING TOOL' : 'REALTIME VOICE · LIVE'}
+              </span>
+              {rtDetail && <span class="wt-rt-detail">{rtDetail}</span>}
+              <button type="button" class="wt-rt-stop" onClick={stopRealtimeVoice}>
+                Fall back to standard
+              </button>
+            </div>
+            {rtEntries.length > 0 ? (
+              <div class="wt-rt-log">
+                {rtEntries.map((entry) => (
+                  <div key={entry.id} class={`wt-rt-line wt-rt-line-${entry.role}`}>
+                    <span class="wt-rt-role">{entry.role === 'user' ? 'You' : entry.role === 'tool' ? 'Tool' : 'Voice'}</span>
+                    <span>{entry.text}</span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div class="wt-rt-empty">
+                Speak naturally — barge-in is active. Ask about builds, memory, or delegate coding tasks.
+              </div>
+            )}
+          </div>
+        )}
         {history.length > 0 && (
           <button
             type="button"
@@ -1030,7 +1263,7 @@ export function WalkieTalkie() {
             >
               Send
             </button>
-            {sttSupported() && (
+            {anySttAvailable && (
               <button
                 type="button"
                 class="wt-icon-btn"
