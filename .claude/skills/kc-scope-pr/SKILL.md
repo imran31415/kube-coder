@@ -84,7 +84,9 @@ therefore "nothing the graph can see", never "fully covered".
    wrong abstraction beats a good score.
 4. **Treat `untested=` rows as the test-writing list**, highest `ccx` first.
 
-Then hand off: `kc-preflight` runs the suites for real, `kc-ship-pr` opens the PR.
+Then hand off: `kc-preflight` runs the suites for real, `kc-pr-receipt` asks the
+server for its evidence on the final commit, `kc-ship-pr` opens the PR with that
+receipt on top.
 
 ## Honest limits
 

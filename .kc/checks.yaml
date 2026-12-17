@@ -1,0 +1,22 @@
+# Checks KubeCoder runs for this repository.
+#
+# Read by charts/workspace/check_registry.py. Used by the PR receipt
+# (.claude/skills/kc-pr-receipt), the Build prompt preamble ("call run_checks
+# before finishing") and the Publish verifying stage. A timed-out check is
+# never counted as a pass. Keep this list to what finishes in minutes: web
+# builds are deliberately left to CI. start.sh is a Helm template, so its
+# syntax is checked by scripts/check-start-sh.sh (needs helm), not here.
+checks:
+  - name: server-tests
+    kind: test
+    run: make python-tests
+    timeout: 900
+  - name: shell-syntax
+    kind: lint
+    run: bash -n scripts/doctor.sh && bash -n scripts/memory-db-copy.sh && bash -n scripts/check-start-sh.sh && bash -n scripts/backup-user.sh && bash -n scripts/restore-user.sh && bash -n scripts/try-smoke.sh && bash -n .claude/skills/worktree/worktree.sh && bash -n .claude/skills/kc-issue/kc-issue.sh
+    timeout: 60
+  - name: helm-lint
+    kind: lint
+    required: false
+    run: helm lint charts/workspace/ -f charts/workspace/tests/test-values.yaml
+    timeout: 180

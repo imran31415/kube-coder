@@ -116,4 +116,5 @@ End with a table:
 | controller SPA build + vitest | ✅ / ❌ |
 | shell: rendered `start.sh` (`scripts/check-start-sh.sh`) | ✅ / ❌ |
 
-If everything passes, tell the user it's safe to run **kc-ship-pr**.
+If everything passes, tell the user it's safe to run **kc-pr-receipt** and then
+**kc-ship-pr**.

@@ -38,6 +38,7 @@ For any repository-backed run (`workdir` set), kube-coder runs the project's con
 - **Honest timeouts:** `timed_out` is never treated as `passed`.
 - **No silent `completed`:** If retries are exhausted, propose-mode items are routed to Review as `needs_review` with structured check failure evidence; autonomous-mode items fail loudly.
 - **First-pass check rate:** Every final verification appends a `verified` event (`first_pass: true|false`) to the board's append-only decision ledger. Repos without confirmed checks resolve to `state: "none"` and pass through without distorting metrics.
+- **PR receipt (skill, #1080):** agent-opened PRs carry the same evidence as a five-line block at the top of the PR body, pinned to one commit. See [pr-receipt.md](pr-receipt.md). The server-side version for Factory PRs is the follow-up.
 
 ### 2. PR Delivery & One-Tap Merge (`deliver: "pr" | "pr_draft"`, #1031)
 For isolated repository runs (`workdir` + `isolate: true`), setting `deliver` to `"pr"` or `"pr_draft"` wires the existing durable publisher ([`build_publish.py`](../charts/workspace/build_publish.py)):

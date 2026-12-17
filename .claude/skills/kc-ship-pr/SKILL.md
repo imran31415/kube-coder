@@ -84,6 +84,23 @@ If the credential helper is somehow unavailable, the repo is public so an
 unauthenticated fetch also works:
 `git -c credential.helper= -c http.https://github.com/.extraheader= fetch https://github.com/imran31415/kube-coder.git main`
 
+### 2b. Generate the receipt (kc-pr-receipt)
+
+The PR body starts with the KubeCoder receipt: the exact commit, the checks the
+**server** ran, whether a test was weakened, and whether the claim matches the
+activity trace. Generate it after the last commit, never before:
+
+```bash
+python3 /home/dev/kube-coder/.claude/skills/kc-pr-receipt/receipt.py --out /tmp/kc-receipt.md
+echo "exit=$?"
+```
+
+Exit `0` → continue. Exit `3` → commit first. Exit `2` → run it again. Exit `4`
+→ a test was weakened: **stop and ask the human** before pushing; if they say
+go, ship the receipt unchanged. Paste `/tmp/kc-receipt.md` exactly as written;
+if the server could not be reached the receipt says so, and that line stays.
+Any commit after this step (a rebase, a fixup) means running it again.
+
 ### 3. Push the branch
 
 ```bash
@@ -144,7 +161,9 @@ Notes:
 
 ```bash
 source /home/dev/.credentials/.github-env
-BODY=$(cat <<'EOF'
+BODY="$(cat /tmp/kc-receipt.md)
+
+$(cat <<'EOF'
 ## What & why
 ...
 
@@ -153,7 +172,7 @@ BODY=$(cat <<'EOF'
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 EOF
-)
+)"
 gh api repos/imran31415/kube-coder/pulls \
   -f title="$ARGUMENTS" -f head="REPLACE-branch-name" -f base="main" -f body="$BODY" \
   --jq '.html_url'
@@ -173,13 +192,15 @@ gh api -X PATCH repos/imran31415/kube-coder/issues/N -f state=closed -f state_re
 
 ## Before shipping
 
-Two skills, in this order:
+Three skills, in this order:
 
 1. **kc-scope-pr** — what the diff actually reaches, which tests cover it, what
    it made worse, what it left untested. Its `impacted=` and `untested=` numbers
    belong in the PR body when they are large: a reviewer who sees "3 files
    changed" reads the diff differently than one who also sees the blast radius.
 2. **kc-preflight** — runs the suites for real, so CI is green on the first push.
+3. **kc-pr-receipt** — step 2b above. The server's evidence for the final
+   commit, pasted unchanged at the top of the PR body.
 
 Never push a branch you haven't at least `bash -n`/typecheck/test-run locally —
 CI round-trips are slow.
@@ -191,7 +212,13 @@ CI round-trips are slow.
 - Your `github-auth` memory has the full background on the App-token auth setup
   and the stale-extraheader footgun.
 - To add a commit to an already-open PR, just `git push` again; if you're using
-  the §3b fallback, repeat it in PATCH mode onto the branch head.
+  the §3b fallback, repeat it in PATCH mode onto the branch head. Then run
+  `kc-pr-receipt` again and replace the block between `<!-- kc-receipt:start -->`
+  and `<!-- kc-receipt:end -->` in the PR body (`gh api -X PATCH …/pulls/<n> -f body=…`),
+  so the receipt always names the PR's head commit.
+- A PR carries **either** this receipt **or** the `## Testing` + `## Change audit`
+  sections the Publish flow below appends, never both: they are the same
+  evidence in two shapes.
 
 
 ### Publishing a retained completed Build (#710)
