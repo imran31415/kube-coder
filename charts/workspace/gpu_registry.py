@@ -22,6 +22,7 @@ start.sh right after `mcp_registry.py --sync`).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shlex
@@ -50,6 +51,7 @@ USER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9._-]{0,63}$')
 MAX_KEY_BYTES = 32 * 1024
 
 _LOCK = threading.RLock()
+_LOG = logging.getLogger('gpu_registry')
 
 
 def _atomic_write(path: str, content: str, mode: int = 0o600) -> None:
@@ -65,8 +67,8 @@ def _atomic_write(path: str, content: str, mode: int = 0o600) -> None:
     except Exception:
         try:
             os.unlink(tmp_path)
-        except OSError:
-            pass
+        except OSError as unlink_err:
+            _LOG.warning('failed to remove temp file %s: %s', tmp_path, unlink_err)
         raise
 
 
@@ -249,8 +251,8 @@ def set_server(
             os.makedirs(KEYS_DIR, mode=0o700, exist_ok=True)
             try:
                 os.chmod(KEYS_DIR, 0o700)
-            except OSError:
-                pass
+            except OSError as chmod_err:
+                _LOG.warning('failed to chmod %s: %s', KEYS_DIR, chmod_err)
             key_body = ssh_key.replace('\r\n', '\n').strip() + '\n'
             _atomic_write(_key_path(clean_name), key_body, mode=0o600)
             has_ssh_key = True
@@ -299,8 +301,8 @@ def delete_server(name: str) -> bool:
         if os.path.exists(kp):
             try:
                 os.unlink(kp)
-            except OSError:
-                pass
+            except OSError as unlink_err:
+                _LOG.warning('failed to remove SSH key %s: %s', kp, unlink_err)
         _ensure_single_default(servers)
         _save_raw(data)
         sync_all()
@@ -371,8 +373,8 @@ def sync_ssh_config() -> str:
                 os.makedirs(ssh_dir, mode=0o700, exist_ok=True)
                 try:
                     os.chmod(ssh_dir, 0o700)
-                except OSError:
-                    pass
+                except OSError as chmod_err:
+                    _LOG.warning('failed to chmod %s: %s', ssh_dir, chmod_err)
             new_content = (stripped + '\n\n' + block) if stripped else block
             _atomic_write(SSH_CONFIG_FILE, new_content, mode=0o600)
             return 'ok'
@@ -399,8 +401,8 @@ def sync_gpu_env() -> str:
             if os.path.exists(GPU_ENV_FILE):
                 try:
                     os.unlink(GPU_ENV_FILE)
-                except OSError:
-                    pass
+                except OSError as unlink_err:
+                    _LOG.warning('failed to remove %s: %s', GPU_ENV_FILE, unlink_err)
             return 'cleared'
 
         name = default_entry['name']
@@ -531,8 +533,8 @@ def _probe_api(entry: Dict[str, Any], *, timeout: int = 8) -> Dict[str, Any]:
                 items = parsed.get('data') if isinstance(parsed, dict) else None
                 if isinstance(items, list):
                     models = [str(m.get('id', '')) for m in items[:5] if isinstance(m, dict) and m.get('id')]
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as parse_err:
+                _LOG.debug('non-JSON models response from %s: %s', url, parse_err)
             return {'ok': True, 'status': resp.status, 'latency_ms': latency_ms, 'models': models}
     except urllib.error.HTTPError as exc:
         return {

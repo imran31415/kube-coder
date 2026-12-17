@@ -325,6 +325,7 @@ export function GpuServersSection() {
         <div class="settings-row-control settings-row-control-stack" style={{ gap: 'var(--size-2)' }}>
           <Input
             fullWidth
+            aria-label="GPU server name"
             value={name}
             disabled={editing !== null}
             placeholder="Name (e.g. runpod-l4, lambda-a100)"
@@ -333,11 +334,13 @@ export function GpuServersSection() {
           <div style={{ display: 'flex', gap: 'var(--size-2)', width: '100%' }}>
             <Input
               fullWidth
+              aria-label="SSH host or IP"
               value={host}
               placeholder="SSH host or IP (e.g. 203.0.113.10)"
               onInput={(e) => setHost((e.target as HTMLInputElement).value)}
             />
             <Input
+              aria-label="SSH port"
               value={port}
               style={{ width: '96px' }}
               placeholder="Port (22)"
@@ -347,12 +350,14 @@ export function GpuServersSection() {
           <div style={{ display: 'flex', gap: 'var(--size-2)', width: '100%' }}>
             <Input
               fullWidth
+              aria-label="SSH username"
               value={username}
               placeholder="SSH username (e.g. ubuntu or root)"
               onInput={(e) => setUsername((e.target as HTMLInputElement).value)}
             />
             <Input
               fullWidth
+              aria-label="Remote working directory"
               value={remoteWorkdir}
               placeholder="Remote workdir (optional, e.g. ~/workspace)"
               onInput={(e) => setRemoteWorkdir((e.target as HTMLInputElement).value)}
@@ -360,6 +365,7 @@ export function GpuServersSection() {
           </div>
           <textarea
             class="kc-input"
+            aria-label="SSH private key"
             rows={4}
             style={{ width: '100%', fontFamily: 'var(--font-mono)', fontSize: '12px' }}
             value={sshKey}
@@ -372,12 +378,14 @@ export function GpuServersSection() {
           />
           <Input
             fullWidth
+            aria-label="Inference API URL"
             value={apiBaseUrl}
             placeholder="Inference API URL (optional, e.g. https://gpu.example.com/v1)"
             onInput={(e) => setApiBaseUrl((e.target as HTMLInputElement).value)}
           />
           <Input
             fullWidth
+            aria-label="Inference API key"
             type="password"
             value={apiKey}
             placeholder={
