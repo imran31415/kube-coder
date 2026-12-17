@@ -13,6 +13,33 @@ from publish_git import PublishError, git, text
 
 _RUN = subprocess.run
 _REPO = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+_FACTORY_START = '<!-- kc-factory:start -->'
+_FACTORY_END = '<!-- kc-factory:end -->'
+
+
+def merge_pr_body(existing_body, new_body):
+    """Merge an updated PR body while preserving human-authored text (#1070).
+
+    When `new_body` is marker-bounded (`<!-- kc-factory:start -->` ...
+    `<!-- kc-factory:end -->`), only the marked section in `existing_body` is
+    replaced; any text a person added before or after the markers stays intact.
+    If the existing PR description has text without markers (e.g. edited by
+    hand), that text is never overwritten — the marked Factory block is
+    appended below it instead.
+    """
+    existing = existing_body or ''
+    incoming = (new_body or '').strip()
+    if not incoming:
+        return existing
+    if _FACTORY_START in existing and _FACTORY_END in existing:
+        start = existing.index(_FACTORY_START)
+        end = existing.index(_FACTORY_END, start)
+        return existing[:start] + incoming + existing[end + len(_FACTORY_END):]
+    if not existing.strip():
+        return incoming
+    if _FACTORY_START in incoming and _FACTORY_END in incoming:
+        return f'{existing.rstrip()}\n\n{incoming}'
+    return existing
 
 
 def repository(url):
@@ -170,6 +197,7 @@ class GitHub:
     def publish(self, destination, operation):
         d = destination
         row = self.find(d)
+        existed = row is not None
         if row and row['state'] != 'open':
             raise PublishError('pr_closed', 'This branch already has a closed or merged PR. Start a new Build branch for new work.')
         if row is None:
@@ -183,6 +211,20 @@ class GitHub:
                 if row is None:
                     raise
         row = self.request('repos/' + d['base_repo'] + '/pulls/' + str(row['number']))
+        if existed:
+            patch = {}
+            new_title = (operation.get('title') or '').strip()
+            if new_title and new_title != (row.get('title') or ''):
+                patch['title'] = new_title
+            if operation.get('body') is not None:
+                merged_body = merge_pr_body(row.get('body') or '', operation.get('body') or '')
+                if merged_body != (row.get('body') or ''):
+                    patch['body'] = merged_body
+            if patch:
+                row = self.request(
+                    'repos/' + d['base_repo'] + '/pulls/' + str(row['number']),
+                    patch, method='PATCH',
+                )
         if (row['head']['sha'] != operation['commit_sha'] or
                 (row['head'].get('repo') or {}).get('id') != d['head_repo_id'] or
                 row['head']['ref'] != d['head_branch'] or row['base']['ref'] != d['base_branch'] or

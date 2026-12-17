@@ -298,16 +298,78 @@ def format_check_retry_prompt(verification, *, attempt, max_retries):
     return '\n'.join(lines).strip()
 
 
-# ── PR delivery helpers (#1031) ────────────────────────────────────────────
+# ── PR delivery helpers (#1031, #1070) ─────────────────────────────────────
 
-def build_pr_copy(row, *, board_cfg=None, verification=None):
-    """Default PR title and body for a Factory run item."""
+FACTORY_BODY_START = '<!-- kc-factory:start -->'
+FACTORY_BODY_END = '<!-- kc-factory:end -->'
+
+PR_DELIVERY_PREAMBLE = (
+    "[System: After verification passes, the Factory automatically pushes "
+    "this branch and opens or updates a GitHub Pull Request. Do NOT write "
+    "that changes are 'not pushed', 'pending PR', or 'not merged' in your "
+    "board_report reason/summary or in any staged ticket comment, and do not "
+    "ask the reviewer whether to push or open a PR — the server appends the "
+    "real PR link and merge status automatically when publishing. Focus your "
+    "summary and staged comment on what changed and how it was verified.]\n\n"
+)
+
+
+def annotate_comment_with_pr(body, pr_info, *, merged=False):
+    """Append authoritative PR / merge status to a staged issue comment (#1070)."""
+    text = (body or '').rstrip()
+    if not isinstance(pr_info, dict):
+        return text
+    number = pr_info.get('number')
+    url = str(pr_info.get('url') or pr_info.get('html_url') or '').strip()
+    if number is None and not url:
+        return text
+    ref = f'#{number}' if number is not None else url
+    if url and number is not None:
+        link = f'#{number} ({url})'
+    else:
+        link = ref
+    footer = f'Merged in {link}' if merged else f'PR: {link}'
+    # Avoid duplicating if the footer or exact PR link is already present.
+    if footer in text:
+        return text
+    if not merged and url and url in text:
+        return text
+    if not text:
+        return footer
+    return f'{text}\n\n{footer}'
+
+
+def merge_factory_pr_body(existing_body, new_factory_body):
+    """Replace only the Factory-managed block in a PR description (#1070).
+
+    If a human added text before or after the Factory markers, their text is
+    preserved untouched. If a human edited/replaced the description and removed
+    the markers, their text is kept at the top and the updated Factory block is
+    appended below instead of overwriting their description.
+    """
+    existing = existing_body or ''
+    incoming = (new_factory_body or '').strip()
+    if not incoming:
+        return existing
+    if FACTORY_BODY_START in existing and FACTORY_BODY_END in existing:
+        start = existing.index(FACTORY_BODY_START)
+        end = existing.index(FACTORY_BODY_END, start)
+        before = existing[:start]
+        after = existing[end + len(FACTORY_BODY_END):]
+        return f'{before}{incoming}{after}'
+    if not existing.strip():
+        return incoming
+    return f'{existing.rstrip()}\n\n{incoming}'
+
+
+def build_pr_copy(row, *, board_cfg=None, verification=None, commit_subject=''):
+    """Default PR title and marker-bounded body for a Factory run item."""
     key = (row.get('key') or row.get('id') or '').strip()
-    title_text = (row.get('title') or 'Factory change').strip()
-    prefix = f'[{key}] ' if key and key not in title_text else ''
-    title = (prefix + title_text)[:240]
+    preferred = (row.get('pr_title') or commit_subject or row.get('title') or 'Factory change').strip()
+    prefix = f'[{key}] ' if key and key not in preferred else ''
+    title = (prefix + preferred)[:240]
 
-    body_lines = []
+    body_lines = [FACTORY_BODY_START]
     item_url = (row.get('url') or '').strip()
     if item_url:
         body_lines.append(f'Source item: {item_url}')
@@ -330,6 +392,7 @@ def build_pr_copy(row, *, board_cfg=None, verification=None):
         for r in (verification.get('results') or [])[:12]:
             status = r.get('status') or 'unknown'
             body_lines.append(f'- `{r.get("name", "")}` ({r.get("kind", "test")}): `{status}`')
+    body_lines.append(FACTORY_BODY_END)
     return title, '\n'.join(body_lines).strip()
 
 

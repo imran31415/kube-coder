@@ -5681,7 +5681,9 @@ class BoardRunsManager:
                 prompt,
                 source=source,
                 system_preamble=BOARD_RUN_PREAMBLE + (
-                    BOARD_CODE_PREAMBLE if placement.get('workdir') else ''),
+                    BOARD_CODE_PREAMBLE if placement.get('workdir') else '') + (
+                    boards.factory.PR_DELIVERY_PREAMBLE
+                    if boards.factory.will_deliver_pr(run) else ''),
                 board_id=cfg['id'], board_item_id=row['id'],
                 # Tier 2: reopen the original Claude session so the agent still
                 # has its own reasoning. Empty for an ordinary item, and
