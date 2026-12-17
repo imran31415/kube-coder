@@ -49,7 +49,7 @@
     "@expo/plist": {
       "@xmldom/xmldom": "^0.8.15"
     },
-    "vite": "6.4.5"
+    "vite": "6.4.6"
   },
   "scripts": {
     "start": "expo start",
