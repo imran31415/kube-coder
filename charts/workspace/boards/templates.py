@@ -45,6 +45,9 @@ GITHUB_ISSUES = {
             'headers': {'Accept': 'application/vnd.github+json'},
         },
         'items_path': '',              # the response body IS the array
+        # GitHub's /issues endpoint returns both issues and pull requests;
+        # PRs carry a `pull_request` object and must not be queued as issues (#1068).
+        'skip_if_present': 'pull_request',
         'page_size': 50,
         'max_pages': 20,
         # GitHub keeps sending rel="prev"/"first" on the final page, so a Link
