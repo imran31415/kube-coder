@@ -365,3 +365,21 @@ describe('groupActivity (#546)', () => {
     expect(g.label).toBe('Ran 3 commands · 1 failed');
   });
 });
+
+describe('renderMarkdown tables', () => {
+  it('wraps a GFM table in the .hv-tablewrap scroller', () => {
+    const html = renderMarkdown(
+      'Top orgs:\n\n| # | Org | Receipts |\n|---|---|---|\n| 1 | State Street Ballet | $263K |',
+    );
+    expect(html).toContain('<div class="hv-tablewrap"><table>');
+    expect(html).toMatch(/<\/table>\s*<\/div>/);
+    expect(html).toContain('<td>$263K</td>');
+    expect(html).toContain('<th>Receipts</th>');
+  });
+
+  it('keeps cell markdown (code, bold) rendering inside the wrapper', () => {
+    const html = renderMarkdown('x\n\n| a | b |\n|---|---|\n| **bold** | `code` |');
+    expect(html).toContain('<strong>bold</strong>');
+    expect(html).toContain('<code>code</code>');
+  });
+});
