@@ -18,7 +18,7 @@ export function ItemList() {
   if (!boardId) {
     return (
       <div class="board-items board-items-empty">
-        <p>Select a board to see its items.</p>
+        <p>Pick a source to see its items.</p>
       </div>
     );
   }
@@ -35,7 +35,7 @@ export function ItemList() {
           type="search"
           class="board-filter"
           placeholder="Filter items…"
-          aria-label="Filter board items"
+          aria-label="Filter items"
           value={itemFilter.value}
           onInput={(e) => {
             itemFilter.value = (e.target as HTMLInputElement).value;

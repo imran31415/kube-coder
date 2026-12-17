@@ -43,7 +43,7 @@ describe('feedSourceLabel', () => {
     expect(feedSourceLabel('cron:dep-scout')).toBe('cron · dep-scout');
     // The server sources a board review item as "board:<board_id>", which used
     // to render as the shouty raw ref in the Feed meta line.
-    expect(feedSourceLabel('board:kube-coder-gh')).toBe('board · kube-coder-gh');
+    expect(feedSourceLabel('board:kube-coder-gh')).toBe('factory · kube-coder-gh');
   });
 });
 

@@ -517,7 +517,7 @@ try {
     await page.waitForTimeout(400);
 
     if (s.open) {
-      await page.getByRole('button', { name: /connect a board/i }).first().click();
+      await page.getByRole('button', { name: /connect a source/i }).first().click();
       await page.waitForTimeout(400);
     }
     if (s.pick) {

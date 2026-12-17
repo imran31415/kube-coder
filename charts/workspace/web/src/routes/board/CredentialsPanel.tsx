@@ -162,7 +162,7 @@ export function CredentialsPanel() {
       <ConfirmDialog
         open={removing !== null}
         title={`Remove ${removing ?? ''}?`}
-        body="Any board referencing this name will stop authenticating."
+        body="Any source using this name will stop authenticating."
         confirmLabel="Remove"
         destructive
         onConfirm={async () => {

@@ -237,7 +237,7 @@ describe('/board Review', () => {
     fireEvent.click(screen.getByText('Reject'));
     // The dialog is a deliberate second step — one tap must not reject.
     expect(calls.length).toBe(0);
-    expect(screen.getByText(/Nothing will be written/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing is posted/)).toBeInTheDocument();
   });
 
   it('editing opens a multiline box seeded with what the agent proposed', () => {
@@ -254,7 +254,7 @@ describe('/board Review', () => {
 
   it('prompts to pick a board first', () => {
     render(<ReviewPanel />);
-    expect(screen.getByText(/Select a board/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pick a source/i)).toBeInTheDocument();
   });
 });
 
@@ -339,13 +339,13 @@ describe('/board Runs', () => {
       target: { value: 'autonomous' },
     });
     expect(
-      screen.getByText(/writes to the board without asking/),
+      screen.getByText(/posts to the source without asking/),
     ).toBeInTheDocument();
   });
 
   it('prompts to pick a board first', () => {
     render(<RunsPanel />);
-    expect(screen.getByText(/Select a board/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pick a source/i)).toBeInTheDocument();
   });
 });
 

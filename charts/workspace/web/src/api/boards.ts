@@ -622,16 +622,16 @@ export function truncationLabel(result: {
   if (result.complete) return '';
   switch (result.truncation_reason) {
     case 'full_page_no_pagination_metadata':
-      return 'The board returned a full page with no next-page signal, so there may be more items we could not see.';
+      return 'The source returned a full page with no next-page signal, so there may be more items we could not see.';
     case 'max_pages':
-      return 'Stopped at the page limit — this board has more items than were read.';
+      return 'Stopped at the page limit — this source has more items than were read.';
     case 'cursor_expired':
-      return 'The board’s pagination cursor expired mid-read, so this list is partial.';
+      return 'The source’s pagination cursor expired mid-read, so this list is partial.';
     case 'items_path_not_found':
       return 'The connector’s items_path did not match the response shape.';
     default:
       if (result.truncation_reason.startsWith('http_')) {
-        return `The board returned ${result.truncation_reason.replace('http_', 'HTTP ')}.`;
+        return `The source returned ${result.truncation_reason.replace('http_', 'HTTP ')}.`;
       }
       return 'This list may be incomplete.';
   }

@@ -17,7 +17,7 @@ export function BoardRunCards({ threadId, onChange }: { threadId: string; onChan
   // effects never run for them.
   useEffect(() => { if (cards) onChange?.(); }, [cards]);
   if (!shown.length && !store.error.value) return null;
-  return <section class="hv-board-cards" aria-label="Board requests">
+  return <section class="hv-board-cards" aria-label="Factory requests">
     {store.error.value && <div class="hv-board-error" role="alert">
       <span>{store.error.value}</span><button onClick={() => void store.refresh()}>Refresh status</button>
     </div>}
@@ -35,11 +35,11 @@ export function BoardRunCard({ record, store }: { record: BoardRequest; store: B
   const stop = record.scope.operation === 'stop';
   const run = record.run;
   const heading = {
-    pending: stop ? 'Stop Board run — approval needed' : 'Board run — approval needed',
-    rejected: 'Board request cancelled', expired: 'Board request expired', starting: 'Starting Board run…',
-    started: stop ? 'Stop requested' : run?.status === 'running' ? 'Passed to Board' :
-      run?.status === 'interrupted' ? 'Board run interrupted' : run?.status === 'stopped' ? 'Board run stopped' : 'Board work finished',
-    failed: 'Board could not start', interrupted: 'Board startup needs attention',
+    pending: stop ? 'Stop Factory run — approval needed' : 'Factory run — approval needed',
+    rejected: 'Factory request cancelled', expired: 'Factory request expired', starting: 'Starting Factory run…',
+    started: stop ? 'Stop requested' : run?.status === 'running' ? 'Factory run in progress' :
+      run?.status === 'interrupted' ? 'Factory run interrupted' : run?.status === 'stopped' ? 'Factory run stopped' : 'Factory work finished',
+    failed: 'Factory run could not start', interrupted: 'Factory run needs attention',
   }[record.state];
   const path = record.run_id && record.run ? boardRunPath(record.board_id, record.run_id) : null;
   return <article class="hv-board-card" aria-labelledby={`board-title-${record.id}`}>
@@ -48,12 +48,12 @@ export function BoardRunCard({ record, store }: { record: BoardRequest; store: B
     <p class="hv-board-target"><strong>{record.scope.board_name}</strong><span>{record.scope.repository.replace('https://', '')}</span></p>
     {!stop && <p class="hv-board-scope">Up to {record.scope.options.select.limit} items · {record.scope.options.concurrency} worker{record.scope.options.concurrency === 1 ? '' : 's'} · Propose · Isolated code</p>}
     {pending && <p>{stop ? 'Stop starting new items. Running items will finish.' :
-      'Reads matching Board items and uses your coding agent to work and commit locally. Tracker changes need separate review. No push or merge is approved.'}</p>}
+      'Reads matching Factory items and uses your coding agent to work and commit locally. Tracker changes need separate review. No push or merge is approved.'}</p>}
     {record.state === 'starting' && <p role="status">Checking access and matching items. You can keep chatting.</p>}
     {run && <p class="hv-board-counts">{run.counts.working + run.counts.claimed} working · {run.counts.pending} waiting · {run.failed} failed · {run.skipped} skipped</p>}
     {run && <p>{record.review_needed ?? 0} item{record.review_needed === 1 ? ' needs' : 's need'} review.</p>}
     {run && run.total === 0 && run.status === 'done' && <p>No matching unprocessed items were found.</p>}
-    {run && run.status !== 'running' && <p>Review the item outcomes in Board before accepting proposed changes.</p>}
+    {run && run.status !== 'running' && <p>Review the item outcomes in the Factory before accepting proposed changes.</p>}
     {record.error.error && <p class="hv-board-error" role="alert">{record.error.error}</p>}
     {!pending && store.lastChecked.value && <small>Last checked {new Date(store.lastChecked.value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}
     <details><summary>Scope details</summary><dl>
@@ -76,7 +76,7 @@ export function BoardRunCard({ record, store }: { record: BoardRequest; store: B
         {!stop && <button disabled={busy} onClick={() => setEditing(true)}>Adjust</button>}
         <button disabled={busy} onClick={() => void store.decide(record, 'reject')}>Cancel</button>
       </>}
-      {path && <a href={routeHref(path)} onClick={event => { if (!event.ctrlKey && !event.metaKey) { event.preventDefault(); navigate(path); } }}>Open Board</a>}
+      {path && <a href={routeHref(path)} onClick={event => { if (!event.ctrlKey && !event.metaKey) { event.preventDefault(); navigate(path); } }}>Open Factory</a>}
       {(record.state === 'expired' || record.state === 'failed') && <span>Ask the agent to prepare a new request.</span>}
     </div>
   </article>;

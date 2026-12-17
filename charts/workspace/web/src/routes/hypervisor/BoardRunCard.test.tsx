@@ -32,7 +32,7 @@ describe('Board permission card', () => {
   });
   it('does not link a failed reservation to a nonexistent run', () => {
     render(<BoardRunCard record={fixture({state:'failed',run_id:'run-1-abc',error:{error:'All workers are busy.'}})} store={createBoardRequestsStore('thread-1')} />);
-    expect(screen.queryByRole('link', {name:'Open Board'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', {name:'Open Factory'})).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('All workers are busy.');
   });
   it('shows bounded scope without approving anything on render', () => {
@@ -101,7 +101,7 @@ describe('Board permission card', () => {
     render(<BoardRunCards threadId="thread-1" />);
     await screen.findByRole('button',{name:'Approve & run'});
     const headings=screen.getAllByRole('heading').map(h=>h.textContent);
-    expect(headings).toEqual(['Board run — approval needed','Board request cancelled']);
+    expect(headings).toEqual(['Factory run — approval needed','Factory request cancelled']);
   });
   it('does not turn a completed run with failed items into successful work', () => {
     const record=fixture({state:'started',version:3,run_id:'run-1-abc',review_needed:1,
@@ -109,7 +109,7 @@ describe('Board permission card', () => {
     render(<BoardRunCard record={record} store={createBoardRequestsStore('thread-1')} />);
     expect(screen.getByText(/1 failed/)).toBeInTheDocument();
     expect(screen.getByText('1 item needs review.')).toBeInTheDocument();
-    expect(screen.getByRole('link',{name:'Open Board'})).toHaveAttribute('href','/board/billing/runs/run-1-abc');
+    expect(screen.getByRole('link',{name:'Open Factory'})).toHaveAttribute('href','/board/billing/runs/run-1-abc');
   });
   it('explains stop semantics and interrupted startup', () => {
     const record=fixture(); record.scope.operation='stop';

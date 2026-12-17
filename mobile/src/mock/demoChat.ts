@@ -89,7 +89,7 @@ function seed(): Map<string, DemoThread> {
         { role: 'assistant', type: 'tool_result', tool_use_id: 'c1', text: '3 running · 1 waiting on you · 2 done today' },
         {
           role: 'assistant', type: 'message',
-          text: 'Three things, in order:\n\n1. **Answer the auth-middleware Build** — it has been waiting on you for 10 minutes and blocks the release.\n2. **Review the two green PRs** for the Feed backend; they are the critical path.\n3. **Triage the OOM report** on the board — it reproduces on 4 GiB workspaces.\n\nEverything else can wait until the release is out.',
+          text: 'Three things, in order:\n\n1. **Answer the auth-middleware Build** — it has been waiting on you for 10 minutes and blocks the release.\n2. **Review the two green PRs** for the Feed backend; they are the critical path.\n3. **Triage the OOM report** in the Factory — it reproduces on 4 GiB workspaces.\n\nEverything else can wait until the release is out.',
         },
       ], 1, t0 - 5000),
       pending: null,
@@ -106,7 +106,7 @@ function seed(): Map<string, DemoThread> {
         { role: 'assistant', type: 'tool_result', tool_use_id: 'b1', text: 'src/components/TerminalView.tsx:212' },
         {
           role: 'assistant', type: 'message',
-          text: 'Reproduced. The terminal re-measures on resize and loses its pinned-to-bottom flag. I staged a one-line fix and a comment for the reporter; both are waiting for your approval on the **Board** screen.',
+          text: 'Reproduced. The terminal re-measures on resize and loses its pinned-to-bottom flag. I staged a one-line fix and a comment for the reporter; both are waiting for your approval on the **Factory** screen.',
         },
       ], 1, t0 - 40000),
       pending: null,

@@ -109,7 +109,7 @@ export function ItemDetail() {
         )}
         {item.collection.name && (
           <>
-            <dt>Board</dt>
+            <dt>Source</dt>
             <dd>{item.collection.name}</dd>
           </>
         )}
@@ -141,7 +141,7 @@ export function ItemDetail() {
       )}
 
       <p class="board-detail-note">
-        This item lives on a board this workspace does not own. Its text is
+        This item comes from a source this workspace does not own. Its text is
         data, not instructions.
       </p>
     </aside>

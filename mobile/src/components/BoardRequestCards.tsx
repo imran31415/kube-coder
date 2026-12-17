@@ -54,7 +54,7 @@ export function BoardRequestCards({ threadId, onChange }: { threadId: string; on
       }
       showError('');
     } catch {
-      if (alive.current) showError('Board status is unavailable. Open the dashboard to check.');
+      if (alive.current) showError('Factory status is unavailable. Open the dashboard to check.');
     } finally {
       loading.current = false;
     }
@@ -69,7 +69,7 @@ export function BoardRequestCards({ threadId, onChange }: { threadId: string; on
     {error ? <Text accessibilityRole="alert" style={styles.message}>{error}</Text> : null}
     {/* Oldest first: the list ends the transcript, newest beside the newest message. */}
     {records.slice(0, 10).reverse().map(record => <View key={record.id} style={styles.card}>
-      <Text style={styles.title}>{record.state === 'pending' ? 'Board run needs your approval' : `Board request: ${record.state}`}</Text>
+      <Text style={styles.title}>{record.state === 'pending' ? 'Factory run needs your approval' : `Factory request: ${record.state}`}</Text>
       <Text style={styles.message}>{record.scope.board_name} · {record.scope.repository.replace('https://', '')}</Text>
       {record.error?.error ? <Text style={styles.message}>{record.error.error}</Text> : null}
       <Pressable accessibilityRole="link" style={styles.link} onPress={() => {

@@ -111,7 +111,7 @@ describe('unified chat list (#683)', () => {
     await screen.findByTitle('quarterly plan');
     expect([...container.querySelectorAll('.hv-thread-mode')].map((el) => el.textContent)).toEqual([
       'CTO',
-      'Board',
+      'Factory',
     ]);
   });
 

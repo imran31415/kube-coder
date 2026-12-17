@@ -63,7 +63,7 @@ For isolated repository runs (`workdir` + `isolate: true`), setting `deliver` to
 
 Use a disposable GitHub repository with a `.kc/checks.yaml` (e.g., `make test` or `pytest`):
 
-1. **Connect (10s):** Open **Factory** (`/factory`) → **+ Connect a board** → pick **GitHub Issues** → enter `owner` & `repo` → pick the workspace repository in **Workspace repository (Software Factory preset)** → **Connect and fetch** → **Open Factory & Run**.
+1. **Connect (10s):** Open **Factory** (`/factory`) → **+ Connect a source** → pick **GitHub Issues** → enter `owner` & `repo` → pick the workspace repository in **Workspace repository (Software Factory preset)** → **Connect and fetch** → **Open Factory & Run**.
 2. **Automate with a webhook (10s):** On **Triggers**, add a signed GitHub webhook with `action: board_run`, matching `issues` labeled `factory`, paired with a nightly cron on the same filter.
 3. **Trigger work (10s):** Label a real GitHub issue `factory`. The webhook dispatches an isolated worktree Build (`kc/b-...`).
 4. **Watch verification + PR delivery (15s):** In **Runs**, watch the item execute, run `.kc/checks.yaml` deterministically (fixing and re-running automatically if a check fails), and open a linked GitHub PR.

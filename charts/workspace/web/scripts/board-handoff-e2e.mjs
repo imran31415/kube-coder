@@ -79,7 +79,7 @@ try {
   }
   assert.equal((await stats()).vendor_reads, 0);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.getByRole('heading', { name: 'Board request cancelled' }).waitFor();
+  await page.getByRole('heading', { name: 'Factory request cancelled' }).waitFor();
   assert.equal((await stats()).run_count, 0);
   await composer.fill('Run the Board again for acme/api');
   await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -91,9 +91,9 @@ try {
   assert.equal((await stats()).vendor_writes, 0, 'Propose must not write the tracker');
   assert.equal((await stats()).workers, 1);
   await page.reload();
-  await page.getByRole('link', { name: 'Open Board', exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Open Factory', exact: true }).waitFor();
   await page.screenshot({ path: path.join(output, 'completed-desktop.png') });
-  await page.getByRole('link', { name: 'Open Board', exact: true }).click();
+  await page.getByRole('link', { name: 'Open Factory', exact: true }).click();
   await page.waitForURL(`**/board/e2e/runs/${started.run_id}`);
   await page.getByRole('link', { name: 'Back to chat' }).waitFor();
   await page.screenshot({ path: path.join(output, 'exact-run.png') });
@@ -118,7 +118,7 @@ try {
   await signIn();
   await page.goto(chatURL());
   await page.getByRole('button', { name: 'Skip tour' }).click();
-  await page.getByRole('link',{name:'Open Board',exact:true}).waitFor();
+  await page.getByRole('link',{name:'Open Factory',exact:true}).waitFor();
   assert.equal((await stats()).run_count,1,'restart must not launch another run');
   assert.equal((await stats()).workers,0,'no new worker after restart');
   await writeFile(path.join(output,'results.json'),JSON.stringify({ status:'passed', request_id:second.id,

@@ -283,7 +283,7 @@ function TriggerRow({ t }: { t: Trigger }) {
 
 /** "Board run on acme-issues · tags ai · up to 5 · 2 at once · propose". */
 export function describeBoardRun(br: TriggerBoardRun): string {
-  const parts = [`Board run on ${br.board_id}`];
+  const parts = [`Factory run on ${br.board_id}`];
   const tags = br.select?.tags ?? [];
   if (tags.length) parts.push(`tags ${tags.join(', ')}`);
   if (br.select?.limit) parts.push(`up to ${br.select.limit}`);
@@ -424,7 +424,7 @@ function TriggerForm({ onClose }: { onClose: () => void }) {
         setBoardList(r.boards);
         setBoardId((cur) => cur || r.boards[0]?.id || '');
       })
-      .catch((err) => setBoardsFailed(err instanceof Error ? err.message : 'Could not list boards'));
+      .catch((err) => setBoardsFailed(err instanceof Error ? err.message : 'Could not list sources'));
   }, [boardRun, boardList]);
 
   const idOk = /^[a-z0-9-]+$/.test(id);
@@ -582,7 +582,7 @@ function TriggerForm({ onClose }: { onClose: () => void }) {
         <div class="tf-kind-row">
           <span class="tf-label">What should happen?</span>
           <div class="seg" role="group" aria-label="What should happen?">
-            {([['build', 'Start a Build'], ['board_run', 'Start a Board run']] as [TriggerAction, string][]).map(
+            {([['build', 'Start a Build'], ['board_run', 'Start a Factory run']] as [TriggerAction, string][]).map(
               ([a, label]) => (
                 <button
                   key={a}
@@ -602,7 +602,7 @@ function TriggerForm({ onClose }: { onClose: () => void }) {
       {boardRun ? (
         <>
           <label class="tf-field">
-            <span class="tf-label">Board</span>
+            <span class="tf-label">Source</span>
             {boardList && boardList.length > 0 ? (
               <select
                 class="tf-select"
@@ -615,7 +615,7 @@ function TriggerForm({ onClose }: { onClose: () => void }) {
               </select>
             ) : (
               <span class="tf-hint muted">
-                {boardsFailed || (boardList ? 'No boards yet. Connect one on the Board page first.' : 'Loading boards…')}
+                {boardsFailed || (boardList ? 'No sources yet. Connect one on the Factory page first.' : 'Loading sources…')}
               </span>
             )}
           </label>
@@ -714,7 +714,7 @@ function TriggerForm({ onClose }: { onClose: () => void }) {
           {boardRun && (
             <p class="tf-hint muted">
               GitHub does not redeliver a delivery refused because the workspace was busy. Pair
-              this webhook with a nightly cron on the same board and tags: the cron skips anything
+              this webhook with a nightly cron on the same source and tags: the cron skips anything
               already done.
             </p>
           )}

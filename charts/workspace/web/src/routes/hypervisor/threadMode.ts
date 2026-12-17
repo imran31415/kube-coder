@@ -30,9 +30,9 @@ export function personaLabel(persona: string | undefined | null): string {
     // Board Processor threads (#588/#589) are machine-created, so they are
     // badge-only: never offered in the Mode picker, but honestly labelled.
     case 'board':
-      return 'Board';
+      return 'Factory';
     case 'board-gen':
-      return 'Board gen';
+      return 'Factory setup';
     default:
       return '';
   }
@@ -44,9 +44,9 @@ export function personaHint(persona: string | undefined | null): string {
     case 'cto':
       return 'AI CTO chat — started with the CTO preamble';
     case 'board':
-      return 'Board Processor — works one item on a connected board';
+      return 'Factory — works one item from a connected source';
     case 'board-gen':
-      return 'Board Processor — generates board items';
+      return 'Factory — writes a connector for a new source';
     default:
       return '';
   }
