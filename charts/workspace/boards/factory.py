@@ -85,11 +85,78 @@ def validate_factory_config(data, *, has_workdir=False, isolate=False):
         errors.append(f'deliver={deliver!r} requires workdir with isolate=true '
                       f'so each ticket pushes its own branch')
 
-    return {
+    raw_close = data.get('close_on_merge')
+    close_on_merge = None
+    if raw_close is not None:
+        if isinstance(raw_close, bool):
+            close_on_merge = raw_close
+        else:
+            errors.append('close_on_merge must be true or false')
+
+    out = {
         'verify': verify,
         'max_check_retries': max_check_retries,
         'deliver': deliver,
-    }, errors
+    }
+    if close_on_merge is not None:
+        out['close_on_merge'] = close_on_merge
+    return out, errors
+
+
+def resolve_close_on_merge(cfg, *, run_cfg=None, staged_actions=None):
+    """Decide whether and how to close the source item after a PR merge (#1083).
+
+    Returns `(should_run, params, skipped_reason, message)`:
+    - `should_run=True`: call the connector's `set_status` action with `params`.
+    - `should_run=False`: skip closing; `skipped_reason` is one of
+      `'disabled'`, `'already_staged'`, `'no_set_status'`, `'unconfigured'`,
+      and `message` is human-readable for the review card / API result.
+    """
+    cfg = cfg if isinstance(cfg, dict) else {}
+    review = cfg.get('review') if isinstance(cfg.get('review'), dict) else {}
+
+    # Run-level explicit setting overrides board-level setting; default is ON
+    # whenever a PR is merged.
+    enabled = True
+    if isinstance(run_cfg, dict) and isinstance(run_cfg.get('close_on_merge'), bool):
+        enabled = run_cfg['close_on_merge']
+    elif isinstance(review.get('close_on_merge'), bool):
+        enabled = review['close_on_merge']
+
+    if not enabled:
+        return (False, None, 'disabled',
+                'PR merged — source issue was left open (close_on_merge is off).')
+
+    for entry in (staged_actions or []):
+        if isinstance(entry, dict) and entry.get('action') == 'set_status' and entry.get('ok'):
+            return (False, None, 'already_staged',
+                    'Source issue status was already updated by a staged action.')
+
+    actions = cfg.get('actions') if isinstance(cfg.get('actions'), dict) else {}
+    set_status = actions.get('set_status')
+    if not isinstance(set_status, dict):
+        return (False, None, 'no_set_status',
+                'PR merged — source issue was not closed because this connector '
+                'has no set_status action.')
+
+    explicit = review.get('close_params')
+    if isinstance(explicit, dict) and explicit:
+        return True, dict(explicit), '', ''
+
+    declared = set_status.get('params') if isinstance(set_status.get('params'), dict) else {}
+    vendor = str(cfg.get('vendor') or '').lower()
+    if vendor == 'github' or 'state' in declared:
+        params = {'state': 'closed'}
+        if not declared or 'state_reason' in declared:
+            params['state_reason'] = 'completed'
+        return True, params, '', ''
+
+    if vendor == 'zendesk' and (not declared or 'status' in declared):
+        return True, {'status': 'solved'}, '', ''
+
+    return (False, None, 'unconfigured',
+            'PR merged — source issue was not closed (set review.close_params '
+            'with your tracker\'s done status to close automatically).')
 
 
 # ── verification gate (#1030) ──────────────────────────────────────────────

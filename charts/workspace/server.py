@@ -5381,7 +5381,7 @@ class BoardRunsManager:
             isolate=repo['isolate'], base_ref=repo['base_ref'],
             verify=factory_cfg['verify'],
             max_check_retries=factory_cfg['max_check_retries'],
-            deliver=factory_cfg['deliver'],
+            deliver=factory_cfg['deliver'], close_on_merge=factory_cfg.get('close_on_merge'),
             warnings=boards.runs.shared_tree_warning(
                 repo['workdir'], repo['isolate'], effective))
         run['origin_request_id'] = origin_request_id

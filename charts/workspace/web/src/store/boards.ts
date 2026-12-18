@@ -701,7 +701,7 @@ export async function approveStaged(
   setPending(record.item_id, 'approve');
   try {
     const mergePr = Boolean(opts?.mergePr && record.pr?.url && !record.pr?.merged);
-    await approveStagedActions(boardId, record.item_id, {
+    const resp = await approveStagedActions(boardId, record.item_id, {
       // The hash the CARD was drawn from, not a freshly-read one: that is what
       // makes "you are approving something you have not read" detectable.
       content_hash: record.content_hash,
@@ -714,13 +714,25 @@ export async function approveStaged(
           }
         : {}),
     });
+    const resObj = resp?.result ?? null;
+    const isPartial = resObj?.status === 'partial' || resObj?.ok === false;
+    const prMerge = resObj?.pr_merge as { merged?: boolean; error?: string } | undefined;
+    const prMerged = prMerge ? Boolean(prMerge.merged) : mergePr && !isPartial;
     // Settle the card now; the fan-out below only confirms it.
     patchRecord(record.item_id, {
-      state: 'approved',
-      open: false,
-      pending_actions: [],
+      state: isPartial ? 'partial' : 'approved',
+      open: isPartial,
+      pending_actions: isPartial ? record.pending_actions : [],
+      result: resObj,
       ...(mergePr && record.pr
-        ? { pr: { ...record.pr, merged: true, state: 'merged' } }
+        ? {
+            pr: {
+              ...record.pr,
+              merged: prMerged,
+              state: prMerged ? 'merged' : record.pr.state,
+              ...(prMerge?.error ? { merge_error: prMerge.error } : {}),
+            },
+          }
         : {}),
     });
     void syncAfterDecision(boardId);

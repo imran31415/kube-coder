@@ -480,6 +480,15 @@ def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
             'bad_merge_method',
             f'merge_method must be one of {", ".join(b_factory.MERGE_METHODS)}')
 
+    # Replay short-circuit BEFORE re-fetching the board: closing the source
+    # issue on merge removes it from an open-issues listing (e.g. GitHub
+    # `state=open`), so a retry of the same approval_id must still replay
+    # cleanly instead of failing with `item_gone` (#1083).
+    if (b_review.valid_approval_id(approval_id)
+            and record.get('approval_id')
+            and record['approval_id'] == approval_id):
+        return {'replayed': True, 'result': record.get('result')}, None
+
     listing, err = BM.fetch(cfg)
     if err:
         return None, b_review.ReviewError('fetch_failed', err)
@@ -613,9 +622,46 @@ def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
                 ok = False
                 break
 
+    item_close_result = None
+    if ok and merge_pr and pr_merge_result and pr_merge_result.get('merged'):
+        run_cfg = (srv.BoardRunsManager.get(record['run_id'])
+                   if record.get('run_id') else None)
+        should_close, close_params, skip_reason, skip_msg = (
+            b_factory.resolve_close_on_merge(
+                cfg, run_cfg=run_cfg, staged_actions=results))
+        if should_close:
+            cres, cerr = BM.run_action(
+                cfg, item, 'set_status', close_params, limiter=limiter)
+            close_ok = bool(cres and cres.get('ok'))
+            err_text = '' if close_ok else (cerr or 'set_status failed')
+            item_close_result = {
+                'attempted': True,
+                'closed': close_ok,
+                'action': 'set_status',
+                'params': close_params,
+                'error': err_text,
+                'message': (
+                    'Source issue closed.' if close_ok
+                    else f'PR merged, but closing the source issue failed: {err_text}'
+                ),
+                'result': cres,
+            }
+            if not close_ok:
+                ok = False
+        else:
+            item_close_result = {
+                'attempted': False,
+                'closed': False,
+                'skipped_reason': skip_reason,
+                'error': '',
+                'message': skip_msg,
+            }
+
     final = {'ok': ok, 'actions': results, 'status': 'done' if ok else 'partial'}
     if pr_merge_result is not None:
         final['pr_merge'] = pr_merge_result
+    if item_close_result is not None:
+        final['item_close'] = item_close_result
 
     def store(rec):
         rec['result'] = final

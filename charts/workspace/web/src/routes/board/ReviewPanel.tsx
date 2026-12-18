@@ -18,6 +18,7 @@ import { MutatorOnly } from '../../components/MutatorOnly';
 import { dispositionLabel, evidenceValueLabel } from '../../api/boards';
 import type {
   BoardPrInfo,
+  ItemCloseResult,
   ReviewDelivery,
   ReviewWorktree,
   StagedAction,
@@ -368,6 +369,7 @@ function ReviewCard({
   const inFlight = decisionPending.value[record.item_id];
   const isBusy = inFlight !== undefined;
   const evidence = Object.entries(record.evidence ?? {});
+  const itemClose = (record.result?.item_close ?? null) as ItemCloseResult | null;
 
   return (
     <article
@@ -474,9 +476,30 @@ function ReviewCard({
           {record.state === 'partial' && (
             <span class="board-review-partial">
               {' '}
-              — some writes failed; read the results before retrying
+              — {itemClose?.error
+                ? (itemClose.message || itemClose.error)
+                : 'some writes failed; read the results before retrying'}
             </span>
           )}
+          {record.state === 'approved' && itemClose && (
+            itemClose.closed ? (
+              <span data-testid="review-item-close"> · source issue closed</span>
+            ) : (itemClose.skipped_reason === 'no_set_status'
+              || itemClose.skipped_reason === 'unconfigured') ? (
+              <span class="board-review-partial" data-testid="review-item-close">
+                {' '}· {itemClose.message || 'source issue was not closed'}
+              </span>
+            ) : null
+          )}
+        </p>
+      )}
+
+      {record.open && record.state === 'partial' && itemClose?.error && (
+        <p class="board-review-decided" data-testid="review-item-close">
+          <span class="board-decided-pill board-decided-partial">partial</span>
+          <span class="board-review-partial">
+            {' '}— {itemClose.message || itemClose.error}
+          </span>
         </p>
       )}
 

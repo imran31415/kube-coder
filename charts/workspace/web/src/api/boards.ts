@@ -276,6 +276,16 @@ export interface ReviewWorktree {
 
 export type ReviewDelivery = 'agent' | 'checks' | 'pr';
 
+export interface ItemCloseResult {
+  attempted: boolean;
+  closed: boolean;
+  action?: string;
+  params?: Record<string, unknown>;
+  skipped_reason?: string;
+  error?: string;
+  message?: string;
+}
+
 export interface StagedRecord {
   board_id: string;
   item_id: string;

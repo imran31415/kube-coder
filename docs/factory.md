@@ -51,7 +51,15 @@ For isolated repository runs (`workdir` + `isolate: true`), setting `deliver` to
   2. Live ticket re-fetch (ticket has not moved on the vendor)
   3. `pr_head_sha` match (PR head commit has not changed since review; mismatch returns `409`)
   4. Client-minted `approval_id` replay protection (safe over flaky mobile connections)
-- **Honest partial handling:** If PR merge fails, staged tracker writes are skipped (never closing an issue whose PR didn't merge). If PR merge succeeds and a tracker write fails, the record stays `partial` with `pr.merged = true` preserved.
+- **Automatic source-issue closure on merge (#1083):** Once the PR merges and any staged tracker writes succeed, the server calls the board connector's `set_status` action to close the source item — strictly *after* the merge, never before, and never on non-PR approvals or replayed `approval_id` requests:
+  - **GitHub Issues:** automatically sends `{"state": "closed", "state_reason": "completed"}`.
+  - **Zendesk:** automatically sends `{"status": "solved"}`.
+  - **Jira & custom connectors:** configure `review.close_params` on the board (for example `{"status": "Done"}`) to name which `set_status` params represent "done".
+  - **Opting out:** set `review.close_on_merge: false` on the board, or pass `close_on_merge: false` when starting a run.
+- **Honest partial & missing-action handling:**
+  - If PR merge fails, staged tracker writes and `set_status` are skipped (the source issue stays open) and the record becomes `partial`.
+  - If PR merge and staged writes succeed, but `set_status` fails, the record stays `partial` with `pr.merged = true` preserved and the close error surfaced on the Review card.
+  - If the connector has no `set_status` action (or Jira has no `review.close_params`), the PR still merges cleanly and the Review card reports that the source issue was not closed.
 
 ### 3. Factory UX, Throughput Header & Repo Fast-Path (#1032)
 - **Web & mobile navigation** present **Factory** (`/factory` and `/board` both resolve).
