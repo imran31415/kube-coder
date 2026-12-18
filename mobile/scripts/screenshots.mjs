@@ -61,19 +61,6 @@ const STORE_SET = {
 
 const ONLY_PLATFORM = process.env.SCREENSHOT_PLATFORM;
 
-const DEMO_CHAT = [
-  { seq: 1, ts: 1, role: 'user', type: 'message', text: "What's running and how much CPU am I using?" },
-  { seq: 2, ts: 2, role: 'assistant', type: 'tool_call', tool: { name: 'Bash', input: { command: 'kc status' } }, tool_id: 't1' },
-  { seq: 3, ts: 3, role: 'system', type: 'tool_result', text: 'ok', tool_use_id: 't1' },
-  {
-    seq: 4,
-    ts: 4,
-    role: 'assistant',
-    type: 'message',
-    text: "You're at 37% CPU and 2.1 GB of 4 GB memory, so there's plenty of headroom.\n\nRunning now: the /healthz build, the onboarding polish, and two web apps (storefront on 3000, another on 8080). The auth middleware refactor is waiting on you.",
-  },
-];
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function startServer() {
@@ -213,31 +200,21 @@ async function shots(page, device, outDir) {
   await sleep(700);
   await shot('08-walkie.png');
 
-  // 10) Board — agent runs waiting on the user's decision
-  await go(page, 'Board');
-  await waitVisible(page.getByText('Needs review', { exact: true }), 'Board');
+  // 10) Factory (screen name still 'Board', so the file is too) — agent runs
+  // waiting on the user's decision
+  await go(page, 'Factory');
+  await waitVisible(page.getByText('Needs review', { exact: true }), 'Factory');
   // Keep the first card's Approve/Reject row on screen on short phone frames.
   await page.getByLabel('Send back').first().scrollIntoViewIfNeeded();
   await shot('10-board.png');
 
-  // 9) Chat — the demo build has no chat backend, so serve one past thread's
-  // transcript here (figures match the mock Builds/Metrics screens) and open it.
-  await page.route('**/api/hypervisor/threads/th-1*', (route) =>
-    route.fulfill({
-      status: 200,
-      headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' },
-      json: { thread: { id: 'th-1', title: 'Ship the chart change', assistant: 'claude', status: 'idle' }, events: DEMO_CHAT },
-    }),
-  );
+  // 9) Chat — open the demo build's seeded thread (src/mock/demoChat.ts) from
+  // the header's Past chats button.
   await go(page, 'Chat');
-  // Past chats live in the Chat settings sheet behind the header's options
-  // button.
-  await clickVisible(page.getByLabel(/^Chat settings/), 'chat settings');
-  await sleep(400);
-  await clickVisible(page.getByLabel(/Past chats/), 'past chats');
+  await clickVisible(page.getByLabel(/^Past chats/), 'past chats');
   await sleep(500);
   await clickVisible(page.getByText('Ship the chart change'), 'demo thread');
-  await waitVisible(page.getByText(/37% CPU/), 'demo transcript');
+  await waitVisible(page.getByText('Open the PR now?'), 'demo transcript');
   await shot('09-chat.png');
 }
 
