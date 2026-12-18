@@ -1,4 +1,4 @@
-import { Marked, type TokenizerAndRendererExtension } from 'marked';
+import { Marked, Renderer, type TokenizerAndRendererExtension } from 'marked';
 import DOMPurify from 'dompurify';
 import { escapeHtml } from '../../util/html';
 import { fileLinkHtml } from '../../util/fileLinks';
@@ -346,6 +346,14 @@ md.use({
         `<pre><code${cls}>${escapeHtml(body)}\n</code></pre>` +
         '</div>'
       );
+    },
+    // Tables get a wrapper (issue: wide tables shredded into "$26 / 3K"). It
+    // is the horizontal scroller, and in a chat turn it is also what lets a
+    // wide table break out of the prose measure (see .hv-tablewrap in
+    // hypervisor.css) — a bare <table> can't do either without display:block,
+    // which is what let cells collapse to one character wide.
+    table(token) {
+      return `<div class="hv-tablewrap">${Renderer.prototype.table.call(this, token)}</div>`;
     },
     // A code span that is exactly one workspace path opens it in Files
     // (#940). Anything else (commands, other paths) keeps the default render.

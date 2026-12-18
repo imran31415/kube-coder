@@ -661,9 +661,19 @@ def validate_connector(cfg, *, require_actions=False):
             errors.append(
                 f'list.max_pages must be an integer between 1 and {MAX_MAX_PAGES}')
         _validate_pagination(lst.get('pagination'), errors, 'list.pagination')
+        if 'skip_if_present' in lst and lst['skip_if_present'] is not None:
+            sip = lst['skip_if_present']
+            if isinstance(sip, str):
+                if not sip.strip():
+                    errors.append('list.skip_if_present must be a non-empty dotted path or list of paths')
+            elif isinstance(sip, list):
+                if not all(_is_str(p) and p.strip() for p in sip):
+                    errors.append('list.skip_if_present entries must be non-empty strings')
+            else:
+                errors.append('list.skip_if_present must be a dotted path string or list of paths')
         for field in lst:
             if field not in ('request', 'items_path', 'page_size', 'max_pages',
-                             'pagination'):
+                             'pagination', 'skip_if_present'):
                 errors.append(f'list: unknown field {field!r}')
 
     _validate_map(cfg.get('map'), errors, 'map')
@@ -718,6 +728,11 @@ def validate_connector(cfg, *, require_actions=False):
         'actions': dict(actions),
         'limits': dict(limits or {}),
     }
+    if 'skip_if_present' in lst and lst['skip_if_present'] is not None:
+        sip = lst['skip_if_present']
+        cleaned['list']['skip_if_present'] = (
+            sip.strip() if isinstance(sip, str) else [p.strip() for p in sip]
+        )
     if auth.get('header'):
         cleaned['auth']['header'] = auth['header']
     if auth.get('template'):

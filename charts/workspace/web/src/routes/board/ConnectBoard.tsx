@@ -11,6 +11,7 @@ import {
   type ConnectOutcome,
 } from '../../store/boards';
 import type { BoardTemplate } from '../../api/boards';
+import { getGithubFullStatus, type GithubFullStatus } from '../../api/github';
 import { listWorkdirs, type WorkdirOption } from '../../api/tasks';
 
 /**
@@ -49,6 +50,7 @@ export function ConnectBoard({
   const [outcome, setOutcome] = useState<ConnectOutcome | null>(null);
   const [dirs, setDirs] = useState<WorkdirOption[]>([]);
   const [repoWorkdir, setRepoWorkdir] = useState('');
+  const [ghStatus, setGhStatus] = useState<GithubFullStatus | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -56,6 +58,9 @@ export function ConnectBoard({
     listWorkdirs()
       .then((d) => setDirs(Array.isArray(d) ? d.filter((x) => x.is_git_repo) : []))
       .catch(() => setDirs([]));
+    getGithubFullStatus()
+      .then((s) => setGhStatus(s && typeof s === 'object' ? s : null))
+      .catch(() => setGhStatus(null));
   }, [open]);
 
   // A fresh dialog every time it opens. Reopening to a half-filled form from
@@ -224,10 +229,30 @@ export function ConnectBoard({
                     request.
                   </p>
                 </>
+              ) : ghStatus?.auth_mode === 'personal' ? (
+                ghStatus.gh_cli?.authenticated ? (
+                  <p class="board-cred-note">
+                    Uses your personal GitHub login
+                    {ghStatus.gh_cli.username ? ` (${ghStatus.gh_cli.username})` : ''}.
+                    A personal login typically has wider repository access than a
+                    GitHub App installation, and board comments will appear under
+                    your own GitHub username.
+                  </p>
+                ) : (
+                  <p class="board-cred-note">
+                    GitHub is not connected — connect your personal GitHub account
+                    in <strong>Settings → GitHub &amp; SSH</strong> first.
+                  </p>
+                )
+              ) : ghStatus && ghStatus.app_available === false ? (
+                <p class="board-cred-note">
+                  GitHub is not connected — connect GitHub in{' '}
+                  <strong>Settings → GitHub &amp; SSH</strong> first.
+                </p>
               ) : (
                 <p class="board-cred-note">
-                  Nothing to paste — this template uses the workspace's own
-                  GitHub App token, which is already brokered for you.
+                  Nothing to paste — this template uses the workspace's GitHub
+                  App token, which is already brokered for you.
                 </p>
               )}
 

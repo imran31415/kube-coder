@@ -243,7 +243,9 @@ class TemplateTests(_Base):
         feature actually works.
         """
         absent = os.path.join(self.tmpdir, 'no-such-github-token')
-        with mock.patch.object(server.GitHubManager, 'TOKEN_FILE', absent):
+        absent_mode = os.path.join(self.tmpdir, 'no-such-github-mode')
+        with mock.patch.object(server.GitHubManager, 'TOKEN_FILE', absent), \
+             mock.patch.object(server.GitHubManager, 'AUTH_MODE_FILE', absent_mode):
             status, created = self._req('POST', '/api/boards',
                                         self._github_connector())
         self.assertEqual(status, 400, created)
@@ -256,9 +258,11 @@ class TemplateTests(_Base):
         well by a route that refuses always.
         """
         present = os.path.join(self.tmpdir, 'github-token')
+        absent_mode = os.path.join(self.tmpdir, 'no-such-github-mode')
         with open(present, 'w') as fh:
             fh.write('ghs_fake_installation_token')
-        with mock.patch.object(server.GitHubManager, 'TOKEN_FILE', present):
+        with mock.patch.object(server.GitHubManager, 'TOKEN_FILE', present), \
+             mock.patch.object(server.GitHubManager, 'AUTH_MODE_FILE', absent_mode):
             status, created = self._req('POST', '/api/boards',
                                         self._github_connector())
         self.assertEqual(status, 201, created)

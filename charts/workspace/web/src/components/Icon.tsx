@@ -29,6 +29,7 @@ export type IconName =
   | 'fullscreen-exit'
   | 'expand'
   | 'collapse'
+  | 'width'
   | 'inbox'
   | 'chat'
   | 'terminal'
@@ -194,6 +195,12 @@ const PATHS: Record<IconName, JSX.Element> = {
   expand: (
     <>
       <path d="M12 3h5v5M17 3l-6 6M8 17H3v-5M3 17l6-6" />
+    </>
+  ),
+  // Left-right arrows — "use the full width" (chat settings' Full-width chat).
+  width: (
+    <>
+      <path d="M3 10h14M6 7l-3 3 3 3M14 7l3 3-3 3" />
     </>
   ),
   collapse: (

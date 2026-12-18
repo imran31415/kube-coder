@@ -241,4 +241,35 @@ describe('connecting a board', () => {
       screen.getByRole('button', { name: /connect a source/i }),
     ).toBeInTheDocument();
   });
+
+  it('shows personal GitHub login details and access caveat when in personal mode (#1069)', async () => {
+    mockApi({
+      'GET /api/github/status': () => ({
+        auth_mode: 'personal',
+        app_available: false,
+        gh_cli: { installed: true, authenticated: true, username: 'imran31415' },
+      }),
+    });
+    render(<ConnectBoard open onClose={() => {}} />);
+    fireEvent.click(await screen.findByText('GitHub Issues'));
+    expect(
+      await screen.findByText(/uses your personal github login \(imran31415\)/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/comments will appear under your own github username/i))
+      .toBeInTheDocument();
+  });
+
+  it('tells signed-out users to connect GitHub in Settings first (#1069)', async () => {
+    mockApi({
+      'GET /api/github/status': () => ({
+        auth_mode: 'personal',
+        app_available: false,
+        gh_cli: { installed: true, authenticated: false, username: null },
+      }),
+    });
+    render(<ConnectBoard open onClose={() => {}} />);
+    fireEvent.click(await screen.findByText('GitHub Issues'));
+    expect(await screen.findByText(/github is not connected/i)).toBeInTheDocument();
+    expect(screen.getByText(/settings → github & ssh/i)).toBeInTheDocument();
+  });
 });
