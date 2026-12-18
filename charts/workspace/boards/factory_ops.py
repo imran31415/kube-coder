@@ -7,6 +7,7 @@ strictly within budget while keeping `BoardRunsManager` and
 keep working seamlessly.
 """
 
+import subprocess
 import sys
 import time
 
@@ -285,16 +286,37 @@ def resolve_default_base_ref(srv, workdir):
         return ''
 
 
+def _latest_commit_subject(row):
+    """Best-effort subject line of the worktree's newest commit for send-back PR titles."""
+    wt_path = ((row.get('worktree') or {}).get('path') or '').strip()
+    if not wt_path:
+        return ''
+    try:
+        r = subprocess.run(
+            ['git', '-C', wt_path, 'log', '-1', '--pretty=%s'],
+            capture_output=True, text=True, timeout=5,
+        )
+        return r.stdout.strip() if r.returncode == 0 else ''
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
 def deliver_pr(srv, run_id, run, row):
-    """Push the isolated item branch and open/update a GitHub PR (#1031)."""
+    """Push the isolated item branch and open/update a GitHub PR (#1031, #1070)."""
     RM = srv.BoardRunsManager
     BRM = srv.BoardReviewManager
     board_id = run.get('board_id') or ''
     item_id = row['id']
     cfg = srv.BoardsManager.get(board_id) or {'id': board_id}
     draft = (run.get('deliver') == 'pr_draft')
+    commit_subject = (
+        _latest_commit_subject(row)
+        if run.get('origin') == 'send_back' or row.get('pr')
+        else ''
+    )
     title, body = b_factory.build_pr_copy(
-        row, board_cfg=cfg, verification=row.get('verification'))
+        row, board_cfg=cfg, verification=row.get('verification'),
+        commit_subject=commit_subject)
     # End the quiescent worker's interactive tmux session before publishing:
     # `_publish_idle()` refuses to snapshot/push while a Build session is still
     # open in the worktree (a running Build is never touched).
@@ -563,10 +585,26 @@ def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
 
     limiter = BM.limiter_for(cfg)
     results = []
+    linked_pr = (
+        pr_merge_result
+        or outcome.get('pr')
+        or outcome.get('pr_already_merged')
+        or (record.get('pr') if isinstance(record.get('pr'), dict) else None)
+    )
+    pr_was_merged = bool(
+        (pr_merge_result and pr_merge_result.get('merged'))
+        or (linked_pr and linked_pr.get('merged'))
+    )
     if ok:
         for staged in outcome.get('pending', []):
+            params = dict(staged['params'] or {})
+            if (staged.get('action') == 'comment'
+                    and linked_pr
+                    and isinstance(params.get('body'), str)):
+                params['body'] = b_factory.annotate_comment_with_pr(
+                    params['body'], linked_pr, merged=pr_was_merged)
             res, err = BM.run_action(
-                cfg, item, staged['action'], staged['params'], limiter=limiter)
+                cfg, item, staged['action'], params, limiter=limiter)
             entry = {'id': staged['id'], 'action': staged['action'],
                      'ok': bool(res and res.get('ok')), 'error': err or '',
                      'result': res}
