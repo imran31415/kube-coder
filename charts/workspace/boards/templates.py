@@ -45,6 +45,9 @@ GITHUB_ISSUES = {
             'headers': {'Accept': 'application/vnd.github+json'},
         },
         'items_path': '',              # the response body IS the array
+        # GitHub's /issues endpoint returns both issues and pull requests;
+        # PRs carry a `pull_request` object and must not be queued as issues (#1068).
+        'skip_if_present': 'pull_request',
         'page_size': 50,
         'max_pages': 20,
         # GitHub keeps sending rel="prev"/"first" on the final page, so a Link
@@ -413,8 +416,9 @@ NEEDS = {
     'github-issues': [
         'Replace OWNER and REPO (in list.request.url and map.ref) with your '
         'repository.',
-        'Credential: none to paste — @workspace-github is the workspace\'s own '
-        'GitHub App token. Its scope is the App installation.',
+        'Credential: none to paste — @workspace-github follows your workspace '
+        'GitHub login (managed GitHub App token or personal GitHub account '
+        'connected in Settings → GitHub & SSH).',
     ],
     'jira-cloud': [
         'Replace YOURSITE with your Atlassian site '

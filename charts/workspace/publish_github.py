@@ -13,6 +13,33 @@ from publish_git import PublishError, git, text
 
 _RUN = subprocess.run
 _REPO = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$')
+_FACTORY_START = '<!-- kc-factory:start -->'
+_FACTORY_END = '<!-- kc-factory:end -->'
+
+
+def merge_pr_body(existing_body, new_body):
+    """Merge an updated PR body while preserving human-authored text (#1070).
+
+    When `new_body` is marker-bounded (`<!-- kc-factory:start -->` ...
+    `<!-- kc-factory:end -->`), only the marked section in `existing_body` is
+    replaced; any text a person added before or after the markers stays intact.
+    If the existing PR description has text without markers (e.g. edited by
+    hand), that text is never overwritten — the marked Factory block is
+    appended below it instead.
+    """
+    existing = existing_body or ''
+    incoming = (new_body or '').strip()
+    if not incoming:
+        return existing
+    if _FACTORY_START in existing and _FACTORY_END in existing:
+        start = existing.index(_FACTORY_START)
+        end = existing.index(_FACTORY_END, start)
+        return existing[:start] + incoming + existing[end + len(_FACTORY_END):]
+    if not existing.strip():
+        return incoming
+    if _FACTORY_START in incoming and _FACTORY_END in incoming:
+        return f'{existing.rstrip()}\n\n{incoming}'
+    return existing
 
 
 def repository(url):
@@ -22,31 +49,71 @@ def repository(url):
     return m[1]
 
 
+def resolve_workspace_github_auth(
+    mode_file='/home/dev/.credentials/.github-auth-mode',
+    token_file='/home/dev/.credentials/.github-token',
+    home='/home/dev',
+):
+    """Resolve the workspace's active GitHub auth mode and token (#1069).
+
+    Shared by PR publishing (`GitHub.credentials`) and GitHub Issues boards
+    (`BoardsManager._credential_for('@workspace-github')`) so issues and PRs
+    always authenticate as the same account.
+
+    Returns `(mode, token, error)` where `error` is None when a non-empty
+    token was resolved.
+    """
+    try:
+        mode = Path(mode_file).read_text().strip()
+    except OSError:
+        mode = 'app'
+    mode = 'personal' if mode == 'personal' else 'app'
+    if mode == 'app':
+        try:
+            token = Path(token_file).read_text().strip()
+        except OSError:
+            token = ''
+        if not token:
+            return (
+                mode,
+                '',
+                'The workspace GitHub App token is unavailable — connect GitHub '
+                'in Settings → GitHub & SSH first (or switch to Personal login).',
+            )
+        return mode, token, None
+
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST')
+    }
+    env['HOME'] = home
+    try:
+        r = _RUN(
+            ['gh', 'auth', 'token', '--hostname', 'github.com'],
+            env=env, capture_output=True, text=True, timeout=10,
+        )
+        token = r.stdout.strip() if r.returncode == 0 else ''
+    except (OSError, subprocess.TimeoutExpired):
+        token = ''
+    if not token:
+        return (
+            mode,
+            '',
+            'GitHub is not connected — sign in with your personal GitHub '
+            'account in Settings → GitHub & SSH first.',
+        )
+    return mode, token, None
+
+
 class GitHub:
     def __init__(self, mode_file='/home/dev/.credentials/.github-auth-mode',
                  token_file='/home/dev/.credentials/.github-token', home='/home/dev'):
         self.mode_file, self.token_file, self.home = mode_file, token_file, home
 
     def credentials(self):
-        try:
-            mode = Path(self.mode_file).read_text().strip()
-        except OSError:
-            mode = 'app'
-        mode = 'personal' if mode == 'personal' else 'app'
-        if mode == 'app':
-            try:
-                token = Path(self.token_file).read_text().strip()
-            except OSError:
-                token = ''
-        else:
-            env = {k: v for k, v in os.environ.items() if k not in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST')}
-            env['HOME'] = self.home
-            try:
-                r = _RUN(['gh', 'auth', 'token', '--hostname', 'github.com'], env=env,
-                         capture_output=True, text=True, timeout=10)
-                token = r.stdout.strip() if r.returncode == 0 else ''
-            except (OSError, subprocess.TimeoutExpired):
-                token = ''
+        mode, token, _err = resolve_workspace_github_auth(
+            mode_file=self.mode_file, token_file=self.token_file, home=self.home,
+        )
         if not token:
             raise PublishError('auth_required', 'Connect GitHub in Settings before publishing.', 403)
         return mode, token
@@ -170,6 +237,7 @@ class GitHub:
     def publish(self, destination, operation):
         d = destination
         row = self.find(d)
+        existed = row is not None
         if row and row['state'] != 'open':
             raise PublishError('pr_closed', 'This branch already has a closed or merged PR. Start a new Build branch for new work.')
         if row is None:
@@ -183,6 +251,20 @@ class GitHub:
                 if row is None:
                     raise
         row = self.request('repos/' + d['base_repo'] + '/pulls/' + str(row['number']))
+        if existed:
+            patch = {}
+            new_title = (operation.get('title') or '').strip()
+            if new_title and new_title != (row.get('title') or ''):
+                patch['title'] = new_title
+            if operation.get('body') is not None:
+                merged_body = merge_pr_body(row.get('body') or '', operation.get('body') or '')
+                if merged_body != (row.get('body') or ''):
+                    patch['body'] = merged_body
+            if patch:
+                row = self.request(
+                    'repos/' + d['base_repo'] + '/pulls/' + str(row['number']),
+                    patch, method='PATCH',
+                )
         if (row['head']['sha'] != operation['commit_sha'] or
                 (row['head'].get('repo') or {}).get('id') != d['head_repo_id'] or
                 row['head']['ref'] != d['head_branch'] or row['base']['ref'] != d['base_branch'] or

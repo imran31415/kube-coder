@@ -292,6 +292,36 @@ def _next_page(pg, data, headers, page_items, page_size, state):
     raise BoardError(f'unsupported pagination kind {kind!r}')
 
 
+def _skip_paths(connector):
+    """Dotted field paths whose presence excludes a raw list row (#1068).
+
+    Explicit `list.skip_if_present` wins (an empty list opts out). For
+    previously saved GitHub Issues boards that predate this setting, any
+    `vendor == 'github'` list request targeting `/issues` defaults to
+    skipping rows carrying `pull_request` (GitHub's `/issues` endpoint
+    returns both issues and open PRs).
+    """
+    lst = connector.get('list') or {}
+    if 'skip_if_present' in lst and lst['skip_if_present'] is not None:
+        raw = lst['skip_if_present']
+        if isinstance(raw, str):
+            return [raw.strip()] if raw.strip() else []
+        if isinstance(raw, list):
+            return [p.strip() for p in raw if isinstance(p, str) and p.strip()]
+        return []
+    if connector.get('vendor') == 'github':
+        url = ((lst.get('request') or {}).get('url') or '').split('?', 1)[0].rstrip('/')
+        if url.endswith('/issues'):
+            return ['pull_request']
+    return []
+
+
+def _should_skip_row(raw, skip_paths):
+    if not skip_paths or not isinstance(raw, dict):
+        return False
+    return any(get_path(raw, path) is not None for path in skip_paths)
+
+
 def fetch_items(connector, http, *, credential='', max_pages=None,
                 timeout=DEFAULT_TIMEOUT):
     """Walk the board's list endpoint and return normalized items.
@@ -311,6 +341,7 @@ def fetch_items(connector, http, *, credential='', max_pages=None,
     page_size = lst.get('page_size', 50)
     limit = max_pages if max_pages is not None else lst.get(
         'max_pages', schema.DEFAULT_MAX_PAGES)
+    skip_paths = _skip_paths(connector)
 
     base_ctx = {'base_url': connector['base_url'], 'page': {}}
     base_headers = auth_headers(connector, credential)
@@ -385,7 +416,16 @@ def fetch_items(connector, http, *, credential='', max_pages=None,
                 f'items_path {lst["items_path"]!r} resolved to '
                 f'{type(page_items).__name__}, expected a list')
 
-        raw_items.extend(page_items)
+        # Filter skipped rows (e.g. GitHub PRs on `/issues`, #1068) AFTER
+        # extracting `page_items`, while passing the unfiltered `page_items`
+        # to `_next_page` and the short-page terminator below so a page of
+        # only PRs never ends the listing early.
+        if skip_paths:
+            raw_items.extend(
+                row for row in page_items if not _should_skip_row(row, skip_paths)
+            )
+        else:
+            raw_items.extend(page_items)
         pages += 1
 
         verdict, value = _next_page(pg, data, resp_headers, page_items,

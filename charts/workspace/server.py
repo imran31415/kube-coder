@@ -4907,19 +4907,16 @@ class BoardsManager:
         if not ref:
             return '', None
         if ref == boards.schema.CRED_WORKSPACE_GITHUB:
-            # The workspace already brokers a self-refreshing GitHub App
-            # installation token, so GitHub needs no PAT pasted anywhere. Read
-            # it fresh every time: it expires hourly and a long-lived run that
-            # cached it would start 401-ing mid-board.
-            try:
-                with open(GitHubManager.TOKEN_FILE) as f:
-                    token = f.read().strip()
-            except OSError:
-                token = ''
-            if not token:
-                return '', ('the workspace GitHub App token is unavailable — '
-                            'this board cannot authenticate')
-            return token, None
+            # Shared mode-aware lookup (#1069): follows the workspace's active
+            # GitHub login mode (managed App token OR personal `gh auth token`)
+            # so GitHub Issues boards and PR publishing always use the same account.
+            from publish_github import resolve_workspace_github_auth
+            _mode, token, err = resolve_workspace_github_auth(
+                mode_file=GitHubManager.AUTH_MODE_FILE,
+                token_file=GitHubManager.TOKEN_FILE,
+                home=os.path.expanduser('~'),
+            )
+            return (token, None) if not err else ('', err)
         m = re.match(r'^@board-creds/([A-Z][A-Z0-9_]{2,63})$', ref)
         if m:
             # The preferred form. BoardCredentialsManager is read here and
@@ -5681,7 +5678,9 @@ class BoardRunsManager:
                 prompt,
                 source=source,
                 system_preamble=BOARD_RUN_PREAMBLE + (
-                    BOARD_CODE_PREAMBLE if placement.get('workdir') else ''),
+                    BOARD_CODE_PREAMBLE if placement.get('workdir') else '') + (
+                    boards.factory.PR_DELIVERY_PREAMBLE
+                    if boards.factory.will_deliver_pr(run) else ''),
                 board_id=cfg['id'], board_item_id=row['id'],
                 # Tier 2: reopen the original Claude session so the agent still
                 # has its own reasoning. Empty for an ordinary item, and
