@@ -11,6 +11,7 @@ import { VoiceSection } from './VoiceSection';
 import { DefaultAgentSection } from './DefaultAgentSection';
 import { HarnessesSection } from './HarnessesSection';
 import { McpServersSection } from './McpServersSection';
+import { GpuServersSection } from './GpuServersSection';
 import { MessagingSection } from './MessagingSection';
 import { BrowserSection } from './BrowserSection';
 import { MetricsSection } from './MetricsSection';
@@ -65,6 +66,12 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     blurb: 'Updates, browser & desktop, system metrics, worktrees.',
     icon: 'desktop',
   },
+  {
+    slug: 'gpu',
+    title: 'GPU',
+    blurb: 'Connect external GPU servers for training & testing.',
+    icon: 'triggers',
+  },
 ];
 
 /** Muscle-memory redirects: `/settings#mcp` → `/settings/providers#mcp`. */
@@ -80,6 +87,7 @@ const HASH_GROUP: Record<string, string> = {
   browser: 'workspace',
   metrics: 'workspace',
   worktrees: 'workspace',
+  gpu: 'gpu',
 };
 
 function settingsPath(slug: string): string {
@@ -275,6 +283,10 @@ function GroupSections({ slug }: { slug: string }) {
           <Anchor id="metrics"><MetricsSection /></Anchor>
           <Anchor id="worktrees"><WorktreesSummaryCard /></Anchor>
         </>
+      );
+    case 'gpu':
+      return (
+        <Anchor id="gpu"><GpuServersSection /></Anchor>
       );
     default:
       return null;

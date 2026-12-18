@@ -21,6 +21,9 @@ vi.mock('./HarnessesSection', () => ({
 vi.mock('./McpServersSection', () => ({
   McpServersSection: () => <div data-testid="sec-mcp" />,
 }));
+vi.mock('./GpuServersSection', () => ({
+  GpuServersSection: () => <div data-testid="sec-gpu" />,
+}));
 vi.mock('./MessagingSection', () => ({
   MessagingSection: () => <div data-testid="sec-messaging" />,
 }));
@@ -47,6 +50,7 @@ const ALL_SECTIONS = [
   'sec-browser',
   'sec-metrics',
   'sec-worktrees',
+  'sec-gpu',
 ];
 
 function renderAt(path: string) {
@@ -75,7 +79,7 @@ describe('SettingsRoute shell (#439)', () => {
     const cardTitles = Array.from(document.querySelectorAll('.settings-cat-title')).map(
       (el) => el.textContent,
     );
-    expect(cardTitles).toEqual(['Account', 'Providers', 'Integrations', 'Workspace']);
+    expect(cardTitles).toEqual(['Account', 'Providers', 'Integrations', 'Workspace', 'GPU']);
     for (const id of ALL_SECTIONS.filter((s) => s !== 'sec-default-agent')) {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
@@ -115,6 +119,13 @@ describe('SettingsRoute shell (#439)', () => {
     expect(screen.getByTestId('sec-metrics')).toBeInTheDocument();
     expect(screen.getByTestId('sec-worktrees')).toBeInTheDocument();
     expect(activePill()).toBe('Workspace');
+  });
+
+  it('renders the GPU servers sub-page at /settings/gpu (#1072)', () => {
+    renderAt('/settings/gpu');
+    expect(screen.getByTestId('sec-gpu')).toBeInTheDocument();
+    expect(screen.queryByTestId('sec-updates')).not.toBeInTheDocument();
+    expect(activePill()).toBe('GPU');
   });
 
   it('renders the Worktrees page at /settings/workspace/worktrees under the Workspace pill (#977)', () => {

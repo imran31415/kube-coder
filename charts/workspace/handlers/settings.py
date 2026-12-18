@@ -334,6 +334,96 @@ class SettingsRoutes:
         status = 200 if res.get('ok') else (400 if 'loopback' in (res.get('error') or '').lower() else 200)
         self.send_json(res, status)
 
+    # --- Remote GPU servers (issue #1072) ---
+    # Stores SSH keys & inference API keys on the PVC, so gate like
+    # provider-keys & mcp-servers (allow_none_mode=False) and return masked views only.
+
+    def _gpu_registry_gate(self):
+        if not self.check_claude_auth(allow_none_mode=False):
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return False
+        if not handlers.server._GPU_REGISTRY_AVAILABLE:
+            self.send_json({'error': 'GPU registry unavailable'}, 503)
+            return False
+        return True
+
+    def handle_gpu_servers_list(self):
+        if not self._gpu_registry_gate():
+            return
+        self.send_json({'servers': handlers.server.gpu_registry.public_view()})
+
+    def handle_gpu_servers_set(self):
+        if not self._gpu_registry_gate():
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        if not isinstance(data, dict):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        name = (data.get('name') or '').strip()
+        ok, err = handlers.server.gpu_registry.set_server(
+            name,
+            host=data.get('host') or '',
+            port=data.get('port', 22),
+            username=data.get('username') or 'root',
+            ssh_key=data.get('ssh_key'),
+            remote_workdir=data.get('remote_workdir') or '',
+            api_base_url=data.get('api_base_url') or '',
+            api_key=data.get('api_key'),
+            is_default=data.get('is_default'),
+        )
+        if not ok:
+            self.send_json({'error': err}, 400)
+            return
+        self.send_json({
+            'ok': True,
+            'name': name,
+            'servers': handlers.server.gpu_registry.public_view(),
+        })
+
+    def handle_gpu_servers_delete(self, name):
+        if not self._gpu_registry_gate():
+            return
+        if not handlers.server.gpu_registry.delete_server(name):
+            self.send_json({'error': 'GPU server not found'}, 404)
+            return
+        self.send_json({
+            'ok': True,
+            'servers': handlers.server.gpu_registry.public_view(),
+        })
+
+    def handle_gpu_servers_default(self, name):
+        if not self._gpu_registry_gate():
+            return
+        ok, err = handlers.server.gpu_registry.set_default(name)
+        if not ok:
+            code = 404 if err == 'GPU server not found.' else 400
+            self.send_json({'error': err}, code)
+            return
+        self.send_json({
+            'ok': True,
+            'name': name,
+            'servers': handlers.server.gpu_registry.public_view(),
+        })
+
+    def handle_gpu_servers_test(self, name):
+        if not self._gpu_registry_gate():
+            return
+        probe, err = handlers.server.gpu_registry.test_server(name)
+        if err is not None:
+            code = 404 if err == 'GPU server not found.' else 400
+            self.send_json({'error': err}, code)
+            return
+        self.send_json({
+            'ok': bool(probe and probe.get('ok')),
+            'name': name,
+            'probe': probe,
+            'servers': handlers.server.gpu_registry.public_view(),
+        })
+
 
 ROUTES = RouteTable()
 
@@ -346,6 +436,7 @@ _HARNESS = r'([a-z][a-z0-9-]{0,31})'
 
 ROUTES.add('GET', '/api/provider-keys', 'handle_provider_keys_list')
 ROUTES.add('GET', '/api/mcp-servers', 'handle_mcp_servers_list')
+ROUTES.add('GET', '/api/gpu-servers', 'handle_gpu_servers_list')
 ROUTES.add('GET', '/api/subscriptions', 'handle_subscriptions_list')
 ROUTES.add('GET', '/api/settings/default-assistant', 'handle_default_assistant_get')
 ROUTES.add('GET', '/api/settings/voice', 'handle_voice_settings_get')
@@ -353,6 +444,11 @@ ROUTES.add('GET', '/api/harnesses', 'handle_harnesses_list')
 
 ROUTES.add('POST', '/api/provider-keys', 'handle_provider_keys_set')
 ROUTES.add('POST', '/api/mcp-servers', 'handle_mcp_servers_set')
+ROUTES.add('POST', '/api/gpu-servers', 'handle_gpu_servers_set')
+ROUTES.add('POST', re.compile(rf'^/api/gpu-servers/{_MCP}/default$'),
+           'handle_gpu_servers_default')
+ROUTES.add('POST', re.compile(rf'^/api/gpu-servers/{_MCP}/test$'),
+           'handle_gpu_servers_test')
 # Browser-less "Connect Claude account": a four-step state machine. These are
 # fixed paths under /subscriptions/claude/, so the DELETE logout route's
 # `([a-z]+)` provider pattern cannot reach them.
@@ -384,6 +480,8 @@ ROUTES.add('DELETE', re.compile(rf'^/api/provider-keys/{_ENV}$'),
            'handle_provider_keys_delete')
 ROUTES.add('DELETE', re.compile(rf'^/api/mcp-servers/{_MCP}$'),
            'handle_mcp_servers_delete')
+ROUTES.add('DELETE', re.compile(rf'^/api/gpu-servers/{_MCP}$'),
+           'handle_gpu_servers_delete')
 # Log out of a subscription CLI (claude|codex). `antigravity` answers 400
 # with how to sign out in agy's own UI: agy has no headless sign-out.
 ROUTES.add('DELETE', re.compile(rf'^/api/subscriptions/{_PROVIDER}$'),

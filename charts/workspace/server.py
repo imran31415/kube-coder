@@ -385,6 +385,16 @@ except Exception as _mcp_reg_import_err:  # broken install shouldn't crash the s
     _MCP_REGISTRY_AVAILABLE = False
     legacy_log('workspace', f'[mcp-registry] import failed: {_mcp_reg_import_err}', file=sys.stderr)
 
+# User-configured remote GPU servers (issue #1072) — PVC-backed SSH / API
+# profiles synced into ~/.ssh/config (`kc-gpu`) and `/home/dev/.claude-tasks/gpu.env`.
+try:
+    import gpu_registry
+    _GPU_REGISTRY_AVAILABLE = True
+except Exception as _gpu_reg_import_err:  # broken install shouldn't crash the server
+    gpu_registry = None  # type: ignore
+    _GPU_REGISTRY_AVAILABLE = False
+    legacy_log('workspace', f'[gpu-registry] import failed: {_gpu_reg_import_err}', file=sys.stderr)
+
 # Alert thresholds for metrics
 ALERT_THRESHOLDS = {
     'cpu': {'warning': 70, 'critical': 90},

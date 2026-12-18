@@ -50,13 +50,19 @@ class SettingsRouteTests(DomainRouteTests, unittest.TestCase):
         for http_method, path, handler in (
                 ('GET', '/api/provider-keys', 'handle_provider_keys_list'),
                 ('GET', '/api/mcp-servers', 'handle_mcp_servers_list'),
+                ('GET', '/api/gpu-servers', 'handle_gpu_servers_list'),
                 ('GET', '/api/subscriptions', 'handle_subscriptions_list'),
                 ('POST', '/api/provider-keys', 'handle_provider_keys_set'),
                 ('POST', '/api/mcp-servers', 'handle_mcp_servers_set'),
+                ('POST', '/api/gpu-servers', 'handle_gpu_servers_set'),
+                ('POST', '/api/gpu-servers/runpod-l4/default', 'handle_gpu_servers_default'),
+                ('POST', '/api/gpu-servers/runpod-l4/test', 'handle_gpu_servers_test'),
                 ('DELETE', '/api/provider-keys/MY_KEY',
                  'handle_provider_keys_delete'),
                 ('DELETE', '/api/mcp-servers/some-server',
                  'handle_mcp_servers_delete'),
+                ('DELETE', '/api/gpu-servers/runpod-l4',
+                 'handle_gpu_servers_delete'),
                 ('DELETE', '/api/subscriptions/claude',
                  'handle_subscriptions_logout')):
             self.assertEqual(self.resolve(http_method, path), handler, path)
@@ -156,16 +162,17 @@ class SettingsEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
 
     def test_the_settings_routes_are_auth_gated(self):
         # 401 rather than 404 is also the proof the route matched at all.
-        for path in ('/api/provider-keys', '/api/mcp-servers',
+        for path in ('/api/provider-keys', '/api/mcp-servers', '/api/gpu-servers',
                      '/api/subscriptions'):
             self.assertEqual(self.get(path)[0], 401, path)
-        for path in ('/api/provider-keys', '/api/mcp-servers',
+        for path in ('/api/provider-keys', '/api/mcp-servers', '/api/gpu-servers',
+                     '/api/gpu-servers/box1/default', '/api/gpu-servers/box1/test',
                      '/api/subscriptions/claude/login/start',
                      '/api/subscriptions/claude/login/code',
                      '/api/subscriptions/claude/login/poll',
                      '/api/subscriptions/claude/login/cancel'):
             self.assertEqual(self.post(path)[0], 401, path)
-        for path in ('/api/provider-keys/MY_KEY', '/api/mcp-servers/srv',
+        for path in ('/api/provider-keys/MY_KEY', '/api/mcp-servers/srv', '/api/gpu-servers/box1',
                      '/api/subscriptions/claude'):
             self.assertEqual(self.request(path, method='DELETE')[0], 401, path)
 
