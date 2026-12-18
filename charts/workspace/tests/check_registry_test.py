@@ -38,6 +38,7 @@ import mcp_dashboard as md  # noqa: E402
 import server  # noqa: E402
 import task_outcome as to  # noqa: E402
 from tests.build_publish_test import FakeGitHub, PublishFixture  # noqa: E402
+from tests import git_fixtures as gf  # noqa: E402
 from tests.git_fixtures import write as write_file  # noqa: E402
 
 CTM = server.ClaudeTaskManager
@@ -231,6 +232,55 @@ class ProjectBriefAndMcpIntegrationTest(unittest.TestCase):
             md._t_run_checks({'names': ['unit']})
         call_mock.assert_called_once_with(
             'POST', '/api/claude/tasks/t-chk-1/checks/run', body={'names': ['unit']})
+
+
+class TaskCheckRunRevisionTest(unittest.TestCase):
+    """#1080: a task check run is pinned to the HEAD it ran on."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix='kctest-checkrev-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.tasks_dir = os.path.join(self.tmp, 'tasks')
+        os.makedirs(self.tasks_dir)
+        self._env = mock.patch.dict(os.environ, gf.git_config_env(self.tmp))
+        self._env.start()
+        self.addCleanup(self._env.stop)
+
+    def _task(self, task_id, workdir):
+        task_dir = os.path.join(self.tasks_dir, task_id)
+        os.makedirs(task_dir)
+        write_file(os.path.join(task_dir, 'task.json'),
+                   json.dumps({'task_id': task_id, 'status': 'running', 'workdir': workdir}))
+        return task_dir
+
+    def _run(self, task_id):
+        return cr.run_task_checks_on_disk(
+            self.tasks_dir, task_id,
+            atomic_update_meta=CTM._atomic_update_meta,
+            get_project_fn=lambda _pid: {'checks': [{'name': 'unit', 'run': 'echo ok', 'timeout': 30}]},
+            project_for_workdir_fn=lambda _d: 'p1')
+
+    def test_revision_is_head_of_the_checkout(self):
+        repo = gf.make_repo(self.tmp, 'app', commits=2)
+        head = gf.git(repo, 'rev-parse', 'HEAD')
+        task_dir = self._task('t-rev', repo)
+        res, err, status = self._run('t-rev')
+        self.assertIsNone(err)
+        self.assertEqual(status, 200)
+        self.assertEqual(res['revision'], head)
+        with open(os.path.join(task_dir, 'task.json')) as f:
+            on_disk = json.load(f)
+        self.assertEqual(on_disk['check_runs'][0]['revision'], head)
+
+    def test_revision_is_empty_outside_git_without_failing(self):
+        plain = os.path.join(self.tmp, 'plain')
+        os.makedirs(plain)
+        self._task('t-plain', plain)
+        res, err, _ = self._run('t-plain')
+        self.assertIsNone(err)
+        self.assertEqual(res['state'], 'passed')
+        self.assertEqual(res['revision'], '')
+        self.assertEqual(cr._head_revision(''), '')
 
 
 class _RecordingGitHub(FakeGitHub):

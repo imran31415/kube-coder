@@ -666,6 +666,27 @@ def resolve_for_task(
     return resolve_registry(cwd, proj_cfg), cwd
 
 
+def _head_revision(cwd: str) -> str:
+    """``git rev-parse HEAD`` in ``cwd``, or ``''`` when it is not a git checkout.
+
+    Pins a task check run to the commit it ran on (#1080) so the PR receipt and
+    the Factory can tell "checked at this sha" from "checked at some point".
+    Never raises: a missing git or a non-repo directory just means no pin.
+    """
+    if not cwd:
+        return ''
+    try:
+        proc = subprocess.run(
+            ['git', '-C', cwd, 'rev-parse', 'HEAD'],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'[check-registry] revision lookup failed in {cwd}: {e}', file=sys.stderr)
+        return ''
+    if proc.returncode != 0:
+        return ''
+    return proc.stdout.strip()
+
+
 def run_task_checks_on_disk(
     tasks_dir: str,
     task_id: str,
@@ -677,7 +698,10 @@ def run_task_checks_on_disk(
     runner=None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], int]:
     """Resolve and run a Build's registered checks in its worktree/workdir,
-    recording the compact result on ``task.json['check_runs']``."""
+    recording the compact result on ``task.json['check_runs']``.
+
+    ``revision`` is the worktree's HEAD at run time (#1080), so callers can
+    tell whether a later commit made the run stale."""
     task_dir = os.path.join(tasks_dir, task_id)
     meta_path = os.path.join(task_dir, 'task.json')
     if not os.path.isfile(meta_path):
@@ -696,7 +720,7 @@ def run_task_checks_on_disk(
     try:
         res = run_checks(
             reg['checks'], cwd, names=names, source=reg['source'],
-            revision_match=True, runner=runner)
+            revision=_head_revision(cwd), revision_match=True, runner=runner)
     except CheckError as e:
         return None, e.detail, 400
 
