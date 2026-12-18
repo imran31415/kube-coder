@@ -21,9 +21,9 @@ export function personaLabel(persona: string | undefined | null): string {
     // Board Processor threads (#588/#589) are machine-created, so they are
     // badge-only: never offered in the Mode picker, but honestly labelled.
     case 'board':
-      return 'Board';
+      return 'Factory';
     case 'board-gen':
-      return 'Board gen';
+      return 'Factory setup';
     default:
       return '';
   }

@@ -44,7 +44,7 @@ shows a value (`board-credentials`), and the review queue on a phone
 
 ## Connecting a board
 
-**Board → + Connect a board.** Pick GitHub Issues, Jira Cloud or Zendesk, fill
+**Factory → + Connect a source.** Pick GitHub Issues, Jira Cloud or Zendesk, fill
 in the two or three things a template cannot know about you, paste the
 credential, and it fetches once before calling itself connected.
 

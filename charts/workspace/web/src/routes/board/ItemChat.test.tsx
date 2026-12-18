@@ -125,10 +125,10 @@ describe('the seed turn', () => {
 
   it('still reads sensibly for an item with no key, title or link', () => {
     const text = itemChatSeed({ ...ITEM, key: '', title: '', url: '' }, null);
-    expect(text).toContain('board item 46');
+    expect(text).toContain('Factory item 46');
     expect(text).toContain('(untitled)');
     expect(text).toContain('(none)');
-    expect(text).toContain('this board');
+    expect(text).toContain('this source');
   });
 });
 

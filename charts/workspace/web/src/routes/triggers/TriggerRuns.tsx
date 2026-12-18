@@ -43,8 +43,8 @@ const REASON_TEXT: Record<string, string> = {
   event_mismatch: 'event did not match',
   payload_mismatch: 'payload did not match',
   no_item_id: 'payload had no item id',
-  run_in_flight: 'a run was already in flight on the board',
-  run_failed: 'the Board run could not start',
+  run_in_flight: 'a run was already in flight on the source',
+  run_failed: 'the Factory run could not start',
 };
 
 /** Compact local time — "Sep 20, 16:28". Deliberately not the full

@@ -984,7 +984,7 @@ export const boardStanding = computed<BoardStanding>(() => {
   if (!board) {
     next = '';
   } else if (board.credential_set === false) {
-    next = 'This board has no credential yet, so nothing can authenticate.';
+    next = 'This source has no credential yet, so it cannot sign in.';
     nextTab = 'credentials';
   } else if (live && awaiting > 0) {
     next = `A run is in flight, and ${awaiting} ${n(awaiting, 'item', 'items')} already ${n(awaiting, 'needs', 'need')} your decision.`;
@@ -995,7 +995,7 @@ export const boardStanding = computed<BoardStanding>(() => {
     next = `${awaiting} ${n(awaiting, 'item is', 'items are')} waiting on your decision.`;
     nextTab = 'review';
   } else if (!listing || listing.items.length === 0) {
-    next = 'No items were read from this board. Check the connector before running it.';
+    next = 'No items were read from this source. Check the connector before running it.';
   } else if (runs.length === 0) {
     next = 'Nothing has been worked here yet.';
     nextTab = 'runs';

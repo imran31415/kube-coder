@@ -279,7 +279,7 @@ describe('form field accessible names (#918)', () => {
     selectedBoardId.value = 'b1';
     boardItems.value = { b1: { items: [], complete: true, truncation_reason: '', pages_fetched: 1 } };
     const { container } = render(<ItemList />);
-    expect(screen.getByLabelText('Filter board items')).toBeInTheDocument();
+    expect(screen.getByLabelText('Filter items')).toBeInTheDocument();
     assertAllFieldsNamed(container, 'ItemList', 1);
   });
 });

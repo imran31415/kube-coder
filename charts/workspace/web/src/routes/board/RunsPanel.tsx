@@ -107,7 +107,7 @@ export function RunsPanel() {
   }
 
   if (!boardId) {
-    return <p class="board-empty">Select a board to run it.</p>;
+    return <p class="board-empty">Pick a source to run it.</p>;
   }
 
   const runs = selectedBoardRuns.value;
@@ -119,7 +119,7 @@ export function RunsPanel() {
   // a disabled button with a reason beats an error after the click. The same
   // sentence is the button's tooltip.
   const blockedByRun = hasLiveRun.value
-    ? 'A run is already in flight on this board. Stop it, or wait for it to '
+    ? 'A run is already in flight on this source. Stop it, or wait for it to '
       + 'finish — a second run could only skip the items this one holds.'
     : '';
   const needsCredential = selectedBoard.value?.credential_set === false;
@@ -129,7 +129,7 @@ export function RunsPanel() {
       <header class="board-review-head">
         <h2>Runs</h2>
         <p class="board-subtitle">
-          Work several items at once. Re-running the same board skips anything
+          Work several items at once. Re-running the same source skips anything
           already processed — an item somebody edited comes back.
         </p>
       </header>
@@ -300,7 +300,7 @@ export function RunsPanel() {
             title={
               blockedByRun ||
               (needsCredential
-                ? 'This board has no credential, so a run could not authenticate.'
+                ? 'This source has no credential, so a run could not authenticate.'
                 : undefined)
             }
           >
@@ -330,7 +330,7 @@ export function RunsPanel() {
           )}
           {mode === 'autonomous' && (
             <p class="board-run-warn">
-              Autonomous writes to the board without asking. Use propose until
+              Autonomous posts to the source without asking. Use propose until
               you have watched a run end to end.
             </p>
           )}
@@ -443,7 +443,7 @@ function PreviewLine() {
       </p>
       {!p.listing_complete && (
         <p class="board-warn">
-          The board listing was incomplete ({p.truncation_reason}) — there may
+          The source listing was incomplete ({p.truncation_reason}) — there may
           be more items than this beyond what we could read.
         </p>
       )}
@@ -489,14 +489,14 @@ function ApprovalRate() {
   return (
     <p class="board-approval-rate">
       <strong>{pct}%</strong> of {m.decided} decisions approved
-      {pct === 100 && <> — this board may be a candidate for autonomous mode</>}
+      {pct === 100 && <> — this source may be a candidate for autonomous mode</>}
       {pct <= 50 && (
-        <> — a low rate usually means a prompt problem, not a board problem</>
+        <> — a low rate usually means a prompt problem, not a source problem</>
       )}
       {inflated && (
         <span class="board-warn">
           {' '}More than half of all items came back as “needs rescoping”. That
-          is usually the agent finding it the easy answer rather than the board
+          is usually the agent finding it the easy answer rather than the source
           getting vaguer.
         </span>
       )}

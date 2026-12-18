@@ -94,10 +94,10 @@ describe('/board', () => {
     expect(screen.getByText('needs key')).toBeInTheDocument();
   });
 
-  it('explains what a board is when none are connected', () => {
+  it('explains what a source is when none are connected', () => {
     boards.value = [];
     render(<BoardRail />);
-    expect(screen.getByText(/No boards connected/i)).toBeInTheDocument();
+    expect(screen.getByText(/No sources connected/i)).toBeInTheDocument();
   });
 
   it('lists items with their normalized status', () => {
@@ -135,7 +135,7 @@ describe('/board', () => {
 
   it('prompts to pick a board before one is selected', () => {
     render(<ItemList />);
-    expect(screen.getByText(/Select a board/i)).toBeInTheDocument();
+    expect(screen.getByText(/Pick a source/i)).toBeInTheDocument();
   });
 
   it('shows the deep link out to the real ticket', () => {

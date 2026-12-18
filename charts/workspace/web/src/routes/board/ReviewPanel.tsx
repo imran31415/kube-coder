@@ -114,7 +114,7 @@ export function ReviewPanel() {
   }, [focusId, groups]);
 
   if (!boardId) {
-    return <p class="board-empty">Select a board to review its items.</p>;
+    return <p class="board-empty">Pick a source to review its items.</p>;
   }
 
   const open = groups.flatMap((g) => g.items).filter((r) => r.open).length;
@@ -125,7 +125,7 @@ export function ReviewPanel() {
         <h2>Review</h2>
         <p class="board-subtitle">
           {open === 0
-            ? 'Nothing is waiting for you on this board.'
+            ? 'Nothing is waiting for you here.'
             : `${open} item${open === 1 ? '' : 's'} awaiting your decision.`}
         </p>
       </header>
@@ -134,7 +134,7 @@ export function ReviewPanel() {
 
       {groups.length === 0 && !reviewError.value && (
         <p class="board-empty">
-          Nothing has been worked on this board yet. Start a run to have items
+          Nothing has been worked here yet. Start a run to have items
           picked up; in <strong>propose</strong> mode every write lands here
           first.
         </p>
@@ -193,7 +193,7 @@ export function ReviewPanel() {
             ? `Reject ${rejecting.item_key || rejecting.item_id}`
             : 'Reject'
         }
-        body="Nothing will be written to the board."
+        body="Nothing is posted to the source."
         placeholder="Why (the agent sees this)"
         confirmLabel="Reject"
         allowEmpty
@@ -218,8 +218,8 @@ export function ReviewPanel() {
             : 'Send back'
         }
         body={
-          'The agent works this again with your note. Nothing is written to ' +
-          'the board, and its staged actions are discarded.'
+          'The agent works this again with your note. Nothing is posted to ' +
+          'the source, and its staged actions are discarded.'
         }
         placeholder="What should it do differently, or what do you need to know?"
         confirmLabel="Send back"

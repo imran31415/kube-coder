@@ -216,7 +216,7 @@ describe('connecting a board', () => {
     // The board is NOT rolled back: the connector is usually right and the
     // credential wrong, and discarding it makes the operator retype every
     // answer to find out which.
-    expect(await screen.findByText(/created but its first fetch failed/i))
+    expect(await screen.findByText(/saved but its first fetch failed/i))
       .toBeInTheDocument();
     expect(screen.getByRole('button', { name: /open jira-sup/i })).toBeInTheDocument();
   });
@@ -238,7 +238,7 @@ describe('connecting a board', () => {
     boards.value = [];
     render(<BoardRail onConnect={() => {}} />);
     expect(
-      screen.getByRole('button', { name: /connect a board/i }),
+      screen.getByRole('button', { name: /connect a source/i }),
     ).toBeInTheDocument();
   });
 

@@ -100,12 +100,12 @@ describe('WaitingBadge — board reviews', () => {
     feedItems.value = [];
   });
 
-  it('counts a board item waiting for review', () => {
+  it('counts a Factory item waiting for review', () => {
     feedItems.value = [mkFeed('f1')];
     const r = render(<WaitingBadge />);
     const btn = r.container.querySelector('.waiting-badge') as HTMLButtonElement;
     expect(btn).not.toBeNull();
-    expect(btn.getAttribute('aria-label')).toMatch(/1 board item is waiting/);
+    expect(btn.getAttribute('aria-label')).toMatch(/1 Factory item is waiting/);
   });
 
   it('adds board reviews to the task count in one badge', () => {
@@ -115,7 +115,7 @@ describe('WaitingBadge — board reviews', () => {
     const btn = r.container.querySelector('.waiting-badge') as HTMLButtonElement;
     expect(btn.querySelector('.waiting-badge-count')?.textContent).toBe('2');
     expect(btn.getAttribute('aria-label')).toMatch(
-      /1 task and 1 board item are waiting/,
+      /1 task and 1 Factory item are waiting/,
     );
   });
 

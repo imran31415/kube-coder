@@ -383,7 +383,7 @@ export default function BoardScreen() {
     // A stale push can name a board that has since been disconnected. Say so,
     // rather than poll a 404 forever.
     if (boards && !boards.some((b) => b.id === focus.boardId)) {
-      setFocusNote('That board is no longer connected to this workspace.');
+      setFocusNote('That source is no longer connected to this workspace.');
       clearBoardFocus(focus.seq);
       return;
     }
@@ -651,8 +651,8 @@ export default function BoardScreen() {
               Send back {sendingBack?.item_key || sendingBack?.item_id}
             </Text>
             <Text style={styles.modalBody}>
-              The agent works this again with your note. Nothing is written to
-              the board.
+              The agent works this again with your note. Nothing is posted to
+              the source.
             </Text>
             <TextInput
               style={styles.modalInput}

@@ -85,7 +85,7 @@ export async function fire(
       if (res.skipped) {
         pushToast(`Skipped: ${SKIP_TEXT[res.reason ?? ''] ?? res.reason ?? 'no match'}`, { kind: 'info' });
       } else if (res.run_id) {
-        pushToast(`Board run started on ${res.board_id}`, { kind: 'success' });
+        pushToast(`Factory run started on ${res.board_id}`, { kind: 'success' });
       } else {
         pushToast(`Fired ${t.id}`, { kind: 'success' });
       }

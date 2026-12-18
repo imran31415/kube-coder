@@ -223,7 +223,7 @@ export function ConnectBoard({
                     <small class="board-connect-help">{cred.help}</small>
                   </label>
                   <p class="board-cred-note">
-                    Stored as <code class="mono">{cred.name}</code> in the board
+                    Stored as <code class="mono">{cred.name}</code> in the Factory
                     credential store. The agent never sees it — the connector
                     names it and the server resolves it when it makes the
                     request.
@@ -347,7 +347,7 @@ function Result({
       ) : (
         <>
           <p class="board-error">
-            The board was created but its first fetch failed:{' '}
+            The source was saved but its first fetch failed:{' '}
             {outcome.fetchError}
           </p>
           <p class="board-subtitle">

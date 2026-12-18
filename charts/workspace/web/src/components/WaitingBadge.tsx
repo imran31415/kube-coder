@@ -77,7 +77,7 @@ export function WaitingBadge() {
   }
   if (reviews.length) {
     parts.push(
-      reviews.length === 1 ? '1 board item' : `${reviews.length} board items`,
+      reviews.length === 1 ? '1 Factory item' : `${reviews.length} Factory items`,
     );
   }
   const label = `${parts.join(' and ')} ${

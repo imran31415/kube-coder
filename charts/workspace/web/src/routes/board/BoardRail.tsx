@@ -20,12 +20,12 @@ export function BoardRail({
 
   if (collapsed) {
     return (
-      <nav class="board-rail board-rail-collapsed" aria-label="Boards">
+      <nav class="board-rail board-rail-collapsed" aria-label="Factory sources">
         <button
           type="button"
           class="board-rail-toggle"
           onClick={onToggleCollapse}
-          aria-label="Expand boards rail"
+          aria-label="Expand sources"
         >
           <Icon name="chevron-right" />
         </button>
@@ -45,15 +45,15 @@ export function BoardRail({
   }
 
   return (
-    <nav class="board-rail" aria-label="Boards">
+    <nav class="board-rail" aria-label="Factory sources">
       <header class="board-rail-head">
-        <h2>Boards</h2>
+        <h2>Sources</h2>
         {onToggleCollapse && (
           <button
             type="button"
             class="board-rail-toggle"
             onClick={onToggleCollapse}
-            aria-label="Collapse boards rail"
+            aria-label="Collapse sources"
           >
             <Icon name="chevron-left" />
           </button>
@@ -61,17 +61,16 @@ export function BoardRail({
       </header>
 
       {boardsLoading.value && list.length === 0 && (
-        <p class="board-rail-empty">Loading boards…</p>
+        <p class="board-rail-empty">Loading sources…</p>
       )}
 
       {!boardsLoading.value && list.length === 0 && (
         <div class="board-rail-empty">
-          <p>No boards connected.</p>
+          <p>No sources connected.</p>
           <p class="board-rail-hint">
-            A board is an external tracker — Jira, GitHub, Linear, Zendesk —
-            reached through a connector. Start from a template for GitHub
-            Issues, Jira Cloud or Zendesk; for anything else, ask an agent to
-            author the connector rather than hand-writing the JSON.
+            A source is the tracker the Factory works from — GitHub Issues,
+            Jira or Zendesk. Start from a template, or ask an agent to write
+            the connector for anything else.
           </p>
         </div>
       )}
@@ -107,7 +106,7 @@ export function BoardRail({
             class="btn btn-ghost btn-sm board-rail-connect"
             onClick={onConnect}
           >
-            + Connect a board
+            + Connect a source
           </button>
         </MutatorOnly>
       )}

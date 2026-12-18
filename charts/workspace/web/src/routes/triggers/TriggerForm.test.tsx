@@ -91,7 +91,7 @@ describe('New trigger — What should happen?', () => {
 
   it('a Board-run cron picks a board, sends board_run and no prompt', async () => {
     const group = await openForm();
-    await userEvent.click(within(group).getByRole('button', { name: 'Start a Board run' }));
+    await userEvent.click(within(group).getByRole('button', { name: 'Start a Factory run' }));
     expect(screen.queryByPlaceholderText(/What should Claude do/)).not.toBeInTheDocument();
     const picker = await screen.findByRole('combobox');
     await userEvent.selectOptions(picker, 'ops');
@@ -109,7 +109,7 @@ describe('New trigger — What should happen?', () => {
 
   it('shows propose mode as fixed text, never a toggle', async () => {
     const group = await openForm();
-    await userEvent.click(within(group).getByRole('button', { name: 'Start a Board run' }));
+    await userEvent.click(within(group).getByRole('button', { name: 'Start a Factory run' }));
     expect(screen.getByText(/Every write waits for your approval/)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByText(/autonomous/i)).not.toBeInTheDocument();
@@ -117,7 +117,7 @@ describe('New trigger — What should happen?', () => {
 
   it('refuses an out-of-range concurrency before submit', async () => {
     const group = await openForm();
-    await userEvent.click(within(group).getByRole('button', { name: 'Start a Board run' }));
+    await userEvent.click(within(group).getByRole('button', { name: 'Start a Factory run' }));
     await screen.findByRole('combobox');
     await fill(/^ID/, 'nightly-ai');
     await fill(/^At once/, '20');
@@ -131,7 +131,7 @@ describe('New trigger — What should happen?', () => {
     });
     await openForm();
     await userEvent.click(screen.getByRole('button', { name: 'webhook' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Start a Board run' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start a Factory run' }));
     await screen.findByRole('combobox');
     await fill(/^ID/, 'gh-ai');
     await fill(/^Only for event/, 'issues');
@@ -179,7 +179,7 @@ describe('Triggers list — Board-run rows', () => {
   it('describes the run instead of an empty prompt', async () => {
     webhooks = [ghAi];
     render(<TriggersRoute />);
-    expect(await screen.findByText(/Board run on acme · tags ai · up to 5/)).toBeInTheDocument();
+    expect(await screen.findByText(/Factory run on acme · tags ai · up to 5/)).toBeInTheDocument();
     expect(screen.getByText(/event issues · action = labeled · label.name = ai · item from issue.id/))
       .toBeInTheDocument();
   });
@@ -223,6 +223,6 @@ describe('helpers', () => {
 
   it('describeBoardRun always says writes wait for approval', () => {
     expect(describeBoardRun({ board_id: 'acme' })).toBe(
-      'Board run on acme · every write waits for your approval');
+      'Factory run on acme · every write waits for your approval');
   });
 });

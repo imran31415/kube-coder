@@ -10,8 +10,8 @@ describe('personaLabel', () => {
 
   it('labels the personas the server actually creates', () => {
     expect(personaLabel('cto')).toBe('CTO');
-    expect(personaLabel('board')).toBe('Board');
-    expect(personaLabel('board-gen')).toBe('Board gen');
+    expect(personaLabel('board')).toBe('Factory');
+    expect(personaLabel('board-gen')).toBe('Factory setup');
   });
 
   it('is case-insensitive and ignores personas it does not know', () => {

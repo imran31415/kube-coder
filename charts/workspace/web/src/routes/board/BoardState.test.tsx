@@ -288,7 +288,7 @@ describe('arriving at /board', () => {
     }) as unknown as typeof fetch;
   }
 
-  it('opens the remembered board rather than "Select a board"', async () => {
+  it('opens the remembered board rather than "Pick a source"', async () => {
     const list = [mkBoard(), mkBoard({ id: 'kube-coder-gh' })];
     serve(list);
     localStorage.setItem('kc.boardSelected', 'kube-coder-gh');
@@ -297,7 +297,7 @@ describe('arriving at /board', () => {
     await settle();
 
     expect(selectedBoardId.value).toBe('kube-coder-gh');
-    expect(screen.queryByText(/Select a board/i)).toBeNull();
+    expect(screen.queryByText(/Pick a source/i)).toBeNull();
   });
 
   it('leaves a ?board= deep link in charge of where it lands', async () => {

@@ -73,7 +73,7 @@ export function feedSourceLabel(source: string): string {
   // backend's name for Chat; the label is the one people see.
   if (source === 'system:hypervisor') return 'chat';
   if (source.startsWith('system:')) return source.slice(7);
-  if (source.startsWith('board:')) return `board · ${source.slice(6)}`;
+  if (source.startsWith('board:')) return `factory · ${source.slice(6)}`;
   return source || 'system';
 }
 
