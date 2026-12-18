@@ -22,31 +22,71 @@ def repository(url):
     return m[1]
 
 
+def resolve_workspace_github_auth(
+    mode_file='/home/dev/.credentials/.github-auth-mode',
+    token_file='/home/dev/.credentials/.github-token',
+    home='/home/dev',
+):
+    """Resolve the workspace's active GitHub auth mode and token (#1069).
+
+    Shared by PR publishing (`GitHub.credentials`) and GitHub Issues boards
+    (`BoardsManager._credential_for('@workspace-github')`) so issues and PRs
+    always authenticate as the same account.
+
+    Returns `(mode, token, error)` where `error` is None when a non-empty
+    token was resolved.
+    """
+    try:
+        mode = Path(mode_file).read_text().strip()
+    except OSError:
+        mode = 'app'
+    mode = 'personal' if mode == 'personal' else 'app'
+    if mode == 'app':
+        try:
+            token = Path(token_file).read_text().strip()
+        except OSError:
+            token = ''
+        if not token:
+            return (
+                mode,
+                '',
+                'The workspace GitHub App token is unavailable — connect GitHub '
+                'in Settings → GitHub & SSH first (or switch to Personal login).',
+            )
+        return mode, token, None
+
+    env = {
+        k: v for k, v in os.environ.items()
+        if k not in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST')
+    }
+    env['HOME'] = home
+    try:
+        r = _RUN(
+            ['gh', 'auth', 'token', '--hostname', 'github.com'],
+            env=env, capture_output=True, text=True, timeout=10,
+        )
+        token = r.stdout.strip() if r.returncode == 0 else ''
+    except (OSError, subprocess.TimeoutExpired):
+        token = ''
+    if not token:
+        return (
+            mode,
+            '',
+            'GitHub is not connected — sign in with your personal GitHub '
+            'account in Settings → GitHub & SSH first.',
+        )
+    return mode, token, None
+
+
 class GitHub:
     def __init__(self, mode_file='/home/dev/.credentials/.github-auth-mode',
                  token_file='/home/dev/.credentials/.github-token', home='/home/dev'):
         self.mode_file, self.token_file, self.home = mode_file, token_file, home
 
     def credentials(self):
-        try:
-            mode = Path(self.mode_file).read_text().strip()
-        except OSError:
-            mode = 'app'
-        mode = 'personal' if mode == 'personal' else 'app'
-        if mode == 'app':
-            try:
-                token = Path(self.token_file).read_text().strip()
-            except OSError:
-                token = ''
-        else:
-            env = {k: v for k, v in os.environ.items() if k not in ('GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST')}
-            env['HOME'] = self.home
-            try:
-                r = _RUN(['gh', 'auth', 'token', '--hostname', 'github.com'], env=env,
-                         capture_output=True, text=True, timeout=10)
-                token = r.stdout.strip() if r.returncode == 0 else ''
-            except (OSError, subprocess.TimeoutExpired):
-                token = ''
+        mode, token, _err = resolve_workspace_github_auth(
+            mode_file=self.mode_file, token_file=self.token_file, home=self.home,
+        )
         if not token:
             raise PublishError('auth_required', 'Connect GitHub in Settings before publishing.', 403)
         return mode, token
