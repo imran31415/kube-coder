@@ -912,17 +912,55 @@
 .hv-prose ul { list-style: disc; }
 .hv-prose ol { list-style: decimal; }
 .hv-prose li::marker { color: var(--text-subtle); }
-/* Markdown tables (agents reach for them in status summaries). */
+/* Markdown tables (agents reach for them in status summaries). The renderer
+   wraps each one in .hv-tablewrap, which is the horizontal scroller; the
+   table itself stays a real table so its columns size to their content. */
 .hv-prose table {
   border-collapse: collapse;
-  margin: 4px 0 10px;
   font-size: var(--text-sm);
-  display: block;
+}
+.hv-prose .hv-tablewrap {
+  margin: 4px 0 10px;
   max-width: 100%;
   overflow-x: auto;
 }
+/* Raw-HTML tables skip the renderer's wrapper — scroll the table itself. */
+.hv-prose > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 4px 0 10px;
+}
 .hv-prose th,
 .hv-prose td { padding: 6px 12px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+/* Cells wrap at spaces only. The inherited `word-break: break-word` let the
+   auto table layout squeeze columns to one character, shredding "$263K" into
+   "$26 / 3K" and "FY24" into "FY2 / 4"; with it off, a column is never
+   narrower than its longest word and a too-wide table scrolls instead. */
+.hv-prose :is(th, td) { word-break: normal; overflow-wrap: normal; }
+
+/* Wide tables break out of the reading measure. In an agent turn, the wrapper
+   reaches across the transcript's side gutters (the space the ~900px measure
+   leaves on a wide pane). The ::before spacer holds the table at the prose's
+   left edge and shrinks first, so a table that fits stays aligned with the
+   text, a wider one slides left into the gutter, and one wider than the whole
+   pane scrolls. Gutter is 0 on phones and in Full-width chat, so this is a
+   no-op there. */
+.hv-transcript { container-type: inline-size; }
+.hv-turn-body > .hv-prose > .hv-tablewrap {
+  --hv-gutter: max(0px, (100cqw - var(--hv-measure)) / 2);
+  display: flex;
+  max-width: none;
+  margin-inline: calc(-1 * var(--hv-gutter));
+}
+.hv-turn-body > .hv-prose > .hv-tablewrap::before {
+  content: '';
+  flex: 0 1 var(--hv-gutter);
+}
+.hv-turn-body > .hv-prose > .hv-tablewrap > table {
+  flex: none;
+  max-width: 100%;
+}
 .hv-prose th { background: var(--surface-2); font-weight: var(--weight-semibold); color: var(--text-muted); }
 .hv-prose code {
   font-family: var(--font-mono);
@@ -2193,13 +2231,17 @@
 .hv-ap-head { padding-top: 6px; padding-bottom: 6px; }
 
 /* Conversation measure: slightly wider so app previews get room, while
-   prose stays within a comfortable ~90-character line. */
-.hv-transcript-flow { max-width: 900px; }
+   prose stays within a comfortable ~90-character line. One token, so the
+   table breakout (.hv-tablewrap) and the Full-width chat setting stay in
+   step with it. Full width lifts the cap to the screen, i.e. the whole pane. */
+.route-hypervisor { --hv-measure: 900px; }
+.route-hypervisor[data-chat-wide='true'] { --hv-measure: 100vw; }
+.hv-transcript-flow { max-width: var(--hv-measure); }
 /* Auto margins inside the flex column would shrink the card to its content,
    so size it explicitly: full column minus gutters, capped to the measure. */
 .hv-composer {
   width: calc(100% - 2 * var(--size-4));
-  max-width: 900px;
+  max-width: var(--hv-measure);
   margin: 0 auto var(--size-4);
 }
 @media (max-width: 720px) {
@@ -2309,6 +2351,8 @@
   .hv-cfg-body { padding: var(--size-2) var(--size-4) var(--size-4); gap: var(--size-4); }
   .hv-cfg-select, .hv-cfg-field > select { font-size: var(--text-2xl); min-height: 44px; }
   .hv-cfg-switch, .hv-cfg-link { min-height: 44px; font-size: var(--text-xl); }
+  /* A phone is already narrower than the measure — nothing to widen. */
+  .hv-cfg-switch-wide { display: none; }
   .hv-cfg-btn { height: 36px; min-width: 36px; }
 }
 

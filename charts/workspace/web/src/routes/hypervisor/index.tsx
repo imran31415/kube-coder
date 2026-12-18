@@ -72,6 +72,7 @@ import { BriefPanel, BriefTab } from './BriefPanel';
 import { SearchSelect } from '../../components/primitives/SearchSelect';
 import { Chat } from './Chat';
 import { ttsSupported, speakReplies, setSpeakReplies } from './voice';
+import { wideChat, setWideChat } from './chatWidth';
 import { partitionThreads, type ChatTab } from './chatTabs';
 import {
   filterByMode,
@@ -729,6 +730,19 @@ export function HypervisorRoute() {
                 />
               </label>
             )}
+            {/* Drops the ~900px reading measure (desktop only — a phone is
+                already narrower than it, so the switch is hidden there). */}
+            <label class="hv-cfg-switch hv-cfg-switch-wide" title="Let the conversation use the whole pane instead of a ~900px column">
+              <span class="hv-cfg-switch-text">
+                <Icon name="width" size={14} /> Full-width chat
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                checked={wideChat.value}
+                onChange={(e) => setWideChat((e.target as HTMLInputElement).checked)}
+              />
+            </label>
             {/* Walkie-Talkie is its own top-level tab (/walkie); keep a link
                 here so the loopback preview is still one hop from a chat. */}
             <a
@@ -774,6 +788,7 @@ export function HypervisorRoute() {
       class={`route route-hypervisor ${splitDragging ? 'hv-split-dragging' : ''}`}
       data-sidebar-open={sidebarOpen ? 'true' : 'false'}
       data-chats-collapsed={!isMobile && chatsCollapsed ? 'true' : 'false'}
+      data-chat-wide={wideChat.value ? 'true' : 'false'}
       style={
         !isMobile
           ? {
