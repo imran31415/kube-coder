@@ -1,0 +1,47 @@
+{{- if .Values.controller.adminToken.enabled }}
+# Bearer-only admin API ingress (#1024).
+# Routes /bearer/api/* directly to the controller's dedicated token-only
+# listener (default port 8083), bypassing oauth2-proxy for non-browser clients
+# (website waitlist admin, mobile app, CLI scripts) while leaving browser
+# /api/* traffic on oauth2-proxy:4180 -> controller:8080 untouched.
+#
+# Security:
+#   - Port 8083 NEVER trusts X-Forwarded-* / X-Auth-Request-* / Remote-User;
+#     only Authorization: Bearer <CONTROLLER_ADMIN_TOKEN> is accepted.
+#   - Browser-only routes (e.g. /api/admin/token) are refused on port 8083.
+#   - Uses core nginx rewrite-target (no configuration-snippet annotations).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: workspace-controller-admin-api
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "wc.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /api/$1
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
+    nginx.ingress.kubernetes.io/proxy-buffers-number: "8"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tls.enabled }}
+  tls:
+  - hosts:
+    - {{ required "controller.host is required" .Values.controller.host }}
+    secretName: {{ required "ingress.tls.secretName is required when tls.enabled" .Values.ingress.tls.secretName }}
+  {{- end }}
+  rules:
+  - host: {{ required "controller.host is required" .Values.controller.host }}
+    http:
+      paths:
+      - path: /bearer/api/(.*)
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: workspace-controller
+            port:
+              number: {{ .Values.controller.adminToken.port | default 8083 }}
+{{- end }}

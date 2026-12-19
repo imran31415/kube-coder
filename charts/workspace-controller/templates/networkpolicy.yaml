@@ -41,6 +41,18 @@ spec:
     ports:
     - protocol: TCP
       port: 8080
+  {{- if .Values.controller.adminToken.enabled }}
+  # Dedicated bearer-only admin API listener (#1024): ingress-nginx forwards
+  # /bearer/api/* directly here. This listener ignores all proxy identity
+  # headers and accepts only Authorization: Bearer <CONTROLLER_ADMIN_TOKEN>.
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    ports:
+    - protocol: TCP
+      port: {{ .Values.controller.adminToken.port | default 8083 }}
+  {{- end }}
   {{- if .Values.controller.update.selfServeSecretName }}
   # Workspace pods may reach ONLY the self-serve listener (8081), which trusts
   # the shared token instead of any identity header — so a workspace can

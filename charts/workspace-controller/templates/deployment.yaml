@@ -169,15 +169,15 @@ spec:
           value: {{ if hasKey .Values.controller.update "allowSharedToken" }}{{ .Values.controller.update.allowSharedToken | quote }}{{ else }}"true"{{ end }}
         {{- end }}
         {{- if .Values.controller.adminToken.enabled }}
-        # Persistent admin API token for non-browser clients (the Expo mobile
-        # app), which can't complete the oauth2 handshake. Mounted from a Secret
-        # exactly like SELF_SERVE_TOKEN — never a plaintext env literal. Reveal
-        # it from the web console's "Mobile access" card. See admin-token-secret.yaml.
+        # Persistent admin API token for non-browser clients (mobile app,
+        # waitlist admin, CLI), served on its own bearer-only listener (#1024).
         - name: CONTROLLER_ADMIN_TOKEN
           valueFrom:
             secretKeyRef:
               name: {{ .Values.controller.adminToken.existingSecretName | default "workspace-controller-admin-token" }}
               key: admin-token
+        - name: CONTROLLER_ADMIN_API_PORT
+          value: {{ .Values.controller.adminToken.port | default 8083 | quote }}
         {{- end }}
         {{- if .Values.provision.enabled }}
         # --- Self-service provisioning (see values.yaml `provision`) ---
@@ -241,6 +241,10 @@ spec:
         {{- if .Values.controller.update.selfServeSecretName }}
         - name: self-serve
           containerPort: 8081
+        {{- end }}
+        {{- if .Values.controller.adminToken.enabled }}
+        - name: admin-api
+          containerPort: {{ .Values.controller.adminToken.port | default 8083 }}
         {{- end }}
         readinessProbe:
           httpGet:

@@ -18,7 +18,8 @@ def main():
         return
     if not origin.startswith('https://') or not token:
         raise SystemExit('Set both KC_CONTROLLER_URL (HTTPS) and KC_CONTROLLER_ADMIN_TOKEN.')
-    request = urllib.request.Request(origin + '/oauth/api/provision/' + slug + '/identity',
+    api_prefix = '/api/provision/' if origin.endswith('/bearer') else '/oauth/api/provision/'
+    request = urllib.request.Request(origin + api_prefix + slug + '/identity',
         method='DELETE', headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
