@@ -88,3 +88,27 @@
 .ss-opt-hint { color: var(--text-subtle); font-size: var(--text-2xs); flex-shrink: 0; }
 
 .ss-empty { padding: 8px; font-size: var(--text-xs); color: var(--text-muted); }
+
+/* Inline mode (see SearchSelect.tsx): the list sits in normal flow under the
+   trigger. Used inside transformed containers — the phone settings sheet and
+   Chats drawer — where a fixed popover is placed against the container, not
+   the screen, and landed off-screen. */
+.ss-inline { display: flex; flex-direction: column; width: 100%; }
+.ss-inline .ss-pop {
+  position: static;
+  min-width: 0;
+  max-width: none;
+  margin-top: 4px;
+  box-shadow: none;
+}
+/* Bounded so a long folder list cannot push the rest of the sheet away; it
+   scrolls on its own and a flick at its end stays inside it. */
+.ss-inline .ss-list { max-height: min(320px, 50vh); }
+
+/* Thumb-sized rows wherever the primary pointer is a finger. */
+@media (pointer: coarse) {
+  .ss-opt { min-height: 44px; align-items: center; font-size: var(--text-md); padding: 8px 10px; }
+  .ss-opt-hint { font-size: var(--text-xs); }
+  /* ≥16px so iOS does not zoom the page when the box is tapped. */
+  .ss-input { font-size: var(--text-2xl); padding: 10px; }
+}

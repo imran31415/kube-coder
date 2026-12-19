@@ -129,7 +129,10 @@ export function HypervisorRoute() {
   const settingsPanelRef = useRef<HTMLDivElement | null>(null);
   // Desktop dropdown: dismiss on Escape or a click outside the panel/button.
   // SearchSelect's option list renders inside the panel (position:fixed, not
-  // portalled), so picking an option doesn't count as "outside".
+  // portalled), so picking an option doesn't count as "outside". That is only
+  // safe here because the desktop panel has no transform once its 140ms
+  // entrance ends; the phone sheet and Chats drawer keep one, so the pickers
+  // there render `inline` instead (see SearchSelect.tsx).
   useEffect(() => {
     if (!settingsOpen || isMobile) return;
     function onDown(e: MouseEvent) {
@@ -629,6 +632,7 @@ export function HypervisorRoute() {
               <label class="hv-cfg-field" title={currentModel ? `Model: ${currentModel}` : 'Model for this chat'}>
                 <span class="hv-cfg-label">Model</span>
                 <SearchSelect
+                  inline={isMobile}
                   class="hv-cfg-select"
                   ariaLabel="Chat model"
                   value={currentModel}
@@ -681,6 +685,7 @@ export function HypervisorRoute() {
               >
                 <span class="hv-cfg-label">Project</span>
                 <SearchSelect
+                  inline={isMobile}
                   class="hv-cfg-select"
                   ariaLabel="Project for this chat"
                   value={currentProject}
@@ -897,6 +902,7 @@ export function HypervisorRoute() {
         <label class="hv-agent-picker">
           <span class="hv-eyebrow">Agent</span>
           <SearchSelect
+            inline={isMobile}
             class="hv-agent-select"
             ariaLabel="Chat agent"
             value={activeThreadId.value ? activeThread?.assistant || '' : selectedAssistant.value}
@@ -1032,6 +1038,7 @@ export function HypervisorRoute() {
             />
           ) : dirs.length > 0 ? (
             <SearchSelect
+              inline={isMobile}
               class="hv-agent-select"
               ariaLabel="Folder for new chats"
               title="The folder a new chat starts in"

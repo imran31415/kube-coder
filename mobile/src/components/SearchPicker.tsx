@@ -15,6 +15,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -26,7 +27,7 @@ import {
   View,
 } from 'react-native';
 import { colors, font, radius, space } from '../theme';
-import { canUseCustom, filterOptions, type PickerOption } from '../util/pickerFilter';
+import { canUseCustom, filterOptions, showsSearch, type PickerOption } from '../util/pickerFilter';
 import { sheetMaxHeight } from '../util/sheetSizing';
 import { useKeyboardHeight } from '../util/useKeyboard';
 
@@ -58,10 +59,10 @@ export function SearchPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  // The search field autofocuses, so the keyboard is up for the entire life
-  // of this sheet. A Modal mounts into its own native view hierarchy, so the
-  // screen-level KeyboardAvoidingView never applied here and the option list
-  // sat under the keys (#662). Size against the space actually left.
+  // Once the search field is tapped the keyboard is up. A Modal mounts into
+  // its own native view hierarchy, so the screen-level KeyboardAvoidingView
+  // never applied here and the option list sat under the keys (#662). Size
+  // against the space actually left.
   const { height: screenHeight } = useWindowDimensions();
   const keyboardHeight = useKeyboardHeight();
   const maxHeight = sheetMaxHeight(screenHeight, keyboardHeight);
@@ -73,6 +74,8 @@ export function SearchPicker({
     [options, query, emptyLabel],
   );
   const offerCustom = canUseCustom(query, rows, allowCustom);
+  // Short lists are tapped, not searched: no box, so no keyboard (see showsSearch).
+  const searchable = showsSearch(options.length, emptyLabel !== undefined, allowCustom);
 
   const selected = options.find((o) => o.value === value);
   const shown = selected?.label ?? (value || emptyLabel || placeholder);
@@ -90,7 +93,12 @@ export function SearchPicker({
   return (
     <>
       <Pressable
-        onPress={() => !disabled && setOpen(true)}
+        onPress={() => {
+          if (disabled) return;
+          // A keyboard left up by the composer would cover the sheet's rows.
+          Keyboard.dismiss();
+          setOpen(true);
+        }}
         disabled={disabled}
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -128,22 +136,25 @@ export function SearchPicker({
             </Pressable>
           </View>
 
-          <TextInput
-            style={styles.search}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Type to search…"
-            placeholderTextColor={colors.textFaint}
-            accessibilityLabel={`Search ${label}`}
-            autoCorrect={false}
-            autoCapitalize="none"
-            autoFocus
-            returnKeyType="done"
-            onSubmitEditing={() => {
-              if (rows.length) pick(rows[0].value);
-              else if (offerCustom) pick(query.trim());
-            }}
-          />
+          {searchable ? (
+            <TextInput
+              style={styles.search}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Type to search…"
+              placeholderTextColor={colors.textFaint}
+              accessibilityLabel={`Search ${label}`}
+              autoCorrect={false}
+              autoCapitalize="none"
+              // No autoFocus: the keyboard opens only when the user taps the
+              // box. And the return key only hides it — it used to pick the
+              // first row, so pressing Done to dismiss the keyboard silently
+              // switched the model to "default" or the project to "No project".
+              returnKeyType="search"
+              submitBehavior="blurAndSubmit"
+              onSubmitEditing={() => Keyboard.dismiss()}
+            />
+          ) : null}
 
           <FlatList
             data={rows}

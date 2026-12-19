@@ -56,3 +56,21 @@ export function useKeyboardHeight(): number {
   }, []);
   return height;
 }
+
+/**
+ * Close the keyboard, then run `open`. Used before opening a sheet from a
+ * screen whose composer may hold focus: with the keyboard still up, the
+ * sheet's first tap only dismissed it and its lower rows sat underneath it.
+ */
+export function dismissKeyboardThen(open: () => void): void {
+  Keyboard.dismiss();
+  open();
+}
+
+/**
+ * Props for a scrolling sheet body that holds pickers. "handled" lets a tap on
+ * a picker row act on the first tap even while a keyboard is up; the default
+ * ("never") spent that tap dismissing the keyboard, so Model / Project /
+ * Folder seemed not to respond.
+ */
+export const SHEET_SCROLL_KEYBOARD = { keyboardShouldPersistTaps: 'handled' } as const;
