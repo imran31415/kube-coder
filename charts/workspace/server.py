@@ -313,8 +313,6 @@ tt = _opt_import('tool_trace')
 _TOOL_TRACE_AVAILABLE = tt is not None
 tp = _opt_import('token_pricing')
 _TOKEN_PRICING_AVAILABLE = tp is not None
-sa = _opt_import('spend_attribution')
-_SPEND_ATTRIBUTION_AVAILABLE = sa is not None
 to = _opt_import('task_outcome')
 _TASK_OUTCOME_AVAILABLE = to is not None
 cr = _opt_import('check_registry')
@@ -1411,41 +1409,6 @@ class ProductMetricsCollector:
             'skills': skills,
             'memory': memory,
         }
-
-    @staticmethod
-    def get_spend_attribution(days=None, project_id=None, assistant=None,
-                              item_limit=50):
-        """Per-project, per-task/thread, per-assistant, and per-day spend (#573, Phase 3)."""
-        if not _SPEND_ATTRIBUTION_AVAILABLE:
-            return None
-        hv_dir = ''
-        if HypervisorSession is not None:
-            hv_dir = getattr(HypervisorSession, 'HYPERVISOR_DIR', '') or ''
-            if not hv_dir:
-                try:
-                    import hypervisor_session as _hv_mod
-                    hv_dir = getattr(_hv_mod, 'HYPERVISOR_DIR', '') or ''
-                except Exception:
-                    hv_dir = ''
-        tasks_dir = getattr(ClaudeTaskManager, 'TASKS_DIR', '') or ''
-        projects = []
-        matcher = None
-        if ProjectsManager is not None:
-            try:
-                projects = ProjectsManager._load_all()
-                matcher = ProjectsManager._task_matches
-            except Exception:
-                projects = []
-        return sa.collect_workspace_attribution(
-            hv_dir,
-            tasks_dir,
-            projects,
-            workdir_matcher=matcher,
-            days=days,
-            project_id=project_id,
-            assistant=assistant,
-            item_limit=item_limit,
-        )
 
 
 class PrometheusMetricsCollector:

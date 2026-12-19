@@ -36,6 +36,10 @@ import urllib.parse
 
 import handlers
 import keeper_idle
+try:
+    import spend_attribution as _spend_attribution
+except ImportError:
+    _spend_attribution = None
 from handlers.routing import RouteTable
 
 #: The header the keeper proves itself with on GET /api/keeper/idle (#728
@@ -300,8 +304,12 @@ class SystemRoutes:
                 return
         project_id = (qs.get('project_id') or [''])[0].strip() or None
         assistant = (qs.get('assistant') or [''])[0].strip() or None
+        if _spend_attribution is None:
+            self.send_json({'error': 'Spend attribution unavailable'}, 503)
+            return
         try:
-            payload = handlers.server.ProductMetricsCollector.get_spend_attribution(
+            payload = _spend_attribution.collect_for_server(
+                handlers.server,
                 days=days,
                 project_id=project_id,
                 assistant=assistant,
@@ -309,9 +317,6 @@ class SystemRoutes:
             )
         except Exception as e:
             self.send_json({'error': f'Failed to compute spend attribution: {e}'}, 500)
-            return
-        if payload is None:
-            self.send_json({'error': 'Spend attribution unavailable'}, 503)
             return
         self.send_json(payload, 200)
 

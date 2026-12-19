@@ -20,6 +20,7 @@ Read-only and failure-isolated: reads only ``thread.json`` and ``task.json``
 metadata via ``poll_cache.ParsedFileCache`` — never re-scans transcripts.
 """
 
+import contextlib
 from datetime import datetime, timedelta, timezone
 import os
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
@@ -51,11 +52,9 @@ def _ts_to_float(v: Any) -> Optional[float]:
         s = v.strip()
         if not s:
             return None
-        try:
+        with contextlib.suppress(ValueError):
             f = float(s)
             return f if f > 0 else None
-        except ValueError:
-            pass
         try:
             dt = datetime.fromisoformat(s.replace('Z', '+00:00'))
             if dt.tzinfo is None:
@@ -472,6 +471,48 @@ def collect_workspace_attribution(
         projects,
         workdir_matcher=workdir_matcher,
         table=table,
+        days=days,
+        project_id=project_id,
+        assistant=assistant,
+        item_limit=item_limit,
+    )
+
+
+def collect_for_server(
+    srv: Any,
+    *,
+    days: Optional[int] = None,
+    project_id: Optional[str] = None,
+    assistant: Optional[str] = None,
+    item_limit: int = DEFAULT_ITEM_LIMIT,
+) -> Dict[str, Any]:
+    """Server wiring for GET /api/spend (kept out of server.py line budget)."""
+    hv_cls = getattr(srv, 'HypervisorSession', None)
+    hv_dir = ''
+    if hv_cls is not None:
+        hv_dir = getattr(hv_cls, 'HYPERVISOR_DIR', '') or ''
+        if not hv_dir:
+            try:
+                import hypervisor_session as _hv_mod
+                hv_dir = getattr(_hv_mod, 'HYPERVISOR_DIR', '') or ''
+            except Exception:
+                hv_dir = ''
+    ctm = getattr(srv, 'ClaudeTaskManager', None)
+    tasks_dir = getattr(ctm, 'TASKS_DIR', '') or '' if ctm is not None else ''
+    pm = getattr(srv, 'ProjectsManager', None)
+    projects: Sequence[Mapping[str, Any]] = []
+    matcher = None
+    if pm is not None:
+        try:
+            projects = pm._load_all()
+            matcher = pm._task_matches
+        except Exception:
+            projects = []
+    return collect_workspace_attribution(
+        hv_dir,
+        tasks_dir,
+        projects,
+        workdir_matcher=matcher,
         days=days,
         project_id=project_id,
         assistant=assistant,
