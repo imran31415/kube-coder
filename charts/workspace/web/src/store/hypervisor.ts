@@ -36,6 +36,7 @@ export const configError = signal<string | null>(null);
 
 export const threads = signal<HypervisorThread[]>([]);
 export const threadsLoading = signal(false);
+export const threadsLoaded = signal(false);
 
 /**
  * The mode a NEW chat will carry (#683) — '' for a plain workspace chat, 'cto'
@@ -59,6 +60,9 @@ export const deletedThreads = signal<HypervisorThread[]>([]);
 export const deletedLoading = signal(false);
 
 export const activeThreadId = signal<string | null>(null);
+/** True while an opened thread's initial transcript fetch is in flight, so the
+ *  chat pane renders a skeleton instead of flashing the empty welcome screen. */
+export const threadLoading = signal(false);
 /** Canonical event stream for the open thread (user turns, assistant prose,
  *  tool calls/results, errors). Rendered by buildTurns() in transcript.ts. */
 export const events = signal<HvEvent[]>([]);
@@ -331,6 +335,7 @@ export async function refreshThreads({ rethrow = false } = {}): Promise<void> {
       threadsRequest = loadThreads().finally(() => {
         threadsRequest = null;
         threadsLoading.value = false;
+        threadsLoaded.value = true;
       });
     }
     await threadsRequest;
@@ -428,17 +433,23 @@ export async function openThread(id: string): Promise<void> {
   // clicking the tab) can reopen it — see store/lastSession.ts. One surface, so
   // one key (#683); the CTO page's separate 'cto' key went with the page.
   rememberLastSession('hypervisor', id);
+  threadLoading.value = true;
   events.value = [];
   activeStatus.value = '';
   transcriptSource.value = null;
   chatError.value = null;
-  await pollActive();
+  try {
+    await pollActive();
+  } finally {
+    if (activeThreadId.value === id) threadLoading.value = false;
+  }
   if (activeThreadId.value === id) startPolling();
 }
 
 export function closeThread(): void {
   stopPolling();
   activeThreadId.value = null;
+  threadLoading.value = false;
   events.value = [];
   activeStatus.value = '';
   transcriptSource.value = null;

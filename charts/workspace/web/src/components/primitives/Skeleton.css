@@ -1,0 +1,198 @@
+/* Lightweight, GPU-composited loading skeletons matching kube-coder surfaces.
+   Uses opacity animation only (zero layout/paint thrash) and freezes cleanly
+   under prefers-reduced-motion. */
+
+@keyframes kc-skel-pulse {
+  0%, 100% { opacity: 0.38; }
+  50% { opacity: 0.76; }
+}
+
+@keyframes kc-skel-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.kc-skel-bar,
+.kc-skel-avatar,
+.kc-skel-dot {
+  display: block;
+  background: var(--surface-2);
+  animation: kc-skel-pulse 1.7s ease-in-out infinite;
+}
+
+.kc-skel-bar {
+  height: 11px;
+  border-radius: var(--radius-sm);
+}
+
+.kc-skel-bar-meta {
+  height: 9px;
+}
+
+.kc-skel-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.kc-skel-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  margin-top: 4px;
+}
+
+.kc-skel-delay-1 .kc-skel-bar,
+.kc-skel-delay-1 .kc-skel-avatar,
+.kc-skel-delay-1 .kc-skel-dot { animation-delay: 110ms; }
+.kc-skel-delay-2 .kc-skel-bar,
+.kc-skel-delay-2 .kc-skel-avatar,
+.kc-skel-delay-2 .kc-skel-dot { animation-delay: 220ms; }
+.kc-skel-delay-3 .kc-skel-bar,
+.kc-skel-delay-3 .kc-skel-avatar,
+.kc-skel-delay-3 .kc-skel-dot { animation-delay: 330ms; }
+
+/* ── Chat transcript skeleton (mirrors .hv-transcript-flow geometry) ────── */
+.kc-skel-chat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-5);
+  width: 100%;
+  max-width: var(--hv-chat-max, 760px);
+  margin: 0 auto;
+  padding: var(--size-4) 0;
+  pointer-events: none;
+}
+
+.kc-skel-chat-user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.kc-skel-bubble {
+  width: min(340px, 72%);
+  padding: var(--size-3) var(--size-4);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kc-skel-bubble-short {
+  width: min(220px, 56%);
+}
+
+.kc-skel-chat-turn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-3);
+}
+
+.kc-skel-turn-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding-top: 2px;
+}
+
+/* ── Sidebar thread list skeleton ───────────────────────────────────────── */
+.kc-skel-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--size-2) var(--size-2);
+  pointer-events: none;
+}
+
+.kc-skel-thread {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.kc-skel-thread-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+/* ── Mission Control 4-column skeleton ──────────────────────────────────── */
+.kc-skel-mission {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--size-3);
+  pointer-events: none;
+}
+
+.kc-skel-mission-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2);
+  padding: var(--size-3);
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.kc-skel-mission-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: var(--size-2);
+}
+
+/* ── Generic card/row list skeleton ─────────────────────────────────────── */
+.kc-skel-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-2);
+  pointer-events: none;
+}
+
+.kc-skel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: var(--size-3) var(--size-4);
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.kc-skel-cards-compact .kc-skel-card {
+  padding: var(--size-2) var(--size-3);
+  gap: 6px;
+}
+
+@media (max-width: 960px) {
+  .kc-skel-mission {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .kc-skel-mission {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kc-skel-bar,
+  .kc-skel-avatar,
+  .kc-skel-dot {
+    animation: none;
+    opacity: 0.5;
+  }
+}

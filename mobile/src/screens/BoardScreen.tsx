@@ -53,7 +53,8 @@ import {
   decideBoardItem,
   markFeedRead,
 } from '../api/client';
-import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StaleNote } from '../components/ui';
+import { Card, EmptyState, ErrorBanner, ScreenHeader, StaleNote } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import { useOnAwake, useWorkspaceState } from '../store/useWorkspaceState';
 import { colors, font, radius, space } from '../theme';
 import { isDownError } from '../util/workspaceReach';
@@ -576,7 +577,7 @@ export default function BoardScreen() {
           onViewTask={viewTask}
         />
       ) : rows === null ? (
-        <Loading />
+        <CardListSkeleton count={4} variant="card" label="Loading review queue" />
       ) : rows.length === 0 && away ? (
         <EmptyState
           icon="moon-outline"
@@ -846,7 +847,7 @@ function RecentList({
   onOpenDone: (row: BoardRecentRow) => void;
   onViewTask: (taskId: string) => void;
 }) {
-  if (rows === null && !away) return <Loading />;
+  if (rows === null && !away) return <CardListSkeleton count={4} variant="compact" label="Loading items" />;
   if (!rows?.length) {
     return away ? (
       <EmptyState

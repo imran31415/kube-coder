@@ -6,7 +6,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { listTasks } from '../api/client';
-import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StaleNote, StatusPill } from '../components/ui';
+import { Card, EmptyState, ErrorBanner, ScreenHeader, StaleNote, StatusPill } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import { getConfig } from '../store/config';
 import { useOnAwake, useWorkspaceState } from '../store/useWorkspaceState';
 import type { TasksNav } from '../navigation';
@@ -152,7 +153,7 @@ export default function TasksScreen() {
       ) : null}
 
       {tasks === null ? (
-        <Loading label="Loading tasks…" />
+        <CardListSkeleton count={4} variant="card" label="Loading tasks" />
       ) : tasks.length === 0 ? (
         away ? (
           <EmptyState

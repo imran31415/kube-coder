@@ -33,6 +33,7 @@ import {
 } from '../api/client';
 import type { FileEntry, FilePreview } from '../api/types';
 import { Button, EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import { confirmAction } from '../util/confirm';
 import { colors, font, radius, space } from '../theme';
 
@@ -175,7 +176,7 @@ export default function FilesScreen() {
       {error && sorted && sorted.length > 0 ? <ErrorBanner message={error} /> : null}
 
       {sorted === null ? (
-        <Loading label="Loading files…" />
+        <CardListSkeleton count={6} variant="file" label="Loading files" />
       ) : sorted.length === 0 ? (
         error ? (
           <EmptyState icon="cloud-offline-outline" title="Couldn't load files" subtitle={error} />

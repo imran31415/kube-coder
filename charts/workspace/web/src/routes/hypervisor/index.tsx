@@ -6,6 +6,7 @@ import { GuidePanel } from '../../components/GuidePanel';
 import { Button } from '../../components/primitives/Button';
 import { Pill } from '../../components/primitives/Pill';
 import { EmptyState } from '../../components/primitives/EmptyState';
+import { ThreadListSkeleton } from '../../components/primitives/Skeleton';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { usePoll } from '../../hooks/usePoll';
@@ -14,6 +15,7 @@ import {
   configError,
   threads,
   deletedThreads,
+  deletedLoading,
   activeThreadId,
   activeStatus,
   selectedAssistant,
@@ -194,6 +196,7 @@ export function HypervisorRoute() {
   }
   const [chatTab, setChatTab] = useState<ChatTab>('active');
   const [threadsReady, setThreadsReady] = useState(false);
+  const enteredBareRef = useRef(!pathSuffix(currentPath.value).split('/')[0]);
   const firstListPoll = useRef(true);
   usePoll(() => {
     // initHypervisor already loaded the list; avoid a second immediate fetch.
@@ -1457,11 +1460,13 @@ export function HypervisorRoute() {
         )}
 
         <div class="hv-thread-list">
-          {shown.length === 0 && (
+          {!threadsReady && shown.length === 0 ? (
+            <ThreadListSkeleton count={5} />
+          ) : shown.length === 0 ? (
             <p class="hv-thread-empty">
               {chatTab === 'active' ? 'No active chats — start one with New.' : 'No past chats.'}
             </p>
-          )}
+          ) : null}
           {flatList
             ? shown.map(renderThread)
             : groups.map((g) => {
@@ -1516,9 +1521,11 @@ export function HypervisorRoute() {
           </button>
           {trashOpen && (
             <div class="hv-trash-list">
-              {deletedThreads.value.length === 0 && (
+              {deletedLoading.value && deletedThreads.value.length === 0 ? (
+                <ThreadListSkeleton count={2} label="Loading deleted chats…" />
+              ) : deletedThreads.value.length === 0 ? (
                 <p class="hv-thread-empty">Nothing here.</p>
-              )}
+              ) : null}
               {deletedThreads.value.map((t) => (
                 <div key={t.id} class="hv-thread hv-thread-deleted">
                   <span class="hv-thread-open hv-thread-open-static" title={t.title}>
@@ -1743,7 +1750,16 @@ export function HypervisorRoute() {
             }
           />
         ) : (
-          <Chat />
+          <Chat
+            loading={
+              enteredBareRef.current &&
+              !threadsReady &&
+              !configError.value &&
+              !active &&
+              !firstWin &&
+              !skipPrefillRef.current
+            }
+          />
         )}
       </section>
 

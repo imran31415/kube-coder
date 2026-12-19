@@ -3,6 +3,7 @@ import {
   missionPulse,
   missionError,
   missionCards,
+  missionLastFetch,
   missionFilter,
   missionKindFilter,
   filteredMissionCards,
@@ -15,6 +16,7 @@ import { GuidePanel } from '../../components/GuidePanel';
 import { Icon } from '../../components/Icon';
 import { Input } from '../../components/primitives/Input';
 import { EmptyState } from '../../components/primitives/EmptyState';
+import { MissionBoardSkeleton } from '../../components/primitives/Skeleton';
 import { MissionCard } from './MissionCard';
 import { MissionDrawer } from './MissionDrawer';
 import './mission.css';
@@ -140,7 +142,9 @@ export function MissionRoute() {
         <div class="mission-error" role="alert">{missionError.value}</div>
       )}
 
-      {!hasAny ? (
+      {missionLastFetch.value === null && !hasAny && !missionError.value ? (
+        <MissionBoardSkeleton />
+      ) : !hasAny ? (
         <EmptyState
           icon={<Icon name="mission" size={24} />}
           title="No agents on the board"

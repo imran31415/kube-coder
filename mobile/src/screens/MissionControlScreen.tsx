@@ -13,7 +13,8 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { continueTask, getMissionQueue, killTask, sendMessage } from '../api/client';
-import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StatusPill } from '../components/ui';
+import { Card, EmptyState, ErrorBanner, ScreenHeader, StatusPill } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import type { MissionCard, MissionCardState, MissionPulse } from '../api/types';
 import { colors, font, isLiveStatus, radius, shadow, space, statusColor } from '../theme';
 import { confirmAction } from '../util/confirm';
@@ -375,7 +376,7 @@ export default function MissionControlScreen() {
       {error && cards !== null && cards.length > 0 ? <ErrorBanner message={error} /> : null}
 
       {rows === null ? (
-        <Loading label="Loading the queue…" />
+        <CardListSkeleton count={4} variant="card" label="Loading the queue" />
       ) : rows.length === 0 ? (
         error ? (
           <EmptyState icon="cloud-offline-outline" title="Couldn't reach your workspace" subtitle={error} />

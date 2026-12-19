@@ -9,7 +9,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { listFeed, markFeedRead, dismissFeedItem } from '../api/client';
-import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader, StaleNote } from '../components/ui';
+import { Card, EmptyState, ErrorBanner, ScreenHeader, StaleNote } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import { Markdown } from '../components/Markdown';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { FeedItem, FeedKind, FeedLink } from '../api/types';
@@ -213,7 +214,7 @@ export default function FeedScreen() {
         away ? <StaleNote at={syncedAt} /> : error ? <ErrorBanner message={error} /> : null
       ) : null}
       {!rows ? (
-        <Loading label="Loading feed…" />
+        <CardListSkeleton count={4} variant="feed" label="Loading feed" />
       ) : rows.length === 0 && away ? (
         <EmptyState
           icon="moon-outline"
