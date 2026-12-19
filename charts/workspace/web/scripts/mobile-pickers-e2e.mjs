@@ -130,7 +130,11 @@ async function route(page) {
     const req = r.request();
     if (live) {
       // Read-only against a real workspace: never create a chat or a Build.
-      if (req.method() !== 'GET' && req.method() !== 'HEAD') return r.abort('blockedbyclient');
+      // An abort reads as a network error, which the SPA treats as an expired
+      // session and bounces to sign-in; a 403 is just a refused write.
+      if (req.method() !== 'GET' && req.method() !== 'HEAD') {
+        return r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"read-only run: write blocked"}' });
+      }
       const u = new URL(req.url());
       const resp = await r.fetch({ url: live + u.pathname + u.search, headers: { ...req.headers(), authorization: `Bearer ${token}` } });
       return r.fulfill({ response: resp });
