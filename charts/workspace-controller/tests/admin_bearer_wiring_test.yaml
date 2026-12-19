@@ -5,6 +5,7 @@ templates:
   - templates/deployment.yaml
   - templates/networkpolicy.yaml
   - templates/controller-configmap.yaml
+  - templates/controller-web-configmap.yaml
 values:
   - test-values.yaml
 tests:
