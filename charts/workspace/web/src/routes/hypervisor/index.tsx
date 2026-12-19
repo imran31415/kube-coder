@@ -1,4 +1,5 @@
 import { ContextGauge } from '../../components/ContextGauge';
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '../../components/Icon';
 import { GuidePanel } from '../../components/GuidePanel';
@@ -53,6 +54,8 @@ import {
   initProjects,
   matchesProjectDefaults,
   projects,
+  projectsError,
+  projectsLastFetch,
   selectProject,
   setProjectAssistantDefaults,
   startProjectsPolling,
@@ -82,6 +85,15 @@ import {
   type ThreadModeFilter,
 } from './threadMode';
 import { groupByProject, isUngrouped } from './projectGroups';
+import {
+  ago,
+  lastStartedChat,
+  newChatPrefill,
+  projectFolder,
+  projectSetsModel,
+  recentModels,
+  recentProjects,
+} from './runDefaults';
 import { hasUnseenActivity, pulseLabel, pulseOf } from './projectPulse';
 import {
   BRIEF_AUTO_COLLAPSE_MAX,
@@ -117,6 +129,15 @@ function readPane(key: string): boolean | null {
 /** Abbreviate the workspace home for compact display: /home/dev/Umi → ~/Umi. */
 function shortDir(path: string): string {
   return path.replace(/^\/home\/[^/]+/, '~');
+}
+
+/** A project's stored assistant defaults as one comparable key. */
+function defaultsKey(
+  p: { default_assistant?: string; default_model?: string; default_effort?: string } | null,
+): string {
+  return p
+    ? [p.default_assistant ?? '', p.default_model ?? '', p.default_effort ?? ''].join('\u0000')
+    : '';
 }
 
 export function HypervisorRoute() {
@@ -210,6 +231,31 @@ export function HypervisorRoute() {
   // the Build tab's picker; empty list → free-text fallback.
   const [dirs, setDirs] = useState<WorkdirOption[]>([]);
 
+  // Phone settings sheet (smart run defaults). "More…" reveals the full model /
+  // project list; Advanced folds the settings people rarely change. All three
+  // start collapsed every time the sheet opens.
+  const [modelsMore, setModelsMore] = useState(false);
+  const [projectsMore, setProjectsMore] = useState(false);
+  const [advOpen, setAdvOpen] = useState(false);
+  useEffect(() => {
+    if (settingsOpen) return;
+    setModelsMore(false);
+    setProjectsMore(false);
+    setAdvOpen(false);
+  }, [settingsOpen]);
+  // "Same as last chat" prefill for a new chat on a phone: done once per visit
+  // to the new-chat state, never for a handoff or first-win landing (those
+  // carry their own intent), and remembered so the sheet can say so.
+  const prefilledRef = useRef(false);
+  const skipPrefillRef = useRef(false);
+  const [prefilledProject, setPrefilledProject] = useState<string | null>(null);
+  // Set by the prefill when it has already seeded the project's defaults, so
+  // the seed effect below does not run again and overwrite the prefilled model.
+  const skipSeedKeyRef = useRef<string | null>(null);
+  // The folder last copied from a project, so switching to a project without
+  // one can put the default back — but never a folder the user chose.
+  const followedDirRef = useRef<string | null>(null);
+
   // Draggable sidebar splitter (#350, desktop only) — resizes the chat column
   // against the sidebar. Mirrors the Build tab's TerminalPane split handle:
   // pointer capture keeps the drag alive over the transcript's embedded
@@ -278,6 +324,7 @@ export function HypervisorRoute() {
     // first-win landing wants a NEW chat, so neither restores.
     const enteredBare = !pathSuffix(currentPath.value).split('/')[0];
     const wantsNewChat = !!handoff || justOnboardedAtMount;
+    skipPrefillRef.current = wantsNewChat;
     let cancelled = false;
     void initHypervisor().then(() => {
       if (cancelled) return;
@@ -436,21 +483,69 @@ export function HypervisorRoute() {
   // way the CTO page seeded its own from the rail's selection. Only with no
   // chat open: an open chat carries its own assistant and model, and re-seeding
   // would silently overrule them.
-  const boundDefaults = boundRecord
-    ? [
-        boundRecord.default_assistant ?? '',
-        boundRecord.default_model ?? '',
-        boundRecord.default_effort ?? '',
-      ].join('\u0000')
-    : '';
+  const boundDefaults = defaultsKey(boundRecord);
   const cfgLoaded = !!cfg;
   useEffect(() => {
     if (active || !cfgLoaded || !boundRecord) return;
+    const key = `${currentProject}\u0000${boundDefaults}`;
+    const skip = skipSeedKeyRef.current === key;
+    skipSeedKeyRef.current = null;
+    if (skip) return; // the phone prefill just seeded this exact record
     seedChatConfig(boundRecord);
     // Keyed on the stored fields (plus the config's arrival, which is what makes
     // the per-assistant model/effort lists knowable) so switching projects
     // re-seeds without stomping an in-session pick on every render.
   }, [active, cfgLoaded, currentProject, boundDefaults]);
+
+  // Phone: a NEW chat starts as "same as last chat" — the project and model of
+  // the chat the user started most recently, read from their own chat list.
+  // A project's saved defaults still win: the project record is seeded first,
+  // and the last chat's model only applies when the project stores none.
+  // Desktop is unchanged.
+  const projectsReady = projectsLastFetch.value !== null || !!projectsError.value;
+  useEffect(() => {
+    if (active) {
+      prefilledRef.current = false;
+      setPrefilledProject(null);
+      return;
+    }
+    if (!isMobile || prefilledRef.current || !cfgLoaded || !threadsReady || !projectsReady) return;
+    prefilledRef.current = true;
+    if (skipPrefillRef.current || newChatMode.value === 'cto') return;
+    const last = lastStartedChat(threads.value);
+    if (!last) return;
+    const all = projects.value;
+    const { project } = newChatPrefill(last, all, '', []);
+    const before = selectedProject.value;
+    if (project !== null) selectedProject.value = project;
+    const rec = all.find((p) => p.id === selectedProject.value) ?? null;
+    if (rec) {
+      seedChatConfig(rec);
+      if (selectedProject.value !== before) {
+        skipSeedKeyRef.current = `${rec.id}\u0000${defaultsKey(rec)}`;
+      }
+    }
+    if (!projectSetsModel(rec)) {
+      const assistant = selectedAssistant.value;
+      const { model } = newChatPrefill(last, all, assistant, assistantModels(assistant));
+      if (model) selectedModel.value = model;
+    }
+    setPrefilledProject(project);
+  }, [active, isMobile, cfgLoaded, threadsReady, projectsReady]);
+
+  // Phone: a new chat's folder follows its project's folder when the project
+  // has one. Only on a project change, so a folder picked afterwards sticks.
+  const boundFolder = projectFolder(boundRecord);
+  useEffect(() => {
+    if (!isMobile || active || ctoComposing) return;
+    if (boundFolder) {
+      selectedWorkdir.value = boundFolder;
+      followedDirRef.current = boundFolder;
+    } else if (followedDirRef.current && selectedWorkdir.value === followedDirRef.current) {
+      selectedWorkdir.value = cfg?.workdir || '';
+      followedDirRef.current = null;
+    }
+  }, [isMobile, active, ctoComposing, currentProject, boundFolder]);
   const flatList = isUngrouped(groups);
 
   // If there's nothing to show under Active but there is history, land the user
@@ -623,6 +718,202 @@ export function HypervisorRoute() {
     );
   }
 
+  // Agent / Mode / Folder — what a NEW chat is created with, and read-only for
+  // an open chat (all three are fixed at creation). One definition, rendered in
+  // the Chats sidebar on desktop and in the settings sheet's Advanced section
+  // on phones, so both surfaces keep exactly the same semantics.
+  function agentPicker(compact: boolean, after?: ComponentChildren) {
+    return (
+      <label class="hv-agent-picker">
+        <span class="hv-eyebrow">Agent</span>
+        <SearchSelect
+          inline={isMobile}
+          class="hv-agent-select"
+          ariaLabel="Chat agent"
+          value={activeThreadId.value ? activeThread?.assistant || '' : selectedAssistant.value}
+          disabled={!!activeThreadId.value}
+          placeholder={activeThreadId.value ? activeThread?.assistant || 'Loading agent…' : undefined}
+          onChange={(v) => setSelectedAssistant(v)}
+          options={(cfg?.assistants ?? []).map((a) => ({
+            value: a.id,
+            label: `${a.label}${assistantMarker(a)}`,
+            hint: [a.free ? 'free' : '', a.model || ''].filter(Boolean).join(' · '),
+          }))}
+        />
+        {!activeThreadId.value &&
+          !cfg?.readOnly &&
+          !agentMissingKey &&
+          selectedAssistant.value &&
+          selectedAssistant.value !== (cfg?.defaultAssistant || 'claude') && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                const chosen = selectedAssistant.value;
+                void setDefaultAssistant(chosen)
+                  .then((r) => {
+                    applyDefaultAssistant(r.effective);
+                    const lbl =
+                      (cfg?.assistants ?? []).find((a) => a.id === r.effective)?.label ||
+                      r.effective;
+                    pushToast(`Default harness set to ${lbl}`, { kind: 'success' });
+                  })
+                  .catch((err) => {
+                    pushToast(
+                      err instanceof Error ? err.message : 'Could not update default harness',
+                      { kind: 'danger' },
+                    );
+                  });
+              }}
+            >
+              Set as default
+            </Button>
+          )}
+        {activeThreadId.value && !compact && <span class="muted">Start a new chat to change agents.</span>}
+        {after}
+      </label>
+    );
+  }
+  // The missing-key alert (#702) and the free-model training note (#395) are
+  // consequences, not settings: on a phone they stay in plain view rather than
+  // folding into Advanced with the picker that causes them.
+  const agentAlerts = (
+    <>
+      {/* Installed but unauthenticated (#702) — the entry is offered so the
+          user can find it, and says what it wants instead of opening a chat
+          whose every turn fails with "Authentication Fails". The composer
+          refuses to send while this is showing (see Chat.tsx). */}
+      {agentMissingKey && (
+        <span class="hv-agent-disclosure" role="alert">
+          {agentMissingKey}{' '}
+          <a
+            href={routeHref(PROVIDER_KEYS_PATH)}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open provider settings
+          </a>
+        </span>
+      )}
+      {assistantNeedsDisclosure(effectiveAssistant) && (
+        <span class="hv-agent-disclosure" role="note">
+          ⚠️ Free models may use your prompts + code for training — avoid
+          confidential data. Add your own key in Settings → Provider keys.
+        </span>
+      )}
+    </>
+  );
+  const modePicker = (
+    <>
+      {/* Mode (#683) — which preamble a NEW chat is created with. Maps 1:1
+          onto the server's existing `persona` field: no new server concept,
+          and existing CTO threads need no migration. Applied at creation,
+          because the preamble is delivered once, on turn 1 — so with a chat
+          open this shows THAT chat's mode, read-only, exactly like the Folder
+          picker below. Hidden entirely when the workspace doesn't offer CTO
+          mode. Board Processor personas are deliberately absent: those
+          threads are machine-created, so they get a badge, not an option. */}
+      {modeOffered && (
+        <label class="hv-agent-picker">
+          <span class="hv-eyebrow">Mode</span>
+          {active && activeThread ? (
+            <input
+              class="hv-agent-select"
+              value={personaLabel(activeThread.persona) || 'Workspace'}
+              disabled
+              aria-label="This chat's mode"
+              title={
+                personaHint(activeThread.persona) ||
+                'A plain workspace chat. Chats keep the mode they were created in — start a New chat to pick a different one.'
+              }
+            />
+          ) : (
+            <select
+              class="hv-agent-select"
+              value={newMode}
+              aria-label="Mode for new chats"
+              title="The mode a new chat is created in — CTO starts it with the AI CTO's preamble"
+              onChange={(e) =>
+                (newChatMode.value = (e.target as HTMLSelectElement).value)
+              }
+            >
+              <option value="">Workspace</option>
+              <option value="cto">CTO</option>
+            </select>
+          )}
+        </label>
+      )}
+
+    </>
+  );
+  const folderPicker = (
+    <>
+      {/* Where a NEW chat starts (#345). The backend has always accepted a
+          per-thread workdir; this picker finally passes it, so starting an
+          agent in a repo no longer burns a first message on `cd`. An open
+          thread keeps the folder it was created in — so while a chat is
+          open the control shows THAT chat's folder, read-only, instead of
+          silently showing the new-chat default (#637). Same open-thread
+          semantics as the Model and Effort pickers above. */}
+      <label class="hv-agent-picker">
+        <span class="hv-eyebrow">Folder</span>
+        {active && activeThread ? (
+          <input
+            class="hv-agent-select"
+            value={shortDir(activeThread.workdir || '') || '—'}
+            disabled
+            aria-label="This chat's folder"
+            title={`This chat runs in ${activeThread.workdir || 'its creation folder'}. Chats keep the folder they were created in — start a New chat to pick a different one.`}
+          />
+        ) : ctoComposing ? (
+          // A CTO chat starts in its bound project's folder — the server
+          // resolves it from the project record, so this picker has nothing
+          // to say. Showing a folder we deliberately don't send would lie.
+          <input
+            class="hv-agent-select"
+            value="Project folder"
+            disabled
+            aria-label="Folder for new chats"
+            title="A CTO chat starts in its project's folder, chosen from the project record."
+          />
+        ) : dirs.length > 0 ? (
+          <SearchSelect
+            inline={isMobile}
+            class="hv-agent-select"
+            ariaLabel="Folder for new chats"
+            title="The folder a new chat starts in"
+            value={selectedWorkdir.value}
+            onChange={(v) => (selectedWorkdir.value = v)}
+            // A custom HYPERVISOR_WORKDIR is a real answer the server's list
+            // will never contain, so typing one has to be committable.
+            allowCustom
+            options={[
+              // Keep the current value selectable even when it isn't in the
+              // server's list (e.g. a custom HYPERVISOR_WORKDIR).
+              ...(selectedWorkdir.value &&
+              !dirs.some((d) => d.path === selectedWorkdir.value)
+                ? [{ value: selectedWorkdir.value, label: selectedWorkdir.value }]
+                : []),
+              ...dirs.map((d) => ({
+                value: d.path,
+                label: d.label ?? d.path,
+                hint: d.is_git_repo ? 'git' : undefined,
+              })),
+            ]}
+          />
+        ) : (
+          <input
+            class="hv-agent-select"
+            value={selectedWorkdir.value}
+            onInput={(e) => (selectedWorkdir.value = (e.target as HTMLInputElement).value)}
+            aria-label="Folder for new chats"
+            placeholder={cfg?.workdir || '/home/dev'}
+          />
+        )}
+      </label>
+    </>
+  );
+
   // Chat settings (model / effort / project / voice …) live behind ONE header
   // button instead of a row of pickers — a dropdown on desktop, a bottom sheet
   // on phones. Rendered only while open so the header stays a single line.
@@ -777,6 +1068,264 @@ export function HypervisorRoute() {
             )}
     </div>
   );
+  // Phone settings sheet: smart run defaults. Model is one tap (the models
+  // this user actually ran most recently), Project is recent-first rows, and
+  // the settings that almost never change — Effort, Agent, Mode, Folder and
+  // the project default — fold into one Advanced line that shows their values.
+  // Derived from the user's own chat list (runDefaults.ts); desktop keeps
+  // `settingsBody` above unchanged.
+  const running = status === 'running';
+  const chipModels = recentModels(list, effectiveAssistant, models, currentModel);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const projectRows = recentProjects(list, projectList, currentProject);
+  const agentLabel =
+    (cfg?.assistants ?? []).find((a) => a.id === effectiveAssistant)?.label || effectiveAssistant;
+  const folderShown = active
+    ? activeThread?.workdir || ''
+    : ctoComposing
+      ? 'project folder'
+      : selectedWorkdir.value || cfg?.workdir || '';
+  const modeShown = active
+    ? personaLabel(activeThread?.persona) || 'Workspace'
+    : newMode === 'cto'
+      ? 'CTO'
+      : 'Workspace';
+  const advSummary = [
+    efforts.length > 0 ? (effortClamped ? `${currentEffort}→${effortCap}` : currentEffort) : '',
+    agentLabel,
+    folderShown ? shortDir(folderShown) : '',
+    modeOffered ? modeShown : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const effortField = efforts.length > 0 && (
+    <label
+      class="hv-cfg-field"
+      title={
+        effortClamped
+          ? `Reasoning effort: ${currentEffort} — this assistant runs ${effortCap}`
+          : `Reasoning effort: ${currentEffort}`
+      }
+    >
+      <span class="hv-cfg-label">Effort</span>
+      <select
+        class="hv-cfg-select"
+        value={currentEffort}
+        disabled={running}
+        onChange={(e) => void setActiveThreadEffort((e.target as HTMLSelectElement).value)}
+        aria-label="Reasoning effort"
+      >
+        {efforts.map((lv) => (
+          <option key={lv} value={lv}>
+            {lv}
+          </option>
+        ))}
+      </select>
+      {effortClamped && (
+        <span class="hv-effort-hint mono" aria-label={`Runs ${effortCap}`}>
+          → {effortCap}
+        </span>
+      )}
+    </label>
+  );
+  const mobileSettingsBody = (
+    <div class="hv-cfg-body hv-run">
+      {models.length > 0 && (
+        <div class="hv-cfg-field">
+          <span class="hv-cfg-label">Model</span>
+          <div class="hv-run-chips" role="group" aria-label="Recent models">
+            {chipModels.map((m) => (
+              <button
+                key={m}
+                type="button"
+                class={`hv-run-chip ${m === currentModel ? 'is-on' : ''}`}
+                aria-pressed={m === currentModel}
+                // The full id is the name; the chip drops a leading "claude-"
+                // so three fit on a phone ("fable-5-2", not "claude-fa…").
+                aria-label={m}
+                disabled={running}
+                title={running ? 'Wait for the reply to finish to switch models' : `Use ${m}`}
+                onClick={() => void setActiveThreadModel(m)}
+              >
+                <span class="hv-run-chip-label" aria-hidden="true">
+                  {m.replace(/^claude-/, '')}
+                </span>
+                {m === currentModel && <span aria-hidden="true">✓</span>}
+              </button>
+            ))}
+          </div>
+          {models.length > chipModels.length &&
+            (modelsMore ? (
+              <SearchSelect
+                inline
+                defaultOpen
+                class="hv-cfg-select"
+                ariaLabel="Chat model"
+                value={currentModel}
+                disabled={running}
+                onChange={(v) => {
+                  void setActiveThreadModel(v);
+                  setModelsMore(false);
+                }}
+                options={models.map((m) => ({ value: m, label: m }))}
+              />
+            ) : (
+              <button
+                type="button"
+                class="hv-run-more"
+                data-reveals="Chat model"
+                aria-expanded={false}
+                disabled={running}
+                onClick={() => setModelsMore(true)}
+              >
+                More models… <span class="hv-run-more-count">{models.length}</span>
+              </button>
+            ))}
+        </div>
+      )}
+      {projectList.length > 0 && (
+        <div class="hv-cfg-field">
+          <span class="hv-cfg-label hv-run-label">
+            Project
+            <span class="hv-run-label-note">
+              {!active && prefilledProject !== null && prefilledProject === currentProject
+                ? 'same as last chat'
+                : 'recent first'}
+            </span>
+          </span>
+          <div class="hv-run-rows" role="group" aria-label="Recent projects">
+            {projectRows.map(({ project: p, lastAt }) => {
+              const on = p.id === currentProject;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  class={`hv-run-row ${on ? 'is-on' : ''}`}
+                  aria-pressed={on}
+                  title={
+                    active
+                      ? `File this chat under ${p.name || p.id} — applies from the next turn`
+                      : `File the new chat under ${p.name || p.id}`
+                  }
+                  onClick={() => void setActiveThreadProject(p.id)}
+                >
+                  <span class="hv-run-row-label">{p.name || p.id}</span>
+                  <span class="hv-run-row-hint">{on ? '✓' : ago(lastAt, nowSec)}</span>
+                </button>
+              );
+            })}
+            {projectsMore ? (
+              <div class="hv-run-search">
+                <SearchSelect
+                  inline
+                  defaultOpen
+                  class="hv-cfg-select"
+                  ariaLabel="Project for this chat"
+                  value={currentProject}
+                  onChange={(v) => {
+                    void setActiveThreadProject(v);
+                    setProjectsMore(false);
+                  }}
+                  emptyLabel="No project"
+                  options={[
+                    ...(currentProject && !projectList.some((p) => p.id === currentProject)
+                      ? [{ value: currentProject, label: currentProject }]
+                      : []),
+                    ...projectList.map((p) => ({ value: p.id, label: p.name || p.id })),
+                  ]}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                class="hv-run-row hv-run-row-more"
+                data-reveals="Project for this chat"
+                aria-expanded={false}
+                onClick={() => setProjectsMore(true)}
+              >
+                <span class="hv-run-row-label">More projects…</span>
+                <span class="hv-run-row-hint">{projectList.length}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {agentAlerts}
+      {ttsSupported() && (
+        <label class="hv-cfg-switch">
+          <span class="hv-cfg-switch-text">
+            <Icon name="speaker" size={14} /> Speak replies aloud
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={speakReplies.value}
+            onChange={(e) => setSpeakReplies((e.target as HTMLInputElement).checked)}
+          />
+        </label>
+      )}
+      <a
+        class="hv-cfg-link"
+        href={routeHref('/walkie')}
+        onClick={(e) => {
+          e.preventDefault();
+          setSettingsOpen(false);
+          navigate('/walkie');
+        }}
+        title="Talk to your workspace over the internal loopback"
+      >
+        <Icon name="walkie" size={14} />
+        <span>Open Walkie-Talkie</span>
+        <Icon name="chevron-right" size={12} />
+      </a>
+      <div class={`hv-adv ${advOpen ? 'is-open' : ''}`}>
+        <button
+          type="button"
+          class="hv-adv-toggle"
+          aria-expanded={advOpen}
+          aria-controls="hv-adv-body"
+          onClick={() => setAdvOpen((v) => !v)}
+        >
+          <span class="hv-adv-title">Advanced</span>
+          <span class="hv-adv-summary mono">{advSummary}</span>
+          <Icon name={advOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+        </button>
+        {advOpen && (
+          <div class="hv-adv-body" id="hv-adv-body">
+            {effortField}
+            {active && (
+              <p class="hv-adv-lock">
+                <span aria-hidden="true">🔒</span> Agent, mode and folder are fixed for this
+                chat. Start a new chat to change them.
+              </p>
+            )}
+            {agentPicker(true)}
+            {modePicker}
+            {folderPicker}
+            {boundRecord && (
+              <button
+                type="button"
+                class="hv-project-default hv-cfg-action"
+                disabled={savingDefault || isProjectDefault}
+                onClick={() => void saveProjectDefaults()}
+                title={
+                  isProjectDefault
+                    ? `This is already ${boundRecord.name}'s default`
+                    : `Make this ${boundRecord.name}'s default agent, model and effort`
+                }
+              >
+                {savedDefault
+                  ? 'Saved'
+                  : isProjectDefault
+                    ? 'Project default'
+                    : 'Set as project default'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
   // One-line summary on the settings button so the current model is visible
   // without opening the panel (desktop only — phones show just the icon).
   // Both side panes folded = focus mode (drives the header toggle's state).
@@ -899,178 +1448,13 @@ export function HypervisorRoute() {
 
         {/* Which CLI agent a new chat uses — any enabled assistant. The chat is
             a clean layer over the agent the user already configures. */}
-        <label class="hv-agent-picker">
-          <span class="hv-eyebrow">Agent</span>
-          <SearchSelect
-            inline={isMobile}
-            class="hv-agent-select"
-            ariaLabel="Chat agent"
-            value={activeThreadId.value ? activeThread?.assistant || '' : selectedAssistant.value}
-            disabled={!!activeThreadId.value}
-            placeholder={activeThreadId.value ? activeThread?.assistant || 'Loading agent…' : undefined}
-            onChange={(v) => setSelectedAssistant(v)}
-            options={(cfg?.assistants ?? []).map((a) => ({
-              value: a.id,
-              label: `${a.label}${assistantMarker(a)}`,
-              hint: [a.free ? 'free' : '', a.model || ''].filter(Boolean).join(' · '),
-            }))}
-          />
-          {!activeThreadId.value &&
-            !cfg?.readOnly &&
-            !agentMissingKey &&
-            selectedAssistant.value &&
-            selectedAssistant.value !== (cfg?.defaultAssistant || 'claude') && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  const chosen = selectedAssistant.value;
-                  void setDefaultAssistant(chosen)
-                    .then((r) => {
-                      applyDefaultAssistant(r.effective);
-                      const lbl =
-                        (cfg?.assistants ?? []).find((a) => a.id === r.effective)?.label ||
-                        r.effective;
-                      pushToast(`Default harness set to ${lbl}`, { kind: 'success' });
-                    })
-                    .catch((err) => {
-                      pushToast(
-                        err instanceof Error ? err.message : 'Could not update default harness',
-                        { kind: 'danger' },
-                      );
-                    });
-                }}
-              >
-                Set as default
-              </Button>
-            )}
-          {activeThreadId.value && <span class="muted">Start a new chat to change agents.</span>}
-          {/* Installed but unauthenticated (#702) — the entry is offered so the
-              user can find it, and says what it wants instead of opening a chat
-              whose every turn fails with "Authentication Fails". The composer
-              refuses to send while this is showing (see Chat.tsx). */}
-          {agentMissingKey && (
-            <span class="hv-agent-disclosure" role="alert">
-              {agentMissingKey}{' '}
-              <a
-                href={routeHref(PROVIDER_KEYS_PATH)}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open provider settings
-              </a>
-            </span>
-          )}
-          {assistantNeedsDisclosure(effectiveAssistant) && (
-            <span class="hv-agent-disclosure" role="note">
-              ⚠️ Free models may use your prompts + code for training — avoid
-              confidential data. Add your own key in Settings → Provider keys.
-            </span>
-          )}
-        </label>
-
-        {/* Mode (#683) — which preamble a NEW chat is created with. Maps 1:1
-            onto the server's existing `persona` field: no new server concept,
-            and existing CTO threads need no migration. Applied at creation,
-            because the preamble is delivered once, on turn 1 — so with a chat
-            open this shows THAT chat's mode, read-only, exactly like the Folder
-            picker below. Hidden entirely when the workspace doesn't offer CTO
-            mode. Board Processor personas are deliberately absent: those
-            threads are machine-created, so they get a badge, not an option. */}
-        {modeOffered && (
-          <label class="hv-agent-picker">
-            <span class="hv-eyebrow">Mode</span>
-            {active && activeThread ? (
-              <input
-                class="hv-agent-select"
-                value={personaLabel(activeThread.persona) || 'Workspace'}
-                disabled
-                aria-label="This chat's mode"
-                title={
-                  personaHint(activeThread.persona) ||
-                  'A plain workspace chat. Chats keep the mode they were created in — start a New chat to pick a different one.'
-                }
-              />
-            ) : (
-              <select
-                class="hv-agent-select"
-                value={newMode}
-                aria-label="Mode for new chats"
-                title="The mode a new chat is created in — CTO starts it with the AI CTO's preamble"
-                onChange={(e) =>
-                  (newChatMode.value = (e.target as HTMLSelectElement).value)
-                }
-              >
-                <option value="">Workspace</option>
-                <option value="cto">CTO</option>
-              </select>
-            )}
-          </label>
+        {!isMobile && (
+          <>
+            {agentPicker(false, agentAlerts)}
+            {modePicker}
+            {folderPicker}
+          </>
         )}
-
-        {/* Where a NEW chat starts (#345). The backend has always accepted a
-            per-thread workdir; this picker finally passes it, so starting an
-            agent in a repo no longer burns a first message on `cd`. An open
-            thread keeps the folder it was created in — so while a chat is
-            open the control shows THAT chat's folder, read-only, instead of
-            silently showing the new-chat default (#637). Same open-thread
-            semantics as the Model and Effort pickers above. */}
-        <label class="hv-agent-picker">
-          <span class="hv-eyebrow">Folder</span>
-          {active && activeThread ? (
-            <input
-              class="hv-agent-select"
-              value={shortDir(activeThread.workdir || '') || '—'}
-              disabled
-              aria-label="This chat's folder"
-              title={`This chat runs in ${activeThread.workdir || 'its creation folder'}. Chats keep the folder they were created in — start a New chat to pick a different one.`}
-            />
-          ) : ctoComposing ? (
-            // A CTO chat starts in its bound project's folder — the server
-            // resolves it from the project record, so this picker has nothing
-            // to say. Showing a folder we deliberately don't send would lie.
-            <input
-              class="hv-agent-select"
-              value="Project folder"
-              disabled
-              aria-label="Folder for new chats"
-              title="A CTO chat starts in its project's folder, chosen from the project record."
-            />
-          ) : dirs.length > 0 ? (
-            <SearchSelect
-              inline={isMobile}
-              class="hv-agent-select"
-              ariaLabel="Folder for new chats"
-              title="The folder a new chat starts in"
-              value={selectedWorkdir.value}
-              onChange={(v) => (selectedWorkdir.value = v)}
-              // A custom HYPERVISOR_WORKDIR is a real answer the server's list
-              // will never contain, so typing one has to be committable.
-              allowCustom
-              options={[
-                // Keep the current value selectable even when it isn't in the
-                // server's list (e.g. a custom HYPERVISOR_WORKDIR).
-                ...(selectedWorkdir.value &&
-                !dirs.some((d) => d.path === selectedWorkdir.value)
-                  ? [{ value: selectedWorkdir.value, label: selectedWorkdir.value }]
-                  : []),
-                ...dirs.map((d) => ({
-                  value: d.path,
-                  label: d.label ?? d.path,
-                  hint: d.is_git_repo ? 'git' : undefined,
-                })),
-              ]}
-            />
-          ) : (
-            <input
-              class="hv-agent-select"
-              value={selectedWorkdir.value}
-              onInput={(e) => (selectedWorkdir.value = (e.target as HTMLInputElement).value)}
-              aria-label="Folder for new chats"
-              placeholder={cfg?.workdir || '/home/dev'}
-            />
-          )}
-        </label>
 
         <div class="hv-thread-list">
           {shown.length === 0 && (
@@ -1298,7 +1682,7 @@ export function HypervisorRoute() {
         )}
         {isMobile && (
           <BottomSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Chat settings">
-            {settingsBody}
+            {mobileSettingsBody}
           </BottomSheet>
         )}
 

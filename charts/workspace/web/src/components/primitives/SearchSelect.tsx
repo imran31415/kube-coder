@@ -84,6 +84,12 @@ export interface SearchSelectProps {
    * any transformed container (the phone BottomSheet and Chats drawer).
    */
   inline?: boolean;
+  /**
+   * Open the list as soon as it mounts — for a picker revealed by another
+   * control ("More models…"), where one tap should show the options rather
+   * than a second button to tap.
+   */
+  defaultOpen?: boolean;
 }
 
 /** On a touch screen the filter box only appears above this many rows. */
@@ -140,6 +146,7 @@ export function SearchSelect({
   emptyLabel,
   allowCustom = false,
   inline = false,
+  defaultOpen = false,
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -199,6 +206,16 @@ export function SearchSelect({
     const width = Math.max(r.width, 220);
     const maxLeft = Math.max(8, window.innerWidth - width - 8);
     setRect({ left: Math.min(r.left, maxLeft), top: r.bottom + 4, width });
+  }, []);
+
+  // Mount-only: a picker revealed by another control starts open. The press
+  // that revealed it has already ended, so the outside-press guard is not
+  // tripped by it.
+  useEffect(() => {
+    if (!defaultOpen || disabled) return;
+    setCoarse(isCoarsePointer());
+    if (!inline) place();
+    setOpen(true);
   }, []);
 
   const commit = useCallback(

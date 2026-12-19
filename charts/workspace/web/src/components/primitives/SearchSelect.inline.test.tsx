@@ -139,3 +139,16 @@ describe('SearchSelect on a touch screen', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Search Model'));
   });
 });
+
+describe('SearchSelect defaultOpen', () => {
+  it('shows the list on mount, without a second tap', () => {
+    render(<SearchSelect inline defaultOpen ariaLabel="Model" options={FEW} value="default" onChange={() => {}} />);
+    expect(screen.getByRole('listbox', { name: 'Model' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Model' }).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('stays shut when disabled', () => {
+    render(<SearchSelect inline defaultOpen disabled ariaLabel="Model" options={FEW} value="default" onChange={() => {}} />);
+    expect(screen.queryByRole('listbox', { name: 'Model' })).toBeNull();
+  });
+});

@@ -190,14 +190,55 @@ async function closeSettings(page) {
 }
 
 /**
- * Open a picker, check where its list landed, tap the 2nd option and check the
- * trigger now shows it. `label` is the trigger's aria-label.
+ * On a phone the sheet shows the common choices as one-tap chips / rows, with
+ * the full list behind "More…" (`data-reveals` names the picker it opens).
+ * The picker's current value is then read from the pressed chip or row.
+ */
+const GROUP = { 'Chat model': 'Recent models', 'Project for this chat': 'Recent projects' };
+const LABEL = '.hv-run-chip-label, .hv-run-row-label';
+/** A chip's accessible name (the full model id) or a row's label text. */
+async function nameOf(el) {
+  return (await el.getAttribute('aria-label')) ?? (await el.locator(LABEL).textContent())?.trim();
+}
+
+async function currentValue(page, label) {
+  const pressed = page.locator(`[role="group"][aria-label="${GROUP[label]}"] [aria-pressed="true"]`);
+  if (await pressed.count()) return nameOf(pressed.first());
+  const trigger = page.locator(`[aria-label="${label}"]`);
+  if (await trigger.count()) return (await trigger.first().locator('.ss-value').textContent())?.trim();
+  return '';
+}
+
+/** One tap on a chip/row that is not the current value must make it current. */
+async function tapShortcut(page, engine, label, scenario) {
+  const group = page.locator(`[role="group"][aria-label="${GROUP[label]}"]`);
+  if (!(await group.count())) return;
+  const target = group.locator('[aria-pressed="false"]').first();
+  if (!(await target.count())) return;
+  const want = await nameOf(target);
+  await target.scrollIntoViewIfNeeded();
+  await target.tap();
+  await page.waitForTimeout(250);
+  const now = await currentValue(page, label);
+  check(now === want, `${engine} ${scenario}: one tap on "${want}" in ${GROUP[label]} selects it`, `now "${now}"`);
+}
+
+/**
+ * Open a picker (via its "More…" reveal when there is one), check where its
+ * list landed, tap the 2nd option (the 3rd if the 2nd is already current) and
+ * check it is now the current value. `label` is the trigger's aria-label.
  */
 async function pickSecond(page, engine, label, scenario) {
-  const trigger = page.locator(`[aria-label="${label}"]`).first();
-  await trigger.scrollIntoViewIfNeeded();
-  const before = (await trigger.textContent())?.trim();
-  await trigger.tap();
+  const before = await currentValue(page, label);
+  const reveal = page.locator(`[data-reveals="${label}"]`);
+  if (await reveal.count()) {
+    await reveal.first().scrollIntoViewIfNeeded();
+    await reveal.first().tap();
+  } else {
+    const trigger = page.locator(`[aria-label="${label}"]`).first();
+    await trigger.scrollIntoViewIfNeeded();
+    await trigger.tap();
+  }
   await page.waitForTimeout(300);
   const m = await measure(page, label);
   check(!!m, `${engine} ${scenario}: ${label} list opens`);
@@ -219,12 +260,14 @@ async function pickSecond(page, engine, label, scenario) {
     await page.waitForTimeout(300);
   }
   const options = page.locator(`[role="listbox"][aria-label="${label}"] [role="option"]`);
-  const second = options.nth(1);
-  const want = (await second.locator('.ss-opt-label').textContent())?.trim();
-  await second.tap();
+  let pick = options.nth(1);
+  if ((await pick.getAttribute('aria-selected')) === 'true') pick = options.nth(2);
+  const want = (await pick.locator('.ss-opt-label').textContent())?.trim();
+  await pick.scrollIntoViewIfNeeded();
+  await pick.tap();
   await page.waitForTimeout(300);
-  const after = (await trigger.textContent())?.trim();
-  check(!!after && after !== before && after.includes(want || '\u0000'),
+  const after = await currentValue(page, label);
+  check(!!after && after !== before && after === want,
     `${engine} ${scenario}: tapping the 2nd ${label} option sticks`, `"${before}" → "${after}"`);
   check((await page.locator(`[role="listbox"][aria-label="${label}"]`).count()) === 0,
     `${engine} ${scenario}: ${label} list closes after the pick`);
@@ -255,7 +298,9 @@ async function runEngine(engine) {
       await openSettings(page);
       await snap(page, `${engine}-${scenario}-settings`);
       await pickSecond(page, engine, 'Chat model', scenario);
+      await tapShortcut(page, engine, 'Chat model', scenario);
       await pickSecond(page, engine, 'Project for this chat', scenario);
+      await tapShortcut(page, engine, 'Project for this chat', scenario);
       await closeSettings(page);
       await ctx.close();
     }
