@@ -373,12 +373,17 @@
 }
 .metrics-item-meta { font-size: var(--text-xs); flex: 0 0 auto; }
 
-/* Product usage (#363) — stat tiles + two side-by-side lists. */
+/* Product usage (#363, #573) — stat tiles + coverage caption + two side-by-side lists. */
 .product-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: var(--size-2);
-  margin-bottom: var(--size-3);
+  margin-bottom: var(--size-2);
+}
+.product-coverage {
+  margin: 0 0 var(--size-3);
+  font-size: var(--text-xs);
+  line-height: 1.45;
 }
 .product-stat {
   display: flex;

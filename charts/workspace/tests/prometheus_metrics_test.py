@@ -339,13 +339,14 @@ class JsonMetricsShapeTests(unittest.TestCase):
                          {'chats', 'tokens', 'skills', 'memory'})
 
     def test_the_574_token_shape_is_unchanged(self):
-        # The pre-#574 keys keep their thread-only meaning and the
-        # class-separated figures sit beside them. Both are on the wire the SPA
-        # reads, so both are part of the compatibility surface.
+        # The pre-#574 keys keep their thread-only meaning, the #574
+        # class-separated figures sit beside them, and #573 Phase 2 adds
+        # `cost`. All are on the wire the SPA reads, so all are part of the
+        # compatibility surface.
         self.assertEqual(
             set(self._metrics()['product']['tokens']),
             {'total', 'input', 'output', 'per_session_avg', 'schema',
-             'threads', 'builds', 'all', 'coverage'})
+             'threads', 'builds', 'all', 'coverage', 'cost'})
 
 
 class RoutingAndAuthTests(_ServerTestCase):

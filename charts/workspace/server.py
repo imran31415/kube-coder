@@ -311,6 +311,8 @@ def _opt_import(name):
 
 tt = _opt_import('tool_trace')
 _TOOL_TRACE_AVAILABLE = tt is not None
+tp = _opt_import('token_pricing')
+_TOKEN_PRICING_AVAILABLE = tp is not None
 to = _opt_import('task_outcome')
 _TASK_OUTCOME_AVAILABLE = to is not None
 cr = _opt_import('check_registry')
@@ -1342,20 +1344,30 @@ class ProductMetricsCollector:
         combined = tu.empty_usage()
         tu.add_usage(combined, threads)
         tu.add_usage(combined, builds)
-        return {
+        all_block = tu.public_block(combined,
+                                    sessions=threads.get('sessions', 0),
+                                    tasks=builds.get('tasks', 0))
+        out = {
             **tokens,
             'schema': tu.SCHEMA_VERSION,
             'threads': threads,
             'builds': builds,
-            'all': tu.public_block(combined,
-                                   sessions=threads.get('sessions', 0),
-                                   tasks=builds.get('tasks', 0)),
+            'all': all_block,
             'coverage': {
                 'measured_assistants': sorted(tu.INSTRUMENTED_ASSISTANTS),
+                'thread_measured_assistants': sorted(tu.THREAD_INSTRUMENTED_ASSISTANTS),
                 'threads': thread_cov,
                 'builds': build_cov,
             },
         }
+        # Phase 2 (#573): workspace-plane estimated cost using the chart-values
+        # model → price table. Additive and failure-isolated.
+        if _TOKEN_PRICING_AVAILABLE:
+            try:
+                out['cost'] = tp.price_product_tokens(threads, builds, all_block)
+            except Exception as e:
+                out['cost_error'] = str(e)
+        return out
 
     @staticmethod
     def get_product_metrics(task_metas=None):

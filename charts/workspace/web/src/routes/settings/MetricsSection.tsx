@@ -15,6 +15,7 @@ import {
   killTask,
 } from '../../store/tasks';
 import type { TaskSummary } from '../../api/tasks';
+import type { TokenCostMetrics, TokenCoverage } from '../../api/metrics';
 import { isAliveStatus } from '../../util/taskStatus';
 import { navigate } from '../../store/router';
 import { listApps, proxyUrl, type AppEntry } from '../../api/apps';
@@ -188,7 +189,64 @@ function PortsBlock() {
   );
 }
 
-// Product-usage metrics (#363): chat/session counts, token usage, favourite
+function formatEstimatedUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return '$0.00';
+  if (usd < 0.01) return '<$0.01';
+  return `$${usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function titleAssistant(id: string): string {
+  if (id === 'claude') return 'Claude';
+  if (id === 'antigravity') return 'Antigravity';
+  return id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+function formatCoverageCaption(
+  coverage?: TokenCoverage,
+  cost?: TokenCostMetrics,
+): string | null {
+  const parts: string[] = [];
+  if (cost) {
+    parts.push(`Estimated at provider list rates (prices as of ${cost.prices_as_of})`);
+  }
+  if (coverage) {
+    const both = (coverage.measured_assistants ?? []).map(titleAssistant);
+    const threadOnly = (coverage.thread_measured_assistants ?? [])
+      .filter((a) => !(coverage.measured_assistants ?? []).includes(a))
+      .map(titleAssistant);
+    const measuredText = both.length
+      ? `${both.join(', ')} measured`
+      : 'No assistants measured';
+    const threadNote = threadOnly.length
+      ? ` (${threadOnly.join(', ')} chats only)`
+      : '';
+    parts.push(`${measuredText}${threadNote}; other assistants not instrumented`);
+
+    const uninst = (coverage.threads?.not_instrumented ?? 0)
+      + (coverage.builds?.not_instrumented ?? 0);
+    if (uninst > 0) {
+      parts.push(`${uninst.toLocaleString()} uninstrumented`);
+    }
+    const noSess = (coverage.threads?.no_session_id ?? 0)
+      + (coverage.builds?.no_session_id ?? 0);
+    if (noSess > 0) {
+      parts.push(`${noSess.toLocaleString()} missing session id`);
+    }
+  }
+  if (cost) {
+    const unpriced = (cost.unpriced_tokens ?? 0) + (cost.legacy_unpriced_tokens ?? 0);
+    if (unpriced > 0) {
+      const modelsNote = cost.unpriced_models?.length
+        ? ` (${cost.unpriced_models.slice(0, 3).join(', ')})`
+        : '';
+      parts.push(`${unpriced.toLocaleString()} tokens unpriced${modelsNote}`);
+    }
+  }
+  return parts.length ? parts.join(' · ') : null;
+}
+
+// Product-usage metrics (#363, #573): chat/session counts, token usage (chats
+// + builds via `tokens.all`), estimated spend, coverage caveat, favourite
 // skills, and most-recalled memory. Renders nothing on an older pod whose
 // /metrics omits `product`, so the section degrades gracefully.
 function ProductUsageBlock() {
@@ -200,11 +258,17 @@ function ProductUsageBlock() {
   const recalls = p.memory?.recall_count_by_key ?? [];
   const chats = p.chats ?? { total: 0, active: 0 };
   const tokens = p.tokens ?? { total: 0, per_session_avg: 0, input: 0, output: 0 };
+  // #573: prefer `tokens.all.total` (threads + builds) over the pre-#574
+  // thread-only `tokens.total`, falling back on older pods.
+  const totalTokens = tokens.all ? tokens.all.total : tokens.total;
+  const hasBuilds = Boolean(tokens.builds && tokens.builds.total > 0);
+  const cost = tokens.cost;
+  const caption = formatCoverageCaption(tokens.coverage, cost);
   return (
     <div class="metrics-running">
       <div class="metrics-running-head">
         <h3 class="metrics-running-title">Product usage</h3>
-        <InfoHint text="How this workspace is used: chat/session counts, token usage, which skills get invoked, and which memories get recalled most. Note: this 'memory' is the knowledge store — not RAM." />
+        <InfoHint text="How this workspace is used: chat/session counts, total tokens across chats and builds, estimated spend at provider list rates, top skills, and most-recalled memory (knowledge store, not RAM)." />
       </div>
       <div class="product-stats">
         <div class="product-stat">
@@ -216,10 +280,29 @@ function ProductUsageBlock() {
           <span class="product-stat-label muted">avg tokens / session</span>
         </div>
         <div class="product-stat">
-          <span class="product-stat-value mono">{num(tokens.total)}</span>
-          <span class="product-stat-label muted">tokens total</span>
+          <span class="product-stat-value mono">{num(totalTokens)}</span>
+          <span class="product-stat-label muted">
+            tokens total
+            {hasBuilds && (
+              <> <span class="mono">({num(tokens.threads?.total ?? 0)} chats · {num(tokens.builds!.total)} builds)</span></>
+            )}
+          </span>
         </div>
+        {cost && (
+          <div class="product-stat">
+            <span
+              class="product-stat-value mono"
+              title={`Estimate only: $${cost.estimated_usd.toFixed(6)} USD at provider list rates (prices as of ${cost.prices_as_of}). Your provider account holds the authoritative bill.`}
+            >
+              {formatEstimatedUsd(cost.estimated_usd)}
+            </span>
+            <span class="product-stat-label muted">est. spend</span>
+          </div>
+        )}
       </div>
+      {caption && (
+        <p class="product-coverage muted">{caption}</p>
+      )}
       <div class="product-cols">
         <div class="product-col">
           <div class="product-col-head muted">Top skills</div>

@@ -524,6 +524,12 @@ spec:
         - name: KC_METRICS_PORT
           value: {{ .Values.metrics.port | quote }}
         {{- end }}
+        {{- if .Values.pricing }}
+        # Model → price table (#573, Phase 2) read by token_pricing.py to
+        # convert class-separated token counts into estimated USD spend.
+        - name: KC_MODEL_PRICING_JSON
+          value: {{ .Values.pricing | toJson | quote }}
+        {{- end }}
         # DEMO_SHOW_ALL=true makes the SPA render mutation UI (dimmed +
         # click-intercepted) instead of hiding it, so the public demo shows
         # the full surface. Server still 403s every write. Presentation-only;
