@@ -13,7 +13,7 @@ export function MobileAccessCard() {
   const [state, setState] = useState<State>('idle');
   const [token, setToken] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
-  const host = typeof location !== 'undefined' ? location.origin : '';
+  const host = typeof location !== 'undefined' ? `${location.origin}/bearer` : '';
 
   async function reveal() {
     setState('loading');
@@ -56,8 +56,8 @@ export function MobileAccessCard() {
         )}
       </div>
       <p class="sub">
-        Connect the kube-coder mobile app to this controller — add a controller connection with the host and
-        token below.
+        Connect the kube-coder mobile app or external admin automation (e.g. waitlist approval) using the
+        bearer API host and token below.
       </p>
 
       {state === 'loading' && <p class="sub">Loading…</p>}

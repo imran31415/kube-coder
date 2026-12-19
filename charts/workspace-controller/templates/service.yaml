@@ -26,6 +26,14 @@ spec:
     targetPort: 8081
     protocol: TCP
   {{- end }}
+  {{- if .Values.controller.adminToken.enabled }}
+  # Dedicated bearer-only admin API listener (#1024): reached via
+  # ingress-admin-api.yaml (/bearer/api/*); never trusts proxy headers.
+  - name: admin-api
+    port: {{ .Values.controller.adminToken.port | default 8083 }}
+    targetPort: {{ .Values.controller.adminToken.port | default 8083 }}
+    protocol: TCP
+  {{- end }}
   {{- if .Values.controller.metrics.enabled }}
   - name: metrics
     port: {{ .Values.controller.metrics.port }}

@@ -17,6 +17,7 @@ web/src/api/client.ts) so the auth cookie attaches; we strip that prefix here.
 Stdlib only — no third-party deps, so it runs on the unmodified coder image.
 """
 from observability_logging import legacy_log
+import admin_bearer
 import functools
 from observability_http import BacklogThreadingHTTPServer, ObservedHTTP, MetricsHandler, RequestDeadlineExceeded, remaining_timeout, without_deadline
 from observability_metrics import REGISTRY
@@ -73,11 +74,10 @@ ADMIN_USERS = {
 # `yarn dev` can hit the API without oauth2. NEVER set by the Helm chart.
 DEV_TOKEN = os.environ.get('CONTROLLER_DEV_TOKEN', '')
 # Persistent admin API token (opt-in, from a Secret via the Helm chart). Lets
-# non-browser clients — the Expo mobile app — reach the admin API with
-# `Authorization: Bearer <token>`, since oauth2-proxy can't do a mobile OAuth
-# handshake. Unlike DEV_TOKEN this IS production-safe (a long random secret,
-# revealed only to an already-authenticated admin). Empty => disabled.
+# non-browser clients (mobile app, waitlist admin, CLI) call /bearer/api/* on
+# ADMIN_API_PORT with `Authorization: Bearer <token>`. Empty => disabled.
 ADMIN_TOKEN = os.environ.get('CONTROLLER_ADMIN_TOKEN', '').strip()
+ADMIN_API_PORT = admin_bearer.admin_api_port(os.environ)
 DIST_DIR = os.environ.get('CONTROLLER_DIST_DIR', '/controller-web')
 KUBECTL_TIMEOUT = int(os.environ.get('KUBECTL_TIMEOUT', '15'))
 # Max concurrent per-namespace kubectl reads in _collect(). Bounds the fan-out
@@ -2637,16 +2637,10 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
         return origin is None or urllib.parse.urlsplit(origin).netloc == self.headers.get('Host', '')
 
     def check_admin(self, allow_token=True):
-        """True if the request is from an allowed admin.
-
-        oauth2-proxy is the primary gate; this is defense-in-depth. Two bearer
-        tokens also grant access without proxy headers: the local-dev
-        CONTROLLER_DEV_TOKEN, and the production ADMIN_TOKEN used by the mobile
-        app. Both bypass the ADMIN_USERS allowlist — the token itself is the
-        grant. `allow_token=False` restricts to the proxy/oauth path only, for
-        endpoints that must be reachable *solely* by a signed-in browser admin
-        (e.g. revealing the admin token itself).
-        """
+        """True if the request is from an allowed admin (:8083 is token-only)."""
+        if admin_bearer.is_bearer_only(self.server):
+            return admin_bearer.check_bearer_only_admin(
+                self._bearer(), ADMIN_TOKEN, allow_token=allow_token)
         if allow_token:
             tok = self._bearer()
             if tok:
@@ -2718,10 +2712,10 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
     # ----- routing -----
 
     def _restricted_block(self, path, allowed_re):
-        """On the self-serve-only listener, 404 anything that isn't a health
-        check or an allowed self-serve route. Returns True if it handled (and
-        blocked) the request. Keeps the admin/header-trusting routes — which the
-        same Handler implements — unreachable from workspace pods."""
+        """Gate :8081 (self-serve) and :8083 (bearer-only /api/*)."""
+        if admin_bearer.bearer_only_blocked(self.server, path):
+            self.send_json({'error': 'not found'}, 404)
+            return True
         if not getattr(self.server, 'restricted', False):
             return False
         if path in ('/health', '/livez', '/healthz') or allowed_re.match(path):
@@ -3166,7 +3160,7 @@ class Handler(ObservedHTTP, http.server.SimpleHTTPRequestHandler):
     def do_DELETE(self):
         from signup_errors import SignupError
         path = self._norm_path()
-        if getattr(self.server, 'restricted', False):
+        if getattr(self.server, 'restricted', False) or admin_bearer.bearer_only_blocked(self.server, path):
             self.send_json({'error': 'not found'}, 404)
             return
         if path.startswith('/api/allowlist/'):
@@ -3269,7 +3263,7 @@ def main():
             threading.Thread(target=signup_httpd.serve_forever, daemon=True).start()
     if os.environ.get('CONTROLLER_METRICS_ENABLED', '').lower() == 'true':
         port = int(os.environ.get('CONTROLLER_METRICS_PORT', '9091'))
-        if port in (PORT, SELF_SERVE_PORT):
+        if port in (PORT, SELF_SERVE_PORT, ADMIN_API_PORT):
             raise ValueError('metrics port must be separate from admin/self-serve ports')
         metrics_httpd = BacklogThreadingHTTPServer(('0.0.0.0', port), MetricsHandler)
         threading.Thread(target=metrics_httpd.serve_forever, daemon=True).start()
@@ -3299,6 +3293,9 @@ def main():
     else:
         legacy_log('controller', '[controller] self-serve disabled (SELF_SERVE_TOKEN unset)', file=sys.stderr)
 
+    admin_bearer.start_bearer_listener(
+        BacklogThreadingHTTPServer, Handler, admin_token=ADMIN_TOKEN,
+        port=ADMIN_API_PORT, reserved_ports=(PORT, SELF_SERVE_PORT), log_fn=legacy_log)
     httpd = BacklogThreadingHTTPServer(('0.0.0.0', PORT), Handler)
     legacy_log('controller', f'[controller] listening on 0.0.0.0:{PORT}', file=sys.stderr)
     try:

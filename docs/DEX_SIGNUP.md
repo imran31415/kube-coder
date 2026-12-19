@@ -493,12 +493,31 @@ safe errors rather than automatically replaying a timed-out mutation.
 
 `make delete-user` keeps its existing destructive confirmation. After cluster
 teardown, it invokes `scripts/cleanup-dex-identity.py`. Set `KC_CONTROLLER_URL`
-and `KC_CONTROLLER_ADMIN_TOKEN` for immediate controller-mediated cleanup.
-Without them, the worker observes namespace absence twice, at least a minute
-apart, before removing a completed managed workspace's Dex client. Kubernetes
-errors never count as absence. Failed/incomplete provisions require admin
-investigation; they are not automatically deleted. Client deletion alone does
-not revoke an already-issued proxy cookie; teardown removes the proxy too.
+(e.g. `https://<controller-host>/bearer`) and `KC_CONTROLLER_ADMIN_TOKEN` for
+immediate controller-mediated cleanup. Without them, the worker observes
+namespace absence twice, at least a minute apart, before removing a completed
+managed workspace's Dex client. Kubernetes errors never count as absence.
+Failed/incomplete provisions require admin investigation; they are not
+automatically deleted. Client deletion alone does not revoke an already-issued
+proxy cookie; teardown removes the proxy too.
+
+### Non-browser admin API (`/bearer/api/*`, #1024)
+
+When `controller.adminToken.enabled: true`, the controller starts a dedicated
+bearer-only listener (default port `8083`) and exposes `/bearer/api/*` on
+`controller.host` (rewritten to `/api/*` via `ingress-admin-api.yaml`). Browser
+traffic on `/` and `/api/*` remains behind `oauth2-proxy` -> port `8080`.
+
+- **Security boundary:** port `8083` ignores all proxy identity headers
+  (`X-Forwarded-*`, `X-Auth-Request-*`, `Remote-User`), rejects
+  `CONTROLLER_DEV_TOKEN`, refuses browser-only routes such as
+  `/api/admin/token`, and serves only `/api/*` + health probes. Port `8080`
+  remains locked by `NetworkPolicy` to `workspace-controller-oauth2` only.
+- **Clients:** copy the bearer host (`https://<controller-host>/bearer`) and
+  token from the console's **Mobile access** card for the mobile app,
+  `scripts/cleanup-dex-identity.py`, or external waitlist automation
+  (`GET /bearer/api/allowlist/lookup?login=<login>` and
+  `POST /bearer/api/allowlist`).
 
 To migrate an existing standard-host workspace, verify its owner with the
 administrator and first move any shared-namespace workspace to its own

@@ -48,6 +48,10 @@ controller:
   # setting `value`) and restarting the controller.
   adminToken:
     enabled: false
+    # Dedicated bearer-only listener port (#1024). Reached via /bearer/api/*
+    # (ingress-admin-api.yaml); never trusts proxy headers and never exposes
+    # /api/admin/token. Port 8080 stays locked to oauth2-proxy only.
+    port: 8083
     # Pin a specific token instead of auto-generating (e.g. from a secrets
     # overlay). Empty => generate + preserve across upgrades.
     value: ""
