@@ -2450,3 +2450,131 @@
   line-height: 18px;
   text-align: center;
 }
+
+/* ── Phone settings sheet: smart run defaults ───────────────────────────────
+   One-tap model chips, recent-first project rows and a folded Advanced line
+   (mockups.html §3). Phone only — the desktop dropdown keeps .hv-cfg-body. */
+.hv-run-chips { display: flex; gap: var(--size-2); }
+.hv-run-chip {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 var(--size-2);
+  font: inherit;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hv-run-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hv-run-chip.is-on {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.hv-run-chip:disabled { opacity: 0.55; cursor: not-allowed; }
+.hv-run-more {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 2px;
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--accent-strong);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.hv-run-more:disabled { opacity: 0.55; cursor: not-allowed; }
+.hv-run-more-count,
+.hv-run-row-hint {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
+  color: var(--text-subtle);
+}
+.hv-run-label { display: flex; justify-content: space-between; align-items: baseline; }
+.hv-run-label-note { letter-spacing: 0; text-transform: none; font-weight: var(--weight-normal); }
+
+.hv-run-rows {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+.hv-run-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 var(--size-3);
+  font: inherit;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.hv-run-row:last-child { border-bottom: 0; }
+.hv-run-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hv-run-row.is-on { color: var(--accent-strong); font-weight: var(--weight-bold); }
+.hv-run-row.is-on .hv-run-row-hint { color: var(--accent-strong); }
+.hv-run-row-more { color: var(--text-subtle); }
+.hv-run-search { padding: var(--size-2); }
+
+/* Advanced: the rarely-changed settings, one dashed line showing their values. */
+.hv-adv { border: 1px dashed var(--border-2); border-radius: var(--radius-xl); }
+.hv-adv.is-open { border-style: solid; }
+.hv-adv-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--size-3);
+  font: inherit;
+  font-size: var(--text-md);
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.hv-adv-title { font-weight: var(--weight-semibold); color: var(--text); }
+.hv-adv-summary {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hv-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-3);
+  padding: var(--size-2) var(--size-3) var(--size-3);
+  border-top: 1px solid var(--border);
+}
+/* The sidebar pickers carry the drawer's side padding; the sheet has its own. */
+.hv-adv-body .hv-agent-picker { padding: 0; }
+.hv-adv-lock { margin: 0; font-size: var(--text-sm); color: var(--text-subtle); line-height: 1.45; }
