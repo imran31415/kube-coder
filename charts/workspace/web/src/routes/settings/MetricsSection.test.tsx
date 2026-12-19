@@ -195,4 +195,83 @@ describe('MetricsSection — Product usage card (#363)', () => {
     expect(screen.getByText('No skill invocations yet.')).toBeInTheDocument();
     expect(screen.getByText('No memory recalls yet.')).toBeInTheDocument();
   });
+
+  it('uses tokens.all (chats + builds), shows estimated spend, and renders honest coverage (#573)', () => {
+    metrics.value = sys({
+      product: {
+        ...PRODUCT,
+        tokens: {
+          ...PRODUCT.tokens,
+          schema: 2,
+          threads: {
+            input: 100000, cache_read: 0, cache_write: 0, output: 20000,
+            legacy_input_combined: 0, priceable_total: 120000, total: 120000,
+            records: 2, by_model: {}, sessions: 2,
+          },
+          builds: {
+            input: 200000, cache_read: 1000000, cache_write: 0, output: 50000,
+            legacy_input_combined: 0, priceable_total: 1250000, total: 1250000,
+            records: 5, by_model: {}, tasks: 1,
+          },
+          all: {
+            input: 300000, cache_read: 1000000, cache_write: 0, output: 70000,
+            legacy_input_combined: 0, priceable_total: 1370000, total: 1370000,
+            records: 7, by_model: {}, sessions: 2, tasks: 1,
+          },
+          coverage: {
+            measured_assistants: ['claude'],
+            thread_measured_assistants: ['antigravity', 'claude'],
+            threads: { measured: 2, not_instrumented: 1, no_session_id: 0 },
+            builds: { measured: 1, not_instrumented: 2, no_session_id: 1 },
+          },
+          cost: {
+            is_estimate: true,
+            currency: 'USD',
+            prices_as_of: '2026-12-19',
+            source: 'values',
+            estimated_usd: 3.35,
+            estimated_microdollars: 3350000,
+            by_class_usd: { input: 1.3, cache_read: 0.5, cache_write: 0, output: 1.55 },
+            priced_tokens: 1369500,
+            unpriced_tokens: 500,
+            legacy_unpriced_tokens: 0,
+            unpriced_models: ['mystery-llm'],
+            threads: {
+              is_estimate: true, currency: 'USD', estimated_usd: 0.6, estimated_microdollars: 600000,
+              by_class_usd: { input: 0.3, cache_read: 0, cache_write: 0, output: 0.3 },
+              by_model: {}, priced_tokens: 120000, unpriced_tokens: 0,
+              legacy_unpriced_tokens: 0, unpriced_models: [], prices_as_of: '2026-12-19', source: 'values',
+            },
+            builds: {
+              is_estimate: true, currency: 'USD', estimated_usd: 2.75, estimated_microdollars: 2750000,
+              by_class_usd: { input: 1.0, cache_read: 0.5, cache_write: 0, output: 1.25 },
+              by_model: {}, priced_tokens: 1249500, unpriced_tokens: 500,
+              legacy_unpriced_tokens: 0, unpriced_models: ['mystery-llm'], prices_as_of: '2026-12-19', source: 'values',
+            },
+            all: {
+              is_estimate: true, currency: 'USD', estimated_usd: 3.35, estimated_microdollars: 3350000,
+              by_class_usd: { input: 1.3, cache_read: 0.5, cache_write: 0, output: 1.55 },
+              by_model: {}, priced_tokens: 1369500, unpriced_tokens: 500,
+              legacy_unpriced_tokens: 0, unpriced_models: ['mystery-llm'], prices_as_of: '2026-12-19', source: 'values',
+            },
+          },
+        },
+      },
+    }) as never;
+    render(<MetricsSection />);
+    // Shows combined total (1,370,000), not thread-only tokens.total (1,284,500).
+    expect(screen.getByText('1,370,000')).toBeInTheDocument();
+    expect(screen.queryByText('1,284,500')).not.toBeInTheDocument();
+    expect(screen.getByText(/120,000 chats · 1,250,000 builds/)).toBeInTheDocument();
+    // Shows estimated spend clearly labelled as an estimate.
+    expect(screen.getByText('$3.35')).toBeInTheDocument();
+    expect(screen.getByText('est. spend')).toBeInTheDocument();
+    // Coverage & estimate caption states prices_as_of, measured assistants,
+    // uninstrumented count (1 + 2 = 3), missing session id (1), and unpriced tokens.
+    expect(screen.getByText(/prices as of 2026-12-19/)).toBeInTheDocument();
+    expect(screen.getByText(/Claude measured \(Antigravity chats only\)/)).toBeInTheDocument();
+    expect(screen.getByText(/3 uninstrumented/)).toBeInTheDocument();
+    expect(screen.getByText(/1 missing session id/)).toBeInTheDocument();
+    expect(screen.getByText(/500 tokens unpriced \(mystery-llm\)/)).toBeInTheDocument();
+  });
 });

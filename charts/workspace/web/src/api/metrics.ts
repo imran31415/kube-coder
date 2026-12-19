@@ -84,8 +84,54 @@ export interface TokenClassCounts {
  *  uninstrumented assistant is not the same claim as a measured 0. */
 export interface TokenCoverage {
   measured_assistants: string[];
+  thread_measured_assistants?: string[];
   threads: { measured: number; not_instrumented: number; no_session_id: number };
   builds: { measured: number; not_instrumented: number; no_session_id: number };
+}
+
+export interface TokenCostModelEntry {
+  estimated_usd: number | null;
+  estimated_microdollars: number | null;
+  by_class_usd?: { input: number; cache_read: number; cache_write: number; output: number };
+  matched_rule: string | null;
+  priced: boolean;
+  tokens: number;
+}
+
+/** Estimated USD cost for one token ledger (#573, Phase 2). Always an
+ *  estimate — under BYOK the authoritative bill is on the provider account. */
+export interface TokenCostBlock {
+  is_estimate: true;
+  currency: 'USD';
+  estimated_usd: number;
+  estimated_microdollars: number;
+  by_class_usd: { input: number; cache_read: number; cache_write: number; output: number };
+  by_model: Record<string, TokenCostModelEntry>;
+  priced_tokens: number;
+  unpriced_tokens: number;
+  legacy_unpriced_tokens: number;
+  unpriced_models: string[];
+  prices_as_of: string;
+  source: 'values' | 'default';
+  warnings?: string[];
+}
+
+export interface TokenCostMetrics {
+  is_estimate: true;
+  currency: 'USD';
+  prices_as_of: string;
+  source: 'values' | 'default';
+  estimated_usd: number;
+  estimated_microdollars: number;
+  by_class_usd: { input: number; cache_read: number; cache_write: number; output: number };
+  priced_tokens: number;
+  unpriced_tokens: number;
+  legacy_unpriced_tokens: number;
+  unpriced_models: string[];
+  threads: TokenCostBlock;
+  builds: TokenCostBlock;
+  all: TokenCostBlock;
+  warnings?: string[];
 }
 
 export interface TokenMetrics {
@@ -103,6 +149,8 @@ export interface TokenMetrics {
   /** Threads + Builds: the first figure that includes autonomous Build spend. */
   all?: TokenClassCounts;
   coverage?: TokenCoverage;
+  /** #573 Phase 2 — additive estimated cost; absent on an older pod. */
+  cost?: TokenCostMetrics;
 }
 
 export interface SkillMetrics {

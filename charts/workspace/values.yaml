@@ -360,6 +360,87 @@ metrics:
   prometheusPodLabels:
     app.kubernetes.io/name: prometheus
 
+# Model → price table for Agent Spend (#573, Phase 2). Rates are USD per
+# 1,000,000 tokens for each of the four billing classes (input, cache_read,
+# cache_write, output) and are used to compute ESTIMATED spend inside the
+# workspace pod (server.py / token_pricing.py). Under BYOK the authoritative
+# bill lives on the user's provider account; operators can override or add
+# models here without waiting for a release.
+#
+# Matching is case-insensitive: exact match first, then longest boundary prefix
+# (e.g. `claude-sonnet-4-5-20250929` matches `claude-sonnet-4-5`). Set a model
+# to `null` to remove a built-in default, or set `replace: true` to ignore
+# built-in defaults completely.
+pricing:
+  # Visible freshness date surfaced wherever estimated cost is shown.
+  asOf: "2026-12-19"
+  models:
+    claude-opus-4-6:
+      input: 5.00
+      cache_read: 0.50
+      cache_write: 6.25
+      output: 25.00
+    claude-opus-4-5:
+      input: 5.00
+      cache_read: 0.50
+      cache_write: 6.25
+      output: 25.00
+    claude-opus-4-1:
+      input: 15.00
+      cache_read: 1.50
+      cache_write: 18.75
+      output: 75.00
+    claude-opus-4:
+      input: 15.00
+      cache_read: 1.50
+      cache_write: 18.75
+      output: 75.00
+    claude-sonnet-4-6:
+      input: 3.00
+      cache_read: 0.30
+      cache_write: 3.75
+      output: 15.00
+    claude-sonnet-4-5:
+      input: 3.00
+      cache_read: 0.30
+      cache_write: 3.75
+      output: 15.00
+    claude-sonnet-4:
+      input: 3.00
+      cache_read: 0.30
+      cache_write: 3.75
+      output: 15.00
+    claude-haiku-4-5:
+      input: 1.00
+      cache_read: 0.10
+      cache_write: 1.25
+      output: 5.00
+    claude-3-7-sonnet:
+      input: 3.00
+      cache_read: 0.30
+      cache_write: 3.75
+      output: 15.00
+    claude-3-5-sonnet:
+      input: 3.00
+      cache_read: 0.30
+      cache_write: 3.75
+      output: 15.00
+    claude-3-5-haiku:
+      input: 0.80
+      cache_read: 0.08
+      cache_write: 1.00
+      output: 4.00
+    gemini-2.5-pro:
+      input: 1.25
+      cache_read: 0.3125
+      cache_write: 0
+      output: 10.00
+    gemini-2.5-flash:
+      input: 0.30
+      cache_read: 0.075
+      cache_write: 0
+      output: 2.50
+
 # Self-serve version updates: lets a user update their OWN workspace to the
 # latest release from the dashboard's Settings → Updates section. The workspace
 # has no kube access, so the action is brokered to the workspace-controller's
