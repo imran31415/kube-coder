@@ -7,6 +7,7 @@ import { Input } from '../../components/primitives/Input';
 import { Pill } from '../../components/primitives/Pill';
 import { Icon } from '../../components/Icon';
 import { EmptyState } from '../../components/primitives/EmptyState';
+import { CardListSkeleton } from '../../components/primitives/Skeleton';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Modal } from '../../components/Modal';
@@ -108,7 +109,12 @@ function AppsList() {
       )}
       {error.value && <div class="apps-error" role="alert">{error.value}</div>}
 
-      {loaded.value && rows.length === 0 ? (
+      {!loaded.value && rows.length === 0 && !error.value ? (
+        <section class="apps-section" aria-labelledby="apps-web-title">
+          <h2 class="apps-section-title" id="apps-web-title">Web apps</h2>
+          <CardListSkeleton count={3} label="Finding running apps…" />
+        </section>
+      ) : loaded.value && rows.length === 0 ? (
         <EmptyState
           icon={<Icon name="link" size={24} />}
           title="No apps detected"

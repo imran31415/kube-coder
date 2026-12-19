@@ -5,6 +5,7 @@ import {
   missionCards,
   missionPulse,
   missionError,
+  missionLastFetch,
   missionFilter,
   missionKindFilter,
   stopMissionPolling,
@@ -183,9 +184,20 @@ describe('MissionRoute', () => {
     expect(screen.getByText('Debug DinD TLS')).toBeInTheDocument();
   });
 
+  it('shows MissionBoardSkeleton on first load before the initial fetch settles', () => {
+    missionCards.value = [];
+    missionPulse.value = null;
+    missionLastFetch.value = null;
+    globalThis.fetch = vi.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+    const { container } = render(<MissionRoute />);
+    expect(container.querySelector('.kc-skel-mission')).not.toBeNull();
+    expect(screen.queryByText('No agents on the board')).toBeNull();
+  });
+
   it('renders the empty state when there are no cards at all', () => {
     missionCards.value = [];
     missionPulse.value = null;
+    missionLastFetch.value = Date.now();
     globalThis.fetch = vi.fn(async () => ({
       ok: true, status: 200,
       headers: { get: () => 'application/json' },

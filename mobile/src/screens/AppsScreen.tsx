@@ -18,7 +18,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getWorkspaceMode, listApps } from '../api/client';
-import { Card, EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
+import { Card, EmptyState, ErrorBanner, ScreenHeader } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import type { AppsNav } from '../navigation';
 import type { AppEntry } from '../api/types';
 import { colors, font, radius, space } from '../theme';
@@ -234,7 +235,7 @@ export default function AppsScreen() {
       {error && apps !== null && apps.length > 0 ? <ErrorBanner message={error} /> : null}
 
       {apps === null ? (
-        <Loading label="Finding running apps…" />
+        <CardListSkeleton count={3} variant="compact" label="Finding running apps" />
       ) : apps.length === 0 && !t3Enabled ? (
         error ? (
           <EmptyState

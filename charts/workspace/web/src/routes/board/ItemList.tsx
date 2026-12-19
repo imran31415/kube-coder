@@ -10,6 +10,7 @@ import {
   selectItem,
 } from '../../store/boards';
 import { truncationLabel, type BoardItem } from '../../api/boards';
+import { CardListSkeleton } from '../../components/primitives/Skeleton';
 import { QueueShape } from './QueueShape';
 
 /** Middle column: the items on the selected board. */
@@ -65,6 +66,10 @@ export function ItemList() {
       {/* The shape of what you are looking at, before the list itself. Renders
           nothing when there is nothing to shape. */}
       {!error && <QueueShape />}
+
+      {!error && loading && items.length === 0 && (
+        <CardListSkeleton count={5} compact label="Loading items…" />
+      )}
 
       {!error && !loading && items.length === 0 && (
         <p class="board-items-empty">

@@ -7,7 +7,8 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { listMemory } from '../api/client';
-import { EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
+import { EmptyState, ErrorBanner, ScreenHeader } from '../components/ui';
+import { CardListSkeleton } from '../components/Skeleton';
 import type { MemoryRecord } from '../api/types';
 import { reviewReason } from '../util/memoryReview';
 import { colors, font, radius, space } from '../theme';
@@ -81,7 +82,7 @@ export default function MemoryScreen() {
       {error && items !== null && items.length > 0 ? <ErrorBanner message={error} /> : null}
 
       {filtered === null ? (
-        <Loading label="Loading memory…" />
+        <CardListSkeleton count={4} variant="compact" label="Loading memory" />
       ) : items && items.length === 0 ? (
         error ? (
           <EmptyState icon="cloud-offline-outline" title="Couldn't load memory" subtitle={error} />

@@ -37,6 +37,7 @@ import { Input } from '../../components/primitives/Input';
 import { Pill } from '../../components/primitives/Pill';
 import { Icon } from '../../components/Icon';
 import { EmptyState } from '../../components/primitives/EmptyState';
+import { CardListSkeleton } from '../../components/primitives/Skeleton';
 import { Drawer } from '../../components/Drawer';
 import { BottomSheet } from '../../components/BottomSheet';
 import { MutatorOnly } from '../../components/MutatorOnly';
@@ -696,7 +697,7 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
       {tab === 'history' && (
         <div class="md-tab-body">
           {history == null ? (
-            <p class="muted">Loading…</p>
+            <CardListSkeleton count={3} compact label="Loading version history…" />
           ) : history.length === 0 ? (
             <p class="muted">No previous versions.</p>
           ) : (
@@ -717,7 +718,7 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
       {tab === 'relations' && (
         <div class="md-tab-body">
           {relations == null ? (
-            <p class="muted">Loading…</p>
+            <CardListSkeleton count={3} compact label="Loading relations…" />
           ) : relations.length === 0 ? (
             <p class="muted">No relations recorded for this entry yet.</p>
           ) : (
@@ -775,7 +776,7 @@ function MemoryDetail({ onEdit }: { onEdit: (m: MemoryRecord) => void }) {
       {tab === 'usedBy' && (
         <div class="md-tab-body">
           {usedBy == null ? (
-            <p class="muted">Loading…</p>
+            <CardListSkeleton count={3} compact label="Loading references…" />
           ) : usedBy === 'error' ? (
             <p class="md-usedby-error" role="alert">
               Couldn't load who used it.{' '}

@@ -4,10 +4,12 @@ import { BoardRunCards } from './BoardRunCard';
 import { Icon } from '../../components/Icon';
 import { Button } from '../../components/primitives/Button';
 import { EmptyState } from '../../components/primitives/EmptyState';
+import { ChatSkeleton } from '../../components/primitives/Skeleton';
 import {
   events,
   activeThreadId,
   activeStatus,
+  threadLoading,
   sending,
   stopping,
   chatError,
@@ -610,7 +612,8 @@ function SlashMenu({
 export function Chat({
   hideEmptyState = false,
   welcome,
-}: { hideEmptyState?: boolean; welcome?: ComponentChildren } = {}) {
+  loading = false,
+}: { hideEmptyState?: boolean; welcome?: ComponentChildren; loading?: boolean } = {}) {
   const [draft, setDraft] = useState('');
   const composerId = useId();
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -1291,8 +1294,10 @@ export function Chat({
       )}
 
       <div class="hv-transcript" ref={scrollRef} onScroll={onTranscriptScroll} onClick={onTranscriptClick}>
-        {empty && boardCards}
-        {empty && hideEmptyState ? (
+        {empty && !loading && !(active && threadLoading.value) && boardCards}
+        {loading || (active && threadLoading.value && turns.length === 0) ? (
+          <ChatSkeleton />
+        ) : empty && hideEmptyState ? (
           // Embedding surface (CTO page) supplies its own hero — host it in the
           // centring slot so it sits mid-column, right above the composer. With
           // no hero passed the slot stays blank (the two heroes never stack).

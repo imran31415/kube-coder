@@ -83,6 +83,7 @@ import {
   stopSpeaking,
 } from '../util/voice';
 import { EmptyState, ErrorBanner, ScreenHeader } from '../components/ui';
+import { ChatSkeleton, ThreadListSkeleton } from '../components/Skeleton';
 import { confirmAction } from '../util/confirm';
 import { relativeTime } from '../util/format';
 import { sheetMaxHeight } from '../util/sheetSizing';
@@ -170,11 +171,11 @@ export default function HypervisorScreen() {
   const keyboardVisible = useKeyboardVisible();
   const [config, setConfig] = useState<HypervisorConfig | null>(null);
   const [threads, setThreads] = useState<HypervisorThread[]>([]);
-  // "Recently deleted" — soft-deleted threads (issue #260). Loaded lazily the
-  // first time the trash section is opened in the chats sheet.
+  const [threadsLoaded, setThreadsLoaded] = useState(false);
   const [deletedThreads, setDeletedThreads] = useState<HypervisorThread[]>([]);
   const [trashOpen, setTrashOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [threadLoading, setThreadLoading] = useState(false);
   const [events, setEvents] = useState<HvEvent[]>([]);
   const [status, setStatus] = useState<string>('');
   const [draft, setDraft] = useState('');
@@ -357,6 +358,8 @@ export default function HypervisorScreen() {
       setThreads(await listThreads());
     } catch {
       /* keep last-good */
+    } finally {
+      setThreadsLoaded(true);
     }
   }, []);
 
@@ -429,18 +432,22 @@ export default function HypervisorScreen() {
    *  when the transcript or the status actually changed. */
   const pullTranscript = useCallback(async (id: string, alive: () => boolean = () => true) => {
     const before = held.current;
-    const { detail, next } = await syncTranscript(before, (since) => getThreadDetail(id, since));
-    // A late answer for a thread the user left, or one that lost a race with
-    // an optimistic turn: the next poll reconciles.
-    if (!alive() || detail.thread.id !== id || held.current !== before) return;
-    if (next) setTranscript(next);
-    if (detail.thread.status !== statusNow.current) setStatus(detail.thread.status);
-    // An older server omits the field entirely: keep the list's value then.
-    const g = detail.thread.context_gauge ?? null;
-    const k = `${id}|${gaugeKey(g)}`;
-    if (detail.thread.context_gauge !== undefined && k !== gaugeSeen.current) {
-      gaugeSeen.current = k;
-      setLiveGauge({ id, gauge: g });
+    try {
+      const { detail, next } = await syncTranscript(before, (since) => getThreadDetail(id, since));
+      // A late answer for a thread the user left, or one that lost a race with
+      // an optimistic turn: the next poll reconciles.
+      if (!alive() || detail.thread.id !== id || held.current !== before) return;
+      if (next) setTranscript(next);
+      if (detail.thread.status !== statusNow.current) setStatus(detail.thread.status);
+      // An older server omits the field entirely: keep the list's value then.
+      const g = detail.thread.context_gauge ?? null;
+      const k = `${id}|${gaugeKey(g)}`;
+      if (detail.thread.context_gauge !== undefined && k !== gaugeSeen.current) {
+        gaugeSeen.current = k;
+        setLiveGauge({ id, gauge: g });
+      }
+    } finally {
+      if (alive()) setThreadLoading(false);
     }
   }, []);
 
@@ -522,20 +529,15 @@ export default function HypervisorScreen() {
   }, [route.params]);
 
   function openThread(id: string) {
-    setActiveId(id);
+    setActiveId(id); setThreadLoading(true);
     setTranscript({ events: [], source: null });
-    setStatus('');
-    setError(null);
-    setChatsOpen(false);
+    setStatus(''); setError(null); setChatsOpen(false);
   }
 
   function newChat() {
-    setActiveId(null);
+    setActiveId(null); setThreadLoading(false);
     setTranscript({ events: [], source: null });
-    setStatus('');
-    setError(null);
-    setDraft('');
-    setChatsOpen(false);
+    setStatus(''); setError(null); setDraft(''); setChatsOpen(false);
   }
 
   async function removeThread(id: string) {
@@ -885,6 +887,7 @@ export default function HypervisorScreen() {
       <ChatsSheet
         visible={chatsOpen}
         threads={threads}
+        loading={!threadsLoaded && threads.length === 0}
         activeId={activeId}
         onClose={() => setChatsOpen(false)}
         onOpen={openThread}
@@ -1095,12 +1098,11 @@ export default function HypervisorScreen() {
           onScroll={onTranscriptScroll}
           scrollEventThrottle={100}
         >
-          {empty ? (
+          {((activeId && threadLoading && turns.length === 0) ||
+            (!config && !threadsLoaded && !error && !activeId && turns.length === 0)) ? (
+            <ChatSkeleton />
+          ) : empty ? (
             <View style={styles.welcome}>
-              {/* The AI CTO's own opener, for a chat being composed in CTO mode
-                  (#683). It is the last thing the deleted CTO screen had that
-                  Chat didn't; everything else about that screen was already
-                  this one. */}
               <EmptyState
                 icon={ctoComposing ? 'compass-outline' : 'hardware-chip-outline'}
                 title={ctoComposing ? 'AI CTO' : 'Kube-Coder'}
@@ -1460,31 +1462,14 @@ function ChatSettingsSheet({
  * long-press on a cramped chip row.
  */
 function ChatsSheet({
-  visible,
-  threads,
-  activeId,
-  onClose,
-  onOpen,
-  onDelete,
-  onRename,
-  onNew,
-  deletedThreads,
-  trashOpen,
-  onToggleTrash,
-  onRestore,
+  visible, threads, loading, activeId, onClose, onOpen, onDelete, onRename,
+  onNew, deletedThreads, trashOpen, onToggleTrash, onRestore,
 }: {
-  visible: boolean;
-  threads: HypervisorThread[];
-  activeId: string | null;
-  onClose: () => void;
-  onOpen: (id: string) => void;
-  onDelete: (t: HypervisorThread) => void;
-  onRename: (id: string, title: string) => void;
-  onNew: () => void;
-  deletedThreads: HypervisorThread[];
-  trashOpen: boolean;
-  onToggleTrash: () => void;
-  onRestore: (t: HypervisorThread) => void;
+  visible: boolean; threads: HypervisorThread[]; loading?: boolean;
+  activeId: string | null; onClose: () => void; onOpen: (id: string) => void;
+  onDelete: (t: HypervisorThread) => void; onRename: (id: string, title: string) => void;
+  onNew: () => void; deletedThreads: HypervisorThread[]; trashOpen: boolean;
+  onToggleTrash: () => void; onRestore: (t: HypervisorThread) => void;
 }) {
   const insets = useSafeAreaInsets();
   // Inline rename: the row being edited plus its draft text.
@@ -1544,6 +1529,7 @@ function ChatsSheet({
           </Pressable>
         </View>
         <ScrollView style={styles.sheetList} contentContainerStyle={styles.sheetListInner}>
+          {loading && threads.length === 0 && <ThreadListSkeleton count={5} />}
           {threads.map((t) => {
             const on = t.id === activeId;
             if (renamingId === t.id) {
