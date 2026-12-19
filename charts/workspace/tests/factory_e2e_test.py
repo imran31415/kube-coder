@@ -79,6 +79,7 @@ class StubGitHubIssues:
             'updated_at': '2026-12-01T00:00:00Z',
         }]
         self.comments = []
+        self.patches = []
 
     def handler_cls(self):
         vendor = self
@@ -99,7 +100,11 @@ class StubGitHubIssues:
                 if self.path.startswith('/repos/acme/calc/issues/17/comments'):
                     self._send(200, vendor.comments)
                 elif self.path.startswith('/repos/acme/calc/issues'):
-                    self._send(200, vendor.issues)
+                    if 'state=open' in self.path:
+                        items = [i for i in vendor.issues if i.get('state') == 'open']
+                    else:
+                        items = vendor.issues
+                    self._send(200, items)
                 else:
                     self._send(404, {'message': 'not found'})
 
@@ -110,6 +115,18 @@ class StubGitHubIssues:
                     entry = {'id': 100 + len(vendor.comments), 'body': body.get('body', '')}
                     vendor.comments.append(entry)
                     self._send(201, entry)
+                else:
+                    self._send(404, {'message': 'not found'})
+
+            def do_PATCH(self):
+                length = int(self.headers.get('Content-Length') or 0)
+                body = json.loads(self.rfile.read(length).decode('utf-8')) if length else {}
+                if self.path == '/repos/acme/calc/issues/17':
+                    vendor.patches.append(dict(body))
+                    vendor.issues[0]['state'] = body.get('state', vendor.issues[0]['state'])
+                    vendor.issues[0]['state_reason'] = body.get(
+                        'state_reason', vendor.issues[0]['state_reason'])
+                    self._send(200, vendor.issues[0])
                 else:
                     self._send(404, {'message': 'not found'})
 
@@ -336,10 +353,16 @@ class FactoryE2ETest(unittest.TestCase):
             self.assertEqual(st_ok, 200, approved)
             self.assertTrue(approved['result']['ok'])
             self.assertTrue(approved['result']['pr_merge']['merged'])
+            self.assertTrue(approved['result']['item_close']['closed'])
             self.assertEqual(len(self.vendor.comments), 1)
             self.assertIn('Fixed add()', self.vendor.comments[0]['body'])
+            self.assertEqual(len(self.vendor.patches), 1)
+            self.assertEqual(self.vendor.patches[0], {
+                'state': 'closed', 'state_reason': 'completed',
+            })
 
-            # 9. Replay with same approval_id does NOT merge or comment twice.
+            # 9. Replay with same approval_id does NOT merge, comment, or close twice,
+            # even though issue #17 is now closed and absent from `state=open`.
             with mock.patch.object(server, 'build_publisher', return_value=fake_pub):
                 st_rep, replayed = self._api(
                     'POST', '/api/boards/calc-factory/staged/5001/approve', {
@@ -352,6 +375,7 @@ class FactoryE2ETest(unittest.TestCase):
             self.assertTrue(replayed['replayed'])
             self.assertEqual(fake_pub.github.merge_pr.call_count, 1)
             self.assertEqual(len(self.vendor.comments), 1)
+            self.assertEqual(len(self.vendor.patches), 1)
 
             # 10. GET /metrics reports full Factory KPIs.
             st_met, metrics = self._api('GET', '/api/boards/calc-factory/metrics')
@@ -364,7 +388,7 @@ class FactoryE2ETest(unittest.TestCase):
             self.assertEqual(metrics['shipped'], 1)
             self.assertEqual(metrics['approval_rate'], 1.0)
 
-            # 11. Mark run finished, then re-run skips the processed issue.
+            # 11. Mark run finished, then re-run sees no open issues to re-work.
             RM._finish(run_id, 'done', '')
             st_re, rerun = self._api('POST', '/api/boards/calc-factory/runs', {
                 'mode': 'propose',
@@ -373,7 +397,7 @@ class FactoryE2ETest(unittest.TestCase):
             })
             self.assertEqual(st_re, 201)
             self.assertEqual(len(rerun['items']), 0)
-            self.assertEqual(rerun['skipped_already_processed'], 1)
+            self.assertEqual(self.vendor.issues[0]['state'], 'closed')
 
 
 class FactoryEarlyDecisionTest(FactoryE2ETest):

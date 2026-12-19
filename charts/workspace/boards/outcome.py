@@ -92,6 +92,11 @@ def result_line(row, record, *, key=''):
         if pr.get('merged'):
             num = pr.get('number')
             label = f'PR #{num}' if num is not None else 'PR'
+            item_close = (record.get('result') or {}).get('item_close') or {}
+            if item_close.get('closed'):
+                return _clip(f'{label} merged and {key} closed')
+            if item_close.get('skipped_reason') in ('no_set_status', 'unconfigured'):
+                return _clip(f'{label} merged for {key} (issue not closed)')
             return _clip(f'{label} merged for {key}')
         written = _written(record)
         if written and all(_is_reply(a) for a in written):

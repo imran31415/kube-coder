@@ -265,10 +265,10 @@ def new_run(run_id, board_id, *, mode=DEFAULT_MODE, select=None, concurrency=1,
             requested_concurrency=None, clamp_reason='', stop_on=None,
             origin='manual', workdir='', isolate=False, base_ref='',
             warnings=None, trigger=None, verify=False, max_check_retries=2,
-            deliver='branch', now=None):
+            deliver='branch', close_on_merge=None, now=None):
     now = time.time() if now is None else now
     origin = origin if origin in ORIGINS else 'manual'
-    return {
+    run = {
         'id': run_id,
         'board_id': board_id,
         'mode': mode if mode in MODES else DEFAULT_MODE,
@@ -310,6 +310,9 @@ def new_run(run_id, board_id, *, mode=DEFAULT_MODE, select=None, concurrency=1,
         'consecutive_failures': 0,
         'items': {},
     }
+    if isinstance(close_on_merge, bool):
+        run['close_on_merge'] = close_on_merge
+    return run
 
 
 def _trigger_ref(origin, trigger):
@@ -404,6 +407,8 @@ def summary(run):
         'verify': bool(run.get('verify')),
         'max_check_retries': int(run.get('max_check_retries', 2)),
         'deliver': run.get('deliver', 'branch'),
+        **({'close_on_merge': run['close_on_merge']}
+           if isinstance(run.get('close_on_merge'), bool) else {}),
         'warnings': list(run.get('warnings') or []),
         'worktree_clamp_reason': run.get('worktree_clamp_reason', ''),
         'worktree_skipped': run.get('worktree_skipped', 0),

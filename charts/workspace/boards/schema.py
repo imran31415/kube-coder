@@ -442,25 +442,23 @@ def _validate_idempotency(idem, errors, where):
 
 
 def _validate_review(review, actions, errors, where):
-    """Per-board review behaviour (#588 Phase 6).
+    """Per-board review behaviour (#588 Phase 6, #1083).
 
-    Today just the re-scoping round trip's opt-in: when an agent reports
-    `needs_rescoping`, optionally ask its question ON the source ticket, so the
-    requester answers where they already work rather than in a queue they
-    cannot see.
-
-    Default OFF, deliberately. A board whose requesters are colleagues wants
-    this; a board whose requesters are paying customers very likely does not,
-    and "the robot asked my customer a question" is not a setting anyone should
-    acquire by accident.
+    Supports:
+    - `ask_on_source` / `ask_action`: opt-in re-scoping round trip (default OFF).
+    - `close_on_merge`: automatically close the source item via `set_status`
+      after Approve & Merge PR merges its PR (default ON for PR merges).
+    - `close_params`: explicit `set_status` params for closing (required for
+      connectors whose done status is project-specific, such as Jira).
     """
     if not isinstance(review, dict):
         errors.append(f'{where} must be an object')
         return
+    allowed = ('ask_on_source', 'ask_action', 'close_on_merge', 'close_params')
     for field in review:
-        if field not in ('ask_on_source', 'ask_action'):
+        if field not in allowed:
             errors.append(f'{where}: unknown field {field!r} '
-                          f'(allowed: ask_action, ask_on_source)')
+                          f'(allowed: {", ".join(sorted(allowed))})')
 
     ask = review.get('ask_on_source', False)
     if not isinstance(ask, bool):
@@ -481,6 +479,33 @@ def _validate_review(review, actions, errors, where):
             errors.append(
                 f'{where}.ask_action {action!r} is not declared by this '
                 f'connector (declared: {", ".join(sorted(actions or {})) or "none"})')
+
+    close_on_merge = review.get('close_on_merge')
+    if close_on_merge is not None and not isinstance(close_on_merge, bool):
+        errors.append(f'{where}.close_on_merge must be a boolean')
+
+    close_params = review.get('close_params')
+    if close_params is not None:
+        if not isinstance(close_params, dict) or not close_params:
+            errors.append(f'{where}.close_params must be a non-empty object')
+        else:
+            set_status = (actions or {}).get('set_status')
+            if not isinstance(set_status, dict):
+                errors.append(
+                    f'{where}.close_params requires a declared set_status action '
+                    f'(declared: {", ".join(sorted(actions or {})) or "none"})')
+            declared = (set_status or {}).get('params') if isinstance(set_status, dict) else {}
+            declared = declared if isinstance(declared, dict) else {}
+            for k, v in close_params.items():
+                if not _is_str(k):
+                    errors.append(f'{where}.close_params keys must be non-empty strings')
+                    continue
+                if not isinstance(v, (str, int, bool)):
+                    errors.append(f'{where}.close_params.{k} must be a string, integer, or boolean')
+                elif declared and k not in declared:
+                    errors.append(
+                        f'{where}.close_params.{k!r} is not declared by set_status '
+                        f'(declared: {", ".join(sorted(declared))})')
 
 
 def _validate_limits(limits, errors, where):

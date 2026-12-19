@@ -201,4 +201,60 @@ describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
     expect(strip.textContent).toContain('75%');
     expect(strip.textContent).toContain('1st-pass checks');
   });
+
+  it('shows source-issue close status when connector has no set_status action (#1083)', () => {
+    boards.value = [mkBoard()];
+    selectedBoardId.value = 'gh-factory';
+    reviewBoardId.value = 'gh-factory';
+    const rec = mkPrRecord();
+    rec.open = false;
+    rec.state = 'approved';
+    rec.pending_actions = [];
+    rec.pr = { ...rec.pr!, merged: true, state: 'merged' };
+    rec.result = {
+      ok: true,
+      status: 'done',
+      pr_merge: { ok: true, merged: true, number: 42 },
+      item_close: {
+        attempted: false,
+        closed: false,
+        skipped_reason: 'no_set_status',
+        message: 'PR merged — source issue was not closed because this connector has no set_status action.',
+      },
+    };
+    reviewGroups.value = [{ disposition: 'completed', count: 1, open: 0, items: [rec] }];
+
+    render(<ReviewPanel />);
+    expect(screen.getByTestId('review-item-close').textContent).toContain(
+      'source issue was not closed',
+    );
+  });
+
+  it('shows source-issue closed indicator when merge closed the issue (#1083)', () => {
+    boards.value = [mkBoard()];
+    selectedBoardId.value = 'gh-factory';
+    reviewBoardId.value = 'gh-factory';
+    const rec = mkPrRecord();
+    rec.open = false;
+    rec.state = 'approved';
+    rec.pending_actions = [];
+    rec.pr = { ...rec.pr!, merged: true, state: 'merged' };
+    rec.result = {
+      ok: true,
+      status: 'done',
+      pr_merge: { ok: true, merged: true, number: 42 },
+      item_close: {
+        attempted: true,
+        closed: true,
+        action: 'set_status',
+        message: 'Source issue closed.',
+      },
+    };
+    reviewGroups.value = [{ disposition: 'completed', count: 1, open: 0, items: [rec] }];
+
+    render(<ReviewPanel />);
+    expect(screen.getByTestId('review-item-close').textContent).toContain(
+      'source issue closed',
+    );
+  });
 });
