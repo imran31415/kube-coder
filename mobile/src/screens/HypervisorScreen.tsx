@@ -8,7 +8,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
-  Keyboard,
   KeyboardAvoidingView,
   Modal,
   type NativeScrollEvent,
@@ -87,7 +86,7 @@ import { EmptyState, ErrorBanner, ScreenHeader } from '../components/ui';
 import { confirmAction } from '../util/confirm';
 import { relativeTime } from '../util/format';
 import { sheetMaxHeight } from '../util/sheetSizing';
-import { useKeyboardHeight, useKeyboardVisible } from '../util/useKeyboard';
+import { dismissKeyboardThen, SHEET_SCROLL_KEYBOARD, useKeyboardHeight, useKeyboardVisible } from '../util/useKeyboard';
 import { SearchPicker } from '../components/SearchPicker';
 import {
   chatSettingsLabel,
@@ -835,12 +834,7 @@ export default function HypervisorScreen() {
             {/* One options button instead of the inline pickers and speak
                 toggle — they all live in ChatSettingsSheet. */}
             <Pressable
-              onPress={() => {
-                // Close the composer's keyboard first: with it up, the sheet's
-                // first tap only dismissed it and lower rows sat under it.
-                Keyboard.dismiss();
-                setSettingsOpen(true);
-              }}
+              onPress={() => dismissKeyboardThen(() => setSettingsOpen(true))}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel={chatSettingsLabel(settingsHint)}
@@ -1415,14 +1409,7 @@ function ChatSettingsSheet({
             <Ionicons name="close" size={18} color={colors.textMuted} />
           </Pressable>
         </View>
-        {/* "handled": a tap on a picker row acts on the first tap even while a
-            keyboard is up. The default ("never") spent that tap dismissing the
-            keyboard, so Model / Project / Folder seemed not to respond. */}
-        <ScrollView
-          style={styles.sheetList}
-          contentContainerStyle={styles.settingsBody}
-          keyboardShouldPersistTaps="handled"
-        >
+        <ScrollView style={styles.sheetList} contentContainerStyle={styles.settingsBody} {...SHEET_SCROLL_KEYBOARD}>
           {children}
           {agentNotice ? (
             <Text style={styles.agentNeedsKey} accessibilityRole="alert">
