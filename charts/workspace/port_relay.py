@@ -167,11 +167,11 @@ class PortRelay:
                 self._live.add(client)
         if ok:
             return True
-        client.close()
         if not self._closed:
             event_every(LOG_EVERY_SECONDS, SERVICE, 'scan_relay_full',
                         logging.WARNING, listen_port=self.listen[1],
                         max_connections=self.max_connections)
+        client.close()
         return False
 
     def _serve(self, client):
