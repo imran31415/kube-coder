@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { canUseCustom, filterOptions, type PickerOption } from './pickerFilter';
+import {
+  canUseCustom,
+  filterOptions,
+  SEARCH_MIN_ROWS,
+  showsSearch,
+  type PickerOption,
+} from './pickerFilter';
 
 const PROJECTS: PickerOption[] = [
   { value: 'kube-coder', label: 'kube-coder' },
@@ -84,5 +90,21 @@ describe('canUseCustom', () => {
 
   it('ignores whitespace-only input', () => {
     expect(canUseCustom('   ', rows, true)).toBe(false);
+  });
+});
+
+describe('showsSearch', () => {
+  it('hides the box for a short list — tap, no keyboard', () => {
+    expect(showsSearch(3, false, false)).toBe(false);
+    expect(showsSearch(SEARCH_MIN_ROWS, false, false)).toBe(false);
+  });
+
+  it('shows it once the list is long enough to need it, counting the empty row', () => {
+    expect(showsSearch(SEARCH_MIN_ROWS + 1, false, false)).toBe(true);
+    expect(showsSearch(SEARCH_MIN_ROWS, true, false)).toBe(true);
+  });
+
+  it('always shows it when a typed value is itself an answer', () => {
+    expect(showsSearch(2, false, true)).toBe(true);
   });
 });

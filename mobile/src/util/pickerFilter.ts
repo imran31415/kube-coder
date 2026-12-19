@@ -59,3 +59,23 @@ export function canUseCustom(
   const q = query.trim();
   return allowCustom && q.length > 0 && !rows.some((r) => r.value === q);
 }
+
+/** A picker only shows its search box above this many rows. */
+export const SEARCH_MIN_ROWS = 8;
+
+/**
+ * Whether a picker's sheet shows the search box at all.
+ *
+ * Three models or five projects are quicker to tap than to search, and every
+ * search box is a way to summon the keyboard over the list. So the box only
+ * appears for a list long enough to need it — counting the clear-selection
+ * row — or when a typed value is itself an answer (`allowCustom`, the folder
+ * picker), since there is no other way to enter one.
+ */
+export function showsSearch(
+  optionCount: number,
+  hasEmptyRow: boolean,
+  allowCustom: boolean,
+): boolean {
+  return allowCustom || optionCount + (hasEmptyRow ? 1 : 0) > SEARCH_MIN_ROWS;
+}

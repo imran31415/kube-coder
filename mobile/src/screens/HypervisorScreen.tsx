@@ -8,6 +8,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   type NativeScrollEvent,
@@ -834,7 +835,12 @@ export default function HypervisorScreen() {
             {/* One options button instead of the inline pickers and speak
                 toggle — they all live in ChatSettingsSheet. */}
             <Pressable
-              onPress={() => setSettingsOpen(true)}
+              onPress={() => {
+                // Close the composer's keyboard first: with it up, the sheet's
+                // first tap only dismissed it and lower rows sat under it.
+                Keyboard.dismiss();
+                setSettingsOpen(true);
+              }}
               hitSlop={8}
               accessibilityRole="button"
               accessibilityLabel={chatSettingsLabel(settingsHint)}
@@ -1409,7 +1415,14 @@ function ChatSettingsSheet({
             <Ionicons name="close" size={18} color={colors.textMuted} />
           </Pressable>
         </View>
-        <ScrollView style={styles.sheetList} contentContainerStyle={styles.settingsBody}>
+        {/* "handled": a tap on a picker row acts on the first tap even while a
+            keyboard is up. The default ("never") spent that tap dismissing the
+            keyboard, so Model / Project / Folder seemed not to respond. */}
+        <ScrollView
+          style={styles.sheetList}
+          contentContainerStyle={styles.settingsBody}
+          keyboardShouldPersistTaps="handled"
+        >
           {children}
           {agentNotice ? (
             <Text style={styles.agentNeedsKey} accessibilityRole="alert">

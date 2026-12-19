@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { useEscape } from '../hooks/useEscape';
 import { useScrollLock } from '../hooks/useScrollLock';
 import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useVisualViewport } from '../hooks/useVisualViewport';
 import { Portal } from './Portal';
 import { Button } from './primitives/Button';
 import { Icon } from './Icon';
@@ -24,6 +25,26 @@ const SNAP_PCT: Record<Snap, number> = {
   peek: 50,
   full: 92,
 };
+const MAX_PCT = 92;
+
+/**
+ * The sheet's inline size. Sized from the visual viewport where the browser
+ * has one, so a soft keyboard cannot cover the sheet's content: `vh` is the
+ * full layout height on iOS whatever the keyboard does, and a sheet pinned to
+ * `bottom: 0` there sits partly behind it. `bottom` lifts the sheet onto the
+ * keyboard's top edge. Without a visual viewport it falls back to `vh`.
+ */
+export function sheetStyle(
+  snap: Snap,
+  vp: { height: number; bottom: number } | null,
+): Record<string, string> {
+  if (!vp || !(vp.height > 0)) return { height: `${SNAP_PCT[snap]}vh` };
+  return {
+    height: `${Math.round((vp.height * SNAP_PCT[snap]) / 100)}px`,
+    maxHeight: `${Math.round((vp.height * MAX_PCT) / 100)}px`,
+    bottom: `${Math.round(vp.bottom)}px`,
+  };
+}
 
 export function BottomSheet({ open, onClose, title, ariaLabel, initialSnap = 'peek', children }: BottomSheetProps) {
   const ref = useRef<HTMLElement | null>(null);
@@ -33,6 +54,7 @@ export function BottomSheet({ open, onClose, title, ariaLabel, initialSnap = 'pe
   const [snap, setSnap] = useState<Snap>(initialSnap);
   const dragStartY = useRef<number | null>(null);
   const dragStartSnap = useRef<Snap>(initialSnap);
+  const vp = useVisualViewport(open);
 
   useEffect(() => {
     if (open) setSnap(initialSnap);
@@ -69,7 +91,7 @@ export function BottomSheet({ open, onClose, title, ariaLabel, initialSnap = 'pe
         aria-label={title ?? ariaLabel}
         aria-hidden={!open}
         inert={!open}
-        style={{ height: `${SNAP_PCT[snap]}vh` }}
+        style={sheetStyle(snap, vp)}
       >
         {/* When there's no title, fold the drag handle and X into one row to
             save ~50px of vertical space on mobile (was: handle + bare-header).

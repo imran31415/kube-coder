@@ -30,6 +30,24 @@ import './SearchSelect.css';
  * keyboard behaviour differ per browser with no way to correct any of it. It
  * also cannot show a secondary hint per row, which is what makes the folder
  * picker readable ("(git)") and the project picker unambiguous.
+ *
+ * ## Inline mode, and touch screens
+ *
+ * `position: fixed` is only placed against the viewport while no ancestor has
+ * a `transform`. The phone Chat settings sheet slides up with one
+ * (`.sheet-open { transform: translateY(0) }`) and so does the phone Chats
+ * drawer (`translateX(0)`), and either makes itself the box a fixed child is
+ * placed in: the list landed the sheet's own top offset lower — 422px on a
+ * 390×844 phone, entirely below the screen (#904 regressed #819). Pass
+ * `inline` there: the list renders in normal flow under the trigger, so no
+ * coordinates are involved, and nothing that scrolls or resizes the page can
+ * strand it, so it does not close on either.
+ *
+ * On a touch screen (`(pointer: coarse)`) the filter is not focused on open —
+ * that raised the keyboard over a list of three models, and on Android the
+ * keyboard's resize closed the list — and it is only shown when the list is
+ * long enough to need it (more than {@link TOUCH_FILTER_MIN} rows), or when a
+ * typed value is a legitimate answer (`allowCustom`).
  */
 
 export interface SearchOption {
@@ -60,6 +78,27 @@ export interface SearchSelectProps {
    * will never appear in the options.
    */
   allowCustom?: boolean;
+  /**
+   * Render the list in normal flow under the trigger instead of as a fixed
+   * popover, and never auto-close it on a page scroll or resize. Use it inside
+   * any transformed container (the phone BottomSheet and Chats drawer).
+   */
+  inline?: boolean;
+}
+
+/** On a touch screen the filter box only appears above this many rows. */
+export const TOUCH_FILTER_MIN = 8;
+
+/**
+ * True on a touch-first device. Read per open rather than once at import, so a
+ * test (or a convertible changing mode) sees the current answer.
+ */
+export function isCoarsePointer(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  );
 }
 
 /** Case-insensitive substring over the label and the value. */
@@ -100,11 +139,14 @@ export function SearchSelect({
   class: klass,
   emptyLabel,
   allowCustom = false,
+  inline = false,
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [cursor, setCursor] = useState(0);
   const [rect, setRect] = useState<{ left: number; top: number; width: number } | null>(null);
+  // Sampled when the list opens (see isCoarsePointer).
+  const [coarse, setCoarse] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
@@ -131,6 +173,12 @@ export function SearchSelect({
     }
     return filtered;
   }, [options, query, emptyLabel]);
+
+  // Touch: a short list is quicker to tap than to search, and a filter box is
+  // one more thing that can summon the keyboard. A typed custom value is a real
+  // answer, so a picker that allows one keeps its box.
+  const totalRows = options.length + (emptyLabel !== undefined ? 1 : 0);
+  const showFilter = !coarse || allowCustom || totalRows > TOUCH_FILTER_MIN;
 
   const selected = options.find((o) => o.value === value);
   const buttonText =
@@ -162,15 +210,27 @@ export function SearchSelect({
   );
 
   // Opening focuses the filter box: the whole point is that you can start
-  // typing immediately rather than hunting the list.
+  // typing immediately rather than hunting the list. Not on a touch screen,
+  // where focusing it raises the keyboard over the list (and on Android the
+  // keyboard's resize used to close it) — tapping the box still does.
   useEffect(() => {
-    if (open) inputRef.current?.focus();
-  }, [open]);
+    if (open && !coarse) inputRef.current?.focus();
+  }, [open, coarse]);
+
+  // An inline list grows the container it sits in; bring it into view there.
+  // Only the nearest scroller moves (the sheet body), and an inline list does
+  // not close on scroll, so this cannot shut it.
+  useEffect(() => {
+    if (!open || !inline) return;
+    const pop = popRef.current;
+    if (pop && typeof pop.scrollIntoView === 'function') pop.scrollIntoView({ block: 'nearest' });
+  }, [open, inline]);
 
   // A fixed popover does not travel with its trigger, so anything that moves
-  // the trigger has to close it rather than leave it stranded.
+  // the trigger has to close it rather than leave it stranded. An inline list
+  // travels with it, so it has nothing to close for.
   useEffect(() => {
-    if (!open) return;
+    if (!open || inline) return;
     const onResize = () => close();
     // Capture phase, so this hears a scroll on *any* element — including the
     // option list itself. Scrolling the list to reach an entry below the fold
@@ -187,7 +247,7 @@ export function SearchSelect({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open, close]);
+  }, [open, inline, close]);
 
   // Close on an outside press. Pointerdown rather than click so a press that
   // starts outside and ends inside cannot leave it open.
@@ -245,7 +305,7 @@ export function SearchSelect({
   }
 
   return (
-    <div class={['ss', klass || ''].filter(Boolean).join(' ')} ref={rootRef}>
+    <div class={['ss', inline ? 'ss-inline' : '', klass || ''].filter(Boolean).join(' ')} ref={rootRef}>
       <button
         type="button"
         class="ss-trigger"
@@ -257,7 +317,8 @@ export function SearchSelect({
         ref={triggerRef}
         onClick={() => {
           if (open) return close();
-          place();
+          setCoarse(isCoarsePointer());
+          if (!inline) place();
           setOpen(true);
         }}
       >
@@ -270,29 +331,35 @@ export function SearchSelect({
           class="ss-pop"
           ref={popRef}
           style={
-            rect
+            rect && !inline
               ? { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px` }
               : undefined
           }
+          // The pickers sit inside <label>s; a click that lands on the list's
+          // own padding would otherwise be forwarded to the trigger and shut
+          // the list it came from.
+          onClick={inline ? (e) => e.preventDefault() : undefined}
         >
-          <input
-            ref={inputRef}
-            class="ss-input"
-            type="text"
-            value={query}
-            placeholder="Type to search…"
-            aria-label={`Search ${ariaLabel}`}
-            aria-controls={listId}
-            aria-autocomplete="list"
-            role="combobox"
-            aria-expanded={true}
-            onInput={(e) => {
-              followCursorRef.current = true; // bring the first match into view
-              setQuery((e.target as HTMLInputElement).value);
-              setCursor(0);
-            }}
-            onKeyDown={onKey}
-          />
+          {showFilter && (
+            <input
+              ref={inputRef}
+              class="ss-input"
+              type="text"
+              value={query}
+              placeholder="Type to search…"
+              aria-label={`Search ${ariaLabel}`}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              role="combobox"
+              aria-expanded={true}
+              onInput={(e) => {
+                followCursorRef.current = true; // bring the first match into view
+                setQuery((e.target as HTMLInputElement).value);
+                setCursor(0);
+              }}
+              onKeyDown={onKey}
+            />
+          )}
           <ul class="ss-list" id={listId} role="listbox" aria-label={ariaLabel} ref={listRef}>
             {rows.map((o, i) => (
               <li
