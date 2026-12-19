@@ -37,12 +37,19 @@ LOCAL_IMAGE="${LOCAL_IMAGE:-kube-coder:local}"
 LOCAL_KEEPER_IMAGE="${LOCAL_KEEPER_IMAGE:-kube-coder-keeper:local}"
 LOCAL_IMAGE_TARGET="${LOCAL_IMAGE_TARGET:-full}"
 
-# Pinned add-on manifests (matching scripts/local-apple.sh).
-# Kiri launches k3s with `--disable traefik` by default, so ingress-nginx installs
-# cleanly without colliding on port 80/443, and k3s ships kube-router
-# (NetworkPolicy enforced out of the box) + local-path StorageClass.
+# Pinned add-on manifests (same versions as scripts/local-apple.sh).
+# Kiri launches k3s with `--disable traefik`, and k3s ships kube-router
+# (NetworkPolicy enforced out of the box), local-path StorageClass, ServiceLB and
+# metrics-server.
+#
+# ingress-nginx uses the `cloud` manifest, NOT `kind` (#1049 smoke test): the
+# kind manifest gives the controller pod hostPorts 80/443 AND a LoadBalancer
+# Service, and k3s's ServiceLB answers that Service with svclb pods that take
+# hostPorts 80/443 first, so the controller never schedules ("didn't have free
+# ports"). The cloud manifest has no hostPorts; ServiceLB fronts it, and
+# `make local-forward` port-forwards the Service as on every other driver.
 INGRESS_NGINX_VERSION="controller-v1.15.1"
-INGRESS_NGINX_URL="https://raw.githubusercontent.com/kubernetes/ingress-nginx/${INGRESS_NGINX_VERSION}/deploy/static/provider/kind/deploy.yaml"
+INGRESS_NGINX_URL="https://raw.githubusercontent.com/kubernetes/ingress-nginx/${INGRESS_NGINX_VERSION}/deploy/static/provider/cloud/deploy.yaml"
 METRICS_SERVER_VERSION="v0.9.1"
 METRICS_SERVER_URL="https://github.com/kubernetes-sigs/metrics-server/releases/download/${METRICS_SERVER_VERSION}/components.yaml"
 
@@ -84,12 +91,19 @@ cmd_up() {
   echo "Installing ingress-nginx ($INGRESS_NGINX_VERSION)..."
   "${KUBECTL[@]}" apply -f "$INGRESS_NGINX_URL"
 
-  echo "Installing metrics-server ($METRICS_SERVER_VERSION) for 'kubectl top' (#728)..."
-  "${KUBECTL[@]}" apply -f "$METRICS_SERVER_URL"
-  if ! "${KUBECTL[@]}" -n kube-system get deployment metrics-server \
-      -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q -- '--kubelet-insecure-tls'; then
-    "${KUBECTL[@]}" -n kube-system patch deployment metrics-server --type=json \
-      -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+  # k3s bundles metrics-server (a k3s addon that already runs with
+  # --kubelet-insecure-tls). Applying the upstream manifest over it fights the
+  # addon controller, so only install it when the cluster has none.
+  if "${KUBECTL[@]}" -n kube-system get deployment metrics-server >/dev/null 2>&1; then
+    echo "metrics-server: using the one k3s ships ('kubectl top' works, #728)."
+  else
+    echo "Installing metrics-server ($METRICS_SERVER_VERSION) for 'kubectl top' (#728)..."
+    "${KUBECTL[@]}" apply -f "$METRICS_SERVER_URL"
+    if ! "${KUBECTL[@]}" -n kube-system get deployment metrics-server \
+        -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q -- '--kubelet-insecure-tls'; then
+      "${KUBECTL[@]}" -n kube-system patch deployment metrics-server --type=json \
+        -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+    fi
   fi
 
   echo "Waiting for ingress-nginx controller to be ready..."

@@ -13,13 +13,29 @@ The first `up` builds the workspace image from `devlaptop/Dockerfile`, which tak
 
 Needs Docker Engine 26+ or Docker Desktop 4.29+ (for volume `subpath` mounts). Give Docker at least 4 GB of memory.
 
-> **Alternative lightweight runtime — Kiri (`>= v0.3.1`, opt-in, `#1049`):**
-> [Kiri](https://github.com/libracoder/kiri) (Apache-2.0, macOS / Linux / Windows WSL 2) supports volume `subpath` starting in **v0.3.1**:
+> **Alternative lightweight runtime: Kiri (`>= v0.3.1`, opt-in, #1049).**
+> [Kiri](https://github.com/libracoder/kiri) (Apache-2.0, macOS / Linux / Windows WSL 2) supports volume `subpath` from **v0.3.1**. Point Compose (or `make try`) at its Docker context:
 > ```bash
-> docker --context kiri compose up -d --build --wait
+> DOCKER_CONTEXT=kiri make try          # or: docker --context kiri compose up -d --build --wait
+> DOCKER_CONTEXT=kiri make try-smoke    # end-to-end check
 > ```
-> For local Kubernetes without Docker Desktop or minikube, kube-coder also supports `make local LOCAL_DRIVER=kiri` (which runs `kiri k8s start` with built-in NetworkPolicy enforcement and persistent `local-path` PVCs).
-> **Security note:** Do **not** use `kiri share` to expose a kube-coder workspace — it routes through an external tunnel and bypasses kube-coder's own authentication boundary. Keep `KC_BIND_ADDR=127.0.0.1` (or deploy the Helm chart with OAuth2 + TLS for remote access).
+> For local Kubernetes without Docker Desktop or minikube, `make local LOCAL_DRIVER=kiri` runs the Helm chart on `kiri k8s start` (k3s). NetworkPolicy is enforced out of the box, and `local-path` PVCs survive `kiri k8s stop` / `start`.
+>
+> **Smoke-tested** 2026-12-19 on macOS 26.2 (Apple silicon), Kiri 0.3.3, with `KC_IMAGE_TARGET=core` / `LOCAL_IMAGE_TARGET=core`:
+> - `make try-smoke` passes: healthy in about 107 s, terminal websocket, Task API, bound to 127.0.0.1 only, state survives a restart.
+> - `make local LOCAL_DRIVER=kiri` deploys in about 2 min. Basic auth works through `make local-forward` (401 without credentials, 200 with).
+> - NetworkPolicy is enforced: the workspace is reachable from `ingress-nginx` and blocked from `default`.
+> - `/home/dev` survives `kiri k8s stop` / `start` (about 3 s each).
+> - Kiri used about 9.5 GB of disk for both tests together.
+>
+> Not yet tested: the `full` image target, a Linux host, Windows/WSL 2, and the VM's 60 s idle sleep during long agent builds.
+>
+> **Notes:**
+> - Installing Kiri adds a `kiri` Docker context but leaves your default context alone.
+> - The Kiri app listens on the Mac's ports **80 and 443** (for its `*.kiri.localhost` names).
+> - `kiri setup` adds a `PATH` line to your shell profiles; `kiri setup --uninstall` removes it.
+>
+> **Security note:** Do **not** use `kiri share` to expose a kube-coder workspace. It routes through an external tunnel and bypasses kube-coder's own authentication. Keep `KC_BIND_ADDR=127.0.0.1` (or deploy the Helm chart with OAuth2 + TLS for remote access).
 
 ## What you get
 

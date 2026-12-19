@@ -43,7 +43,8 @@ echo "kubectl \$*" >> "$TMP/log-$1"
 case "\$*" in
   "config current-context") echo "prod-ctx" ;;
   "config get-contexts -o name") printf "prod-ctx\nkiri\n" ;;
-  *"get deployment metrics-server"*) echo '["/metrics-server"]' ;;
+  *"get deployment metrics-server -o jsonpath"*) echo '["/metrics-server"]' ;;
+  *"get deployment metrics-server"*) if [ -n "\${KC_NO_MS:-}" ]; then exit 1; fi ;;
 esac
 EOF
   chmod +x "$dir/kiri" "$dir/docker" "$dir/kubectl"
@@ -56,8 +57,19 @@ PATH="$BIN:$PATH" bash "$SCRIPT" up >/dev/null
 LOG="$(cat "$TMP/log-up")"
 echo "$LOG" | grep -q '^kiri k8s start$' && ok "up runs kiri k8s start" || bad "up start" "$LOG"
 echo "$LOG" | grep -q '^kubectl config use-context prod-ctx$' && ok "up restores previous kubectl context" || bad "up restore ctx" "$LOG"
-echo "$LOG" | grep -q '^kubectl --context kiri apply -f .*ingress-nginx' && ok "up installs ingress-nginx on kiri context" || bad "up ingress" "$LOG"
-echo "$LOG" | grep -q '^kubectl --context kiri -n kube-system patch deployment metrics-server' && ok "up patches metrics-server kubelet-insecure-tls" || bad "up metrics patch" "$LOG"
+echo "$LOG" | grep -q '^kubectl --context kiri apply -f .*ingress-nginx/controller-v[0-9.]*/deploy/static/provider/cloud/deploy.yaml$' \
+  && ok "up installs ingress-nginx's cloud manifest (no hostPorts to fight k3s ServiceLB)" || bad "up ingress" "$LOG"
+! echo "$LOG" | grep -q 'provider/kind/' && ok "up never applies the kind ingress manifest (controller would stay Pending)" || bad "kind manifest" "$LOG"
+! echo "$LOG" | grep -qE 'metrics-server.*(apply|patch)|apply -f .*metrics-server' \
+  && ok "up keeps k3s's bundled metrics-server (no apply/patch over it)" || bad "up metrics bundled" "$LOG"
+
+# 1b. a cluster without metrics-server gets the pinned one, patched for kubelet TLS
+BIN="$(make_stubs upnoms)"
+KC_NO_MS=1 PATH="$BIN:$PATH" bash "$SCRIPT" up >/dev/null
+LOG="$(cat "$TMP/log-upnoms")"
+echo "$LOG" | grep -q '^kubectl --context kiri apply -f .*metrics-server/releases/download/v[0-9.]*/components.yaml$' \
+  && echo "$LOG" | grep -q '^kubectl --context kiri -n kube-system patch deployment metrics-server' \
+  && ok "up installs + patches metrics-server only when the cluster has none" || bad "up metrics install" "$LOG"
 
 # 2. build builds with --target when core and pipes docker save -> ctr images import
 BIN="$(make_stubs build)"
