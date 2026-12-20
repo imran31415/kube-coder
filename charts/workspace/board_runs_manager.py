@@ -25,10 +25,13 @@ _FROM_SERVER = ('BOARD_CODE_PREAMBLE', 'BOARD_RUN_PREAMBLE',
 BOARD_CODE_PREAMBLE = BOARD_RUN_PREAMBLE = None
 BoardReviewManager = BoardsManager = EventBroker = None
 FeedManager = WorktreeManager = boards = None
+_server = None
 
 
 def bind(module):
     """Copy the `_FROM_SERVER` names from server.py's module object."""
+    global _server
+    _server = module
     g = globals()
     for name in _FROM_SERVER:
         g[name] = getattr(module, name)
@@ -254,7 +257,7 @@ class BoardRunsManager:
             repo['workdir'] = workdir
             if repo['isolate'] and not repo['base_ref'] and not resume:
                 repo['base_ref'] = boards.factory_ops.resolve_default_base_ref(
-                    sys.modules[__name__], workdir)
+                    _server, workdir)
 
         requested = data.get('concurrency', 1)
         at_cap_live = ClaudeTaskManager.count_live_tasks()
@@ -873,7 +876,7 @@ class BoardRunsManager:
                             f'the build ended as {status}')
             else:
                 boards.factory_ops.reap_quiescent(
-                    sys.modules[__name__], run_id, run, row, leases, processed, status)
+                    _server, run_id, run, row, leases, processed, status)
 
     @classmethod
     def _settle(cls, run_id, row, leases, processed, state, error):

@@ -21,10 +21,13 @@ _FROM_SERVER = ('BoardRunsManager', 'BoardsManager', 'EventBroker',
 BoardRunsManager = BoardsManager = EventBroker = FeedManager = None
 boards = to = tt = None
 _TASK_OUTCOME_AVAILABLE = _TOOL_TRACE_AVAILABLE = False
+_server = None
 
 
 def bind(module):
     """Copy the `_FROM_SERVER` names from server.py's module object."""
+    global _server
+    _server = module
     g = globals()
     for name in _FROM_SERVER:
         g[name] = getattr(module, name)
@@ -104,17 +107,17 @@ class BoardReviewManager:
     @classmethod
     def log_factory_event(cls, board_id, item_id, *, state, run_id='', extra=None):
         boards.factory_ops.log_factory_event(
-            sys.modules[__name__], board_id, item_id, state=state, run_id=run_id, extra=extra)
+            _server, board_id, item_id, state=state, run_id=run_id, extra=extra)
 
     @classmethod
     def attach_verification(cls, board_id, item_id, verification, **kw):
         return boards.factory_ops.attach_verification(
-            sys.modules[__name__], board_id, item_id, verification, **kw)
+            _server, board_id, item_id, verification, **kw)
 
     @classmethod
     def attach_pr(cls, board_id, item_id, pr_info, **kw):
         return boards.factory_ops.attach_pr(
-            sys.modules[__name__], board_id, item_id, pr_info, **kw)
+            _server, board_id, item_id, pr_info, **kw)
 
     # ── who is allowed to write directly ───────────────────────────────────
 
@@ -154,7 +157,7 @@ class BoardReviewManager:
             view = boards.review.public_view(rec)
             # What the run still owes before the card can be decided (#1058).
             view['delivery'] = boards.factory_ops.delivery_stage(
-                sys.modules[__name__], rec, runs=runs)
+                _server, rec, runs=runs)
             out.append(view)
         return out
 
@@ -320,7 +323,7 @@ class BoardReviewManager:
                                           run_id=run_id, task_id=task_id)
         # A Factory item is not ready for a human until the run has checked it
         # and opened its PR; the reap notifies then (#1058).
-        if not boards.factory_ops.delivery_stage(sys.modules[__name__], record):
+        if not boards.factory_ops.delivery_stage(_server, record):
             cls._notify_if_waiting(cfg, record)
         EventBroker.publish('boards.review', {
             'op': 'report', 'board_id': cfg['id'], 'item': item['id'],
@@ -498,7 +501,7 @@ class BoardReviewManager:
                 proposal_digest=None, merge_pr=False, pr_head_sha=None,
                 merge_method='squash'):
         return boards.factory_ops.approve_staged(
-            sys.modules[__name__], cfg, item_id,
+            _server, cfg, item_id,
             content_hash=content_hash, approval_id=approval_id, actor=actor,
             proposal_digest=proposal_digest, merge_pr=merge_pr,
             pr_head_sha=pr_head_sha, merge_method=merge_method)
@@ -553,7 +556,7 @@ class BoardReviewManager:
             # A reject from a card that showed an older proposal must not
             # discard the newer one nobody has read (#709).
             try:
-                boards.factory_ops.check_decidable(sys.modules[__name__], rec)
+                boards.factory_ops.check_decidable(_server, rec)
                 boards.review.check_proposal(rec, proposal_digest)
             except boards.review.ReviewError as e:
                 outcome['error'] = e
