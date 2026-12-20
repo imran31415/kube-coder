@@ -220,7 +220,7 @@ class LedgerTests(unittest.TestCase):
     def test_an_unwritable_ledger_costs_the_entry_not_the_fire(self):
         """A ledger write must never be able to fail a fire that has already
         happened, so `record` swallows what the filesystem throws at it."""
-        with mock.patch.object(server, '_JsonlLog') as fake:
+        with mock.patch.object(server.triggers_manager, '_JsonlLog') as fake:
             fake.return_value.append.side_effect = OSError('no space left')
             self.assertFalse(TRM.record('cron', 'nightly', 'spawned'))
 

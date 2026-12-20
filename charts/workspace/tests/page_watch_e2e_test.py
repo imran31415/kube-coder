@@ -93,8 +93,8 @@ class PageWatchEndToEndTests(unittest.TestCase):
         self._orig_dir = server.PageWatchManager.PAGE_WATCHES_DIR
         server.PageWatchManager.PAGE_WATCHES_DIR = self.tmpdir
         # Loopback is not a public address; this is the documented relaxation.
-        self._orig_allow = server.ALLOW_INTERNAL_HOOKS
-        server.ALLOW_INTERNAL_HOOKS = True
+        self._orig_allow = server.page_watch_manager.ALLOW_INTERNAL_HOOKS
+        server.page_watch_manager.ALLOW_INTERNAL_HOOKS = True
         self._orig_user = server.CronManager.detect_user
         server.CronManager.detect_user = staticmethod(lambda: 'octo')
         self._orig_ns = server.CronManager.detect_namespace
@@ -105,7 +105,7 @@ class PageWatchEndToEndTests(unittest.TestCase):
 
     def tearDown(self):
         server.PageWatchManager.PAGE_WATCHES_DIR = self._orig_dir
-        server.ALLOW_INTERNAL_HOOKS = self._orig_allow
+        server.page_watch_manager.ALLOW_INTERNAL_HOOKS = self._orig_allow
         server.CronManager.detect_user = self._orig_user
         server.CronManager.detect_namespace = self._orig_ns
         shutil.rmtree(self.tmpdir, ignore_errors=True)

@@ -68,8 +68,8 @@ class PageWatchTestBase(unittest.TestCase):
         # The guard must be ON for every test in this file. Other suites flip
         # this global, and an SSRF test that ran with it True would pass for
         # entirely the wrong reason.
-        self._orig_allow = server.ALLOW_INTERNAL_HOOKS
-        server.ALLOW_INTERNAL_HOOKS = False
+        self._orig_allow = server.page_watch_manager.ALLOW_INTERNAL_HOOKS
+        server.page_watch_manager.ALLOW_INTERNAL_HOOKS = False
 
         self._orig_user = server.CronManager.detect_user
         server.CronManager.detect_user = staticmethod(lambda: 'octo')
@@ -88,7 +88,7 @@ class PageWatchTestBase(unittest.TestCase):
 
     def tearDown(self):
         server.PageWatchManager.PAGE_WATCHES_DIR = self._orig_dir
-        server.ALLOW_INTERNAL_HOOKS = self._orig_allow
+        server.page_watch_manager.ALLOW_INTERNAL_HOOKS = self._orig_allow
         server.CronManager.detect_user = self._orig_user
         server.CronManager.detect_namespace = self._orig_ns
         shutil.rmtree(self.tmpdir, ignore_errors=True)
@@ -372,7 +372,7 @@ class SsrfTests(PageWatchTestBase):
     )
 
     def test_internal_targets_refused_at_creation(self):
-        self.assertFalse(server.ALLOW_INTERNAL_HOOKS,
+        self.assertFalse(server.page_watch_manager.ALLOW_INTERNAL_HOOKS,
                          'the guard must be on or this test proves nothing')
         # Use the REAL classifier here, not the permissive stub from setUp.
         with mock.patch.object(safe_http, 'is_safe_url',

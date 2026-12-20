@@ -65,7 +65,7 @@
   "god_file_lines": {
     "charts/workspace-controller/controller.py": 3311,
     "charts/workspace/hypervisor_session.py": 3777,
-    "charts/workspace/server.py": 10364,
+    "charts/workspace/server.py": 8155,
     "mobile/src/screens/HypervisorScreen.tsx": 2499
   },
   "innerhtml": {
