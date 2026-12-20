@@ -32,9 +32,14 @@ import re
 import secrets
 import sys
 import time
+import urllib.parse
 
 import handlers
 import keeper_idle
+try:
+    import spend_attribution as _spend_attribution
+except ImportError:
+    _spend_attribution = None
 from handlers.routing import RouteTable
 
 #: The header the keeper proves itself with on GET /api/keeper/idle (#728
@@ -271,6 +276,49 @@ class SystemRoutes:
         self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
         self.end_headers()
         self.wfile.write(body)
+
+    def send_spend(self, query):
+        """GET /api/spend — attributed agent spend by project, task/thread,
+        assistant, and day (#573, Phase 3)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        qs = query if isinstance(query, dict) else urllib.parse.parse_qs(query or '', keep_blank_values=False)
+        days = None
+        if 'days' in qs:
+            try:
+                days = int(qs['days'][0])
+                if days <= 0:
+                    raise ValueError('days must be positive')
+            except (ValueError, IndexError):
+                self.send_json({'error': 'days must be a positive integer'}, 400)
+                return
+        item_limit = 50
+        if 'limit' in qs:
+            try:
+                item_limit = int(qs['limit'][0])
+                if item_limit <= 0:
+                    raise ValueError('limit must be positive')
+            except (ValueError, IndexError):
+                self.send_json({'error': 'limit must be a positive integer'}, 400)
+                return
+        project_id = (qs.get('project_id') or [''])[0].strip() or None
+        assistant = (qs.get('assistant') or [''])[0].strip() or None
+        if _spend_attribution is None:
+            self.send_json({'error': 'Spend attribution unavailable'}, 503)
+            return
+        try:
+            payload = _spend_attribution.collect_for_server(
+                handlers.server,
+                days=days,
+                project_id=project_id,
+                assistant=assistant,
+                item_limit=item_limit,
+            )
+        except Exception as e:
+            self.send_json({'error': f'Failed to compute spend attribution: {e}'}, 500)
+            return
+        self.send_json(payload, 200)
 
     def send_keeper_idle(self, query):
         """GET /api/keeper/idle — may this workspace be put to sleep? (#728)
@@ -711,6 +759,7 @@ ROUTES.add('GET', '/metrics', 'send_metrics', raw_path=True)
 # Normalized-path reads: the SPA prefixes these with /oauth in oauth2 mode, and
 # a Prometheus scrape may carry a query string.
 ROUTES.add('GET', '/metrics/prometheus', 'send_prometheus_metrics')
+ROUTES.add('GET', '/api/spend', 'send_spend', query=True)
 ROUTES.add('GET', '/api/github/status', 'send_github_status')
 ROUTES.add('GET', '/api/github/config', 'send_git_config')
 ROUTES.add('GET', '/api/workspace/version', 'send_workspace_version')

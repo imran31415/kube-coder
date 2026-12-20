@@ -249,6 +249,7 @@ class SystemRouteOrderTests(DomainRouteTests, unittest.TestCase):
     # Only these match the normalized path; the probes, /metrics and the
     # VNC routes are raw-only, which the test below asserts instead.
     oauth_samples = (('GET', '/metrics/prometheus'),
+                     ('GET', '/api/spend'),
                      ('GET', '/api/github/status'),
                      ('GET', '/api/github/config'),
                      ('GET', '/api/workspace/version'),
@@ -256,9 +257,9 @@ class SystemRouteOrderTests(DomainRouteTests, unittest.TestCase):
     wrong_verb_samples = (('POST', '/livez'), ('POST', '/metrics'),
                           ('DELETE', '/api/github/config'),
                           ('POST', '/vnc'))
-    # The keeper's sleep poll is the one route here that reads a query
-    # parameter (`?idle_minutes=`, its own configured threshold) — see #728.
-    query_handlers = ('send_keeper_idle',)
+    # Routes in this domain that read query parameters (`?idle_minutes=` on
+    # keeper idle #728; `?days=&project_id=&assistant=&limit=` on /api/spend #573).
+    query_handlers = ('send_keeper_idle', 'send_spend')
 
     def _handler_for(self, path, raw=None):
         return self.resolve('GET', path, raw)
