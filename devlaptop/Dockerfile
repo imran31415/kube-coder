@@ -67,11 +67,11 @@ FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d
 # build under it at the same time, so instead we ship a SECOND, side-by-side
 # Node purely for `dsh` (installed under /opt/node24 below, never on PATH). Same
 # digest-pinned-official-image supply chain as node-dist above.
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS node24-dist
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node24-dist
 
 
 # ── core-base ─────────────────────────────────────────────────────────────
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS core-base
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS core-base
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Ride out Ubuntu mirror blips: "Unable to connect to archive.ubuntu.com" failed
@@ -287,7 +287,7 @@ RUN echo 'cd /home/dev' >> /home/dev/.bashrc
 # and a COPY inside a base stage would invalidate every heavy layer after it.
 # Both targets take the result with two COPY lines at the very end. The files
 # are architecture-independent, so this stage runs on the build platform.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS app-src
+FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS app-src
 
 # Next-generation dashboard SPA (Vite + Preact). Built in the
 # dashboard-builder stage above; server.py serves it at /next during the
