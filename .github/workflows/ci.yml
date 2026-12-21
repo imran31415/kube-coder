@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
         with:
-          version: v3.22.1
+          version: v3.22.2
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '22'
@@ -79,7 +79,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v3.22.1
+          version: v3.22.2
 
       - name: Lint base-infrastructure chart
         run: helm lint charts/base-infrastructure/
@@ -173,7 +173,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
-          version: v3.22.1
+          version: v3.22.2
 
       - name: Install helm-unittest plugin
         run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v0.5.2
@@ -619,7 +619,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Secret Scanning
-        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # main
+        uses: trufflesecurity/trufflehog@bb97c3e212902236e5e55e19338664673d94f45a # main
         with:
           extra_args: --only-verified
 
@@ -648,7 +648,7 @@ jobs:
           target: runtime
 
       - name: Docker Image Vulnerability Scanning
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec # master
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78 # master
         with:
           image-ref: 'kube-coder-ci:latest'
           format: 'sarif'
@@ -665,7 +665,7 @@ jobs:
           trivyignores: '.trivyignore'
 
       - name: Upload Trivy Scan Results
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         # Upload whenever the SARIF exists, even if an earlier step failed —
         # but skip (don't error) when it's absent, e.g. the image build or
         # Trivy itself failed and produced no report. `always()` alone made
@@ -682,7 +682,7 @@ jobs:
         # Syft then can't resolve `kube-coder-ci:latest`, and its "could not
         # determine source" provider dump (docker/podman/containerd/registry/…)
         # buries the real failure a few steps up.
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         if: (success() || failure()) && steps.scan-image.outcome == 'success'
         with:
           image: kube-coder-ci:latest
@@ -710,7 +710,7 @@ jobs:
           cache-from: type=gha,scope=provisioner
 
       - name: Generate SBOM (Syft) — provisioner
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         if: (success() || failure()) && steps.scan-provisioner.outcome == 'success'
         with:
           image: kube-coder-provisioner-ci:latest
@@ -735,7 +735,7 @@ jobs:
           cache-from: type=gha,scope=keeper
 
       - name: Generate SBOM (Syft) — keeper
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         if: (success() || failure()) && steps.scan-keeper.outcome == 'success'
         with:
           image: kube-coder-keeper-ci:latest
