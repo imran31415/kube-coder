@@ -115,7 +115,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 # dropped). Pinned for reproducible builds — bump NPM_VERSION + rebuild to
 # update. See github.com/imran31415/kube-coder/issues/69.
 # renovate: datasource=npm depName=npm
-ARG NPM_VERSION=11.21.2
+ARG NPM_VERSION=11.21.3
 # Pin Yarn (classic) explicitly instead of installing floating `latest` — a
 # supply-chain hardening from the July 2026 review (finding 7). npm verifies the
 # package integrity/signature against the registry on install.
@@ -140,7 +140,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Version is pinned for reproducible builds. To bump: update CLAUDE_CODE_VERSION,
 # rebuild the image (`make push`), and roll out the new image tag via Helm.
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-ARG CLAUDE_CODE_VERSION=2.1.347
+ARG CLAUDE_CODE_VERSION=2.1.353
 RUN retry npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 # Install ttyd for mobile-friendly terminal access.
@@ -183,7 +183,7 @@ RUN apt-get update && apt-get install -y wget \
 # controlled with the repo it describes.
 #
 # renovate: datasource=github-releases depName=redhat-et/ripwire
-ARG RIPWIRE_VERSION=v0.6.10
+ARG RIPWIRE_VERSION=v0.7.2
 # Checksum-verified against the vendor-published .sha256, same posture as
 # docker-compose and kubectl above. The published .sha256 names the asset, so
 # only the digest is taken from it and re-paired with the local path.
@@ -357,7 +357,7 @@ RUN retry npm install -g opencode-ai@${OPENCODE_VERSION}
 # persists on the PVC (same pattern as ~/.claude). npm-global install, so no
 # PVC-binary symlink is needed (unlike agy/ante). https://github.com/openai/codex
 # renovate: datasource=npm depName=@openai/codex
-ARG CODEX_VERSION=0.177.4
+ARG CODEX_VERSION=0.179.0
 RUN retry npm install -g @openai/codex@${CODEX_VERSION}
 
 # DeepSeek Harness (`dsh`) — DeepSeek's own open-source agent harness, MIT and
@@ -510,7 +510,7 @@ RUN ARCH=$(dpkg --print-architecture) \
 # binary. Nothing is executed before it is verified. The manifest keys linux
 # builds as linux-x86_64 / linux-arm64.
 # renovate: datasource=custom.ante depName=ante versioning=loose
-ARG ANTE_VERSION=v0.4.8
+ARG ANTE_VERSION=v0.4.11
 RUN ARCH=$(dpkg --print-architecture) \
     && case "$ARCH" in \
          amd64) ANTE_PLAT=linux-x86_64 ;; \
@@ -590,7 +590,7 @@ RUN curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /
 # Pinned for reproducible builds — Renovate bumps COMPOSE_VERSION weekly
 # (github-releases datasource: docker/compose). To bump manually: edit + rebuild.
 # renovate: datasource=github-releases depName=docker/compose
-ARG COMPOSE_VERSION=v5.7.1
+ARG COMPOSE_VERSION=v5.8.1
 # Checksum-verified against the vendor-published .sha256 before it is made
 # executable (supply-chain hardening, July 2026 review, finding 7).
 RUN ARCH=$(dpkg --print-architecture) \
@@ -608,7 +608,7 @@ RUN ARCH=$(dpkg --print-architecture) \
 # release path and verified before install, so a corrupted/tampered binary fails
 # the build (`sha256sum -c` exits non-zero). Bump KUBECTL_VERSION to update.
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.2
+ARG KUBECTL_VERSION=v1.38.0
 RUN ARCH=$(dpkg --print-architecture) \
   && curl -fsSLO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" \
   && curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl.sha256" -o kubectl.sha256 \
@@ -635,9 +635,9 @@ RUN ARCH=$(dpkg --print-architecture) \
 # Renovate bumps the version, and its postUpgradeTask
 # (scripts/renovate/code-server-sha.mjs) re-pins both digests from the same API.
 # renovate: datasource=github-releases depName=coder/code-server
-ARG CODE_SERVER_VERSION=4.145.2
-ARG CODE_SERVER_SHA256_AMD64=7eddbdeaab34380bde3ac3bbadce58fe2f5722c4877f331ea593ae797c2517e1
-ARG CODE_SERVER_SHA256_ARM64=0fa9af7f602536b1e320a17d32bb1a85e4a924fdc09283898f1bea73d2a5c1e7
+ARG CODE_SERVER_VERSION=4.151.0
+ARG CODE_SERVER_SHA256_AMD64=e1b6f213383e0c5021ee5652a68769b99879fbdcc01cc0eac01a16967143be01
+ARG CODE_SERVER_SHA256_ARM64=a7bfacea27dd6540399102df2f4e82197090e933081212d1187b170a809466f2
 RUN ARCH=$(dpkg --print-architecture) \
   && case "$ARCH" in \
        amd64) CS_SHA256="$CODE_SERVER_SHA256_AMD64" ;; \
@@ -657,9 +657,9 @@ RUN ARCH=$(dpkg --print-architecture) \
 # pinned from GitHub's release API (`assets[].digest`) and re-pinned by
 # Renovate's postUpgradeTask (scripts/renovate/t3-sha.mjs).
 # renovate: datasource=github-releases depName=pingdotgg/t3code
-ARG T3_VERSION=0.1.14
-ARG T3_SHA256_AMD64=fa7dac81fc43fe23a0fca9aff1dfbbd3aee1c34de8081a5c3055246153ced0d2
-ARG T3_SHA256_ARM64=33044030a98677fd09fc47eb2ad01eea166c53416be25fe46269c97fe27c82af
+ARG T3_VERSION=0.1.17
+ARG T3_SHA256_AMD64=bf4f5fb427ccc44d980f67884252febc8f34f5902ac07734c1cac2b2b33f332e
+ARG T3_SHA256_ARM64=16e3f22dcad0a3263d8c8908961ab085a7ccdfcbc69abd9400f262a7def0f931
 RUN ARCH=$(dpkg --print-architecture) \
   && case "$ARCH" in \
        amd64) T3_ARCH=x64; T3_SHA256="$T3_SHA256_AMD64" ;; \
