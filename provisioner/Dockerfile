@@ -58,7 +58,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 # tampered/MITM'd helm fails the BUILD (not silently at provision time). This ARG
 # is the only declaration of the version (see the header); Renovate bumps it here.
 # renovate: datasource=github-releases depName=helm/helm
-ARG HELM_VERSION=v3.22.1
+ARG HELM_VERSION=v3.22.2
 RUN ARCH=$(dpkg --print-architecture) \
     && TARBALL="helm-${HELM_VERSION}-linux-${ARCH}.tar.gz" \
     && curl -fsSL "https://get.helm.sh/${TARBALL}" -o "/tmp/${TARBALL}" \
@@ -79,7 +79,7 @@ RUN ARCH=$(dpkg --print-architecture) \
 
 # kubectl — same pinned version + published-checksum pattern as devlaptop.
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.2
+ARG KUBECTL_VERSION=v1.38.0
 RUN ARCH=$(dpkg --print-architecture) \
     && curl -fsSLO "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" \
     && curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl.sha256" -o kubectl.sha256 \

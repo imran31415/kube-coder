@@ -13,9 +13,14 @@
       "strategy": "tarball",
       "version": "24.24.0",
       "min_major": 24,
-      "system_paths": ["/opt/node24/bin"],
+      "system_paths": [
+        "/opt/node24/bin"
+      ],
       "strip_components": 1,
-      "bins": {"node": "bin/node", "npm": "bin/npm"},
+      "bins": {
+        "node": "bin/node",
+        "npm": "bin/npm"
+      },
       "artifacts": {
         "amd64": {
           "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.xz",
@@ -31,37 +36,53 @@
   "harnesses": {
     "claude": {
       "title": "Claude Code",
-      "assistants": ["claude"],
+      "assistants": [
+        "claude"
+      ],
       "strategy": "npm",
       "runtime": "node20",
       "package": "@anthropic-ai/claude-code",
-      "version": "2.1.347",
-      "integrity": "sha512-+0F1CvWmu5Rdo3tQdp7VdIOksVmgmFeUYgQwncRtxwmFfJ6ZzNaajEw738TXZyKoLzC8BimuZYYqN7JGIpyOGw==",
-      "bins": ["claude"]
+      "version": "2.1.353",
+      "integrity": "sha512-bBT0iIYSrKzLLmCLj/dDVHGgTuofL7E5jlVm3agjgkTiMK+BXxnlWgHzt17rBNyaGyivaQWBLTGEStTWiYEEtw==",
+      "bins": [
+        "claude"
+      ]
     },
     "opencode": {
       "title": "OpenCode",
-      "assistants": ["opencode-openrouter", "opencode-deepseek", "opencode-zen"],
+      "assistants": [
+        "opencode-openrouter",
+        "opencode-deepseek",
+        "opencode-zen"
+      ],
       "strategy": "npm",
       "runtime": "node20",
       "package": "opencode-ai",
       "version": "1.19.6",
       "integrity": "sha512-x0yTvlq3Cyhp3z1IhsNlktLa9M/FSbpMWiDlcGljKMTlBKdHM/um/03JedJa71N2yNlHkOvOPI0H4tbyXuuGwA==",
-      "bins": ["opencode"]
+      "bins": [
+        "opencode"
+      ]
     },
     "codex": {
       "title": "Codex",
-      "assistants": ["codex"],
+      "assistants": [
+        "codex"
+      ],
       "strategy": "npm",
       "runtime": "node20",
       "package": "@openai/codex",
-      "version": "0.177.4",
-      "integrity": "sha512-lfogbYX9uDPAxBbIsVx1RbkYqwmi3Ir8EtY5O/yc3C2/lw0wFT91gNxh52Pv3jAymVjG67t5xByWEms3IX7rpw==",
-      "bins": ["codex"]
+      "version": "0.179.0",
+      "integrity": "sha512-lLH1ba5CW1xIqlyMLUttVB/zL+TZ+z+2BpBIJ0aczOooIhiNA+XgDpPiG9PMh4XwKAxFBwl5bPeyoiICYVRtgA==",
+      "bins": [
+        "codex"
+      ]
     },
     "dsh": {
       "title": "DeepSeek Harness",
-      "assistants": ["deepseek-harness"],
+      "assistants": [
+        "deepseek-harness"
+      ],
       "strategy": "npm",
       "runtime": "node24",
       "package": "@deepseek-ai/dsh",
@@ -71,15 +92,23 @@
         "fflate": "0.8.4",
         "@modelcontextprotocol/client": "2.3.1"
       },
-      "bins": ["dsh"]
+      "bins": [
+        "dsh"
+      ]
     },
     "agy": {
       "title": "Antigravity CLI",
-      "assistants": ["antigravity"],
+      "assistants": [
+        "antigravity"
+      ],
       "strategy": "tarball",
       "version": "1.5.31",
-      "members": ["antigravity"],
-      "bins": {"agy": "antigravity"},
+      "members": [
+        "antigravity"
+      ],
+      "bins": {
+        "agy": "antigravity"
+      },
       "artifacts": {
         "amd64": {
           "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.31-6688508300099584/linux-x64/cli_linux_x64.tar.gz",
@@ -93,28 +122,38 @@
     },
     "ante": {
       "title": "Ante",
-      "assistants": ["ante"],
+      "assistants": [
+        "ante"
+      ],
       "strategy": "tarball",
-      "version": "v0.4.8",
-      "members": ["ante"],
-      "bins": {"ante": "ante"},
+      "version": "v0.4.11",
+      "members": [
+        "ante"
+      ],
+      "bins": {
+        "ante": "ante"
+      },
       "artifacts": {
         "amd64": {
-          "url": "https://download.ante.run/releases/v0.4.8/ante-v0.4.8-linux-x86_64-musl.tar.gz",
-          "sha256": "eec1e3e8e26a12985c621ddef3a6db5fe96b8d38e504ac5da4bd67a70a8cd587"
+          "url": "https://download.ante.run/releases/v0.4.11/ante-v0.4.11-linux-x86_64-musl.tar.gz",
+          "sha256": "3f0a06f730dd0d7a16b613addf0305efa5c642eea0c0d2d32c5dfe8a7ee1033e"
         },
         "arm64": {
-          "url": "https://download.ante.run/releases/v0.4.8/ante-v0.4.8-linux-arm64-musl.tar.gz",
-          "sha256": "8196e002122cd4c42c4752ceab9675a716f308a18a5e828a4bcf3024a97b565b"
+          "url": "https://download.ante.run/releases/v0.4.11/ante-v0.4.11-linux-arm64-musl.tar.gz",
+          "sha256": "30e12e2cbd97a351c6a6c16adeff1324caa333f399cde55f5a1fc055992c8f19"
         }
       }
     },
     "librefang": {
       "title": "LibreFang",
-      "assistants": ["librefang"],
+      "assistants": [
+        "librefang"
+      ],
       "strategy": "tarball",
       "version": "v2026.10.16",
-      "bins": {"librefang": "librefang"},
+      "bins": {
+        "librefang": "librefang"
+      },
       "artifacts": {
         "amd64": {
           "url": "https://github.com/librefang/librefang/releases/download/v2026.10.16/librefang-x86_64-unknown-linux-musl.tar.gz",
