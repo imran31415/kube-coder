@@ -99,6 +99,52 @@ describe('ScanOutcome', () => {
     expect(screen.getByText('The run terminated via budget_exceeded.')).toBeInTheDocument();
   });
 
+  it('names what to fix first, in the server\u2019s order, and goes there', async () => {
+    const onPick = vi.fn();
+    render(
+      <ScanOutcome
+        scan={scan({
+          status: 'done',
+          end_reason: 'completed',
+          findings: [
+            { id: 'v1', severity: 'low', title: 'Error pages show stack traces' },
+            { id: 'v2', severity: 'critical', title: 'Login accepts injected SQL' },
+            { id: 'v3', severity: 'high', title: 'Cart accepts negative quantities' },
+          ],
+          fix_first: ['v2', 'v3'],
+        })}
+        onPick={onPick}
+      />,
+    );
+    const lines = [...document.querySelectorAll('.scan-fix-first li')].map((li) => li.textContent);
+    expect(lines).toEqual(['Fix firstLogin accepts injected SQL', 'ThenCart accepts negative quantities']);
+    await userEvent.click(screen.getByRole('button', { name: 'Cart accepts negative quantities' }));
+    expect(onPick).toHaveBeenCalledWith('v3');
+  });
+
+  it('says nothing about fixing when no finding is open', () => {
+    render(<ScanOutcome scan={scan({ status: 'done', end_reason: 'completed', fix_first: [] })} />);
+    expect(document.querySelector('.scan-fix-first')).toBeNull();
+  });
+
+  it('leaves the coverage note to the counts when they sit beside it', () => {
+    render(
+      <ScanOutcome
+        hideCaveats
+        scan={scan({ status: 'done', end_reason: 'completed', caveats: ['The admin pages were not reached.'] })}
+      />,
+    );
+    expect(screen.queryByText('The admin pages were not reached.')).toBeNull();
+  });
+
+  it('opens the scanner notes, even in the read-only demo', async () => {
+    serverMode.value = { readOnly: true, authed: true, authMode: 'basic', demoShowAll: false };
+    const onShowNotes = vi.fn();
+    render(<ScanOutcome scan={scan({ status: 'done', end_reason: 'completed' })} onShowNotes={onShowNotes} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scanner notes' }));
+    expect(onShowNotes).toHaveBeenCalled();
+  });
+
   it('hides the buttons from the read-only demo', () => {
     serverMode.value = { readOnly: true, authed: true, authMode: 'basic', demoShowAll: false };
     render(<ScanOutcome scan={scan({ end_reason: 'scanner_error', error: 'Docker not installed.' })} />);

@@ -77,6 +77,6 @@
     "charts/workspace/web/src/routes/docs/Article.tsx": 3,
     "charts/workspace/web/src/routes/feed/FeedItem.tsx": 1,
     "charts/workspace/web/src/routes/hypervisor/Chat.tsx": 3,
-    "charts/workspace/web/src/routes/security/ScanReportPanel.tsx": 1
+    "charts/workspace/web/src/routes/security/ScannerText.tsx": 1
   }
 }

@@ -1,5 +1,38 @@
 /* Security scanning (#726). Layout only — every value comes from a token. */
 
+/* The four severity colours, each its own so critical never looks like high.
+   Dark is the default and the blocks below mirror tokens.css. The phone
+   carries the same values in mobile/src/util/scans.ts; change them together. */
+:root {
+  --sev-critical: #fb7185;
+  --sev-high:     #fb923c;
+  --sev-medium:   #facc15;
+  --sev-low:      #60a5fa;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --sev-critical: #9f1239;
+    --sev-high:     #c2410c;
+    --sev-medium:   #a16207;
+    --sev-low:      #1d4ed8;
+  }
+}
+
+:root[data-theme="dark"] {
+  --sev-critical: #fb7185;
+  --sev-high:     #fb923c;
+  --sev-medium:   #facc15;
+  --sev-low:      #60a5fa;
+}
+
+:root[data-theme="light"] {
+  --sev-critical: #9f1239;
+  --sev-high:     #c2410c;
+  --sev-medium:   #a16207;
+  --sev-low:      #1d4ed8;
+}
+
 .route-security { display: flex; flex-direction: column; gap: var(--size-5); }
 
 .scan-start,
@@ -292,13 +325,29 @@
 
 /* ---- one scan ------------------------------------------------------ */
 
-.security-detail { display: flex; flex-direction: column; gap: var(--size-4); }
+/* A container, so the summary and the findings stack by the room this
+   column really has: the scanner notes panel can take a quarter of it. */
+.security-detail {
+  display: flex; flex-direction: column; gap: var(--size-4);
+  container-type: inline-size;
+}
 
 .security-detail-head {
   display: flex; flex-wrap: wrap; justify-content: space-between;
   align-items: flex-start; gap: var(--size-3);
 }
-.security-detail-actions { display: flex; align-items: center; gap: var(--size-2); }
+.security-detail-actions {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--size-2);
+}
+
+/* The two things to do with a finished scan, and the one line said when
+   either fails. */
+.scan-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.scan-actions-row { display: flex; flex-wrap: wrap; gap: var(--size-2); }
+.scan-actions-error {
+  max-width: 44ch; line-height: 1.4;
+  color: var(--danger); font-size: var(--text-sm);
+}
 
 
 /* The app's name leads; the status sits beside it. */
@@ -388,19 +437,23 @@
   color: var(--text-muted); line-height: 1.5;
 }
 
-.scan-details > summary {
+.scan-details > summary,
+.finding-more > summary {
   cursor: pointer; min-height: 44px; display: inline-flex; align-items: center;
   color: var(--text-muted); font-size: var(--text-md);
   list-style: none;
 }
 
 /* `display: inline-flex` drops the native disclosure marker, so draw one. */
-.scan-details > summary::-webkit-details-marker { display: none; }
-.scan-details > summary::before {
+.scan-details > summary::-webkit-details-marker,
+.finding-more > summary::-webkit-details-marker { display: none; }
+.scan-details > summary::before,
+.finding-more > summary::before {
   content: "▸"; display: inline-block; width: 14px;
   transition: transform var(--motion-fast);
 }
-.scan-details[open] > summary::before { transform: rotate(90deg); }
+.scan-details[open] > summary::before,
+.finding-more[open] > summary::before { transform: rotate(90deg); }
 
 .scan-details > dl {
   display: grid;
@@ -428,8 +481,8 @@
 
 /* How a finished scan ended — one card, tinted by tone. Prose, not a code
    block: it is written for the person reading it, and the raw scanner
-   output lives in the server log. The tint is the same quiet mix the
-   problem cards use, so a failure reads as serious without shouting. */
+   output lives in the server log. The tint is a quiet mix, so a failure
+   reads as serious without shouting. */
 .scan-outcome {
   --tone: var(--text-muted);
   display: flex; gap: var(--size-3); align-items: flex-start;
@@ -465,6 +518,80 @@
   display: flex; flex-direction: column; gap: 4px;
 }
 .scan-caveats li { line-height: 1.5; font-size: var(--text-md); }
+
+/* What to fix first: two lines at most, each a way to that finding. */
+.scan-fix-first { display: flex; flex-direction: column; gap: 4px; }
+.scan-fix-first li {
+  display: flex; align-items: baseline; gap: var(--size-2);
+  font-size: var(--text-md); line-height: 1.5;
+}
+.scan-fix-first span { flex: none; min-width: 4.5em; color: var(--text-muted); }
+.scan-fix-first button {
+  font-weight: var(--weight-medium); text-align: left;
+  text-decoration: underline; text-decoration-color: var(--border-2);
+  text-underline-offset: 3px; overflow-wrap: anywhere;
+}
+.scan-fix-first button:hover { text-decoration-color: currentColor; }
+
+/* How it ended, beside how much it found. */
+.scan-summary { display: grid; gap: var(--size-3); }
+.scan-summary.has-counts { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.scan-summary.has-counts > .scan-outcome { max-width: none; }
+
+.scan-counts {
+  display: flex; flex-direction: column; gap: var(--size-3);
+  padding: var(--size-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.scan-counts-bar { display: flex; gap: 3px; height: 10px; }
+.scan-counts-bar i {
+  flex: 1 1 0; min-width: 6px;
+  border-radius: 3px; background: var(--c);
+}
+
+.scan-counts-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(3.25rem, 1fr));
+  gap: var(--size-2);
+}
+.scan-counts-grid b {
+  display: block;
+  font-size: var(--text-5xl); font-weight: var(--weight-semibold); line-height: 1.1;
+  font-variant-numeric: tabular-nums; color: var(--c);
+}
+/* A zero in its severity colour would read as a problem. */
+.scan-counts-grid .is-zero b { color: var(--text-subtle); }
+.scan-counts-grid span { font-size: var(--text-sm); color: var(--text-muted); }
+
+.scan-counts-cover {
+  padding-top: var(--size-3);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm); line-height: 1.5; color: var(--text-muted);
+}
+.scan-counts-cover strong { color: var(--text); font-weight: var(--weight-semibold); }
+.scan-counts-cover ul {
+  margin-top: 4px; padding-left: 1.1rem; list-style: disc;
+  display: flex; flex-direction: column; gap: 4px;
+}
+
+/* A severity: a coloured mark and its name, never the colour alone. */
+.sev {
+  display: inline-flex; align-items: center; gap: 7px;
+  color: var(--c);
+  font-size: var(--text-md); font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+.sev::before {
+  content: ""; flex: none;
+  width: 10px; height: 10px; border-radius: 3px; background: var(--c);
+}
+.sev-critical { --c: var(--sev-critical); }
+.sev-high { --c: var(--sev-high); }
+.sev-medium { --c: var(--sev-medium); }
+.sev-low { --c: var(--sev-low); }
+.sev-none { --c: var(--text-subtle); }
 
 .scan-budget-note {
   margin: 0; max-width: 68ch; line-height: 1.5;
@@ -516,31 +643,14 @@
 
 /* Where the file is kept, said before the text it holds. */
 .scan-report-saved {
-  display: flex; gap: var(--size-2);
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   padding: var(--size-3) var(--size-4);
-  color: var(--success);
-  background: color-mix(in srgb, var(--success) 7%, var(--surface));
   border-bottom: 1px solid var(--border);
 }
-.scan-report-saved > svg { flex: none; margin-top: 2px; }
-.scan-report-saved-body {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
-  min-width: 0;
-  color: var(--text);
-}
-.scan-report-saved-body p {
-  margin: 0; font-size: var(--text-sm); font-weight: var(--weight-medium);
-}
-.scan-report-saved-body code {
+.scan-report-saved p { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.scan-report-saved code {
   font-family: var(--font-mono); font-size: var(--text-xs);
   line-height: 1.5; color: var(--text-muted); word-break: break-all;
-}
-/* Wraps rather than scrolls: two buttons do not fit side by side in the
-   narrowest panel or on a phone. */
-.scan-report-actions { display: flex; flex-wrap: wrap; gap: var(--size-2); }
-.scan-report-saved-body .scan-report-error {
-  font-size: var(--text-xs); font-weight: var(--weight-normal);
-  line-height: 1.5; color: var(--danger);
 }
 
 .scan-report-body {
@@ -555,127 +665,214 @@
 
 .scan-report-body:focus-visible { outline: 2px solid var(--border-2); outline-offset: -2px; }
 
-.scan-report-body > :first-child { margin-top: 0; }
-.scan-report-body > :last-child { margin-bottom: 0; }
+.scan-report-body .scanner-text { font-size: var(--text-sm); }
+.scan-report-body .scanner-text code,
+.scan-report-body .scanner-text table { font-size: var(--text-xs); }
 
-.scan-report-body h1,
-.scan-report-body h2,
-.scan-report-body h3 {
+/* Text the scanner wrote, laid out as the Markdown it is. */
+.scanner-text {
+  min-width: 0;
+  font-size: var(--text-md); line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.scanner-text > :first-child { margin-top: 0; }
+.scanner-text > :last-child { margin-bottom: 0; }
+
+.scanner-text h1,
+.scanner-text h2,
+.scanner-text h3,
+.scanner-text h4 {
   margin: var(--size-4) 0 var(--size-2);
-  font-size: var(--text-md);
+  font-size: inherit; font-weight: var(--weight-semibold);
 }
 
-.scan-report-body p,
-.scan-report-body li { line-height: 1.55; font-size: var(--text-sm); }
-.scan-report-body p { margin: 0 0 var(--size-2); }
-.scan-report-body ul,
-.scan-report-body ol { margin: 0 0 var(--size-2); padding-left: 1.2rem; }
-.scan-report-body ul { list-style: disc; }
-.scan-report-body ol { list-style: decimal; }
+.scanner-text p { margin: 0 0 var(--size-2); }
+.scanner-text ul,
+.scanner-text ol { margin: 0 0 var(--size-2); padding-left: 1.2rem; }
+.scanner-text ul { list-style: disc; }
+.scanner-text ol { list-style: decimal; }
 
-.scan-report-body code {
-  font-family: var(--font-mono); font-size: var(--text-xs);
-  word-break: break-word;
+.scanner-text code { font-family: var(--font-mono); font-size: var(--text-sm); }
+.scanner-text pre { margin: 0 0 var(--size-2); }
+.scanner-text pre code { font-size: inherit; overflow-wrap: normal; }
+
+/* The shared Markdown renderer wraps a wide table in a scroller, and puts a
+   Copy button on each code block that only the chat page wires up. */
+.scanner-text .hv-tablewrap { overflow-x: auto; margin: 0 0 var(--size-2); }
+.scanner-text .hv-code-copy { display: none; }
+.scanner-text table { border-collapse: collapse; font-size: var(--text-sm); }
+.scanner-text th,
+.scanner-text td {
+  padding: 4px var(--size-2); border: 1px solid var(--border); text-align: left;
 }
 
-.scan-report-body pre {
-  margin: 0 0 var(--size-2);
-  padding: var(--size-2);
+/* Anything shown exactly as written: a script, a quoted exchange, a field
+   this page has no name for. */
+.scanner-text pre,
+.scanner-text.is-exact,
+.evidence-script pre,
+.finding-more pre {
+  padding: var(--size-2) var(--size-3);
   overflow-x: auto;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6;
+}
+.scanner-text.is-exact,
+.finding-more pre { white-space: pre-wrap; word-break: break-word; }
+
+.security-findings { display: flex; flex-direction: column; gap: var(--size-3); }
+.security-findings > h3 { font-size: var(--text-3xl); }
+
+/* ---- findings and their evidence ----------------------------------- */
+
+/* The list on one side, the picked finding on the other. */
+.finding-split {
+  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: var(--size-4); align-items: start;
 }
 
-.scan-report-body table {
-  display: block; overflow-x: auto;
-  border-collapse: collapse; font-size: var(--text-xs);
-}
-.scan-report-body th,
-.scan-report-body td {
-  padding: 4px var(--size-2); border: 1px solid var(--border); text-align: left;
-}
-
-.security-findings { display: flex; flex-direction: column; gap: 8px; }
-
-.security-findings-head {
-  display: flex; flex-wrap: wrap; align-items: center;
-  justify-content: space-between; gap: var(--size-2);
-}
-
-.security-counts { display: flex; flex-wrap: wrap; gap: 6px; }
-
-/* ---- one finding --------------------------------------------------- */
-
-.finding {
+.finding-list {
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--size-3);
+  border-radius: var(--radius-lg);
+}
+.finding-list li + li { border-top: 1px solid var(--border); }
+
+.finding-list-group {
+  padding: var(--size-2) var(--size-4);
+  border-block: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--text-muted);
+}
+/* Set apart and quieter, never hidden. */
+.finding-list .is-dismissed .finding-row > * { opacity: 0.6; }
+
+.finding-row {
+  display: grid; grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 4px var(--size-3);
+  width: 100%; padding: var(--size-3) var(--size-4);
+  text-align: left;
+}
+.finding-row:hover { background: var(--surface-2); }
+.finding-row[aria-pressed="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.finding-row:focus-visible { outline-offset: -2px; border-radius: 0; }
+.finding-row strong {
+  font-size: var(--text-lg); font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.finding-row small {
+  grid-column: 2;
+  display: flex; flex-wrap: wrap; gap: 2px var(--size-3);
+  font-size: var(--text-sm); color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
-/* A problem reads as one at a glance: a soft red wash and edge, while the
-   rest of the page stays neutral. A dismissed one drops back to plain. */
-.finding:not(.is-dismissed) {
-  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
-  border-left: 3px solid var(--danger);
+/* Clear of the top bar when picking a finding scrolls to it. */
+.finding-split-detail {
+  min-width: 0;
+  scroll-margin-top: calc(var(--topbar-total) + var(--size-3));
 }
 
-.finding.is-dismissed { opacity: 0.55; }
-
-.finding-head { display: flex; align-items: center; gap: var(--size-2); }
-
-.finding-toggle {
-  display: flex; align-items: center; gap: var(--size-2);
-  flex: 1; min-height: 44px;
-  background: none; border: 0; padding: 0;
-  font: inherit; color: inherit; text-align: left; cursor: pointer;
+/* A plain card. Only the severity mark carries colour, so a critical
+   finding stands out from a low one instead of every card being red. */
+.finding-detail {
+  display: flex; flex-direction: column; gap: var(--size-4);
+  padding: var(--size-5);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
 
-.finding-title { font-weight: var(--weight-semibold); }
-.finding-chevron { margin-left: auto; color: var(--text-muted); }
+.finding-detail-tags { display: flex; align-items: center; gap: var(--size-3); }
+.finding-dismissed {
+  padding: 1px 8px;
+  border: 1px solid var(--border); border-radius: var(--radius-pill);
+  font-size: var(--text-sm); color: var(--text-muted);
+}
+
+.finding-detail h3 {
+  margin-top: 6px;
+  font-size: var(--text-3xl); line-height: 1.3; overflow-wrap: anywhere;
+}
+.finding-detail h4 {
+  margin-bottom: 4px;
+  font-size: var(--text-lg); font-weight: var(--weight-semibold);
+}
 
 .finding-facts {
-  display: flex; flex-wrap: wrap; gap: var(--size-3);
-  margin-top: 6px; font-size: var(--text-sm);
+  display: flex; flex-wrap: wrap; gap: 4px var(--size-4);
+  margin-top: 6px;
+  font-size: var(--text-md); color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.finding-facts b { color: var(--text); font-weight: var(--weight-medium); }
+
+.finding-detail > footer {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-2) var(--size-3);
+  padding-top: var(--size-3);
+  border-top: 1px solid var(--border);
+}
+.finding-detail > footer small { font-size: var(--text-sm); color: var(--text-muted); }
+
+.finding-more > * + * { margin-top: var(--size-3); }
+
+/* The proof: what the scanner saw, and how to see it again. */
+.evidence {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
 }
 
-.finding-body {
-  margin-top: var(--size-3);
-  display: flex; flex-direction: column; gap: var(--size-3);
+.evidence-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  gap: 2px var(--size-3);
+  padding: var(--size-2) var(--size-3);
+  background: var(--surface-2);
 }
+.evidence-head h4 { margin: 0; }
+.evidence-head h4 .mono { font-weight: var(--weight-medium); }
+.evidence-head small { font-size: var(--text-sm); color: var(--text-muted); }
 
-.finding-body h4 { margin: 0 0 4px; font-size: var(--text-lg); }
-
-.finding-body p {
-  margin: 0; max-width: 78ch; line-height: 1.55; white-space: pre-wrap;
-  font-size: var(--text-md);
+.evidence-tabs {
+  display: flex; overflow-x: auto;
+  border-top: 1px solid var(--border);
 }
+.evidence-tabs button {
+  flex: none; min-height: 40px; padding: 0 var(--size-3);
+  font-size: var(--text-md); font-weight: var(--weight-medium);
+  color: var(--text-muted);
+}
+.evidence-tabs button[aria-selected="true"] {
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.evidence-tabs button:focus-visible { outline-offset: -2px; border-radius: 0; }
 
 /* A reproduction can be pages long; scroll it rather than let it push the
-   rest of the finding off screen. */
-.finding-body pre {
-  margin: 0;
-  max-height: 24rem;
-  overflow: auto;
-  padding: var(--size-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
+   fix off screen. */
+.evidence-body {
+  display: flex; flex-direction: column; gap: var(--size-3);
+  max-height: 28rem; overflow-y: auto;
+  padding: var(--size-3);
+  border-top: 1px solid var(--border);
 }
 
-.finding-extras dt {
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-sm);
-  margin-top: var(--size-2);
-}
+.evidence-script { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.evidence-script pre { align-self: stretch; }
 
-.finding-extras dd { margin: 4px 0 0; }
+/* Not enough room for two columns: the list goes on top. */
+@container (max-width: 760px) {
+  .scan-summary.has-counts,
+  .finding-split { grid-template-columns: minmax(0, 1fr); }
+  .finding-detail { padding: var(--size-4); }
+}
 
 .security-settings { margin-top: var(--size-4); }
 
@@ -686,6 +883,7 @@
 @media (max-width: 640px) {
   .security-row > a,
   .security-detail-head { flex-direction: column; align-items: flex-start; }
+  .scan-actions { align-items: flex-start; }
 }
 
 .security-steps { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 6px; }

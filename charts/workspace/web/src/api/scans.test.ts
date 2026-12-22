@@ -36,6 +36,14 @@ import {
   scanSummaryLine,
   targetKindWord,
   targetLabel,
+  downloadScan,
+  evidenceParts,
+  fieldText,
+  findingWhere,
+  groupFindings,
+  severityLabel,
+  severityOf,
+  unfence,
   type Finding,
   type ScanTarget,
   type ScanSummary,
@@ -474,5 +482,105 @@ describe('start card helpers', () => {
     expect(scanSummaryLine('quick', 5)).toBe('Quick check · about 5 min · stops at $5');
     expect(scanSummaryLine('standard', 2.5)).toBe('Standard scan · 30 to 60 min · stops at $2.50');
     expect(scanSummaryLine('deep', null)).toBe('Deep scan · 1 to 4 hours · no spending limit');
+  });
+});
+
+describe('downloading a scan', () => {
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('fetches the zip and saves it under the given name', async () => {
+    const blob = new Blob(['PK']);
+    const calls: { url: string; method: string }[] = [];
+    globalThis.fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? 'GET' });
+      return { ok: true, status: 200, blob: async () => blob } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const createObjectURL = vi.fn(() => 'blob:scan');
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+
+    await downloadScan('scn_abc123def456', 'juice-shop-scan.zip');
+
+    expect(calls).toEqual([
+      { url: expect.stringContaining('/api/scans/scn_abc123def456/download'), method: 'GET' },
+    ]);
+    expect(createObjectURL).toHaveBeenCalledWith(blob);
+    expect(saved).toEqual(['juice-shop-scan.zip']);
+  });
+
+  it('throws with the server\u2019s own line when it refuses', async () => {
+    respond(409, { error: 'This scan is still running. Download it when it ends.', code: 'running' });
+    await expect(downloadScan('scn_abc123def456', 'x.zip')).rejects.toThrow(
+      'This scan is still running. Download it when it ends.',
+    );
+  });
+});
+
+describe('finding helpers', () => {
+  it('reads any field as text', () => {
+    expect(fieldText('plain')).toBe('plain');
+    expect(fieldText(9.8)).toBe('9.8');
+    expect(fieldText(null)).toBe('');
+    expect(fieldText(undefined)).toBe('');
+    expect(fieldText({ a: [1] })).toContain('"a"');
+  });
+
+  it('knows the four severities and calls anything else unrated', () => {
+    expect(severityOf({ id: 'a', severity: 'CRITICAL' })).toBe('critical');
+    expect(severityOf({ id: 'a', severity: 'made-up' })).toBe('');
+    expect(severityOf({ id: 'a' })).toBe('');
+    expect(severityLabel('high')).toBe('High');
+    expect(severityLabel('')).toBe('Unrated');
+  });
+
+  it('joins the method to the endpoint once', () => {
+    expect(findingWhere({ id: 'a', endpoint: '/rest/user/login', method: 'post' })).toBe(
+      'POST /rest/user/login',
+    );
+    expect(findingWhere({ id: 'a', endpoint: 'POST /api/BasketItems', method: 'POST' })).toBe(
+      'POST /api/BasketItems',
+    );
+    expect(findingWhere({ id: 'a', endpoint: '/x' })).toBe('/x');
+    expect(findingWhere({ id: 'a' })).toBe('');
+  });
+
+  it('lists open findings worst first, then the dismissed ones', () => {
+    const findings: Finding[] = [
+      { id: 'low', severity: 'low' },
+      { id: 'crit', severity: 'critical' },
+      { id: 'high', severity: 'high' },
+    ];
+    const groups = groupFindings(findings, { crit: 'dismissed' });
+    expect(groups.open.map((f) => f.id)).toEqual(['high', 'low']);
+    expect(groups.dismissed.map((f) => f.id)).toEqual(['crit']);
+  });
+
+  it('takes the code fence off a script, and leaves a bare one alone', () => {
+    expect(unfence('```bash\ncurl -s http://x\n```')).toBe('curl -s http://x');
+    expect(unfence('~~~\nline 1\nline 2\n~~~\n')).toBe('line 1\nline 2');
+    expect(unfence('  curl -s http://x  ')).toBe('curl -s http://x');
+    // A fence inside prose is not a wrapper, so nothing is cut.
+    expect(unfence('Run:\n```\nls\n```')).toBe('Run:\n```\nls\n```');
+    // A longer outer fence keeps the shorter one inside it.
+    expect(unfence('````md\n```\ninner\n```\n````')).toBe('```\ninner\n```');
+  });
+
+  it('splits the proof into what happened and how to reproduce it', () => {
+    expect(
+      evidenceParts({
+        id: 'a',
+        evidence: ' The login answered 200. ',
+        poc_description: 'Send the request.',
+        poc_script_code: '```\ncurl x\n```',
+      }),
+    ).toEqual({ what: 'The login answered 200.', steps: 'Send the request.', script: 'curl x' });
+    expect(evidenceParts({ id: 'a' })).toEqual({ what: '', steps: '', script: '' });
   });
 });
