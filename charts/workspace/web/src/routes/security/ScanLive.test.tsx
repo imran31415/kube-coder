@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/preact';
+import { render, screen, within } from '@testing-library/preact';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScanDetail } from '../../api/scans';
@@ -9,6 +9,7 @@ const store = vi.hoisted(() => ({
   stop: vi.fn(),
   rerun: vi.fn(),
   openModelSettings: vi.fn(),
+  dismissFinding: vi.fn(),
 }));
 vi.mock('../../store/scans', () => store);
 
@@ -54,35 +55,185 @@ describe('ScanLive header', () => {
   });
 });
 
-describe('ScanLive report panel', () => {
+describe('ScanLive scanner notes', () => {
   beforeEach(() => {
     serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
   });
 
-  it('opens the report beside the scan', () => {
+  it('keeps the scanner\u2019s write-up closed until asked for', () => {
     const { container } = render(<ScanLive scan={scan({ report: REPORT })} />);
-    expect(screen.getByRole('complementary', { name: 'Scanner report' })).toBeTruthy();
-    expect(container.querySelector('.scan-layout.has-report')).toBeTruthy();
-  });
-
-  it('can be hidden, and brought back from the header', async () => {
-    const { container } = render(<ScanLive scan={scan({ report: REPORT })} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Hide report' }));
-    expect(screen.queryByRole('complementary', { name: 'Scanner report' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Scanner notes' })).toBeNull();
     expect(container.querySelector('.has-report')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Show report' }));
-    expect(screen.getByRole('complementary', { name: 'Scanner report' })).toBeTruthy();
   });
 
-  it('has no panel and no button when the scanner wrote no report', () => {
+  it('opens beside the scan, and can be hidden again', async () => {
+    const { container } = render(<ScanLive scan={scan({ report: REPORT })} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Scanner notes' }));
+    expect(screen.getByRole('complementary', { name: 'Scanner notes' })).toBeTruthy();
+    expect(container.querySelector('.scan-layout.has-report')).toBeTruthy();
+    // Its own button is gone while it is open: one way in, one way out.
+    expect(screen.queryByRole('button', { name: 'Scanner notes' })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide scanner notes' }));
+    expect(screen.queryByRole('complementary', { name: 'Scanner notes' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Scanner notes' })).toBeTruthy();
+  });
+
+  it('has no panel and no button when the scanner wrote nothing', () => {
     render(<ScanLive scan={scan()} />);
-    expect(screen.queryByRole('complementary', { name: 'Scanner report' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Show report' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Scanner notes' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Scanner notes' })).toBeNull();
   });
 
   it('warns that deleting the scan deletes its saved report too', async () => {
-    render(<ScanLive scan={scan({ report: REPORT })} />);
+    render(<ScanLive scan={scan({ download: { name: 'juice-shop-scan.zip' } })} />);
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(screen.getByText(/findings and its saved report will be removed/)).toBeTruthy();
+  });
+});
+
+const SQLI = {
+  id: 'vuln-0001',
+  severity: 'critical',
+  title: 'Login accepts injected SQL',
+  endpoint: '/rest/user/login',
+  method: 'post',
+  cvss: 9.8,
+  cwe: 'CWE-89',
+  impact: 'Anyone can sign in as any user.',
+  evidence: 'The login answered 200 for an injected email.',
+  poc_script_code: '```bash\ncurl -s http://localhost:3000/rest/user/login\n```',
+  remediation_steps: 'Use parameterised queries.',
+};
+const CART = {
+  id: 'vuln-0002',
+  severity: 'high',
+  title: 'Cart accepts negative quantities',
+  endpoint: 'POST /api/BasketItems',
+  impact: 'An order total can go below zero.',
+};
+const TRACE = { id: 'vuln-0003', severity: 'low', title: 'Error pages show stack traces' };
+
+function found(over: Partial<ScanDetail> = {}): ScanDetail {
+  return scan({
+    findings: [TRACE, CART, SQLI],
+    counts: { critical: 1, high: 1, medium: 0, low: 1, other: 0, total: 3 },
+    evidence_ids: { 'vuln-0001': 'EV-0001', 'vuln-0002': 'EV-0002', 'vuln-0003': 'EV-0003' },
+    fix_first: ['vuln-0001', 'vuln-0002'],
+    download: { name: 'juice-shop-scan.zip', report_location: '/scans/s1/report.md' },
+    summary: 'A quick scan of juice-shop finished and found 3 problems.',
+    ...over,
+  });
+}
+
+// Within the list: a "fix first" line names the same finding.
+const row = (title: string) =>
+  within(screen.getByRole('navigation', { name: 'Findings' })).getByRole('button', {
+    name: new RegExp(title),
+  });
+const detail = () => screen.getByRole('article', { name: 'Finding' });
+
+describe('ScanLive as the report of a finished scan', () => {
+  beforeEach(() => {
+    serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
+  });
+
+  it('says how long it took and what it cost in one quiet line', () => {
+    const { container } = render(<ScanLive scan={found()} />);
+    const sub = container.querySelector('.scan-sub')?.textContent ?? '';
+    expect(sub).toContain('Took 5m');
+    expect(sub).toContain('$0.20 spent');
+    // The three big numbers belong to a scan that is still running.
+    expect(screen.queryByLabelText('Progress')).toBeNull();
+  });
+
+  it('offers the download and the chat in the header', () => {
+    render(<ScanLive scan={found()} />);
+    expect(screen.getByRole('button', { name: 'Download report and evidence' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open in new chat' })).toBeTruthy();
+  });
+
+  it('counts the findings by severity beside how the scan ended', () => {
+    render(<ScanLive scan={found({ caveats: ['The admin pages were not reached.'] })} />);
+    const counts = screen.getByRole('region', { name: 'Findings by severity' });
+    expect(counts.textContent).toContain('1Critical');
+    expect(counts.textContent).toContain('0Medium');
+    // Said once, under the numbers it qualifies.
+    expect(screen.getAllByText('The admin pages were not reached.')).toHaveLength(1);
+    expect(counts.textContent).toContain('Not fully covered');
+  });
+
+  it('lists every finding worst first, each with its evidence ID', () => {
+    render(<ScanLive scan={found()} />);
+    const rows = screen.getByRole('navigation', { name: 'Findings' }).querySelectorAll('button');
+    expect([...rows].map((r) => r.querySelector('strong')?.textContent)).toEqual([
+      'Login accepts injected SQL',
+      'Cart accepts negative quantities',
+      'Error pages show stack traces',
+    ]);
+    expect(rows[0].textContent).toContain('Critical');
+    expect(rows[0].textContent).toContain('POST /rest/user/login');
+    expect(rows[0].textContent).toContain('EV-0001');
+  });
+
+  it('opens on the worst finding, and shows another when it is picked', async () => {
+    render(<ScanLive scan={found()} />);
+    expect(row('Login accepts injected SQL')).toHaveAttribute('aria-pressed', 'true');
+    expect(detail().textContent).toContain('Anyone can sign in as any user.');
+
+    await userEvent.click(row('Cart accepts negative quantities'));
+    expect(row('Cart accepts negative quantities')).toHaveAttribute('aria-pressed', 'true');
+    expect(row('Login accepts injected SQL')).toHaveAttribute('aria-pressed', 'false');
+    expect(detail().textContent).toContain('An order total can go below zero.');
+  });
+
+  it('goes to a finding from its "fix first" line', async () => {
+    render(<ScanLive scan={found()} />);
+    const outcome = screen.getByRole('region', { name: 'How this scan ended' });
+    expect(outcome.textContent).toContain('Fix first');
+    expect(outcome.textContent).toContain('Then');
+    await userEvent.click(
+      [...outcome.querySelectorAll('button')].find((b) => b.textContent === 'Cart accepts negative quantities')!,
+    );
+    expect(detail().textContent).toContain('An order total can go below zero.');
+  });
+
+  it('keeps showing the finding being read when a worse one arrives', () => {
+    const view = render(<ScanLive scan={found({ status: 'running', ended_at: null, findings: [TRACE] })} />);
+    expect(detail().textContent).toContain('Error pages show stack traces');
+    view.rerender(<ScanLive scan={found({ status: 'running', ended_at: null, findings: [TRACE, SQLI] })} />);
+    expect(detail().textContent).toContain('Error pages show stack traces');
+    expect(row('Login accepts injected SQL')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('sets dismissed findings apart at the end, and never hides them', () => {
+    render(<ScanLive scan={found({ dispositions: { 'vuln-0001': 'dismissed' } })} />);
+    const list = screen.getByRole('navigation', { name: 'Findings' });
+    expect(screen.getByRole('heading', { name: 'Dismissed' })).toBeTruthy();
+    const titles = [...list.querySelectorAll('strong')].map((s) => s.textContent);
+    expect(titles).toEqual([
+      'Cart accepts negative quantities',
+      'Error pages show stack traces',
+      'Login accepts injected SQL',
+    ]);
+    // The worst OPEN finding leads now.
+    expect(row('Cart accepts negative quantities')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps the live numbers and no download while the scan runs', () => {
+    render(<ScanLive scan={found({ status: 'running', ended_at: null, download: undefined })} />);
+    expect(screen.getByLabelText('Progress')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Download report and evidence' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop scan' })).toBeTruthy();
+  });
+
+  it('hides the download, the chat and Delete from the read-only demo', () => {
+    serverMode.value = { readOnly: true, authed: true, authMode: 'none', demoShowAll: false };
+    render(<ScanLive scan={found()} />);
+    expect(screen.queryByRole('button', { name: 'Download report and evidence' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open in new chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    // The findings themselves stay readable.
+    expect(detail().textContent).toContain('Login accepts injected SQL');
   });
 });

@@ -8,6 +8,7 @@ import {
   openReportInChat,
   reportChatPrompt,
   reportChatTitle,
+  reportLocation,
 } from './reportChat';
 
 const NAMED = { name: 'juice-shop', port: 3000 };
@@ -60,5 +61,23 @@ describe('openReportInChat', () => {
       title: 'Security report · juice-shop',
     });
     expect(REPORT_CHAT_WORKDIR).toBe('/home/dev');
+  });
+});
+
+describe('reportLocation', () => {
+  const OURS = '/home/dev/.claude-scans/s1/report.md';
+
+  it('prefers our report, which lists every finding and holds no secrets', () => {
+    expect(reportLocation({ download: { report_location: OURS }, report: { location: PATH } })).toBe(OURS);
+  });
+
+  it('falls back on the scanner\u2019s file when ours could not be saved', () => {
+    expect(reportLocation({ download: {}, report: { location: PATH } })).toBe(PATH);
+    expect(reportLocation({ report: { location: PATH } })).toBe(PATH);
+  });
+
+  it('is empty when the scan has no file at all', () => {
+    expect(reportLocation({})).toBe('');
+    expect(reportLocation({ report: { location: '' } })).toBe('');
   });
 });

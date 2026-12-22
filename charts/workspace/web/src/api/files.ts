@@ -56,7 +56,11 @@ export const fileViewUrl = (path: string) =>
  */
 export async function downloadFile(path: string, filename: string): Promise<void> {
   const res = await apiRaw(`/api/files/download?path=${encodeURIComponent(path)}`, { method: 'GET' });
-  const blob = await res.blob();
+  saveBlob(await res.blob(), filename);
+}
+
+/** Hand the browser bytes to save under `filename`. */
+export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

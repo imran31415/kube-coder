@@ -1,4 +1,5 @@
-import { apiGet, apiPost, apiDelete } from './client';
+import { apiGet, apiPost, apiDelete, apiRaw } from './client';
+import { saveBlob } from './files';
 
 /**
  * Security scans (#726) — typed client for `/api/scans`.
@@ -127,8 +128,25 @@ export interface ScanSummary {
   coverage?: ScanCoverage;
 }
 
+/** The file a finished scan can be downloaded as. */
+export interface ScanDownload {
+  /** What the browser saves the zip as, e.g. "juice-shop-scan.zip". */
+  name: string;
+  /** Where the report inside it also sits on the workspace, for a chat to
+   *  read. Opaque, and absent when the file could not be written. */
+  report_location?: string;
+}
+
 export interface ScanDetail extends ScanSummary {
+  /** As the scanner wrote them, with secrets already removed by the server. */
   findings: Finding[];
+  /** Our own evidence ID for each finding, e.g. "EV-0001", keyed by finding
+   *  id. It never changes once given. Absent from an older server. */
+  evidence_ids?: Record<string, string>;
+  /** The finding ids to fix first, worst first. Dismissed ones are left out. */
+  fix_first?: string[];
+  /** Present once the scan has ended and there is something to download. */
+  download?: ScanDownload;
   /** What the USER decided about a finding, keyed by finding id. Kept apart
    *  from the findings so the scanner's own record is never edited. */
   dispositions: Record<string, 'dismissed'>;
@@ -221,6 +239,17 @@ export const setFindingDisposition = (
     { disposition },
   );
 
+/**
+ * Save a scan's report and evidence as one zip.
+ *
+ * Fetched, not linked: a plain link would lose the sign-in header, and a
+ * refusal would open as a page of JSON instead of a line beside the button.
+ */
+export async function downloadScan(id: string, filename: string): Promise<void> {
+  const res = await apiRaw(`/api/scans/${id}/download`, { method: 'GET' });
+  saveBlob(await res.blob(), filename);
+}
+
 export const getScanConnection = () =>
   apiGet<ConnectionView>('/api/scans/connection');
 
@@ -276,9 +305,8 @@ export const isLiveScan = (s: { status: ScanStatus }): boolean =>
 
 /** Severity order for display: worst first, unknown last but never hidden. */
 export function severityRank(finding: Finding): number {
-  const sev = (finding.severity || '').toLowerCase() as Severity;
-  const idx = SEVERITIES.indexOf(sev);
-  return idx < 0 ? SEVERITIES.length : idx;
+  const sev = severityOf(finding);
+  return sev ? SEVERITIES.indexOf(sev) : SEVERITIES.length;
 }
 
 export function sortFindings(findings: Finding[]): Finding[] {
@@ -600,20 +628,19 @@ export function retryBody(scan: {
   };
 }
 
+/** The parts of a finding the detail pane leads with, each in its own place. */
+const LEAD_KEYS = ['impact', 'evidence', 'poc_description', 'poc_script_code', 'remediation_steps'];
+
 /**
- * The fields of a finding that get their own section, in reading order.
+ * The rest of what the scanner wrote about a finding, in reading order.
  *
- * Anything the scanner reports that is NOT listed here is still rendered,
- * generically, after these — so a new field appears rather than vanishing.
+ * Shown under "More detail". Anything the scanner reports that is listed
+ * nowhere here is still rendered after these, so a new field appears rather
+ * than vanishing.
  */
-export const FINDING_SECTIONS: { key: string; label: string; code?: boolean }[] = [
+export const MORE_SECTIONS: { key: string; label: string }[] = [
   { key: 'description', label: 'What it is' },
-  { key: 'impact', label: 'Why it matters' },
-  { key: 'evidence', label: 'Evidence', code: true },
-  { key: 'poc_description', label: 'How to reproduce it' },
-  { key: 'poc_script_code', label: 'Reproduction script', code: true },
   { key: 'technical_analysis', label: 'Technical detail' },
-  { key: 'remediation_steps', label: 'How to fix it' },
   { key: 'fix_verification', label: 'How to check the fix' },
   { key: 'counterevidence', label: 'Evidence against' },
   { key: 'confidence_rationale', label: 'Why this confidence' },
@@ -621,13 +648,16 @@ export const FINDING_SECTIONS: { key: string; label: string; code?: boolean }[] 
   { key: 'assumptions', label: 'Assumptions' },
 ];
 
-/** Short scalar facts shown as chips on a finding. */
-export const FINDING_FACTS: { key: string; label: string }[] = [
-  { key: 'endpoint', label: 'Endpoint' },
-  { key: 'method', label: 'Method' },
+/** Short facts beside a finding's title. The endpoint leads them; see
+ *  `findingWhere`. */
+export const HEAD_FACTS: { key: string; label: string }[] = [
   { key: 'cvss', label: 'CVSS' },
-  { key: 'cve', label: 'CVE' },
   { key: 'cwe', label: 'CWE' },
+];
+
+/** Short facts kept under "More detail". */
+export const MORE_FACTS: { key: string; label: string }[] = [
+  { key: 'cve', label: 'CVE' },
   { key: 'confidence', label: 'Confidence' },
   { key: 'fix_effort', label: 'Fix effort' },
 ];
@@ -636,8 +666,9 @@ export const FINDING_FACTS: { key: string; label: string }[] = [
 const RENDERED = new Set<string>([
   'id', 'title', 'severity', 'timestamp', 'updated_at', 'target',
   'agent_id', 'agent_name', 'update_history', 'http_exchange_ids',
-  ...FINDING_SECTIONS.map((s) => s.key),
-  ...FINDING_FACTS.map((f) => f.key),
+  'endpoint', 'method',
+  ...LEAD_KEYS,
+  ...[...MORE_SECTIONS, ...HEAD_FACTS, ...MORE_FACTS].map((row) => row.key),
 ]);
 
 /** Anything the scanner reported that this UI has no specific place for. */
@@ -648,4 +679,77 @@ export function extraFields(finding: Finding): { key: string; value: string }[] 
       key,
       value: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
     }));
+}
+
+/** One field of a finding as text, whatever shape the scanner sent. */
+export function fieldText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+
+/** A finding's severity as one of ours, or '' for anything else. */
+export function severityOf(finding: Finding): Severity | '' {
+  const sev = (finding.severity || '').toLowerCase() as Severity;
+  return SEVERITIES.includes(sev) ? sev : '';
+}
+
+/** The severity in words. Never colour alone: it is read out, and printed. */
+export function severityLabel(severity: Severity | ''): string {
+  return severity ? `${severity.charAt(0).toUpperCase()}${severity.slice(1)}` : 'Unrated';
+}
+
+/** "POST /rest/user/login": the method joined to the endpoint, once. */
+export function findingWhere(finding: Finding): string {
+  const endpoint = fieldText(finding.endpoint).trim();
+  const method = fieldText(finding.method).trim().toUpperCase();
+  if (method && endpoint && !endpoint.toUpperCase().startsWith(method)) {
+    return `${method} ${endpoint}`;
+  }
+  return endpoint || method;
+}
+
+/**
+ * Findings as the page lists them: the open ones worst first, then the ones
+ * the user dismissed. Dismissed findings are set apart, never hidden.
+ */
+export function groupFindings(
+  findings: Finding[],
+  dispositions: Record<string, 'dismissed'>,
+): { open: Finding[]; dismissed: Finding[] } {
+  const sorted = sortFindings(findings);
+  return {
+    open: sorted.filter((f) => dispositions[f.id] !== 'dismissed'),
+    dismissed: sorted.filter((f) => dispositions[f.id] === 'dismissed'),
+  };
+}
+
+const FENCE_RE = /^\s*(`{3,}|~{3,})[\w+#.-]*[ \t]*\r?\n([\s\S]*?)\r?\n?\1\s*$/;
+
+/**
+ * A script without the code fence a model wraps it in.
+ *
+ * Shown or copied as written, the fence becomes part of the script and
+ * breaks it when pasted into a terminal.
+ */
+export function unfence(text: string): string {
+  const match = FENCE_RE.exec(text);
+  return match ? match[2] : text.trim();
+}
+
+/** The proof for one finding, split the way the evidence box shows it. */
+export interface EvidenceParts {
+  /** What the scanner saw, in its own words. */
+  what: string;
+  /** The steps to see it again. */
+  steps: string;
+  /** The script that does it, ready to paste. */
+  script: string;
+}
+
+export function evidenceParts(finding: Finding): EvidenceParts {
+  return {
+    what: fieldText(finding.evidence).trim(),
+    steps: fieldText(finding.poc_description).trim(),
+    script: unfence(fieldText(finding.poc_script_code)),
+  };
 }

@@ -1,120 +1,153 @@
-import { useState } from 'preact/hooks';
 import { Button } from '../../components/primitives/Button';
-import { Pill } from '../../components/primitives/Pill';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import {
-  FINDING_FACTS,
-  FINDING_SECTIONS,
+  HEAD_FACTS,
+  MORE_FACTS,
+  MORE_SECTIONS,
+  evidenceParts,
   extraFields,
+  fieldText,
+  findingWhere,
+  severityOf,
   type Finding,
 } from '../../api/scans';
 import { dismissFinding } from '../../store/scans';
+import { EvidenceTabs } from './EvidenceTabs';
+import { ScannerText } from './ScannerText';
+import { SeverityTag } from './SeverityTag';
 
-const TONES: Record<string, 'danger' | 'warn' | 'info' | 'neutral'> = {
-  critical: 'danger',
-  high: 'danger',
-  medium: 'warn',
-  low: 'info',
-};
+interface Row {
+  key: string;
+  label: string;
+  value: string;
+}
 
-function text(value: unknown): string {
-  if (value === null || value === undefined) return '';
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+function filled(rows: { key: string; label: string }[], finding: Finding): Row[] {
+  return rows
+    .map((row) => ({ ...row, value: fieldText(finding[row.key]) }))
+    .filter((row) => row.value);
 }
 
 /**
  * One finding, in the scanner's own words (#726).
  *
- * Nothing here rewrites, summarises or re-scores what the scanner reported —
- * this is a security claim about the user's app, and paraphrasing it would put
- * words the tool never said next to its name. Known fields get a heading in a
- * sensible reading order; anything else the scanner reported is still shown
- * underneath, so a newer scanner version never has evidence silently dropped.
+ * Nothing here rewrites, summarises or re-scores what the scanner reported:
+ * this is a security claim about the user's app, and paraphrasing it would
+ * put words the tool never said next to its name.
  *
- * The long parts start collapsed: a reproduction script can be pages, and a
- * list of findings where every one is fully expanded cannot be scanned by eye.
+ * It leads with the three things a person needs to act: why it matters, the
+ * proof, and the fix. Everything else the scanner said is one click away
+ * under "More detail", including fields this page has no name for, so a
+ * newer scanner version never has evidence silently dropped.
  */
 export function FindingDetail({
   scanId,
   finding,
   dismissed,
+  evidenceId,
+  inDownload,
 }: {
   scanId: string;
   finding: Finding;
   dismissed: boolean;
+  evidenceId?: string;
+  inDownload: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const severity = (finding.severity || '').toLowerCase();
-  const facts = FINDING_FACTS.map((f) => ({ ...f, value: text(finding[f.key]) }))
-    .filter((f) => f.value);
-  const sections = FINDING_SECTIONS.map((s) => ({ ...s, value: text(finding[s.key]) }))
-    .filter((s) => s.value);
+  const where = findingWhere(finding);
+  const impact = fieldText(finding.impact);
+  const fix = fieldText(finding.remediation_steps);
+  const facts = filled(HEAD_FACTS, finding);
+  const moreFacts = filled(MORE_FACTS, finding);
+  const moreSections = filled(MORE_SECTIONS, finding);
   const extras = extraFields(finding);
 
   return (
-    <article class={`finding ${dismissed ? 'is-dismissed' : ''}`}>
-      <header class="finding-head">
-        <button
-          type="button"
-          class="finding-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <Pill tone={TONES[severity] ?? 'neutral'}>
-            {severity || 'unrated'}
-          </Pill>
-          <span class="finding-title">{text(finding.title) || finding.id}</span>
-          <span class="finding-chevron" aria-hidden>{open ? '▾' : '▸'}</span>
-        </button>
-        <MutatorOnly>
+    <article class="finding-detail" aria-label="Finding">
+      <header>
+        <div class="finding-detail-tags">
+          <SeverityTag severity={severityOf(finding)} />
+          {dismissed ? <span class="finding-dismissed">Dismissed</span> : null}
+        </div>
+        <h3>{fieldText(finding.title) || finding.id}</h3>
+        {where || facts.length ? (
+          <p class="finding-facts">
+            {where ? (
+              <span>
+                Endpoint <b>{where}</b>
+              </span>
+            ) : null}
+            {facts.map((f) => (
+              <span key={f.key}>
+                {/* "CWE-89" already says CWE. */}
+                {f.value.toUpperCase().startsWith(f.label) ? null : `${f.label} `}
+                <b>{f.value}</b>
+              </span>
+            ))}
+          </p>
+        ) : null}
+      </header>
+
+      {impact ? (
+        <section>
+          <h4>Why it matters</h4>
+          <ScannerText text={impact} />
+        </section>
+      ) : null}
+
+      <EvidenceTabs evidenceId={evidenceId} parts={evidenceParts(finding)} inDownload={inDownload} />
+
+      {fix ? (
+        <section>
+          <h4>How to fix it</h4>
+          <ScannerText text={fix} />
+        </section>
+      ) : null}
+
+      {moreFacts.length || moreSections.length || extras.length ? (
+        <details class="finding-more">
+          <summary>More detail</summary>
+          {moreFacts.length ? (
+            <p class="finding-facts">
+              {moreFacts.map((f) => (
+                <span key={f.key}>
+                  {f.label} <b>{f.value}</b>
+                </span>
+              ))}
+            </p>
+          ) : null}
+          {moreSections.map((s) => (
+            <section key={s.key}>
+              <h4>{s.label}</h4>
+              <ScannerText text={s.value} />
+            </section>
+          ))}
+          {extras.map((e) => (
+            <section key={e.key}>
+              <h4 class="mono">{e.key}</h4>
+              <pre>
+                <code>{e.value}</code>
+              </pre>
+            </section>
+          ))}
+        </details>
+      ) : null}
+
+      <MutatorOnly>
+        <footer>
           <Button
             size="sm"
-            variant="ghost"
-            onClick={() =>
-              void dismissFinding(scanId, finding.id, dismissed ? 'open' : 'dismissed')
-            }
+            variant="secondary"
+            onClick={() => void dismissFinding(scanId, finding.id, dismissed ? 'open' : 'dismissed')}
           >
             {dismissed ? 'Restore' : 'Dismiss'}
           </Button>
-        </MutatorOnly>
-      </header>
-
-      {facts.length ? (
-        <div class="finding-facts">
-          {facts.map((f) => (
-            <span key={f.key} class="finding-fact">
-              <span class="muted">{f.label}:</span> {f.value}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      {open ? (
-        <div class="finding-body">
-          {sections.map((s) => (
-            <section key={s.key}>
-              <h4>{s.label}</h4>
-              {s.code ? <pre><code>{s.value}</code></pre> : <p>{s.value}</p>}
-            </section>
-          ))}
-          {extras.length ? (
-            <section>
-              <h4>Also reported</h4>
-              <dl class="finding-extras">
-                {extras.map((e) => (
-                  <div key={e.key}>
-                    <dt>{e.key}</dt>
-                    <dd><pre><code>{e.value}</code></pre></dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ) : null}
-          {!sections.length && !extras.length ? (
-            <p class="muted">The scanner recorded no further detail.</p>
-          ) : null}
-        </div>
-      ) : null}
+          <small>
+            {dismissed
+              ? 'Dismissed findings stay in the list and in the download.'
+              : 'Not a real problem for your app? Dismiss it. It stays in the list.'}
+          </small>
+        </footer>
+      </MutatorOnly>
     </article>
   );
 }
