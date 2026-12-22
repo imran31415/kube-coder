@@ -56,6 +56,7 @@ import {
   mockWorktreeView,
   mockScans,
   mockScanDetail,
+  mockScanReport,
   mockScanTargets,
   mockScanConnection,
   mockSleep,
@@ -944,6 +945,18 @@ export async function stopScan(id: string): Promise<void> {
     return;
   }
   await request(`/api/scans/${id}/stop`, { method: 'POST', body: {} });
+}
+
+/**
+ * The scan's final report as text, to hand to the share sheet. The server
+ * builds it; secrets are already removed. `name` is a file name for it.
+ */
+export async function getScanReport(id: string): Promise<{ text: string; name: string }> {
+  if (getConfig().mock) {
+    await delay(120);
+    return mockScanReport(id);
+  }
+  return request<{ text: string; name: string }>(`/api/scans/${id}/report`);
 }
 
 export async function setFindingDisposition(

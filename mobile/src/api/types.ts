@@ -336,8 +336,24 @@ export interface ScanSummary {
   coverage?: ScanCoverage;
 }
 
+/** The report a finished scan can hand over. */
+export interface ScanDownload {
+  /** What the full zip is called on the dashboard. */
+  name: string;
+  /** What the report on its own is called, e.g. "shop-security-report.md". */
+  report_name: string;
+}
+
 export interface ScanDetail extends ScanSummary {
+  /** As the scanner wrote them, with secrets already removed by the server. */
   findings: Finding[];
+  /** Our evidence ID for each finding, e.g. "EV-0001", keyed by finding id.
+   *  Absent from an older server. */
+  evidence_ids?: Record<string, string>;
+  /** The finding ids to fix first, worst first. Dismissed ones are left out. */
+  fix_first?: string[];
+  /** Present once the scan has ended and there is a report to share. */
+  download?: ScanDownload;
   /** What the USER decided, kept apart from what the scanner reported. */
   dispositions: Record<string, 'dismissed'>;
   /** One honest sentence about how it ended — never a bare "0 found". */

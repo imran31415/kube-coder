@@ -1,33 +1,40 @@
-/** One security scan (#726) — live progress, then its findings. */
+/** One security scan (#726) — live progress, then its report: a summary,
+ *  the findings, and the evidence for each. */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { RouteProp } from '@react-navigation/native';
 import { useRoute } from '@react-navigation/native';
+import * as Clipboard from 'expo-clipboard';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { getScan, setFindingDisposition, stopScan } from '../api/client';
+import { getScan, getScanReport, setFindingDisposition, stopScan } from '../api/client';
+import { Markdown } from '../components/Markdown';
 import { Button, Card, ErrorBanner, Loading } from '../components/ui';
-import type { Finding, ScanDetail, ScanReport } from '../api/types';
+import type { Finding, ScanCounts, ScanDetail, ScanReport, Severity } from '../api/types';
+import { SCAN_SEVERITIES } from '../api/types';
 import type { SecurityStackParams } from '../navigation';
 import { colors, font, radius, space } from '../theme';
+import { shareText } from '../util/shareText';
 import { usePolling } from '../util/usePolling';
 import {
   FINDING_FACTS,
-  FINDING_SECTIONS,
+  MORE_SECTIONS,
+  SEVERITY_COLORS,
   STATUS_LABELS,
   emptyFindingsText,
+  evidenceParts,
   fieldText,
+  findingWhere,
+  fixFirstFindings,
+  groupFindings,
   isLiveScan,
   scanTitle,
-  sortFindings,
+  severityLabel,
+  severityOf,
 } from '../util/scans';
 
-const SEVERITY_COLOR: Record<string, string> = {
-  critical: colors.danger,
-  high: colors.danger,
-  medium: colors.warning,
-  low: colors.accent,
-};
+const severityColor = (severity: Severity | '') =>
+  severity ? SEVERITY_COLORS[severity] : colors.textMuted;
 
 export default function ScanDetailScreen() {
   const route = useRoute<RouteProp<SecurityStackParams, 'ScanDetail'>>();
@@ -71,9 +78,20 @@ export default function ScanDetailScreen() {
   }
 
   const live = isLiveScan(scan);
-  const findings = sortFindings(scan.findings ?? []);
   const dispositions = scan.dispositions ?? {};
+  const { open, dismissed } = groupFindings(scan.findings ?? [], dispositions);
+  const first = fixFirstFindings(scan);
   const caveats = scan.caveats ?? [];
+  const card = (finding: Finding, isDismissed: boolean) => (
+    <FindingCard
+      key={finding.id}
+      scanId={scan.id}
+      finding={finding}
+      evidenceId={scan.evidence_ids?.[finding.id]}
+      dismissed={isDismissed}
+      onChanged={load}
+    />
+  );
 
   async function stop() {
     setStopping(true);
@@ -90,8 +108,8 @@ export default function ScanDetailScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
       <ScrollView contentContainerStyle={styles.body}>
-        {/* Name, state, problems — what fits a phone. The address the scanner
-            used is an internal container address and is left off. */}
+        {/* Name, state, what to fix first — what fits a phone. The address
+            the scanner used is an internal container address and is left off. */}
         <Card style={styles.head}>
           <View style={styles.titleRow}>
             <Text style={styles.title} numberOfLines={2}>
@@ -111,6 +129,15 @@ export default function ScanDetailScreen() {
           {/* Never a bare count: a finished scan's sentence says what was
               actually done. While it runs, the badge already says so. */}
           {live ? null : <Text style={styles.summary}>{scan.summary}</Text>}
+          {/* Two at most, named by the server so this screen, the dashboard
+              and the report all point at the same ones. */}
+          {first.map((f, i) => (
+            <View key={f.id} style={styles.fixRow}>
+              <Text style={styles.fixLabel}>{i === 0 ? 'Fix first' : 'Then'}</Text>
+              <Text style={styles.fixTitle}>{fieldText(f.title) || f.id}</Text>
+            </View>
+          ))}
+          {scan.counts?.total ? <Counts counts={scan.counts} /> : null}
           {/* Inline, not an ErrorBanner: the banner is for a request that
               failed, and clips to two lines -- the reason is the answer. */}
           {scan.error ? (
@@ -125,11 +152,11 @@ export default function ScanDetailScreen() {
             </View>
           ) : null}
           {/* The scanner's own account of what it never reached. Above the
-              problems list, because an empty list under this means "not
-              checked", not "clean". */}
+              findings, because an empty list under this means "not checked",
+              not "clean". */}
           {caveats.length ? (
             <View style={styles.reason}>
-              <Text style={styles.reasonLabel}>Not all of the app was checked</Text>
+              <Text style={styles.reasonLabel}>Not fully covered</Text>
               {caveats.map((c) => (
                 <Text key={c} style={styles.reasonText}>
                   {'• '}
@@ -149,52 +176,114 @@ export default function ScanDetailScreen() {
               variant="danger"
             />
           ) : null}
+          {scan.download ? <ShareReport scanId={scan.id} /> : null}
         </Card>
 
-        <Text style={styles.sectionTitle}>
-          Problems found{scan.counts?.total ? ` (${scan.counts.total})` : ''}
-        </Text>
+        <Text style={styles.sectionTitle}>Findings and evidence</Text>
 
-        {findings.length === 0 ? (
+        {open.length + dismissed.length === 0 ? (
           <Text style={styles.empty}>{emptyFindingsText(scan)}</Text>
-        ) : (
-          findings.map((f) => (
-            <FindingCard
-              key={f.id}
-              scanId={scan.id}
-              finding={f}
-              dismissed={dispositions[f.id] === 'dismissed'}
-              onChanged={load}
-            />
-          ))
-        )}
+        ) : null}
+        {open.map((f) => card(f, false))}
+        {/* Set apart at the end, never hidden. */}
+        {dismissed.length ? <Text style={styles.groupTitle}>Dismissed</Text> : null}
+        {dismissed.map((f) => card(f, true))}
 
-        {scan.report ? <ReportCard report={scan.report} /> : null}
+        {scan.report ? <NotesCard report={scan.report} /> : null}
       </ScrollView>
     </SafeAreaView>
   );
 }
 
+/** How many findings at each severity. Shown only when there are some: a row
+ *  of zeros over a scan that never ran would read as an all-clear. */
+function Counts({ counts }: { counts: ScanCounts }) {
+  const levels = [
+    ...SCAN_SEVERITIES.map((s) => ({ key: s as Severity | '', count: counts[s] })),
+    { key: '' as Severity | '', count: counts.other },
+  ].filter((l) => l.key || l.count > 0);
+  return (
+    <View style={styles.counts}>
+      {levels.map((l) => (
+        <View key={l.key || 'unrated'} style={styles.count}>
+          <Text style={[styles.countNumber, { color: l.count ? severityColor(l.key) : colors.textMuted }]}>
+            {l.count}
+          </Text>
+          <Text style={styles.countLabel}>{severityLabel(l.key)}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /**
- * The scanner's write-up — the result the scan was run for.
+ * Send the scan's report on, through the phone's own share sheet.
  *
- * Collapsed to begin with: a report runs to several screens, and a phone
- * that opens on it buries the problems list above. Shown as the scanner
- * wrote it, headings and all, rather than reformatted into something it did
- * not say. The file is named underneath because it is saved on the workspace
- * and outlives this screen.
+ * The report is fetched when asked for, not kept on the screen: it can be
+ * long, and most visits never share it. A failure is one short line under
+ * the button, which then offers to try again.
  */
-function ReportCard({ report }: { report: ScanReport }) {
+function ShareReport({ scanId }: { scanId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null);
+
+  async function share() {
+    setBusy(true);
+    setNote(null);
+    let report;
+    try {
+      report = await getScanReport(scanId);
+    } catch {
+      setNote({ text: 'Could not get the report.', failed: true });
+      return;
+    } finally {
+      // Busy only while fetching: the share sheet can stay open for minutes.
+      setBusy(false);
+    }
+    try {
+      const how = await shareText(report.name, report.text);
+      if (how === 'copied') setNote({ text: 'Report copied.', failed: false });
+    } catch {
+      setNote({ text: 'Could not share the report.', failed: true });
+    }
+  }
+
+  return (
+    <>
+      <Button
+        title={busy ? 'Preparing…' : note?.failed ? 'Try again' : 'Share report'}
+        icon="share-outline"
+        onPress={() => void share()}
+        disabled={busy}
+      />
+      {note ? (
+        <Text style={note.failed ? styles.noteFailed : styles.note} accessibilityRole={note.failed ? 'alert' : undefined}>
+          {note.text}
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The scanner's own write-up, closed to begin with.
+ *
+ * The screen above is the report now, built from the findings; this free
+ * text was written by the scanner's model, and runs to several screens. The
+ * file is named underneath because it is saved on the workspace and outlives
+ * this screen.
+ */
+function NotesCard({ report }: { report: ScanReport }) {
   const [open, setOpen] = useState(false);
   return (
-    <Card style={styles.report}>
+    <Card style={styles.notes}>
       <TouchableOpacity
-        style={styles.reportHead}
+        style={styles.foldHead}
         onPress={() => setOpen(!open)}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
       >
-        <Text style={styles.reportTitle}>What the scanner reported</Text>
+        <Text style={styles.notesTitle}>Scanner notes</Text>
         <Ionicons
           name={open ? 'chevron-up' : 'chevron-down'}
           size={18}
@@ -203,11 +292,9 @@ function ReportCard({ report }: { report: ScanReport }) {
       </TouchableOpacity>
       {open ? (
         <>
-          <Text style={styles.reportBody} selectable>
-            {report.text}
-          </Text>
+          <Markdown text={report.text} />
           {report.location ? (
-            <Text style={styles.reportFile} selectable>
+            <Text style={styles.notesFile} selectable>
               Saved in this workspace as {report.location}
             </Text>
           ) : null}
@@ -217,55 +304,72 @@ function ReportCard({ report }: { report: ScanReport }) {
   );
 }
 
+/**
+ * One finding, in the scanner's own words.
+ *
+ * A plain card: only the severity carries colour, so a critical finding
+ * stands out from a low one. Closed to begin with, because a reproduction
+ * can be pages long and a list where every finding is open cannot be read
+ * on a phone. Open, it leads with why it matters, the proof and the fix.
+ */
 function FindingCard({
   scanId,
   finding,
+  evidenceId,
   dismissed,
   onChanged,
 }: {
   scanId: string;
   finding: Finding;
+  evidenceId?: string;
   dismissed: boolean;
   onChanged: () => void;
 }) {
-  // Collapsed by default: a reproduction can be pages long, and a list where
-  // every finding is fully expanded cannot be read on a phone.
   const [open, setOpen] = useState(false);
-  const severity = (finding.severity || '').toLowerCase();
+  const [more, setMore] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const severity = severityOf(finding);
+  const tone = severityColor(severity);
+  const where = findingWhere(finding);
+  const impact = fieldText(finding.impact);
+  const fix = fieldText(finding.remediation_steps);
   const facts = FINDING_FACTS.map((f) => ({ ...f, value: fieldText(finding[f.key]) }))
     .filter((f) => f.value);
-  const sections = FINDING_SECTIONS.map((s) => ({ ...s, value: fieldText(finding[s.key]) }))
+  const sections = MORE_SECTIONS.map((s) => ({ ...s, value: fieldText(finding[s.key]) }))
     .filter((s) => s.value);
 
   async function toggleDisposition() {
+    setFailed(false);
     try {
       await setFindingDisposition(scanId, finding.id, dismissed ? 'open' : 'dismissed');
       onChanged();
     } catch {
-      /* the next poll re-reads the truth */
+      setFailed(true);
     }
   }
 
   return (
-    <Card
-      style={dismissed ? styles.findingDismissed : styles.finding}
-      accent={dismissed ? undefined : colors.danger}
-    >
+    <Card style={dismissed ? styles.findingDismissed : styles.finding} accent={tone}>
       <TouchableOpacity
         style={styles.findingHead}
         onPress={() => setOpen(!open)}
         accessibilityRole="button"
         accessibilityState={{ expanded: open }}
       >
-        <View
-          style={[
-            styles.severity,
-            { backgroundColor: SEVERITY_COLOR[severity] ?? colors.textMuted },
-          ]}
-        />
-        <Text style={styles.findingTitle} numberOfLines={open ? undefined : 2}>
-          {fieldText(finding.title) || finding.id}
-        </Text>
+        <View style={styles.findingHeadText}>
+          <View style={styles.findingTags}>
+            <Text style={[styles.severity, { color: tone }]}>{severityLabel(severity)}</Text>
+            {evidenceId ? <Text style={styles.evidenceId}>{evidenceId}</Text> : null}
+          </View>
+          <Text style={styles.findingTitle} numberOfLines={open ? undefined : 2}>
+            {fieldText(finding.title) || finding.id}
+          </Text>
+          {where ? (
+            <Text style={styles.where} numberOfLines={open ? undefined : 1}>
+              {where}
+            </Text>
+          ) : null}
+        </View>
         <Ionicons
           name={open ? 'chevron-up' : 'chevron-down'}
           size={18}
@@ -273,37 +377,141 @@ function FindingCard({
         />
       </TouchableOpacity>
 
-      <Text style={styles.severityLabel}>{severity || 'unrated'}</Text>
-
-      {facts.length ? (
-        <View style={styles.facts}>
-          {facts.map((f) => (
-            <Text key={f.key} style={styles.fact}>
-              {f.label}: {f.value}
-            </Text>
-          ))}
-        </View>
-      ) : null}
-
       {open ? (
         <View style={styles.findingBody}>
-          {sections.map((s) => (
-            <View key={s.key} style={styles.findingSection}>
-              <Text style={styles.findingHeading}>{s.label}</Text>
-              <Text style={s.code ? styles.code : styles.prose}>{s.value}</Text>
-            </View>
-          ))}
-          {sections.length === 0 ? (
-            <Text style={styles.empty}>The scanner recorded no further detail.</Text>
+          {impact ? <Section label="Why it matters" text={impact} /> : null}
+          <Evidence finding={finding} />
+          {fix ? <Section label="How to fix it" text={fix} /> : null}
+
+          {facts.length || sections.length ? (
+            <TouchableOpacity
+              style={styles.foldHead}
+              onPress={() => setMore(!more)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: more }}
+            >
+              <Text style={styles.moreTitle}>More detail</Text>
+              <Ionicons
+                name={more ? 'chevron-up' : 'chevron-down'}
+                size={16}
+                color={colors.textMuted}
+              />
+            </TouchableOpacity>
           ) : null}
+          {more ? (
+            <>
+              {facts.length ? (
+                <Text style={styles.facts}>
+                  {/* The scanner writes "CWE-89": do not say CWE twice. */}
+                  {facts
+                    .map((f) => (f.value.startsWith(f.label) ? f.value : `${f.label} ${f.value}`))
+                    .join('   ')}
+                </Text>
+              ) : null}
+              {sections.map((s) => (
+                <Section key={s.key} label={s.label} text={s.value} />
+              ))}
+            </>
+          ) : null}
+
           <Button
             title={dismissed ? 'Restore' : 'Dismiss'}
             onPress={toggleDisposition}
             variant="secondary"
           />
+          {failed ? (
+            <Text style={styles.noteFailed} accessibilityRole="alert">
+              Could not save that. Try again.
+            </Text>
+          ) : null}
         </View>
       ) : null}
     </Card>
+  );
+}
+
+function Section({ label, text }: { label: string; text: string }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.heading}>{label}</Text>
+      <Markdown text={text} />
+    </View>
+  );
+}
+
+type EvidenceTab = 'what' | 'reproduce';
+
+const EVIDENCE_TABS: { key: EvidenceTab; label: string }[] = [
+  { key: 'what', label: 'What happened' },
+  { key: 'reproduce', label: 'Reproduce' },
+];
+
+/**
+ * The proof for one finding: what the scanner saw, and how to see it again.
+ * A side with nothing in it is not offered, and the script can be copied,
+ * because pasting it into a terminal is the whole point of it.
+ */
+function Evidence({ finding }: { finding: Finding }) {
+  const [picked, setPicked] = useState<EvidenceTab>('what');
+  const [copied, setCopied] = useState(false);
+  const parts = evidenceParts(finding);
+  const filled: Record<EvidenceTab, boolean> = {
+    what: Boolean(parts.what),
+    reproduce: Boolean(parts.steps || parts.script),
+  };
+  const tabs = EVIDENCE_TABS.filter((t) => filled[t.key]);
+  const tab = filled[picked] ? picked : tabs[0]?.key;
+
+  async function copy() {
+    try {
+      await Clipboard.setStringAsync(parts.script);
+      setCopied(true);
+    } catch {
+      /* the script stays on screen, selectable */
+    }
+  }
+
+  return (
+    <View style={styles.evidence}>
+      <Text style={styles.heading}>Evidence</Text>
+      {tabs.length > 1 ? (
+        <View style={styles.tabs} accessibilityRole="tablist">
+          {tabs.map((t) => (
+            <TouchableOpacity
+              key={t.key}
+              style={[styles.tab, t.key === tab ? styles.tabOn : null]}
+              onPress={() => setPicked(t.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: t.key === tab }}
+            >
+              <Text style={t.key === tab ? styles.tabTextOn : styles.tabText}>{t.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+      {tab === 'what' ? <Markdown text={parts.what} /> : null}
+      {tab === 'reproduce' ? (
+        <>
+          {parts.steps ? <Markdown text={parts.steps} /> : null}
+          {parts.script ? (
+            <>
+              <Text style={styles.code} selectable>
+                {parts.script}
+              </Text>
+              <Button
+                title={copied ? 'Copied' : 'Copy script'}
+                icon="copy-outline"
+                variant="secondary"
+                onPress={() => void copy()}
+              />
+            </>
+          ) : null}
+        </>
+      ) : null}
+      {tab ? null : (
+        <Text style={styles.empty}>The scanner recorded no evidence for this finding.</Text>
+      )}
+    </View>
   );
 }
 
@@ -328,6 +536,13 @@ const styles = StyleSheet.create({
   liveText: { color: colors.info, fontSize: font.size.xs, fontWeight: '600' },
   status: { color: colors.textMuted, fontSize: font.size.xs },
   summary: { color: colors.text, fontSize: font.size.sm, lineHeight: 20 },
+  fixRow: { flexDirection: 'row', gap: space.sm },
+  fixLabel: { width: 58, color: colors.textMuted, fontSize: font.size.sm, lineHeight: 20 },
+  fixTitle: { flex: 1, color: colors.text, fontSize: font.size.sm, fontWeight: '600', lineHeight: 20 },
+  counts: { flexDirection: 'row', gap: space.sm },
+  count: { flex: 1 },
+  countNumber: { fontSize: font.size.xl, fontWeight: '700' },
+  countLabel: { color: colors.textMuted, fontSize: font.size.xs },
   reason: {
     gap: 2,
     paddingLeft: space.sm,
@@ -338,50 +553,54 @@ const styles = StyleSheet.create({
   reasonLabel: { color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600' },
   reasonText: { color: colors.text, fontSize: font.size.sm, lineHeight: 20 },
   budgetNote: { color: colors.textMuted, fontSize: font.size.xs, lineHeight: 18 },
-  report: { gap: space.sm, marginTop: space.sm },
-  reportHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    // 44pt so the expand target is comfortable.
-    minHeight: 44,
-  },
-  reportTitle: { flex: 1, color: colors.text, fontSize: font.size.md, fontWeight: '700' },
-  reportBody: { color: colors.text, fontSize: font.size.sm, lineHeight: 21 },
-  reportFile: { color: colors.textMuted, fontSize: font.size.xs, lineHeight: 18 },
+  note: { color: colors.textMuted, fontSize: font.size.xs, lineHeight: 18 },
+  noteFailed: { color: colors.danger, fontSize: font.size.xs, lineHeight: 18 },
+  notes: { gap: space.sm, marginTop: space.sm },
+  // 44pt so an expand target is comfortable.
+  foldHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
+  notesTitle: { flex: 1, color: colors.text, fontSize: font.size.md, fontWeight: '700' },
+  notesFile: { color: colors.textMuted, fontSize: font.size.xs, lineHeight: 18 },
   sectionTitle: {
     color: colors.text,
     fontSize: font.size.md,
     fontWeight: '700',
     marginTop: space.sm,
   },
-  empty: { color: colors.textMuted, fontSize: font.size.sm, lineHeight: 20 },
-  // A problem reads as one: a soft red wash and edge (the edge comes from
-  // Card's `accent`). Dismissed drops back to a plain, faded card.
-  finding: {
-    gap: 6,
-    backgroundColor: colors.dangerSoft,
-    borderColor: colors.dangerBorder,
+  groupTitle: {
+    color: colors.textMuted,
+    fontSize: font.size.xs,
+    fontWeight: '600',
+    marginTop: space.sm,
   },
+  empty: { color: colors.textMuted, fontSize: font.size.sm, lineHeight: 20 },
+  finding: { gap: 6 },
   // Card takes a single style object rather than an array, so the dismissed
   // variant carries the base values too.
   findingDismissed: { gap: 6, opacity: 0.55 },
-  findingHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    // 44pt so the expand target is comfortable.
-    minHeight: 44,
-  },
-  severity: { width: 8, height: 8, borderRadius: 4 },
-  severityLabel: { color: colors.textMuted, fontSize: font.size.xs },
-  findingTitle: { flex: 1, color: colors.text, fontSize: font.size.md, fontWeight: '600' },
-  facts: { gap: 2 },
-  fact: { color: colors.textMuted, fontSize: font.size.xs },
+  findingHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44 },
+  findingHeadText: { flex: 1, gap: 2 },
+  findingTags: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  severity: { fontSize: font.size.xs, fontWeight: '700' },
+  evidenceId: { color: colors.textMuted, fontSize: font.size.xs, fontFamily: font.mono },
+  findingTitle: { color: colors.text, fontSize: font.size.md, fontWeight: '600' },
+  where: { color: colors.textMuted, fontSize: font.size.xs },
   findingBody: { gap: space.sm, marginTop: space.sm },
-  findingSection: { gap: 4 },
-  findingHeading: { color: colors.text, fontSize: font.size.sm, fontWeight: '700' },
-  prose: { color: colors.text, fontSize: font.size.sm, lineHeight: 20 },
+  section: { gap: 4 },
+  heading: { color: colors.text, fontSize: font.size.sm, fontWeight: '700' },
+  moreTitle: { flex: 1, color: colors.textMuted, fontSize: font.size.sm },
+  facts: { color: colors.textMuted, fontSize: font.size.xs, lineHeight: 18 },
+  evidence: {
+    gap: space.sm,
+    padding: space.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+  },
+  tabs: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border },
+  tab: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm },
+  tabOn: { borderBottomWidth: 2, borderBottomColor: colors.accent },
+  tabText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600' },
+  tabTextOn: { color: colors.text, fontSize: font.size.sm, fontWeight: '600' },
   code: {
     color: colors.text,
     fontSize: font.size.xs,

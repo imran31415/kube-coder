@@ -81,13 +81,55 @@ reaches the limit you set. Live spend is shown while it runs.
 
 ## Reading the result
 
-Findings are sorted worst first. Each one opens to show what it is, why it
-matters, how to reproduce it, and how to fix it — in the scanner's own words.
-Anything it reported that this page has no specific place for is still shown,
-so nothing is quietly dropped.
+When a scan ends, its page is the report. It reads top to bottom:
 
-**Dismiss** a finding that does not apply to you. That is recorded separately
-from the scanner's own report, which is never edited.
+1. **How it ended.** One sentence in plain words, and which findings to
+   **fix first**. Beside it, how many findings there are at each severity:
+   critical, high, medium and low, each in its own colour.
+2. **Not fully covered.** If the scan stopped early, or the scanner says it
+   did not reach part of your app, that is said here. Findings from a partial
+   scan are real, but they are not the full account.
+3. **Findings and evidence.** The list is sorted worst first. Pick a finding
+   to see why it matters, the evidence, and how to fix it, in the scanner's
+   own words. Everything else it said is under **More detail**, so nothing is
+   quietly dropped.
+
+**Each finding has an evidence ID**, such as `EV-0001`. The ID never changes,
+so you can quote it in a ticket or a message. The evidence has two sides:
+**What happened** is what the scanner saw, and **Reproduce** is the steps and
+a script you can copy to see it yourself, or to check your fix.
+
+**Download report and evidence** saves one zip file for the scan:
+
+| File | What it is |
+| --- | --- |
+| `report.md` | The report: the summary first, then one line per finding with its evidence ID, then the evidence for each |
+| `evidence.json` | The same evidence as data, one entry per finding |
+| `manifest.json` | What the file is: the scan, the app, the times, a checksum of the two files above, and what was removed |
+
+A scan you stopped, or one that was cut short, still gets its download with
+whatever it had proven. A scan that could not run at all has nothing to
+download.
+
+**Secrets are removed for you.** Evidence often contains a session token, a
+cookie or a password the scanner used. These are replaced with `[redacted]`
+on the page and in the download, and the manifest counts what was removed.
+This is automatic and can miss one, so read the file before you send it to
+someone outside your team.
+
+**Open in new chat** starts a chat that reads the report with you and
+explains the findings from most to least serious.
+
+**Dismiss** a finding that does not apply to you. It moves to its own group
+at the end of the list, and is listed separately in the report. It is never
+deleted, and the scanner's own record is never edited.
+
+**Scanner notes** is the scanner's own write-up of the run, when it wrote
+one. It is free text from the scanner's AI, kept one click away.
+
+On the phone app, the scan screen shows the same summary, findings and
+evidence, and **Share report** sends the report text through the phone's
+share sheet. The zip is downloaded from the web dashboard.
 
 A scan that finishes without finding anything says so, and says what it
 checked. It never says only "0 problems" — a scan that could not reach your
