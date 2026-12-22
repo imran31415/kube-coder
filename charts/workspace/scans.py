@@ -46,9 +46,10 @@ import uuid
 # stdlib-only, so a scan record must not become unavailable because some other
 # module in that package grew a dependency this workspace lacks.
 import boards.store
-# Pure and standard-library only: what an evidence entry is. It does not know
-# what ran a scan.
+# Both pure and standard-library only: what an evidence entry is, and how the
+# final report reads. Neither knows what ran a scan.
 import scan_evidence
+import scan_report
 
 
 # ── lifecycle ──────────────────────────────────────────────────────────────
@@ -715,12 +716,90 @@ def public_view(record, known_secret=None):
         scan_evidence.redact_finding(f, known_secret)[0]
         for f in sort_findings(stored)]
     view['dispositions'] = record.get('dispositions') or {}
-    # A record from before IDs existed still answers with them, numbered in
-    # stored order.
+    # A record from before IDs existed still answers with them: numbered in
+    # stored order, which is the order `save_bundle` then makes permanent.
     view['evidence_ids'] = scan_evidence.assign_ids(
         stored, record.get('evidence_ids'))
+    view['fix_first'] = fix_first(record)
     view['end_reason'] = end_reason_of(record)
     return view
+
+
+#: How many findings the summary names as the ones to fix first.
+FIX_FIRST_COUNT = 2
+
+
+def fix_first(record):
+    """The ids of the worst findings still open, worst first.
+
+    Decided here, once, so the page, the phone and the report all name the
+    same two. A dismissed finding is never one of them.
+    """
+    record = record or {}
+    dismissed = record.get('dispositions') or {}
+    return [f['id'] for f in sort_findings(parse_findings(record.get('findings')))
+            if f['id'] not in dismissed][:FIX_FIRST_COUNT]
+
+
+def has_download(record):
+    """Is there a report and evidence to download for this scan?
+
+    Only once it has ended, and only when it checked something: a scan that
+    never reached the app has nothing to report, and a download of nothing
+    would read as a clean result.
+    """
+    record = record or {}
+    return is_terminal(record.get('status')) and _did_work(record)
+
+
+def report_facts(record):
+    """Everything the final report says about a scan besides its findings.
+
+    Every sentence comes from the same functions the page uses, so the
+    report cannot describe an ending differently from the screen.
+    """
+    record = record or {}
+    target = record.get('target') or {}
+    findings = parse_findings(record.get('findings'))
+    return {
+        'scan_id': record.get('id'),
+        'app': target.get('name') or 'Your app',
+        'mode': record.get('mode') or DEFAULT_SCAN_MODE,
+        'model': record.get('model') or '',
+        'started_at': record.get('started_at'),
+        'ended_at': record.get('ended_at'),
+        'cost_usd': (record.get('usage') or {}).get('cost_usd') or 0,
+        'budget_usd': record.get('budget_usd'),
+        'status': record.get('status'),
+        'end_reason': end_reason_of(record),
+        'summary': result_summary(record),
+        'reason': record.get('error') or '',
+        'budget_note': budget_note(record),
+        'complete': covered_everything(record),
+        'caveats': coverage_caveats(record),
+        'counts': count_severities(findings),
+        'order': [f['id'] for f in sort_findings(findings)],
+        'fix_first': fix_first(record),
+        'dismissed': sorted(record.get('dispositions') or {}),
+        'scanner_notes': (record.get('report') or {}).get('text') or '',
+    }
+
+
+def bundle_about(record):
+    """What the download's manifest says about the scan it came from."""
+    record = record or {}
+    return {
+        'scan_id': record.get('id'),
+        'app': (record.get('target') or {}).get('name') or '',
+        'status': record.get('status'),
+        'end_reason': end_reason_of(record),
+        'started_at': record.get('started_at'),
+        'ended_at': record.get('ended_at'),
+        'mode': record.get('mode'),
+        'model': record.get('model'),
+        'scanner': {'backend': record.get('backend') or '',
+                    'version': record.get('scanner_version') or 'unknown'},
+    }
 
 
 def result_summary(record):
@@ -823,6 +902,18 @@ def redact_secrets(text):
 
 # ── the manager (impure: filesystem, threads, events) ──────────────────────
 
+def _write_atomic(path, data):
+    """Write bytes so a reader sees the old file or the new one, never half.
+
+    Written beside its destination and renamed over it. A download in
+    progress keeps reading the file it opened.
+    """
+    partial = f'{path}.partial'
+    with open(partial, 'wb') as f:
+        f.write(data)
+    os.replace(partial, path)
+
+
 class ScansManager:
     """Owns scan records, one poller thread per running scan, and the sweep.
 
@@ -907,6 +998,19 @@ class ScansManager:
         return boards.store.JsonRecord(
             os.path.join(cls.scan_dir(scan_id), 'scan.json'))
 
+    #: The scan's download and its report, beside its record. Fixed names:
+    #: what a browser saves the download as is decided when it is served.
+    BUNDLE_FILE = 'evidence.zip'
+    REPORT_FILE = 'report.md'
+
+    @classmethod
+    def bundle_path(cls, scan_id):
+        return os.path.join(cls.scan_dir(scan_id), cls.BUNDLE_FILE)
+
+    @classmethod
+    def report_path(cls, scan_id):
+        return os.path.join(cls.scan_dir(scan_id), cls.REPORT_FILE)
+
     @classmethod
     def get(cls, scan_id):
         if not valid_scan_id(scan_id):
@@ -978,6 +1082,8 @@ class ScansManager:
             'id': scan_id,
             'status': 'running',
             'backend': backend.name,
+            # For the download's manifest: which scanner produced this.
+            'scanner_version': cls._backend_version(backend),
             'target': {'port': spec['port'], 'name': spec.get('name') or '',
                        'url': target_url},
             'mode': spec['mode'],
@@ -1103,6 +1209,7 @@ class ScansManager:
 
             settled, wrote = cls._record(scan_id).update(mutate)
             if wrote:
+                cls._bundle_at_end(settled)
                 cls._fire('scan.status', {'id': scan_id, 'status': 'failed'})
                 if not settled.get('quiet'):
                     cls._announce(settled)
@@ -1178,6 +1285,8 @@ class ScansManager:
             location = (record.get('report') or {}).get('location')
             if location:
                 cls._log(f'{scan_id} report saved at {location}')
+            # However it ended: a stopped or crashed scan keeps its evidence.
+            cls._bundle_at_end(record)
             cls._fire('scan.status', {'id': scan_id,
                                       'status': record['status'],
                                       'counts': record.get('counts')})
@@ -1273,6 +1382,128 @@ class ScansManager:
         cls._fire('scan.done', {'id': record['id'], 'total': total,
                                 'highest': worst})
 
+    # ── the download: final report + evidence ──────────────────────────────
+
+    @staticmethod
+    def _backend_version(backend):
+        """The scanner's version for the manifest, or '' when it cannot say.
+        Never worth failing a scan start over."""
+        try:
+            return str(backend.version() or '')
+        except Exception:
+            ScansManager._log(f'backend version lookup failed:\n'
+                              f'{traceback.format_exc()}')
+            return ''
+
+    @classmethod
+    def _keep_evidence_ids(cls, scan_id):
+        """Make every finding's evidence ID permanent; returns the record.
+
+        A scan from before IDs existed gets them here, the first time its
+        download is built. They are numbered in stored order, which is the
+        order `public_view` already showed them in.
+        """
+        # Checked before the update below, which would otherwise create the
+        # folder of a scan that does not exist.
+        if cls.get(scan_id) is None:
+            raise LookupError(f'no scan record for {scan_id}')
+
+        def mutate(rec):
+            if not rec.get('id'):
+                return False             # deleted meanwhile: write nothing
+            ids = scan_evidence.assign_ids(
+                parse_findings(rec.get('findings')), rec.get('evidence_ids'))
+            if ids == rec.get('evidence_ids'):
+                return False
+            rec['evidence_ids'] = ids
+            return None
+
+        record, _ = cls._record(scan_id).update(mutate)
+        if not record.get('id'):
+            raise LookupError(f'no scan record for {scan_id}')
+        return record
+
+    @classmethod
+    def save_bundle(cls, scan_id):
+        """Build this scan's report and evidence, write both beside its
+        record, and return the built `scan_evidence.Bundle`.
+
+        Rebuilt whole every time rather than patched. It is small, the same
+        scan always gives the same bytes, and there is then no stale file to
+        reason about after a finding is dismissed.
+
+        Raises `scan_evidence.BundleError` naming the stage that failed. The
+        traceback is in the server log by then; the caller decides what the
+        user is told.
+        """
+        began = time.monotonic()
+        stage = 'ids'
+        try:
+            record = cls._keep_evidence_ids(scan_id)
+            stage = 'redact'
+            items, redactions, cut = scan_evidence.entries(
+                parse_findings(record.get('findings')),
+                record.get('evidence_ids'), cls._known_secret)
+            stage = 'report'
+            report = scan_report.render_markdown(
+                report_facts(record), items, redactions, cut)
+            stage = 'zip'
+            built = scan_evidence.bundle(
+                bundle_about(record), items, redactions, cut, report)
+            stage = 'write'
+            _write_atomic(cls.report_path(scan_id), report.encode('utf-8'))
+            _write_atomic(cls.bundle_path(scan_id), built.data)
+        except Exception as e:
+            cls._log(f'{scan_id} download could not be built (stage: '
+                     f'{stage}):\n{traceback.format_exc()}')
+            raise scan_evidence.BundleError(stage) from e
+        removed = sum(n for kinds in redactions.values()
+                      for n in kinds.values())
+        cls._log(f'{scan_id} download saved: {len(items)} finding(s), '
+                 f'{len(built.data)} bytes, {removed} secret(s) removed, '
+                 f'{len(cut)} entr(ies) cut, '
+                 f'{int((time.monotonic() - began) * 1000)} ms')
+        return built
+
+    @classmethod
+    def _bundle_at_end(cls, record):
+        """Build the download for a scan that has just ended or changed.
+
+        Never raises, and never changes how the scan ended: the download is
+        a copy of what the record already holds, so failing to write it
+        loses nothing. It is built again the next time the scan is opened.
+        """
+        if not has_download(record):
+            return
+        try:
+            cls.save_bundle(record['id'])
+        except scan_evidence.BundleError as e:
+            cls._log(f'{record["id"]} has no saved download yet ({e.stage} '
+                     f'failed); it is built again when the scan is opened')
+
+    @classmethod
+    def download_view(cls, record):
+        """What a page needs to offer the download, or None when there is
+        nothing to download.
+
+        A scan that ended before downloads existed gets its file here, the
+        first time someone opens it. `report_location` is where the report
+        sits on the workspace, for handing to a chat; it is left out when the
+        file could not be written, and the download itself still tries again.
+        """
+        if not has_download(record):
+            return None
+        scan_id = record['id']
+        if not os.path.isfile(cls.report_path(scan_id)):
+            cls._bundle_at_end(record)
+        stem = scan_evidence.file_stem(
+            (record.get('target') or {}).get('name'))
+        view = {'name': f'{stem}-scan.zip',
+                'report_name': f'{stem}-security-report.md'}
+        if os.path.isfile(cls.report_path(scan_id)):
+            view['report_location'] = cls.report_path(scan_id)
+        return view
+
     # ── stopping, dispositions, housekeeping ───────────────────────────────
 
     @classmethod
@@ -1356,6 +1587,9 @@ class ScansManager:
         record, wrote = cls._record(scan_id).update(mutate)
         if not found[0]:
             return None, 'No such finding in this scan.'
+        # The report lists dismissed findings apart, so it is written again.
+        if wrote:
+            cls._bundle_at_end(record)
         return record, None
 
     @classmethod
@@ -1438,6 +1672,7 @@ class ScansManager:
             settled, wrote = cls._record(name).update(mutate)
             if wrote:
                 touched.append(name)
+                cls._bundle_at_end(settled)
                 cls._log(f'{name} settled {settled["status"]} at boot: it '
                          f'could not carry on after the server restart')
                 cls._fire('scan.status', {'id': name,

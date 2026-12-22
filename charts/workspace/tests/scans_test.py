@@ -916,6 +916,63 @@ class PublicViewEvidenceTests(unittest.TestCase):
             record, lambda text: text.replace('zz-own-key', '[redacted]'))
         self.assertEqual(view['findings'][0]['evidence'], '[redacted]')
 
+    def test_fix_first_names_the_two_worst_open_findings(self):
+        self.assertEqual(scans.fix_first(self.record()), ['b', 'c'])
+
+    def test_a_dismissed_finding_is_never_one_to_fix_first(self):
+        record = self.record(dispositions={'b': 'dismissed'})
+        self.assertEqual(scans.fix_first(record), ['c', 'a'])
+        self.assertEqual(scans.public_view(record)['fix_first'], ['c', 'a'])
+
+    def test_fix_first_is_empty_when_nothing_was_found(self):
+        self.assertEqual(scans.fix_first(self.record(findings=[])), [])
+
+
+class HasDownloadTests(unittest.TestCase):
+
+    def test_a_running_scan_has_nothing_to_download_yet(self):
+        self.assertFalse(scans.has_download(
+            {'status': 'running', 'findings': [finding('a')]}))
+
+    def test_any_ended_scan_that_found_something_has_a_download(self):
+        for status in ('done', 'stopped', 'failed', 'interrupted'):
+            self.assertTrue(scans.has_download(
+                {'status': status, 'findings': [finding('a')]}), status)
+
+    def test_a_clean_finished_scan_has_a_report_to_download(self):
+        self.assertTrue(scans.has_download(
+            {'status': 'done', 'findings': [], 'usage': {'requests': 40}}))
+
+    def test_a_scan_that_checked_nothing_has_no_download(self):
+        self.assertFalse(scans.has_download(
+            {'status': 'failed', 'findings': [], 'usage': {'requests': 0}}))
+
+
+class ReportFactsTests(unittest.TestCase):
+
+    def test_the_report_says_what_the_page_says(self):
+        record = {'id': 'scn_abc123def456', 'status': 'done', 'mode': 'quick',
+                  'target': {'name': 'shop', 'port': 3000},
+                  'findings': [finding('a', 'low'), finding('b', 'critical')],
+                  'dispositions': {'a': 'dismissed'},
+                  'coverage': {'complete': False, 'caveats': ['Not admin.']},
+                  'usage': {'cost_usd': 0.61, 'requests': 9}}
+        record['counts'] = scans.count_severities(record['findings'])
+        facts = scans.report_facts(record)
+        self.assertEqual(facts['summary'], scans.result_summary(record))
+        self.assertEqual(facts['app'], 'shop')
+        self.assertEqual(facts['order'], ['b', 'a'])
+        self.assertEqual(facts['fix_first'], ['b'])
+        self.assertEqual(facts['dismissed'], ['a'])
+        self.assertIs(facts['complete'], False)
+        self.assertEqual(facts['caveats'], ['Not admin.'])
+        self.assertEqual(facts['end_reason'], 'completed')
+
+    def test_an_empty_record_still_gives_facts(self):
+        facts = scans.report_facts({})
+        self.assertEqual(facts['app'], 'Your app')
+        self.assertEqual(facts['order'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

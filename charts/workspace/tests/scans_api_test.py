@@ -26,11 +26,13 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import scan_backends  # noqa: E402
+import scan_report  # noqa: E402
 import scans  # noqa: E402
 import server  # noqa: E402
 import strix_connection  # noqa: E402
@@ -227,6 +229,8 @@ class UnauthenticatedTests(ApiTestCase):
                              ('GET', '/api/scans/targets'),
                              ('GET', '/api/scans/connection'),
                              ('GET', f'/api/scans/{SCAN_ID_SHAPE}'),
+                             ('GET', f'/api/scans/{SCAN_ID_SHAPE}/download'),
+                             ('GET', f'/api/scans/{SCAN_ID_SHAPE}/report'),
                              ('POST', '/api/scans'),
                              ('POST', '/api/scans/connection'),
                              ('POST', '/api/scans/connection/test'),
@@ -652,6 +656,131 @@ class EvidenceOnThePageTests(EndedScanCase):
         self.assertEqual(status, 200)
         self.assertNotIn(PLANTED_TOKEN.encode(), body)
         self.assertIn(b'Bearer [redacted]', body)
+
+
+class DownloadTests(EndedScanCase):
+    """The final report and the evidence, over HTTP."""
+
+    def test_the_scan_page_names_what_to_fix_first_and_the_download(self):
+        scan_id = self.ended_scan()
+        _, detail = self.request(f'/api/scans/{scan_id}')
+        self.assertEqual(detail['fix_first'], ['v2', 'v1'])
+        self.assertEqual(detail['download']['name'], 'shop-scan.zip')
+        self.assertTrue(detail['download']['report_location']
+                        .endswith('report.md'))
+
+    def test_a_running_scan_offers_no_download(self):
+        self.connect()
+        _, created = self.start_scan()
+        _, detail = self.request(f'/api/scans/{created["scan_id"]}')
+        self.assertNotIn('download', detail)
+
+    def test_the_download_is_one_zip_sent_as_an_attachment(self):
+        scan_id = self.ended_scan()
+        status, headers, body = self.raw(f'/api/scans/{scan_id}/download')
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Content-Type'], 'application/zip')
+        self.assertEqual(headers['Content-Disposition'],
+                         'attachment; filename="shop-scan.zip"')
+        self.assertEqual(headers['X-Content-Type-Options'], 'nosniff')
+        self.assertIn('no-store', headers['Cache-Control'])
+        with zipfile.ZipFile(io.BytesIO(body)) as archive:
+            names = archive.namelist()
+            report = archive.read('report.md').decode()
+            everything = b''.join(archive.read(n) for n in names)
+        self.assertEqual(names, ['report.md', 'evidence.json',
+                                 'manifest.json'])
+        self.assertIn('[EV-0002](#ev-0002)', report)
+        self.assertNotIn(PLANTED_TOKEN.encode(), everything)
+
+    def test_a_stopped_scan_with_findings_can_be_downloaded(self):
+        self.connect()
+        _, created = self.start_scan()
+        scan_id = created['scan_id']
+        StubBackend.state = {'run': {'status': 'running'},
+                             'findings': self.FINDINGS}
+        self.request(f'/api/scans/{scan_id}/stop', 'POST', {})
+        status, _, body = self.raw(f'/api/scans/{scan_id}/download')
+        self.assertEqual(status, 200)
+        self.assertTrue(body.startswith(b'PK'))
+
+    def test_a_running_scan_is_refused_in_one_short_sentence(self):
+        self.connect()
+        _, created = self.start_scan()
+        status, body = self.request(
+            f'/api/scans/{created["scan_id"]}/download')
+        self.assertEqual(status, 409)
+        self.assertEqual(body['code'], 'running')
+        self.assertEqual(body['error'], 'This scan is still running. '
+                                        'Download it when it ends.')
+
+    def test_an_unknown_scan_is_a_404_with_a_plain_sentence(self):
+        status, body = self.request(f'/api/scans/{SCAN_ID_SHAPE}/download')
+        self.assertEqual(status, 404)
+        self.assertEqual(body['error'], 'This scan no longer exists.')
+
+    def test_a_scan_that_checked_nothing_has_nothing_to_download(self):
+        self.connect()
+        _, created = self.start_scan()
+        scan_id = created['scan_id']
+        scans.ScansManager._absorb(scan_id, None, alive=False,
+                                   backend=StubBackend(), handle={})
+        status, body = self.request(f'/api/scans/{scan_id}/download')
+        self.assertEqual(status, 409)
+        self.assertEqual(body['code'], 'nothing_to_download')
+
+    def test_a_build_failure_is_a_short_error_not_a_traceback(self):
+        scan_id = self.ended_scan()
+        original = scan_report.render_markdown
+        self.addCleanup(setattr, scan_report, 'render_markdown', original)
+
+        def boom(*a, **kw):
+            raise ValueError('secret internal detail')
+        scan_report.render_markdown = boom
+        with contextlib.redirect_stderr(io.StringIO()):
+            status, body = self.request(f'/api/scans/{scan_id}/download')
+        self.assertEqual(status, 500)
+        self.assertEqual(body, {'error': 'Could not build the download. '
+                                         'Try again.',
+                                'code': 'bundle_failed'})
+
+    def test_the_report_is_also_served_as_text_for_sharing(self):
+        scan_id = self.ended_scan()
+        status, body = self.request(f'/api/scans/{scan_id}/report')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['name'], 'shop-security-report.md')
+        self.assertTrue(body['text'].startswith('# shop security report'))
+        self.assertNotIn(PLANTED_TOKEN, body['text'])
+
+    def test_dismissing_a_finding_shows_in_the_next_download(self):
+        scan_id = self.ended_scan()
+        self.request(f'/api/scans/{scan_id}/findings/v1/disposition', 'POST',
+                     {'disposition': 'dismissed'})
+        _, body = self.request(f'/api/scans/{scan_id}/report')
+        self.assertIn('## Dismissed findings', body['text'])
+
+
+class PublicDemoTests(ApiTestCase):
+    """The read-only public demo runs with no identity. It may look at the
+    scan page; it may not take a download away."""
+
+    def setUp(self):
+        super().setUp()
+        previous = server.BrowserHandler.check_claude_auth
+        self.addCleanup(setattr, server.BrowserHandler, 'check_claude_auth',
+                        previous)
+        # What `check_claude_auth` does when AUTH_MODE is `none`: yes, unless
+        # the route asked for a real identity.
+        server.BrowserHandler.check_claude_auth = \
+            lambda self, allow_none_mode=True: allow_none_mode
+
+    def test_the_scan_list_still_answers(self):
+        self.assertEqual(self.request('/api/scans')[0], 200)
+
+    def test_the_download_and_the_report_are_refused(self):
+        for path in (f'/api/scans/{SCAN_ID_SHAPE}/download',
+                     f'/api/scans/{SCAN_ID_SHAPE}/report'):
+            self.assertEqual(self.request(path)[0], 401, path)
 
 
 if __name__ == '__main__':

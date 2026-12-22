@@ -19,7 +19,10 @@ order the table is in. The tight pattern is the reason, and it is asserted in
 `check_claude_auth(allow_none_mode=False)` on everything under
 `/api/scans/connection`: those routes read and write the workspace owner's
 model settings, and the read-only public demo runs with no identity at all.
-Every other route uses the ordinary gate.
+
+The download and report routes refuse it too: a download holds working
+reproduction scripts for somebody's app, packed to be passed on. Every other
+route uses the ordinary gate.
 """
 
 import json
@@ -27,6 +30,7 @@ import logging
 import re
 
 import handlers
+import scan_evidence
 import scans
 import strix_connection
 from handlers.routing import RouteTable
@@ -99,7 +103,97 @@ class ScanRoutes:
         # today's wording rather than whatever it was told at the time.
         view['budget_note'] = scans.budget_note(record)
         view['caveats'] = scans.coverage_caveats(record)
+        # Present only when there is something to download, so a page offers
+        # the button by this field alone and never by its own rule.
+        download = scans.ScansManager.download_view(record)
+        if download:
+            view['download'] = download
         self.send_json(view)
+
+    # ── the final report and the evidence ──────────────────────────────────
+
+    def _built_bundle(self, scan_id):
+        """This scan's freshly built download, or None once the refusal has
+        been sent.
+
+        Built again on every request: it is small, and the answer is then
+        never older than the last finding the user dismissed. Each refusal is
+        one short sentence for the page and one line in the server log with
+        the reason code.
+        """
+        if not self._scan_guard(allow_none_mode=False):
+            return None
+        record = scans.ScansManager.get(scan_id)
+        refusal = None
+        if record is None:
+            refusal = (404, 'not_found', 'This scan no longer exists.')
+        elif not scans.is_terminal(record.get('status')):
+            refusal = (409, 'running', 'This scan is still running. Download '
+                                       'it when it ends.')
+        elif not scans.has_download(record):
+            refusal = (409, 'nothing_to_download',
+                       'This scan checked nothing, so there is nothing to '
+                       'download.')
+        if refusal:
+            status, code, message = refusal
+            event('workspace', 'scan_download_refused', logging.WARNING,
+                  scan_id=scan_id, reason=code)
+            self.send_json({'error': message, 'code': code}, status)
+            return None
+        try:
+            return scans.ScansManager.save_bundle(scan_id)
+        except scan_evidence.BundleError as e:
+            # The traceback is already in the log, written where it happened.
+            event('workspace', 'scan_download_failed', logging.ERROR,
+                  scan_id=scan_id, stage=e.stage)
+            self.send_json({'error': 'Could not build the download. Try '
+                                     'again.',
+                            'code': 'bundle_failed'}, 500)
+            return None
+
+    def handle_scan_download(self, scan_id):
+        """The scan's one download: its final report and all its evidence.
+
+        Always an attachment with a neutral type and `nosniff`, as the Files
+        download is: the content was written by a scanner about somebody's
+        app, and it must never be rendered on this origin.
+        """
+        built = self._built_bundle(scan_id)
+        if built is None:
+            return
+        record = scans.ScansManager.get(scan_id) or {}
+        name = (scans.ScansManager.download_view(record) or {}).get(
+            'name') or 'scan.zip'
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/zip')
+            self.send_header('Content-Length', str(len(built.data)))
+            self.send_header('Content-Disposition',
+                             f'attachment; filename="{name}"')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'private, no-store')
+            self.end_headers()
+            self.wfile.write(built.data)
+        except (BrokenPipeError, ConnectionResetError):
+            event('workspace', 'scan_download_aborted', logging.INFO,
+                  scan_id=scan_id)
+            return
+        event('workspace', 'scan_download_served', logging.INFO,
+              scan_id=scan_id, bytes=len(built.data),
+              entries=built.manifest.get('entries'))
+
+    def handle_scan_report(self, scan_id):
+        """The final report as text, for a client that shares it rather than
+        saving a file (the phone's share sheet)."""
+        built = self._built_bundle(scan_id)
+        if built is None:
+            return
+        record = scans.ScansManager.get(scan_id) or {}
+        view = scans.ScansManager.download_view(record) or {}
+        event('workspace', 'scan_report_served', logging.INFO,
+              scan_id=scan_id, bytes=len(built.report))
+        self.send_json({'text': built.report,
+                        'name': view.get('report_name') or 'report.md'})
 
     # ── running a scan ─────────────────────────────────────────────────────
 
@@ -320,6 +414,8 @@ ROUTES.add('GET', '/api/scans', 'handle_scans_list')
 ROUTES.add('GET', '/api/scans/targets', 'handle_scan_targets')
 ROUTES.add('GET', '/api/scans/connection', 'handle_scan_connection_get')
 ROUTES.add('GET', re.compile(rf'^{_SCAN}$'), 'handle_scan_get')
+ROUTES.add('GET', re.compile(rf'^{_SCAN}/download$'), 'handle_scan_download')
+ROUTES.add('GET', re.compile(rf'^{_SCAN}/report$'), 'handle_scan_report')
 
 # --- writes ---------------------------------------------------------------
 ROUTES.add('POST', '/api/scans', 'handle_scan_create')
