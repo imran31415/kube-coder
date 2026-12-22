@@ -4311,10 +4311,10 @@ if __name__ == "__main__":
             scans.ScansManager.configure(
                 backend_factory=lambda: scan_backends.LocalStrixBackend(
                     executable=strix_connection.executable_path(),
-                    redactor=strix_connection.redact_known_secrets,
-                    explainer=strix_connection.provider_error_hint),
+                    **strix_connection.backend_hooks()),
                 publish=EventBroker.publish,
                 emit_feed=FeedManager.emit,
+                known_secret=strix_connection.redact_known_secrets,
                 targets_provider=lambda: scans.scannable_targets(
                     AppsManager.list_apps(), AppsManager.INTERNAL_PORTS,
                     reaches_loopback=scans.ScansManager.backend().reaches_loopback),

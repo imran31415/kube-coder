@@ -218,6 +218,20 @@ def redact_known_secrets(text):
     return text
 
 
+def backend_hooks():
+    """What this module lends the scan backend, as keyword arguments.
+
+    The backend never imports this module, so that it never holds a
+    credential; it is handed these three callables instead. Kept together
+    here so the place that builds a backend cannot forget one.
+    """
+    return {
+        'redactor': redact_known_secrets,
+        'explainer': provider_error_hint,
+        'version': lambda: install_state().get('version') or '',
+    }
+
+
 def connection_view():
     """What the API may return: everything except the key itself."""
     env = saved_env()

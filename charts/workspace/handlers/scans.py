@@ -92,7 +92,7 @@ class ScanRoutes:
         record = self._scan_or_404(scan_id)
         if record is None:
             return
-        view = scans.public_view(record)
+        view = scans.ScansManager.view(record)
         view['summary'] = scans.result_summary(record)
         # Derived on the way out rather than stored: both are sentences about
         # a record, and a record written by an older build must answer with
