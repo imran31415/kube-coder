@@ -775,7 +775,13 @@ jobs:
         # runtime deps (blocking). Replaces the former `safety check`, which
         # scanned only the runner's own install — the app is stdlib-only apart
         # from these. Allowlist unfixable advisories with `--ignore-vuln <ID>`.
+        #
+        # Active allowlist (prune once a patched upstream release ships):
+        #   - CVE-2026-137940 (added 2026-12-22): pillow 13.0.0 is latest on
+        #     PyPI with no fix yet; pulled in transitively by voyageai==0.5.0
+        #     (text embeddings only). kube-coder never imports PIL or ImageMath.
         if: success() || failure()
         run: |
           python -m pip install --upgrade pip-audit
-          pip-audit -r devlaptop/requirements.txt --desc
+          pip-audit -r devlaptop/requirements.txt --desc \
+            --ignore-vuln CVE-2026-137940
