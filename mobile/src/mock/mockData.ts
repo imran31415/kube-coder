@@ -535,6 +535,9 @@ const mockFindings: Finding[] = [
     description:
       "The login form passes what you type straight into a database query, so a crafted username changes what the query means.",
     impact: 'Anyone can sign in as any user without knowing a password.',
+    evidence:
+      'The login answered `200` and a session for a username that is not a real account:\n\n' +
+      '```http\nPOST /api/login HTTP/1.1\n\nuser=\' OR 1=1--&pass=[redacted]\n\nHTTP/1.1 200 OK\n```',
     poc_description: 'Send the username below with any password.',
     poc_script_code:
       'curl -X POST http://10.0.0.1:3000/api/login -d "user=\' OR 1=1--&pass=x"',
@@ -673,11 +676,34 @@ export function mockSetDisposition(
 export function mockScanDetail(id: string): ScanDetail {
   const summary = mockScans.find((s) => s.id === id) ?? mockScans[0];
   settleScan(summary, Math.floor(Date.now() / 1000));
+  const done = summary.status === 'done';
+  const findings = done ? mockFindings : [];
+  const dispositions = { ...(mockDispositions[summary.id] ?? {}) };
+  const stem = summary.target.name || 'app';
   return {
     ...summary,
-    findings: summary.status === 'done' ? mockFindings : [],
-    dispositions: { ...(mockDispositions[summary.id] ?? {}) },
+    findings,
+    dispositions,
     summary: SCAN_SUMMARIES[summary.id] ?? '',
+    evidence_ids: Object.fromEntries(
+      findings.map((f, i) => [f.id, `EV-${String(i + 1).padStart(4, '0')}`]),
+    ),
+    fix_first: findings.filter((f) => !dispositions[f.id]).slice(0, 2).map((f) => f.id),
+    ...(done
+      ? { download: { name: `${stem}-scan.zip`, report_name: `${stem}-security-report.md` } }
+      : {}),
+  };
+}
+
+/** The demo's final report: short, and shaped like the server's. */
+export function mockScanReport(id: string): { text: string; name: string } {
+  const scan = mockScanDetail(id);
+  const lines = scan.findings.map(
+    (f) => `- ${f.severity}: ${f.title} (${scan.evidence_ids?.[f.id] ?? ''})`,
+  );
+  return {
+    name: scan.download?.report_name ?? 'security-report.md',
+    text: [`# ${scan.target.name || 'Your app'} security report`, '', scan.summary, '', ...lines].join('\n'),
   };
 }
 

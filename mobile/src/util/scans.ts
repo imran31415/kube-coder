@@ -6,7 +6,7 @@
  * findings list is produced by a clean scan AND by every way a scan can fail
  * to reach the app, so nothing here ever renders a bare count.
  */
-import type { Finding, ScanSummary, ScanMode, ScanUsage } from '../api/types';
+import type { Finding, ScanSummary, ScanMode, ScanUsage, Severity } from '../api/types';
 import { SCAN_SEVERITIES } from '../api/types';
 
 /** How long each depth takes. Shown beside the choice, because the scanner's
@@ -48,9 +48,8 @@ export function targetLabel(target: { label?: string; name: string }): string {
 
 /** Sort key: worst first, unknown severity last but never hidden. */
 export function severityRank(finding: Finding): number {
-  const sev = (finding.severity || '').toLowerCase();
-  const idx = (SCAN_SEVERITIES as readonly string[]).indexOf(sev);
-  return idx < 0 ? SCAN_SEVERITIES.length : idx;
+  const sev = severityOf(finding);
+  return sev ? SCAN_SEVERITIES.indexOf(sev) : SCAN_SEVERITIES.length;
 }
 
 export function sortFindings(findings: Finding[]): Finding[] {
@@ -109,7 +108,7 @@ export function emptyFindingsText(scan: {
   return (
     'None confirmed before the scan ended. A problem is listed only once the ' +
     'scanner has proven it, so a scan that ends early often shows none.' +
-    (scan.report ? ' The scanner’s own report is below.' : '')
+    (scan.report ? ' The scanner’s notes are below.' : '')
   );
 }
 
@@ -134,27 +133,108 @@ export function scanAgeLabel(ts: number, now: number = Date.now()): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-/** Fields of a finding that get their own heading, in reading order. */
-export const FINDING_SECTIONS: { key: string; label: string; code?: boolean }[] = [
+/**
+ * The rest of what the scanner wrote about a finding, in reading order, for
+ * the "More detail" fold. The parts a finding leads with (why it matters, the
+ * evidence, the fix) each have their own place and are not listed here.
+ */
+export const MORE_SECTIONS: { key: string; label: string }[] = [
   { key: 'description', label: 'What it is' },
-  { key: 'impact', label: 'Why it matters' },
-  { key: 'evidence', label: 'Evidence', code: true },
-  { key: 'poc_description', label: 'How to reproduce it' },
-  { key: 'poc_script_code', label: 'Reproduction', code: true },
   { key: 'technical_analysis', label: 'Technical detail' },
-  { key: 'remediation_steps', label: 'How to fix it' },
   { key: 'fix_verification', label: 'How to check the fix' },
 ];
 
-/** Short scalar facts shown as chips. */
+/** Short facts shown under a finding's title. The endpoint leads them; see
+ *  `findingWhere`. */
 export const FINDING_FACTS: { key: string; label: string }[] = [
-  { key: 'endpoint', label: 'Endpoint' },
-  { key: 'method', label: 'Method' },
   { key: 'cvss', label: 'CVSS' },
-  { key: 'cve', label: 'CVE' },
   { key: 'cwe', label: 'CWE' },
+  { key: 'cve', label: 'CVE' },
   { key: 'confidence', label: 'Confidence' },
 ];
+
+/**
+ * The four severity colours, each its own so critical never looks like high.
+ * The dashboard carries the same values in routes/security/security.css
+ * (its dark set: this app is dark only); change them together.
+ */
+export const SEVERITY_COLORS: Record<Severity, string> = {
+  critical: '#fb7185',
+  high: '#fb923c',
+  medium: '#facc15',
+  low: '#60a5fa',
+};
+
+/** A finding's severity as one of ours, or '' for anything else. */
+export function severityOf(finding: Finding): Severity | '' {
+  const sev = (finding.severity || '').toLowerCase() as Severity;
+  return SCAN_SEVERITIES.includes(sev) ? sev : '';
+}
+
+/** The severity in words. Never colour alone. */
+export function severityLabel(severity: Severity | ''): string {
+  return severity ? `${severity.charAt(0).toUpperCase()}${severity.slice(1)}` : 'Unrated';
+}
+
+/** "POST /rest/user/login": the method joined to the endpoint, once. */
+export function findingWhere(finding: Finding): string {
+  const endpoint = fieldText(finding.endpoint).trim();
+  const method = fieldText(finding.method).trim().toUpperCase();
+  if (method && endpoint && !endpoint.toUpperCase().startsWith(method)) {
+    return `${method} ${endpoint}`;
+  }
+  return endpoint || method;
+}
+
+/**
+ * Findings as the screen lists them: the open ones worst first, then the
+ * ones the user dismissed. Dismissed findings are set apart, never hidden.
+ */
+export function groupFindings(
+  findings: Finding[],
+  dispositions: Record<string, 'dismissed'>,
+): { open: Finding[]; dismissed: Finding[] } {
+  const sorted = sortFindings(findings);
+  return {
+    open: sorted.filter((f) => dispositions[f.id] !== 'dismissed'),
+    dismissed: sorted.filter((f) => dispositions[f.id] === 'dismissed'),
+  };
+}
+
+/** The findings the server says to fix first, in its order. */
+export function fixFirstFindings(scan: { findings?: Finding[]; fix_first?: string[] }): Finding[] {
+  const byId = new Map((scan.findings ?? []).map((f) => [f.id, f]));
+  return (scan.fix_first ?? []).flatMap((id) => byId.get(id) ?? []);
+}
+
+const FENCE_RE = /^\s*(`{3,}|~{3,})[\w+#.-]*[ \t]*\r?\n([\s\S]*?)\r?\n?\1\s*$/;
+
+/**
+ * A script without the code fence a model wraps it in. Copied as written,
+ * the fence becomes part of the script and breaks it when pasted.
+ */
+export function unfence(text: string): string {
+  const match = FENCE_RE.exec(text);
+  return match ? match[2] : text.trim();
+}
+
+/** The proof for one finding, split the way the evidence box shows it. */
+export interface EvidenceParts {
+  /** What the scanner saw, in its own words. */
+  what: string;
+  /** The steps to see it again. */
+  steps: string;
+  /** The script that does it, ready to paste. */
+  script: string;
+}
+
+export function evidenceParts(finding: Finding): EvidenceParts {
+  return {
+    what: fieldText(finding.evidence).trim(),
+    steps: fieldText(finding.poc_description).trim(),
+    script: unfence(fieldText(finding.poc_script_code)),
+  };
+}
 
 /** Render any scanner-reported value as text, without losing it. */
 export function fieldText(value: unknown): string {

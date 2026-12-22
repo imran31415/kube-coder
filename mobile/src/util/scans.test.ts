@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   FINDING_FACTS,
-  FINDING_SECTIONS,
+  MORE_SECTIONS,
+  SEVERITY_COLORS,
+  evidenceParts,
+  findingWhere,
+  fixFirstFindings,
+  groupFindings,
+  severityLabel,
+  severityOf,
+  unfence,
   MODE_LABELS,
   STATUS_LABELS,
   emptyFindingsText,
@@ -120,7 +128,7 @@ describe('scan helpers', () => {
   });
 
   it('gives every section and fact a human label', () => {
-    for (const entry of [...FINDING_SECTIONS, ...FINDING_FACTS]) {
+    for (const entry of [...MORE_SECTIONS, ...FINDING_FACTS]) {
       expect(entry.label).toBeTruthy();
       expect(entry.label).not.toBe(entry.key);
     }
@@ -195,9 +203,9 @@ describe('emptyFindingsText', () => {
   });
 
   it('points at the report only when there is one', () => {
-    expect(emptyFindingsText(scan({ status: 'failed' }))).not.toContain('report');
+    expect(emptyFindingsText(scan({ status: 'failed' }))).not.toContain('notes');
     expect(emptyFindingsText({ status: 'stopped', report: { text: 'x' } })).toContain(
-      'report is below',
+      'notes are below',
     );
   });
 
@@ -211,5 +219,51 @@ describe('emptyFindingsText', () => {
     const whole = scan({ status: 'done', coverage: { complete: true, caveats: [] } });
     expect(emptyFindingsText(whole)).toBe('No problems were recorded for this scan.');
     expect(outcomeLabel(whole)).toBe('Finished — nothing found');
+  });
+});
+
+describe('finding helpers', () => {
+  it('gives each of the four severities its own colour and a name', () => {
+    expect(new Set(Object.values(SEVERITY_COLORS)).size).toBe(4);
+    expect(severityOf({ id: 'a', severity: 'CRITICAL' })).toBe('critical');
+    expect(severityOf({ id: 'a', severity: 'made-up' })).toBe('');
+    expect(severityLabel('high')).toBe('High');
+    expect(severityLabel('')).toBe('Unrated');
+  });
+
+  it('joins the method to the endpoint once', () => {
+    expect(findingWhere({ id: 'a', endpoint: '/api/login', method: 'post' })).toBe('POST /api/login');
+    expect(findingWhere({ id: 'a', endpoint: 'GET /x', method: 'GET' })).toBe('GET /x');
+    expect(findingWhere({ id: 'a' })).toBe('');
+  });
+
+  it('lists open findings worst first, then the dismissed ones', () => {
+    const findings: Finding[] = [
+      { id: 'low', severity: 'low' },
+      { id: 'crit', severity: 'critical' },
+      { id: 'high', severity: 'high' },
+    ];
+    const groups = groupFindings(findings, { crit: 'dismissed' });
+    expect(groups.open.map((f) => f.id)).toEqual(['high', 'low']);
+    expect(groups.dismissed.map((f) => f.id)).toEqual(['crit']);
+  });
+
+  it('names what to fix first in the server\u2019s order, skipping unknown ids', () => {
+    const findings: Finding[] = [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }];
+    expect(fixFirstFindings({ findings, fix_first: ['b', 'gone', 'a'] }).map((f) => f.id)).toEqual(['b', 'a']);
+    expect(fixFirstFindings({ findings })).toEqual([]);
+  });
+
+  it('takes the code fence off a script, and leaves a bare one alone', () => {
+    expect(unfence('```bash\ncurl -s http://x\n```')).toBe('curl -s http://x');
+    expect(unfence('  curl -s http://x  ')).toBe('curl -s http://x');
+    expect(unfence('Run:\n```\nls\n```')).toBe('Run:\n```\nls\n```');
+  });
+
+  it('splits the proof into what happened and how to reproduce it', () => {
+    expect(
+      evidenceParts({ id: 'a', evidence: ' It answered 200. ', poc_description: 'Send it.', poc_script_code: '```\ncurl x\n```' }),
+    ).toEqual({ what: 'It answered 200.', steps: 'Send it.', script: 'curl x' });
+    expect(evidenceParts({ id: 'a' })).toEqual({ what: '', steps: '', script: '' });
   });
 });
