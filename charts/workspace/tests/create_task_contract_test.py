@@ -50,7 +50,7 @@ KNOWN_CALL_SITES = frozenset({
     ('handlers/triggers.py', 'handle_cron_fire'),
     ('handlers/triggers.py', '_run_page_watch_check'),
     ('handlers/desktop.py', 'handle_desktop_launch'),
-    ('server.py', '_start_worker'),
+    ('board_runs_manager.py', '_start_worker'),
     # Continue on a restart-stopped Build (#957): keeps the old Build's choice.
     ('task_manager.py', '_continue_unguarded'),
 })

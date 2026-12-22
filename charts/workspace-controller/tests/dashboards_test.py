@@ -14,10 +14,12 @@ REPO_CHARTS = CHART.parent
 DASHBOARDS = sorted((CHART / 'dashboards').glob('*.json'))
 
 # Where kubecoder_* metrics are defined. Workspace product metrics are built
-# as `cls.PREFIX + '<name>'` in server.py; HTTP and controller-operation metrics
-# are literal names in the observability helpers.
+# as `cls.PREFIX + '<name>'` in metrics_collector.py (extracted from server.py);
+# HTTP and controller-operation metrics are literal names in the observability
+# helpers.
 SOURCES = [
     REPO_CHARTS / 'workspace' / 'server.py',
+    REPO_CHARTS / 'workspace' / 'metrics_collector.py',
     REPO_CHARTS / 'workspace' / 'observability_metrics.py',
     CHART / 'observability_metrics.py',
 ]
