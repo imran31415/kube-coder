@@ -15,15 +15,19 @@ Run with:
 
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
 import time
 import unittest
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import scan_backends  # noqa: E402
+import scan_evidence  # noqa: E402
+import scan_report  # noqa: E402
 import scans  # noqa: E402
 
 
@@ -965,6 +969,218 @@ class EvidenceTests(ManagerTestCase):
              'evidence': f'echoed zz-own-key and {PLANTED_TOKEN}'}]})
         self.assertEqual(view['findings'][0]['evidence'],
                          'echoed [redacted] and [redacted]')
+
+
+class DownloadTests(ManagerTestCase):
+    """The scan's one download: its final report and its evidence."""
+
+    FINDINGS = [
+        {'id': 'v1', 'severity': 'critical',
+         'title': 'Login accepts injected SQL',
+         'evidence': f'HTTP/1.1 200 OK\n{{"token":"{PLANTED_TOKEN}"}}'},
+        {'id': 'v2', 'severity': 'low', 'title': 'Stack traces shown'},
+    ]
+
+    def end(self, record, status='completed', findings=None, alive=False):
+        state = {'run': {'status': status, 'llm_usage': {'requests': 12}},
+                 'findings': self.FINDINGS if findings is None else findings}
+        self.backend.state = state
+        self.backend.alive = alive
+        return scans.ScansManager._absorb(
+            record['id'], state, alive=alive, backend=self.backend,
+            handle=record.get('handle'))
+
+    def files(self, scan_id):
+        with open(scans.ScansManager.bundle_path(scan_id), 'rb') as f:
+            data = f.read()
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return {n: archive.read(n) for n in archive.namelist()}
+
+    def report(self, scan_id):
+        with open(scans.ScansManager.report_path(scan_id),
+                  encoding='utf-8') as f:
+            return f.read()
+
+    def test_a_finished_scan_gets_one_file_with_report_and_evidence(self):
+        record = self.create()
+        self.end(record)
+        files = self.files(record['id'])
+        self.assertEqual(sorted(files), ['evidence.json', 'manifest.json',
+                                         'report.md'])
+        report = files['report.md'].decode()
+        self.assertIn('[EV-0001](#ev-0001)', report)
+        self.assertIn('[EV-0002](#ev-0002)', report)
+        self.assertEqual(self.report(record['id']), report)
+
+    def test_a_stopped_scan_with_findings_still_gets_both(self):
+        record = self.create()
+        self.end(record, status='running', alive=True)     # found mid-scan
+        scans.ScansManager.stop(record['id'])
+        self.assertEqual(scans.ScansManager.get(record['id'])['status'],
+                         'stopped')
+        report = self.report(record['id'])
+        self.assertIn('[EV-0001](#ev-0001)', report)
+        self.assertIn(scan_report.ENDED_EARLY, report)
+        self.assertEqual(sorted(self.files(record['id'])),
+                         ['evidence.json', 'manifest.json', 'report.md'])
+
+    def test_a_scan_whose_scanner_vanished_keeps_its_evidence(self):
+        record = self.create()
+        self.end(record, status='running', alive=False)
+        self.assertEqual(scans.ScansManager.get(record['id'])['status'],
+                         'interrupted')
+        self.assertIn('EV-0001', self.report(record['id']))
+
+    def test_a_scan_that_checked_nothing_gets_no_download(self):
+        record = self.create()
+        scans.ScansManager._absorb(record['id'], None, alive=False,
+                                   backend=self.backend, handle={})
+        self.assertEqual(scans.ScansManager.get(record['id'])['status'],
+                         'failed')
+        self.assertFalse(os.path.exists(
+            scans.ScansManager.bundle_path(record['id'])))
+        self.assertIsNone(scans.ScansManager.download_view(
+            scans.ScansManager.get(record['id'])))
+
+    def test_a_planted_token_is_in_no_file_and_the_record_is_untouched(self):
+        record = self.create()
+        self.end(record)
+        for name, data in self.files(record['id']).items():
+            self.assertNotIn(PLANTED_TOKEN.encode(), data, name)
+        self.assertNotIn(PLANTED_TOKEN, self.report(record['id']))
+        stored = scans.ScansManager.get(record['id'])
+        self.assertIn(PLANTED_TOKEN, stored['findings'][0]['evidence'])
+        self.assertNotIn(PLANTED_TOKEN,
+                         str(scans.ScansManager.view(stored)['findings']))
+
+    def test_the_workspaces_own_key_is_removed_from_the_download(self):
+        scans.ScansManager.configure(
+            backend_factory=lambda: self.backend,
+            publish=lambda t, d: None, emit_feed=lambda *a, **kw: None,
+            targets_provider=lambda: list(self.TARGETS),
+            known_secret=lambda t: t.replace('zz-own-key', '[redacted]'))
+        self.addCleanup(setattr, scans.ScansManager, '_known_secret', None)
+        record = self.create()
+        self.end(record, findings=[{'id': 'v1', 'severity': 'high',
+                                    'evidence': 'echoed zz-own-key back'}])
+        for name, data in self.files(record['id']).items():
+            self.assertNotIn(b'zz-own-key', data, name)
+
+    def test_a_download_that_cannot_be_built_never_changes_how_a_scan_ended(self):
+        record = self.create()
+        original = scan_report.render_markdown
+        self.addCleanup(setattr, scan_report, 'render_markdown', original)
+
+        def boom(*a, **kw):
+            raise ValueError('cannot render')
+        scan_report.render_markdown = boom
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            self.end(record)
+        stored = scans.ScansManager.get(record['id'])
+        self.assertEqual(stored['status'], 'done')
+        self.assertEqual(len(stored['findings']), 2)
+        self.assertFalse(os.path.exists(
+            scans.ScansManager.bundle_path(record['id'])))
+        self.assertIn('stage: report', log.getvalue())
+        self.assertIn('cannot render', log.getvalue())
+        # The finding text itself is never written to the log.
+        self.assertNotIn(PLANTED_TOKEN, log.getvalue())
+
+        with self.assertRaises(scan_evidence.BundleError) as raised:
+            scans.ScansManager.save_bundle(record['id'])
+        self.assertEqual(raised.exception.stage, 'report')
+
+    def test_a_failed_write_leaves_the_last_good_file_in_place(self):
+        record = self.create()
+        self.end(record)
+        before = self.report(record['id'])
+        original = os.replace
+        self.addCleanup(setattr, os, 'replace', original)
+
+        def boom(src, dst):
+            raise OSError(28, 'No space left on device')
+        os.replace = boom
+        with self.assertRaises(scan_evidence.BundleError) as raised:
+            scans.ScansManager.save_bundle(record['id'])
+        os.replace = original
+        self.assertEqual(raised.exception.stage, 'write')
+        self.assertEqual(self.report(record['id']), before)
+
+    def test_dismissing_a_finding_writes_the_report_again(self):
+        record = self.create()
+        self.end(record)
+        self.assertNotIn('## Dismissed findings', self.report(record['id']))
+        scans.ScansManager.set_disposition(record['id'], 'v2', 'dismissed')
+        self.assertIn('## Dismissed findings', self.report(record['id']))
+        scans.ScansManager.set_disposition(record['id'], 'v2', 'open')
+        self.assertNotIn('## Dismissed findings', self.report(record['id']))
+
+    def test_the_same_scan_builds_to_the_same_bytes_every_time(self):
+        record = self.create()
+        self.end(record)
+        first = scans.ScansManager.save_bundle(record['id']).data
+        second = scans.ScansManager.save_bundle(record['id']).data
+        self.assertEqual(first, second)
+
+    def test_a_scan_from_before_downloads_gets_its_file_when_opened(self):
+        record = self.create()
+        self.end(record)
+        scan_id = record['id']
+        os.unlink(scans.ScansManager.bundle_path(scan_id))
+        os.unlink(scans.ScansManager.report_path(scan_id))
+
+        def forget(rec):
+            rec.pop('evidence_ids', None)
+        scans.ScansManager._record(scan_id).update(forget)
+
+        view = scans.ScansManager.download_view(scans.ScansManager.get(scan_id))
+        self.assertEqual(view['name'], 'shop-scan.zip')
+        self.assertEqual(view['report_location'],
+                         scans.ScansManager.report_path(scan_id))
+        self.assertEqual(scans.ScansManager.get(scan_id)['evidence_ids'],
+                         {'v1': 'EV-0001', 'v2': 'EV-0002'})
+        self.assertTrue(os.path.exists(scans.ScansManager.bundle_path(scan_id)))
+
+    def test_building_for_a_scan_that_does_not_exist_leaves_nothing_behind(self):
+        with self.assertRaises(scan_evidence.BundleError) as raised:
+            scans.ScansManager.save_bundle('scn_000000000000')
+        self.assertEqual(raised.exception.stage, 'ids')
+        self.assertFalse(os.path.exists(
+            scans.ScansManager.scan_dir('scn_000000000000')))
+
+    def test_the_manifest_says_which_scanner_produced_the_scan(self):
+        self.backend.version = lambda: '9.9.9'
+        record = self.create()
+        self.assertEqual(record['scanner_version'], '9.9.9')
+        self.end(record)
+        manifest = json.loads(self.files(record['id'])['manifest.json'])
+        self.assertEqual(manifest['scanner'], {'backend': 'stub',
+                                               'version': '9.9.9'})
+        self.assertEqual(manifest['scan_id'], record['id'])
+
+    def test_a_backend_that_cannot_say_its_version_still_starts_a_scan(self):
+        def boom():
+            raise RuntimeError('no version file')
+        self.backend.version = boom
+        record = self.create()
+        self.assertEqual(record['scanner_version'], '')
+
+    def test_a_scan_cut_short_by_a_restart_keeps_its_evidence(self):
+        record = self.create()
+        self.end(record, status='running', alive=True)
+        self.backend.alive = False
+        scans.ScansManager.start()
+        self.assertEqual(scans.ScansManager.get(record['id'])['status'],
+                         'interrupted')
+        self.assertIn('EV-0001', self.report(record['id']))
+
+    def test_deleting_a_scan_removes_its_download_too(self):
+        record = self.create()
+        self.end(record)
+        scans.ScansManager.delete(record['id'])
+        self.assertFalse(os.path.exists(
+            scans.ScansManager.bundle_path(record['id'])))
 
 
 if __name__ == '__main__':

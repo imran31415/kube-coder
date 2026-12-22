@@ -62,7 +62,9 @@ class ScanRouteOrderTests(DomainRouteTests, unittest.TestCase):
                 ('/api/scans', 'handle_scans_list'),
                 ('/api/scans/targets', 'handle_scan_targets'),
                 ('/api/scans/connection', 'handle_scan_connection_get'),
-                (f'/api/scans/{SCAN}', 'handle_scan_get')):
+                (f'/api/scans/{SCAN}', 'handle_scan_get'),
+                (f'/api/scans/{SCAN}/download', 'handle_scan_download'),
+                (f'/api/scans/{SCAN}/report', 'handle_scan_report')):
             self.assertEqual(self.resolve('GET', path), handler, path)
 
     def test_the_writes_resolve(self):
