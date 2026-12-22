@@ -696,6 +696,25 @@ class KnownSecretRedactionTests(ConnectionTestCase):
         self.assertNotIn(key, detail)
 
 
+class BackendHooksTests(ConnectionTestCase):
+    """What this module lends a scan backend, so the backend never has to
+    import the module that holds the credential."""
+
+    def test_the_hooks_are_exactly_what_the_local_backend_accepts(self):
+        import scan_backends
+        backend = scan_backends.LocalStrixBackend(**self.mod.backend_hooks())
+        self.assertEqual(backend.version(), '')        # nothing installed
+
+    def test_the_backend_reports_the_installed_scanner_version(self):
+        import scan_backends
+        self.addCleanup(setattr, self.mod, 'install_state',
+                        self.mod.install_state)
+        self.mod.install_state = lambda: {'state': 'ready',
+                                          'version': '1.6.2', 'error': ''}
+        backend = scan_backends.LocalStrixBackend(**self.mod.backend_hooks())
+        self.assertEqual(backend.version(), '1.6.2')
+
+
 class SubscriptionSignInTests(ConnectionTestCase):
     """The screen-reading half of the sign-in.
 

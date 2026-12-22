@@ -853,5 +853,69 @@ class ResultSummaryTests(unittest.TestCase):
         self.assertIn('3000', text)
 
 
+#: Made up for this file; signed by nothing.
+PLANTED_TOKEN = ('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFudGVkLXRlc3QifQ'
+                 '.cGxhbnRlZC1zaWduYXR1cmU')
+
+
+class EvidenceIdTests(unittest.TestCase):
+
+    def test_a_finding_gets_its_evidence_id_the_first_time_it_is_read(self):
+        record = {'status': 'running'}
+        scans.apply_artifacts(record, {'findings': [finding('a')]})
+        self.assertEqual(record['evidence_ids'], {'a': 'EV-0001'})
+
+    def test_the_id_survives_later_reads_revisions_and_reordering(self):
+        record = {'status': 'running'}
+        scans.apply_artifacts(record, {'findings': [finding('a', 'low')]})
+        scans.apply_artifacts(record, {'findings': [
+            finding('b'), finding('a', 'critical', evidence='more')]})
+        self.assertEqual(record['evidence_ids'],
+                         {'a': 'EV-0001', 'b': 'EV-0002'})
+
+    def test_a_read_that_could_not_see_the_findings_changes_no_id(self):
+        record = {'status': 'running'}
+        scans.apply_artifacts(record, {'findings': [finding('a')]})
+        scans.apply_artifacts(record, {'findings': None})
+        self.assertEqual(record['evidence_ids'], {'a': 'EV-0001'})
+
+
+class PublicViewEvidenceTests(unittest.TestCase):
+
+    def record(self, **over):
+        base = {'id': 'scn_abc123def456', 'status': 'done',
+                'findings': [finding('a', 'low'), finding('b', 'critical'),
+                             finding('c', 'high')],
+                'dispositions': {}}
+        base.update(over)
+        return base
+
+    def test_evidence_ids_ride_beside_the_findings_not_inside_them(self):
+        view = scans.public_view(self.record(
+            evidence_ids={'a': 'EV-0001', 'b': 'EV-0002', 'c': 'EV-0003'}))
+        self.assertEqual(view['evidence_ids']['b'], 'EV-0002')
+        self.assertNotIn('evidence_id', view['findings'][0])
+
+    def test_a_record_from_before_ids_existed_still_answers_with_them(self):
+        view = scans.public_view(self.record())
+        self.assertEqual(view['evidence_ids'],
+                         {'a': 'EV-0001', 'b': 'EV-0002', 'c': 'EV-0003'})
+
+    def test_a_secret_in_a_finding_is_not_sent_to_the_page(self):
+        record = self.record(findings=[finding(
+            'a', evidence=f'Authorization: Bearer {PLANTED_TOKEN}')])
+        view = scans.public_view(record)
+        self.assertEqual(view['findings'][0]['evidence'],
+                         'Authorization: Bearer [redacted]')
+        # ...and the stored record is exactly what was reported.
+        self.assertIn(PLANTED_TOKEN, record['findings'][0]['evidence'])
+
+    def test_the_workspaces_own_key_is_removed_by_exact_value(self):
+        record = self.record(findings=[finding('a', evidence='zz-own-key')])
+        view = scans.public_view(
+            record, lambda text: text.replace('zz-own-key', '[redacted]'))
+        self.assertEqual(view['findings'][0]['evidence'], '[redacted]')
+
+
 if __name__ == '__main__':
     unittest.main()

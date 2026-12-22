@@ -603,5 +603,56 @@ class ModeProbeTests(ApiTestCase):
         self.assertTrue(body['scansEnabled'])
 
 
+#: Made up for this file; signed by nothing.
+PLANTED_TOKEN = ('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFudGVkLXRlc3QifQ'
+                 '.cGxhbnRlZC1zaWduYXR1cmU')
+
+
+class EndedScanCase(ApiTestCase):
+    """A scan that ended with two findings, one of them quoting a token."""
+
+    FINDINGS = [
+        {'id': 'v1', 'severity': 'low', 'title': 'Stack traces shown'},
+        {'id': 'v2', 'severity': 'critical',
+         'title': 'Login accepts injected SQL',
+         'evidence': f'Authorization: Bearer {PLANTED_TOKEN}'},
+    ]
+
+    def ended_scan(self, findings=None, status='completed'):
+        self.connect()
+        _, created = self.start_scan()
+        scan_id = created['scan_id']
+        state = {'run': {'status': status, 'llm_usage': {'requests': 5}},
+                 'findings': self.FINDINGS if findings is None else findings}
+        scans.ScansManager._absorb(scan_id, state, alive=False,
+                                   backend=StubBackend(), handle={})
+        return scan_id
+
+    def raw(self, path):
+        req = urllib.request.Request(f'http://127.0.0.1:{self.port}{path}')
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+
+class EvidenceOnThePageTests(EndedScanCase):
+    """What the scan page is sent about each finding's evidence."""
+
+    def test_every_finding_arrives_with_its_evidence_id(self):
+        scan_id = self.ended_scan()
+        _, detail = self.request(f'/api/scans/{scan_id}')
+        self.assertEqual(detail['evidence_ids'],
+                         {'v1': 'EV-0001', 'v2': 'EV-0002'})
+
+    def test_a_secret_in_a_finding_never_reaches_the_page(self):
+        scan_id = self.ended_scan()
+        status, _, body = self.raw(f'/api/scans/{scan_id}')
+        self.assertEqual(status, 200)
+        self.assertNotIn(PLANTED_TOKEN.encode(), body)
+        self.assertIn(b'Bearer [redacted]', body)
+
+
 if __name__ == '__main__':
     unittest.main()

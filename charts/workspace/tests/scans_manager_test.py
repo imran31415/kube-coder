@@ -936,5 +936,36 @@ class ListingTests(ManagerTestCase):
         self.assertEqual(len(ids), 3)   # 2 kept + the running one
 
 
+#: Made up for this file; signed by nothing.
+PLANTED_TOKEN = ('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFudGVkLXRlc3QifQ'
+                 '.cGxhbnRlZC1zaWduYXR1cmU')
+
+
+class EvidenceTests(ManagerTestCase):
+    """Evidence IDs as the manager stores them, and what a page is shown."""
+
+    def test_a_finding_keeps_its_evidence_id_in_the_stored_record(self):
+        record = self.create()
+        state = {'run': {'status': 'running'},
+                 'findings': [{'id': 'v1', 'severity': 'low'}]}
+        self.backend.state = state
+        scans.ScansManager._absorb(record['id'], state, alive=True,
+                                   backend=self.backend,
+                                   handle=record.get('handle'))
+        self.assertEqual(scans.ScansManager.get(record['id'])['evidence_ids'],
+                         {'v1': 'EV-0001'})
+
+    def test_the_page_is_never_shown_the_workspaces_own_key(self):
+        scans.ScansManager.configure(
+            backend_factory=lambda: self.backend,
+            known_secret=lambda t: t.replace('zz-own-key', '[redacted]'))
+        self.addCleanup(setattr, scans.ScansManager, '_known_secret', None)
+        view = scans.ScansManager.view({'findings': [
+            {'id': 'v1', 'severity': 'high',
+             'evidence': f'echoed zz-own-key and {PLANTED_TOKEN}'}]})
+        self.assertEqual(view['findings'][0]['evidence'],
+                         'echoed [redacted] and [redacted]')
+
+
 if __name__ == '__main__':
     unittest.main()

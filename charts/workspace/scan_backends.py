@@ -229,6 +229,11 @@ class ScanBackend(ABC):
         """
         return '', '', ''
 
+    def version(self):
+        """The version of whatever performs the scan, or '' when unknown.
+        Recorded on each scan so its download can say what produced it."""
+        return ''
+
     #: Can this backend scan an app that listens only on loopback? Read when
     #: the target list is built, so such an app is offered as ready only by
     #: a backend that can actually reach it (#1008).
@@ -788,7 +793,7 @@ class LocalStrixBackend(ScanBackend):
     reaches_loopback = True
 
     def __init__(self, *, executable=None, env=None, runner=None,
-                 redactor=None, explainer=None, relays=None):
+                 redactor=None, explainer=None, relays=None, version=None):
         #: Injected so tests drive a stub and never spawn anything. Production
         #: passes nothing and gets the real subprocess module.
         self._runner = runner or _SubprocessRunner()
@@ -806,6 +811,12 @@ class LocalStrixBackend(ScanBackend):
         #: connection check already keeps that table; injected for the same
         #: reason as the redactor, so the two never drift apart.
         self._explainer = explainer or (lambda text: '')
+        #: Returns the installed scanner's version. Injected: the module that
+        #: installs the scanner is the one that knows which version it put in.
+        self._version = version or (lambda: '')
+
+    def version(self):
+        return self._version() or ''
 
     # -- capability ---------------------------------------------------------
 

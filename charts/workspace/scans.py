@@ -46,6 +46,9 @@ import uuid
 # stdlib-only, so a scan record must not become unavailable because some other
 # module in that package grew a dependency this workspace lacks.
 import boards.store
+# Pure and standard-library only: what an evidence entry is. It does not know
+# what ran a scan.
+import scan_evidence
 
 
 # ── lifecycle ──────────────────────────────────────────────────────────────
@@ -500,6 +503,10 @@ def apply_artifacts(record, artifacts):
         added, changed = diff_findings(record.get('findings'), findings)
     record['findings'] = findings
     record['counts'] = count_severities(findings)
+    # An evidence ID is handed out the first time a finding is seen and kept
+    # for good, so "see EV-0003" in a report means the same finding later.
+    record['evidence_ids'] = scan_evidence.assign_ids(
+        findings, record.get('evidence_ids'))
     # Same reasoning as the findings above, for the same reason: an empty
     # `run` is what a mid-rewrite read of run.json looks like, and that read
     # happens on every confirmed finding. Overwriting unconditionally flickers
@@ -691,17 +698,27 @@ def summarise(record):
     return row
 
 
-def public_view(record):
+def public_view(record, known_secret=None):
     """One scan in full: findings sorted, dispositions attached alongside.
 
-    Dispositions ride beside the findings rather than inside them so the
-    scanner's own record stays byte-identical to what it wrote.
+    Dispositions and evidence IDs ride beside the findings rather than inside
+    them, so what the scanner reported is never mixed with what we added.
+    Secrets are removed here, on the way out, and never from the stored
+    record: a finding quotes what the app answered, and that can be a live
+    session token. `known_secret` removes the workspace's own model key by
+    its exact value.
     """
     record = record or {}
-    findings = sort_findings(record.get('findings'))
+    stored = parse_findings(record.get('findings'))
     view = {k: v for k, v in record.items() if k not in ('handle',)}
-    view['findings'] = findings
+    view['findings'] = [
+        scan_evidence.redact_finding(f, known_secret)[0]
+        for f in sort_findings(stored)]
     view['dispositions'] = record.get('dispositions') or {}
+    # A record from before IDs existed still answers with them, numbered in
+    # stored order.
+    view['evidence_ids'] = scan_evidence.assign_ids(
+        stored, record.get('evidence_ids'))
     view['end_reason'] = end_reason_of(record)
     return view
 
@@ -837,17 +854,23 @@ class ScansManager:
     _publish = None
     _emit_feed = None
     _targets_provider = None
+    _known_secret = None
 
     # ── wiring ─────────────────────────────────────────────────────────────
 
     @classmethod
     def configure(cls, *, backend_factory, publish=None, emit_feed=None,
-                  targets_provider=None):
-        """Inject collaborators. Called once from server.py at startup."""
+                  targets_provider=None, known_secret=None):
+        """Inject collaborators. Called once from server.py at startup.
+
+        `known_secret` takes text and returns it without the workspace's own
+        model key. Injected because this module never holds a credential.
+        """
         cls._backend_factory = backend_factory
         cls._publish = publish
         cls._emit_feed = emit_feed
         cls._targets_provider = targets_provider
+        cls._known_secret = known_secret
 
     @classmethod
     def backend(cls):
@@ -890,6 +913,12 @@ class ScansManager:
             return None
         rec = cls._record(scan_id).read()
         return rec or None
+
+    @classmethod
+    def view(cls, record):
+        """One scan as a page shows it: `public_view`, with the workspace's
+        own model key removed as well as secret-shaped text."""
+        return public_view(record, cls._known_secret)
 
     @classmethod
     def list_scans(cls):
