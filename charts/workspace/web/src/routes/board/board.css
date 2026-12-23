@@ -1272,8 +1272,7 @@
   color: var(--text-subtle);
 }
 
-.board-review-verify,
-.board-review-pr {
+.board-review-verify {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1293,7 +1292,10 @@
 }
 .board-review-verify.is-pass .board-review-verify-badge { color: var(--success); font-weight: var(--weight-semibold); }
 .board-review-verify.is-fail .board-review-verify-badge { color: var(--danger); font-weight: var(--weight-semibold); }
-.board-review-verify-checks,
-.board-review-pr-sha { color: var(--text-subtle); }
-.board-review-pr-badge { font-weight: var(--weight-semibold); }
-.board-review-pr .board-review-link { margin-left: auto; }
+.board-review-verify-checks { color: var(--text-subtle); }
+/* The live pull request strip brings its own border; this only spaces it. */
+.board-review-pr-live {
+  display: grid;
+  gap: var(--size-1);
+  margin: var(--size-2) 0;
+}

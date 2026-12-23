@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { getPublish, getPublishDiff, publishAction, publishing, type PublishStatus } from '../../api/publish';
+import { repoFromPullUrl } from '../../api/pulls';
+import { PrStatus } from '../../components/PrStatus';
 import './publish.css';
 
 export function PublishPanel({ taskId }: { taskId: string }) {
@@ -77,12 +79,16 @@ function Review({ taskId }: { taskId: string }) {
   const highFindings = (audit?.findings ?? []).filter((f) => f.severity >= 2);
   const needsEntropyAck = Boolean(audit?.test_weakening && !audit.acknowledged);
   const excludedFiles = p?.excluded_files ?? [];
+  // Records saved before the repo was stored beside the PR carry only its URL.
+  const prRepo = status.pr ? status.pr.repo || repoFromPullUrl(status.pr.url) : '';
   return <section class="publish-panel" aria-label="Publish Build">
     <strong>Publish this Build</strong>
     <p>Review the changes, then commit this snapshot and open a GitHub pull request.</p>
     {status.eligibility.reason && <p role="status">{status.eligibility.reason.message}</p>}
     {(error || status.preparation_error?.message) && <p role="alert">{error || status.preparation_error?.message}</p>}
-    {status.pr && <a class="publish-action" href={status.pr.url} target="_blank" rel="noopener noreferrer">Open PR #{status.pr.number} · {status.pr.state}</a>}
+    {status.pr && (prRepo
+      ? <PrStatus repo={prRepo} number={status.pr.number} url={status.pr.url} />
+      : <a class="publish-action" href={status.pr.url} target="_blank" rel="noopener noreferrer">Open PR #{status.pr.number} · {status.pr.state}</a>)}
     {status.operation && <p role="status" aria-live="polite">Publishing: {status.operation.stage.replaceAll('_', ' ')}{status.operation.commit_sha && ` · ${status.operation.commit_sha.slice(0, 7)}`}</p>}
     {status.operation?.error && <p role="alert">{status.operation.error.message}</p>}
     {checkResults.length > 0 && (

@@ -14,6 +14,13 @@ import {
 } from '../../store/boards';
 import { serverMode } from '../../store/server-mode';
 import type { Board, StagedRecord } from '../../api/boards';
+import { getPull } from '../../api/pulls';
+import { mkCheck, mkPull } from '../../test/pulls';
+
+vi.mock('../../api/pulls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/pulls')>()),
+  getPull: vi.fn(),
+}));
 
 const realFetch = globalThis.fetch;
 
@@ -89,6 +96,31 @@ function mkPrRecord(over: Partial<StagedRecord> = {}): StagedRecord {
   };
 }
 
+const MERGE = 'Approve & Merge PR';
+
+/** One card with an open PR on screen, and a server that keeps answering with
+ *  it, so the panel's own refresh cannot take the card away mid-test.
+ *  Returns the URLs of the writes the page sends. */
+function showPrCard(): string[] {
+  const groups = [{ disposition: 'completed', count: 1, open: 1, items: [mkPrRecord()] }];
+  const posts: string[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') posts.push(String(input));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ replayed: false, result: { ok: true }, groups, runs: [] }),
+      text: async () => '{}',
+    };
+  }) as unknown as typeof fetch;
+  boards.value = [mkBoard()];
+  selectedBoardId.value = 'gh-factory';
+  reviewBoardId.value = 'gh-factory';
+  reviewGroups.value = groups as never;
+  return posts;
+}
+
 describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
   beforeEach(() => {
     _resetBoardsForTest();
@@ -141,9 +173,12 @@ describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
     reviewBoardId.value = 'gh-factory';
     reviewGroups.value = [{ disposition: 'completed', count: 1, open: 1, items: [mkPrRecord()] }];
 
+    vi.mocked(getPull).mockResolvedValue(mkPull());
     render(<ReviewPanel />);
     expect(screen.getByTestId('review-verification').textContent).toContain('Checks passed (1st pass)');
     expect(screen.getByTestId('review-pr').textContent).toContain('PR #42');
+    // The PR is read live, so the reviewer sees GitHub's checks here.
+    expect(await screen.findByText('Ready')).toBeInTheDocument();
 
     const mergeBtn = screen.getByRole('button', { name: 'Approve & Merge PR' });
     fireEvent.click(mergeBtn);
@@ -153,6 +188,53 @@ describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
     expect(calls[0].body.merge_pr).toBe(true);
     expect(calls[0].body.pr_head_sha).toBe('abc1234567890');
     expect(calls[0].body.content_hash).toBe('hash-101');
+  });
+
+  it('asks before merging a PR whose checks are failing, and says why', async () => {
+    const calls = showPrCard();
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        label: 'checks_failing',
+        label_text: 'Checks failing',
+        summary: '1 passed, 1 failed',
+        checks: { items: [mkCheck('unit-tests', 'failed'), mkCheck('lint')] } as never,
+      }),
+    );
+    render(<ReviewPanel />);
+    await screen.findByText('Checks failing');
+    fireEvent.click(screen.getByRole('button', { name: MERGE }));
+
+    // Nothing is sent until the reviewer has read why this is not ready.
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Merge anyway?');
+    expect(dialog.textContent).toContain('Checks failing. 1 passed, 1 failed');
+    expect(calls).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+    await waitFor(() => expect(calls.length).toBe(1));
+    expect(calls[0]).toContain('/staged/101/approve');
+  });
+
+  it('takes the Merge button away once GitHub says the PR is merged', async () => {
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' }),
+    );
+    // The stored record still says open: it was merged on GitHub directly.
+    showPrCard();
+
+    render(<ReviewPanel />);
+    expect(screen.getByRole('button', { name: MERGE })).toBeInTheDocument();
+    await screen.findByText('Merged');
+    expect(screen.queryByRole('button', { name: MERGE })).not.toBeInTheDocument();
+  });
+
+  it('keeps the Merge button when the live read fails', async () => {
+    vi.mocked(getPull).mockRejectedValue(new Error('Failed to fetch'));
+    showPrCard();
+
+    render(<ReviewPanel />);
+    expect(await screen.findByText('Could not load this pull request.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: MERGE })).toBeInTheDocument();
   });
 
   it('renders Factory heading and throughput strip with honest null omission', async () => {

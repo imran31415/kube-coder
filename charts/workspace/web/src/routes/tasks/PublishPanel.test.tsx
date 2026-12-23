@@ -3,10 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PublishPanel } from './PublishPanel';
 import { getPublish, publishAction, type PublishStatus } from '../../api/publish';
 import { ApiError } from '../../api/client';
+import { getPull } from '../../api/pulls';
+import { mkPull } from '../../test/pulls';
 
 vi.mock('../../api/publish', async importOriginal => ({
   ...await importOriginal<typeof import('../../api/publish')>(),
   getPublish: vi.fn(), publishAction: vi.fn(), getPublishDiff: vi.fn(),
+}));
+vi.mock('../../api/pulls', async importOriginal => ({
+  ...await importOriginal<typeof import('../../api/pulls')>(),
+  getPull: vi.fn(),
 }));
 function prepared(): PublishStatus {
   return { supported: true, eligibility: { can_prepare: true, can_publish: true, reason: null },
@@ -16,7 +22,10 @@ function prepared(): PublishStatus {
       files: [{ path: 'app.ts', added: 1, deleted: 0, binary: false }],
       destination: { head_repo: 'me/app', head_branch: 'kc/change', base_repo: 'team/app', base_branch: 'develop', identity: 'personal:1' } } };
 }
-beforeEach(() => { vi.mocked(getPublish).mockReset(); vi.mocked(publishAction).mockReset(); });
+beforeEach(() => {
+  vi.mocked(getPublish).mockReset(); vi.mocked(publishAction).mockReset();
+  vi.mocked(getPull).mockReset().mockResolvedValue(mkPull({ number: 7, url: 'https://github.com/team/app/pull/7' }));
+});
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('Build publication', () => {
@@ -78,7 +87,10 @@ describe('Build publication', () => {
     vi.mocked(getPublish).mockResolvedValue(s);
     render(<PublishPanel taskId="t1" />);
     expect(await screen.findByText('Push updates')).toBeEnabled();
-    expect(screen.getByText('Open PR #7 · open')).toHaveAttribute('href', s.pr.url);
+    // The PR is shown live (label and checks), not as a link with a stale state.
+    expect(await screen.findByText('Ready')).toBeInTheDocument();
+    expect(getPull).toHaveBeenCalledWith('team/app', 7, false);
+    expect(screen.getByRole('link', { name: /Open on GitHub/ })).toHaveAttribute('href', s.pr.url);
     expect(screen.getByText(/Tests: unknown/)).toBeInTheDocument();
   });
 

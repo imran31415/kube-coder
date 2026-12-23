@@ -1,0 +1,137 @@
+/* A pull request's live state. One line until it is opened. */
+.pr-status {
+  display: grid;
+  gap: var(--size-2);
+  padding: var(--size-2) var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+  /* Its own size, so it reads the same in every panel that hosts it. */
+  font-size: var(--text-md);
+}
+
+.pr-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  min-width: 0;
+}
+
+/* The whole line is the toggle, so the target is large on a phone without a
+   separate "show checks" control. Scoped high enough to win over a host
+   panel's own button styling. */
+.pr-status .pr-status-head {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  min-height: 32px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pr-status .pr-status-head:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.pr-status .pr-status-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.pr-status-number {
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.pr-status-summary {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.pr-status-skel {
+  width: 120px;
+}
+
+.pr-status-link {
+  margin-left: auto;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.pr-status .pr-status-note,
+.pr-status .pr-status-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.pr-status .pr-status-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+}
+
+/* Reads as a text link whether it is a link or a button. */
+.pr-status .pr-status-action,
+.pr-status .pr-status-more {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+  cursor: pointer;
+}
+.pr-status .pr-status-action:hover,
+.pr-status .pr-status-more:hover {
+  text-decoration: underline;
+}
+
+.pr-status-checks {
+  list-style: none;
+  margin: 0;
+  padding: var(--size-2) 0 0;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--size-1);
+  font-size: var(--text-sm);
+}
+.pr-check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-2);
+  min-width: 0;
+}
+.pr-check-mark {
+  flex: none;
+  width: 1em;
+  text-align: center;
+  color: var(--text-subtle);
+}
+.pr-check-passed .pr-check-mark { color: var(--success); }
+.pr-check-failed .pr-check-mark { color: var(--danger); }
+.pr-check-running .pr-check-mark { color: var(--warn); }
+.pr-check-name {
+  color: inherit;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+a.pr-check-name:hover {
+  text-decoration: underline;
+}
+.pr-status-hint {
+  color: var(--text-subtle);
+}
+
+/* Retro greys every label but the teal and amber ones, so "Checks failing"
+   and "Ready" would look alike. These two get their colour back. */
+:root[data-skin="retro"] .pr-status .pill-danger { color: var(--danger); border-color: var(--danger); }
+:root[data-skin="retro"] .pr-status .pill-success { color: var(--success); border-color: var(--success); }

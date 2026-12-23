@@ -13,7 +13,9 @@ import {
   decisionPending,
   type DecisionKind,
 } from '../../store/boards';
-import { PromptDialog } from '../../components/ConfirmDialog';
+import { ConfirmDialog, PromptDialog } from '../../components/ConfirmDialog';
+import { PrStatus } from '../../components/PrStatus';
+import { repoFromPullUrl, type Pull } from '../../api/pulls';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { dispositionLabel, evidenceValueLabel } from '../../api/boards';
 import type {
@@ -318,31 +320,43 @@ function ReviewVerificationRow({ v }: { v: VerificationSummary }) {
   );
 }
 
-function ReviewPrRow({ pr }: { pr: BoardPrInfo }) {
+/**
+ * The linked pull request, read live (state, checks, review) so the reviewer
+ * can decide without opening GitHub. `onPull` hands each read to the card,
+ * which uses it to gate the Merge button.
+ */
+function ReviewPrRow({
+  pr,
+  onPull,
+}: {
+  pr: BoardPrInfo;
+  onPull: (pull: Pull) => void;
+}) {
   if (!pr.url) return null;
+  const repo = pr.repo || repoFromPullUrl(pr.url);
   return (
-    <div class="board-review-pr" data-testid="review-pr">
-      <span class="board-review-pr-badge mono">
-        PR {pr.number != null ? `#${pr.number}` : ''}
-        {pr.merged ? ' · merged' : pr.draft ? ' · draft' : ' · open'}
-      </span>
-      {pr.head_sha && (
-        <span class="board-review-pr-sha mono">{pr.head_sha.slice(0, 8)}</span>
+    <div class="board-review-pr-live" data-testid="review-pr">
+      {repo && pr.number != null ? (
+        <PrStatus repo={repo} number={pr.number} url={pr.url} onPull={onPull} />
+      ) : (
+        <a
+          class="board-review-link"
+          href={pr.url}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          Open PR ↗
+        </a>
       )}
       {pr.merge_error && (
         <span class="board-review-partial">{pr.merge_error}</span>
       )}
-      <a
-        class="board-review-link"
-        href={pr.url}
-        target="_blank"
-        rel="noreferrer noopener"
-      >
-        Open PR ↗
-      </a>
     </div>
   );
 }
+
+/** Labels a reviewer can merge on without being asked twice. */
+const MERGE_WITHOUT_ASKING = new Set(['ready', 'no_checks']);
 
 function ReviewCard({
   record,
@@ -360,7 +374,14 @@ function ReviewCard({
   onSendBack: () => void;
 }) {
   const pending = record.pending_actions ?? [];
-  const hasOpenPr = Boolean(record.pr?.url && !record.pr?.merged);
+  // The live read, once it arrives. Until then the stored record decides, so
+  // a slow or failed read never takes the Merge button away.
+  const [live, setLive] = useState<Pull | null>(null);
+  const [confirmMerge, setConfirmMerge] = useState(false);
+  const stillOpen = live ? live.state === 'open' : !record.pr?.merged;
+  const hasOpenPr = Boolean(record.pr?.url && stillOpen);
+  const merge = () =>
+    void approveStaged(boardId, record, undefined, { mergePr: true });
   const canApprove = pending.length > 0 || hasOpenPr;
   // The KIND of decision in flight, not merely that one is. Approving a
   // customer-visible comment is a real call to the vendor and can take
@@ -412,7 +433,7 @@ function ReviewCard({
       {record.verification && record.verification.state !== 'none' && (
         <ReviewVerificationRow v={record.verification} />
       )}
-      {record.pr?.url && <ReviewPrRow pr={record.pr} />}
+      {record.pr?.url && <ReviewPrRow pr={record.pr} onPull={setLive} />}
 
       {pending.length > 0 && (
         <ul class="board-review-actions">
@@ -521,7 +542,11 @@ function ReviewCard({
                 type="button"
                 class="btn btn-primary btn-sm"
                 disabled={isBusy}
-                onClick={() => void approveStaged(boardId, record, undefined, { mergePr: true })}
+                onClick={() =>
+                  live && !MERGE_WITHOUT_ASKING.has(live.label)
+                    ? setConfirmMerge(true)
+                    : merge()
+                }
               >
                 {inFlight === 'approve' ? (
                   <>
@@ -573,6 +598,18 @@ function ReviewCard({
           </footer>
         </MutatorOnly>
       )}
+
+      <ConfirmDialog
+        open={confirmMerge}
+        title="Merge anyway?"
+        body={live ? [live.label_text, live.note || live.summary].filter(Boolean).join('. ') : ''}
+        confirmLabel="Merge"
+        onConfirm={() => {
+          setConfirmMerge(false);
+          merge();
+        }}
+        onCancel={() => setConfirmMerge(false)}
+      />
     </article>
   );
 }
