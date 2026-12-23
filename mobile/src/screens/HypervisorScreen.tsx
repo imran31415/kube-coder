@@ -30,6 +30,7 @@ import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } fr
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import { pickLibraryImages } from '../util/imagePicker';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import {
   authHeaders,
@@ -136,6 +137,7 @@ function modelsFor(config: HypervisorConfig | null, assistantId: string | null |
 interface Attachment {
   id: string;
   uri: string;
+  asset?: ImagePicker.ImagePickerAsset;
   path?: string;
   status: 'uploading' | 'ready' | 'error';
 }
@@ -595,36 +597,44 @@ export default function HypervisorScreen() {
     });
   }
 
+  function startAttachmentUpload(id: string, asset: ImagePicker.ImagePickerAsset) {
+    // Reuse the Build tab's uploader; 'hypervisor' → .claude-tasks/hypervisor/attachments.
+    uploadTaskImage('hypervisor', asset)
+      .then((path) =>
+        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x))),
+      )
+      .catch((e) => {
+        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
+        // An error chip can't say *why*, and a full-storage refusal (#556)
+        // won't be cured by retrying: the server's message says what to do.
+        setError(e instanceof Error ? e.message : 'Image upload failed');
+      });
+  }
+
   function uploadAssets(assets: ImagePicker.ImagePickerAsset[]) {
+    setError(null);
     for (const asset of assets) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setAttachments((a) => [...a, { id, uri: asset.uri, status: 'uploading' }]);
-      // Reuse the Build tab's uploader; 'hypervisor' → .claude-tasks/hypervisor/attachments.
-      uploadTaskImage('hypervisor', asset)
-        .then((path) =>
-          setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x))),
-        )
-        .catch((e) => {
-          setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
-          // An error chip can't say *why*, and a full-storage refusal (#556)
-          // won't be cured by retrying: the server's message says what to do.
-          setError(e instanceof Error ? e.message : 'Image upload failed');
-        });
+      setAttachments((a) => [...a, { id, uri: asset.uri, asset, status: 'uploading' }]);
+      startAttachmentUpload(id, asset);
     }
   }
 
+  function retryAttachment(id: string) {
+    const target = attachments.find((x) => x.id === id);
+    if (!target?.asset || target.status !== 'error') return;
+    setError(null);
+    setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'uploading' } : x)));
+    startAttachmentUpload(id, target.asset);
+  }
+
   async function pickImage() {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      setError('Photo access is off — enable it in Settings to attach images.');
+    const picked = await pickLibraryImages();
+    if (!picked.ok) {
+      setError(picked.error);
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: true,
-      quality: 0.9,
-    });
-    if (!result.canceled) uploadAssets(result.assets);
+    if (!picked.canceled) uploadAssets(picked.assets);
   }
 
   function removeAttachment(id: string) {
@@ -1252,6 +1262,16 @@ export default function HypervisorScreen() {
               <View key={a.id} style={[styles.attachThumb, a.status === 'error' && styles.attachThumbErr]}>
                 <Image source={{ uri: a.uri }} style={styles.attachImg} />
                 {a.status === 'uploading' && <View style={styles.attachDim} />}
+                {a.status === 'error' && (
+                  <Pressable
+                    style={[styles.attachDim, { alignItems: 'center', justifyContent: 'center' }]}
+                    onPress={() => retryAttachment(a.id)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry image upload"
+                  >
+                    <Ionicons name="refresh" size={18} color="#fff" />
+                  </Pressable>
+                )}
                 <Pressable style={styles.attachX} onPress={() => removeAttachment(a.id)} hitSlop={6}>
                   <Ionicons name="close" size={11} color="#fff" />
                 </Pressable>
