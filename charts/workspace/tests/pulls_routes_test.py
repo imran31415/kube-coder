@@ -30,7 +30,8 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
 
     table = pulls.ROUTES
     foreign_paths = (
-        ('GET', '/api/pulls'),
+        ('GET', '/api/pulls/'),
+        ('GET', '/api/pulls/octo'),
         ('GET', '/api/pulls/octo/widgets'),
         ('GET', '/api/pulls/octo/widgets/'),
         ('GET', '/api/pulls/octo/widgets/42/'),
@@ -42,9 +43,13 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
         ('GET', '/api/pulls/octo/../42'),
         ('GET', '/api/pullsx/octo/widgets/42'),
     )
-    oauth_samples = (('GET', PULL),)
-    wrong_verb_samples = (('POST', PULL), ('DELETE', PULL))
-    query_handlers = {'handle_pull_get'}
+    oauth_samples = (('GET', PULL), ('GET', '/api/pulls'))
+    wrong_verb_samples = (('POST', PULL), ('DELETE', PULL), ('POST', '/api/pulls'))
+    query_handlers = {'handle_pull_get', 'handle_pull_list'}
+
+    def test_the_list_resolves_ahead_of_the_single_read(self):
+        self.assertEqual(self.resolve('GET', '/api/pulls'), 'handle_pull_list')
+        self.assertEqual(args_for(self.table, 'GET', '/api/pulls')[1:], ())
 
     def test_the_read_resolves_with_owner_name_and_number(self):
         self.assertEqual(self.resolve('GET', PULL), 'handle_pull_get')
@@ -59,7 +64,7 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
 
 class PullEndpointTests(DomainEndpointTests, EndpointTestCase):
 
-    oauth_reachable = (('GET', PULL),)
+    oauth_reachable = (('GET', PULL), ('GET', '/api/pulls'))
     unmatched_shapes = (
         ('GET', '/api/pulls/octo/widgets'),
         ('GET', '/api/pulls/octo/widgets/42/extra'),
@@ -122,6 +127,51 @@ class PullEndpointTests(DomainEndpointTests, EndpointTestCase):
         status, body = self.read('/api/pulls/octo/widgets/0', reader)
         self.assertEqual((status, body['code']), (400, 'invalid'))
         reader.get.assert_not_called()
+
+
+class PullListEndpointTests(EndpointTestCase):
+    """`GET /api/pulls` over a real server, with the stores it reads faked at
+    the edge: the publisher's folder, the boards, the projects, the reader."""
+
+    def listing(self, path='/api/pulls', projects=(), headers=SIGNED_IN):
+        self.reader = mock.Mock()
+        self.reader.pulls.return_value = {'pulls': [], 'more': 0}
+        self.reader.open_pulls.return_value = {'pulls': [
+            {'repo': 'acme/app', 'number': 5, 'label': 'ready', 'state': 'open',
+             'updated_at': '2026-12-22T12:00:00Z'}], 'more': 0}
+        publisher = mock.Mock(root='/nonexistent-publish-root')
+        with mock.patch.object(pulls, 'reader', return_value=self.reader), \
+                mock.patch.object(server, 'build_publisher', return_value=publisher), \
+                mock.patch.object(server.BoardsManager, 'list_boards', return_value=[]), \
+                mock.patch.object(server.ProjectsManager, 'list_projects',
+                                  return_value=list(projects)):
+            status, body = self.get(path, headers=headers)
+        return status, json.loads(body)
+
+    def test_signed_out_is_401_and_never_reaches_github(self):
+        status, _ = self.listing(headers={})
+        self.assertEqual(status, 401)
+        self.reader.pulls.assert_not_called()
+        self.reader.open_pulls.assert_not_called()
+
+    def test_the_default_scope_is_ours_and_an_empty_workspace_is_an_empty_list(self):
+        status, body = self.listing(projects=[{'repo': 'acme/app'}])
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'scope': 'ours', 'groups': [], 'total': 0, 'more': 0,
+                                'repos': [], 'stale': False, 'error': None})
+        self.reader.open_pulls.assert_not_called()
+
+    def test_all_reads_the_open_pull_requests_of_the_project_repositories(self):
+        status, body = self.listing('/api/pulls?scope=all&fresh=1',
+                                    projects=[{'repo': 'acme/app'}, {'repo': ''}])
+        self.assertEqual((status, body['scope'], body['total']), (200, 'all', 1))
+        self.assertEqual(body['groups'][0]['title'], 'Ready')
+        self.assertIsNone(body['groups'][0]['pulls'][0]['origin'])
+        self.reader.open_pulls.assert_called_once_with('acme/app', True)
+
+    def test_an_unknown_scope_is_refused(self):
+        status, body = self.listing('/api/pulls?scope=everything')
+        self.assertEqual((status, body['code']), (400, 'invalid'))
 
 
 class ReaderWiringTests(unittest.TestCase):

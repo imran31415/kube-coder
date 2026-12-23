@@ -25,6 +25,7 @@ import threading
 
 import github_pulls
 import handlers
+import pull_list
 from handlers.routing import RouteTable
 from publish_git import PublishError
 
@@ -75,6 +76,29 @@ class PullRoutes:
             return
         self.send_json(pull)
 
+    def handle_pull_list(self, query):
+        """The Pull requests page. `?scope=ours` (the default) lists what a
+        Build or a Factory item opened; `?scope=all` every open pull request
+        of the workspace's repositories."""
+        if not self._pulls_guard():
+            return
+        scope = (query.get('scope') or [pull_list.SCOPES[0]])[0]
+        if scope not in pull_list.SCOPES:
+            self._send_pull_error('invalid')
+            return
+        srv = handlers.server
+        # A Factory pull request is also in the Build store; the Factory
+        # origin is the more useful link, so it is merged in last.
+        origins = {
+            **pull_list.build_origins(srv.build_publisher().root,
+                                      srv.ClaudeTaskManager.read_meta),
+            **pull_list.factory_origins(srv.BoardsManager.list_boards,
+                                        srv.BoardReviewManager.list_records),
+        }
+        repos = pull_list.project_repos(srv.ProjectsManager.list_projects())
+        fresh = (query.get('fresh') or [''])[0] == '1'
+        self.send_json(pull_list.build_list(reader(), origins, repos, scope, fresh))
+
 
 ROUTES = RouteTable()
 
@@ -82,5 +106,6 @@ ROUTES = RouteTable()
 #: repositories, and refusing them here keeps them out of every later path.
 _NAME = r'(?!\.{1,2}/)([A-Za-z0-9_.-]{1,100})'
 
+ROUTES.add('GET', '/api/pulls', 'handle_pull_list', query=True)
 ROUTES.add('GET', re.compile(rf'^/api/pulls/{_NAME}/{_NAME}/(\d{{1,9}})$'),
            'handle_pull_get', query=True)

@@ -387,6 +387,254 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(sorted(k[1] for k in self.reader._entries), [3, 4, 5])
 
 
+def counted(runs=(), statuses=(), **over):
+    """A pull request node as the LIST query returns it: counts, no checks."""
+    contexts = {
+        'checkRunCountsByState': [{'state': s, 'count': n} for s, n in runs],
+        'statusContextCountsByState': [{'state': s, 'count': n} for s, n in statuses],
+    }
+    return node(commits={'nodes': [{'commit': {
+        'statusCheckRollup': {'contexts': contexts}}}]}, **over)
+
+
+class ListTests(unittest.TestCase):
+
+    def setUp(self):
+        self.github = mock.Mock()
+
+    def answer(self, nodes, total=None, errors=()):
+        page = {'totalCount': len(nodes) if total is None else total, 'nodes': nodes}
+        self.github.graphql.return_value = ({'repository': {'pullRequests': page}},
+                                            list(errors))
+
+    def test_counts_fold_into_the_same_four_states_as_single_checks(self):
+        checks = gp.normalize_pull('o/r', counted(
+            runs=[('SUCCESS', 5), ('SKIPPED', 2), ('NEUTRAL', 1), ('FAILURE', 1),
+                  ('CANCELLED', 1), ('IN_PROGRESS', 2), ('QUEUED', 1)],
+            statuses=[('SUCCESS', 1), ('PENDING', 1), ('ERROR', 1)]))['checks']
+        self.assertEqual(
+            {k: checks[k] for k in ('passed', 'skipped', 'failed', 'running', 'total')},
+            {'passed': 6, 'skipped': 3, 'failed': 3, 'running': 4, 'total': 16})
+        self.assertEqual((checks['items'], checks['truncated']), ([], False))
+
+    def test_a_count_state_github_adds_later_reads_as_failed(self):
+        checks = gp.normalize_pull('o/r', counted(runs=[('SOMETHING_NEW', 2)]))['checks']
+        self.assertEqual((checks['failed'], checks['passed']), (2, 0))
+
+    def test_a_counted_row_gets_the_same_label_and_summary_as_the_strip(self):
+        failing = gp.normalize_pull('o/r', counted(
+            runs=[('SUCCESS', 14), ('FAILURE', 3)], mergeStateStatus='UNSTABLE'))
+        self.assertEqual((failing['label'], failing['summary'], failing['note']),
+                         ('checks_failing', '14 passed, 3 failed',
+                          'GitHub still allows merging.'))
+        self.assertEqual(gp.normalize_pull('o/r', counted(runs=[('SUCCESS', 2)]))['label'],
+                         'ready')
+        self.assertEqual(gp.normalize_pull('o/r', counted())['label'], 'no_checks')
+
+    def test_one_request_for_one_repository(self):
+        self.answer([counted(runs=[('SUCCESS', 1)]), counted(number=8)], total=31)
+        got = gp.fetch_open_pulls(self.github, 'o/r')
+        self.assertEqual([p['number'] for p in got['pulls']], [7, 8])
+        self.assertEqual(got['more'], 29)
+        (query, variables), _ = self.github.graphql.call_args
+        self.assertEqual(variables, {'owner': 'o', 'name': 'r'})
+        self.assertIn('states: OPEN', query)
+        self.assertIn(f'first: {gp.LIST_SIZE}', query)
+
+    def test_a_repository_with_no_open_pull_requests_is_an_empty_list(self):
+        self.answer([])
+        self.assertEqual(gp.fetch_open_pulls(self.github, 'o/r'),
+                         {'pulls': [], 'more': 0, 'error': None})
+
+    def test_a_repository_that_does_not_resolve_is_refused_not_gone(self):
+        # As for one pull request: GitHub hides a repository this login cannot
+        # see behind NOT_FOUND, so that is never read as "gone".
+        for kind in ('NOT_FOUND', 'FORBIDDEN'):
+            self.github.graphql.return_value = ({'repository': None}, [{'type': kind}])
+            for read in (lambda: gp.fetch_open_pulls(self.github, 'o/r'),
+                         lambda: gp.fetch_pulls(self.github, 'o/r', [7])):
+                with self.assertRaises(PublishError) as ctx:
+                    read()
+                self.assertEqual((ctx.exception.code, ctx.exception.status),
+                                 ('permission_denied', 502))
+
+    def test_an_answer_of_the_wrong_shape_is_an_outage_not_a_crash(self):
+        for data in (None, [], {'repository': 'x'}, {'repository': {'pullRequests': 'x'}},
+                     {'repository': {'pullRequests': None}}):
+            self.github.graphql.return_value = (data, [])
+            with self.assertRaises(PublishError) as ctx:
+                gp.fetch_open_pulls(self.github, 'o/r')
+            self.assertIn(ctx.exception.code, ('github_unavailable', 'permission_denied'))
+        self.answer([counted(title=None), 'junk', None,
+                     node(number=8, commits={'nodes': 'junk'})], total='many')
+        got = gp.fetch_open_pulls(self.github, 'o/r')
+        self.assertEqual([p['number'] for p in got['pulls']], [7, 8])
+        self.assertEqual(got['more'], 0)
+        with mock.patch.object(gp, 'event') as log:
+            self.answer([node(commits={'nodes': [{'commit': {'statusCheckRollup': {
+                'contexts': {'checkRunCountsByState': [{'state': 'SUCCESS', 'count': 'x'}]},
+            }}}]})])
+            with self.assertRaises(PublishError) as ctx:
+                gp.fetch_open_pulls(self.github, 'o/r')
+        self.assertEqual(ctx.exception.code, 'github_unavailable')
+        self.assertEqual(log.call_args.args[1], 'pulls.unexpected_shape')
+
+    def test_refused_checks_make_every_row_unknown_and_say_why(self):
+        self.answer([counted(), counted(number=8, runs=[('FAILURE', 1)])],
+                    errors=[{'type': 'FORBIDDEN'}])
+        got = gp.fetch_open_pulls(self.github, 'o/r')
+        self.assertEqual([p['label'] for p in got['pulls']],
+                         ['checks_unknown', 'checks_failing'])
+        self.assertEqual(got['error']['code'], 'checks_denied')
+
+    def test_a_deleted_named_pull_request_does_not_make_the_others_unknown(self):
+        self.github.graphql.return_value = ({'repository': {
+            'p7': counted(runs=[('SUCCESS', 1)]), 'p3': None,
+        }}, [{'type': 'NOT_FOUND', 'path': ['repository', 'p3']}])
+        got = gp.fetch_pulls(self.github, 'o/r', [7, 3])
+        self.assertEqual([p['label'] for p in got['pulls']], ['ready'])
+        self.assertIsNone(got['error'])
+
+    def test_both_queries_read_the_same_pull_request_fields(self):
+        for field in ('mergeStateStatus', 'reviewDecision', 'isDraft', 'headRefOid'):
+            self.assertIn(field, gp._PULL_QUERY)
+            self.assertIn(field, gp._LIST_QUERY)
+            self.assertIn(field, gp._named_query([7]))
+
+    def test_named_pull_requests_come_back_in_one_request(self):
+        self.github.graphql.return_value = ({'repository': {
+            'p9': counted(number=9, runs=[('FAILURE', 1)]),
+            'p7': counted(number=7),
+            'p3': None,                       # deleted since it was opened
+        }}, [{'type': 'NOT_FOUND', 'path': ['repository', 'p3']}])
+        got = gp.fetch_pulls(self.github, 'o/r', [7, 9, 3, 7])
+        self.assertEqual(sorted(p['number'] for p in got['pulls']), [7, 9])
+        self.assertEqual(got['more'], 0)
+        (query, variables), _ = self.github.graphql.call_args
+        self.assertEqual(variables, {'owner': 'o', 'name': 'r'})
+        for alias in ('p9: pullRequest(number: 9)', 'p7: pullRequest(number: 7)',
+                      'p3: pullRequest(number: 3)'):
+            self.assertIn(alias, query)
+        self.assertEqual(query.count('pullRequest(number:'), 3)
+
+    def test_only_the_newest_named_ones_are_read_and_the_rest_are_counted(self):
+        self.github.graphql.return_value = ({'repository': {}}, [])
+        got = gp.fetch_pulls(self.github, 'o/r', range(1, gp.LIST_SIZE + 6))
+        self.assertEqual(got['more'], 5)
+        (query, _), _ = self.github.graphql.call_args
+        self.assertIn(f'p{gp.LIST_SIZE + 5}:', query)
+        self.assertNotIn('p5:', query)
+
+    def test_no_numbers_asks_github_nothing(self):
+        self.assertEqual(gp.fetch_pulls(self.github, 'o/r', []),
+                         {'pulls': [], 'more': 0, 'error': None})
+        self.github.graphql.assert_not_called()
+
+
+class GroupTests(unittest.TestCase):
+
+    def pull(self, number, label, updated='2026-12-22T12:00:00Z'):
+        return {'number': number, 'label': label, 'updated_at': updated}
+
+    def test_groups_come_in_the_order_they_are_shown_and_empty_ones_are_left_out(self):
+        groups = gp.group_pulls([
+            self.pull(1, 'ready'), self.pull(2, 'checks_failing'),
+            self.pull(3, 'draft'), self.pull(4, 'review_needed')])
+        self.assertEqual([(g['id'], g['title'], [p['number'] for p in g['pulls']])
+                          for g in groups],
+                         [('needs_you', 'Needs you', [2, 4]),
+                          ('ready', 'Ready', [1]),
+                          ('draft', 'Drafts', [3])])
+
+    def test_the_most_recently_updated_comes_first_in_a_group(self):
+        groups = gp.group_pulls([
+            self.pull(1, 'running', '2026-12-20T00:00:00Z'),
+            self.pull(2, 'running', '2026-12-22T00:00:00Z')])
+        self.assertEqual([p['number'] for p in groups[0]['pulls']], [2, 1])
+
+    def test_every_open_label_has_a_group_and_finished_ones_have_none(self):
+        grouped = {label for _, _, labels in gp.GROUPS for label in labels}
+        self.assertEqual(grouped, set(gp.LABEL_TEXT) - {'merged', 'closed'})
+        self.assertEqual(gp.group_pulls([self.pull(1, 'merged'), self.pull(2, 'closed')]), [])
+
+    def test_checks_nobody_could_read_need_you_and_are_never_ready(self):
+        groups = gp.group_pulls([self.pull(1, 'checks_unknown')])
+        self.assertEqual([g['id'] for g in groups], ['needs_you'])
+
+
+class ListReaderTests(unittest.TestCase):
+
+    def setUp(self):
+        self.calls = []
+        self.fail_with = None
+        self.now = 1000.0
+
+        def fetch_list(github, repo):
+            self.calls.append(repo)
+            if self.fail_with:
+                raise PublishError(self.fail_with, 'x', 502)
+            return {'pulls': [{'number': 7}], 'more': 0}
+
+        self.reader = gp.PullReader(github=object(), fetch_list=fetch_list,
+                                    clock=lambda: self.now)
+
+    def test_a_list_is_cached_per_repository(self):
+        self.reader.open_pulls('o/r')
+        self.reader.open_pulls('O/R')
+        self.reader.open_pulls('o/other')
+        self.assertEqual(self.calls, ['o/r', 'o/other'])
+
+    def test_a_failure_after_a_good_read_answers_the_old_list_marked_stale(self):
+        self.reader.open_pulls('o/r')
+        self.fail_with = 'github_unavailable'
+        with mock.patch.object(gp, 'event') as event:
+            got = self.reader.open_pulls('o/r', fresh=True)
+        self.assertEqual(got['pulls'], [{'number': 7}])
+        self.assertIs(got['stale'], True)
+        self.assertEqual(got['error']['code'], 'github_unavailable')
+        self.assertEqual(event.call_args.kwargs, {'code': 'github_unavailable', 'repo': 'o/r'})
+
+    def test_a_failure_with_no_earlier_list_raises(self):
+        self.fail_with = 'auth_required'
+        with mock.patch.object(gp, 'event'), self.assertRaises(PublishError):
+            self.reader.open_pulls('o/r')
+
+    def test_a_failing_repository_is_not_asked_again_on_every_poll(self):
+        self.fail_with = 'github_unavailable'
+        with mock.patch.object(gp, 'event'):
+            for _ in range(3):
+                self.now += 5
+                with self.assertRaises(PublishError):
+                    self.reader.open_pulls('o/r', fresh=True)
+        self.assertEqual(self.calls, ['o/r'])
+        self.fail_with = None
+        self.now += 60
+        self.assertEqual(self.reader.open_pulls('o/r')['pulls'], [{'number': 7}])
+
+    def test_a_caller_cannot_change_the_cached_list(self):
+        self.reader.open_pulls('o/r')['pulls'].append('junk')
+        self.assertEqual(self.reader.open_pulls('o/r')['pulls'], [{'number': 7}])
+
+    def test_named_reads_are_cached_per_set_of_numbers(self):
+        calls = []
+        reader = gp.PullReader(
+            github=object(),
+            fetch_named=lambda g, repo, numbers: calls.append((repo, numbers)) or
+            {'pulls': [], 'more': 0})
+        reader.pulls('o/r', [9, 7])
+        reader.pulls('O/R', [7, 9, 7])      # same set, any order or spelling
+        reader.pulls('o/r', [7, 9, 11])     # a new pull request joins
+        self.assertEqual(calls, [('o/r', (7, 9)), ('o/r', (7, 9, 11))])
+
+    def test_a_list_and_a_pull_request_do_not_share_a_cache_entry(self):
+        reader = gp.PullReader(
+            github=object(),
+            fetch=lambda g, repo, number: {'number': number},
+            fetch_list=lambda g, repo: {'pulls': [], 'more': 0})
+        self.assertEqual(reader.open_pulls('o/r'), {'pulls': [], 'more': 0})
+        self.assertEqual(reader.get('o/r', 7), {'number': 7})
+
+
 class GraphqlTransportTests(unittest.TestCase):
 
     def setUp(self):

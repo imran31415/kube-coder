@@ -1458,3 +1458,18 @@ The answer is cached for 15 seconds per pull request (`KC_PULL_STATUS_TTL`); `?f
 `not_found` is final: the repository was read and has no such pull request, so clients stop polling. A repository that does not resolve at all is `permission_denied`, not `not_found`, because GitHub answers a repository the login cannot see exactly like one that does not exist; clients keep polling (with a backoff) and offer to open it on GitHub.
 
 The token behind these reads also publishes Builds and reads GitHub Issues boards, so a failure is remembered. After `rate_limited`, `github_unavailable` or `permission_denied`, GitHub is not asked again about that pull request until a backoff has passed: the `Retry-After` or rate-limit reset GitHub sent (at most 15 minutes), otherwise 60 seconds for a rate limit, 30 for an outage and 60 for a refusal, doubling while failures repeat (at most 5 minutes). Meanwhile every poll, `?fresh=1` included, gets the last good answer marked `stale`, or the same failure when there is none.
+
+### Pull request list
+
+`GET /api/pulls` returns the open pull requests for the Pull requests page, already labelled and grouped. `?scope=ours` (the default) lists the ones a Build or a Factory item opened. `?scope=all` lists every open pull request of those repositories and of the repositories the projects point at. Any other scope is `400 invalid`.
+
+| Field | Meaning |
+| --- | --- |
+| `groups` | In display order: `needs_you`, `running`, `ready`, `draft`, each with `id`, `title` and `pulls`. A group with nothing in it is left out. A pull request whose checks could not all be read (`checks_unknown`) is under `needs_you`, never under `ready`. |
+| `groups[].pulls[]` | The same fields as one pull request, with check counts but no `checks.items`, plus `origin`. |
+| `origin` | Where KubeCoder opened it: `{kind: "build", task_id, title}` or `{kind: "factory", board_id, item_id, title}`. `null` for a pull request KubeCoder did not open. `task_id` is empty when that Build was deleted. |
+| `total`, `more` | How many are listed, and how many further open ones GitHub has that are not. A repository lists its 20 most recently updated. |
+| `repos` | The repositories that answered. At most 8 are read. |
+| `stale`, `error` | As for one pull request. When one repository cannot be read, the others are still listed and `error` says why, naming the repository when GitHub refused it. A repository that only a project points at and that GitHub does not show to this login is skipped without an error: the project may be on another git host. |
+
+The list costs one GitHub request per repository and is cached for 30 seconds per repository (`KC_PULL_LIST_TTL`). `?fresh=1` and the backoff after a failure work per repository, exactly as for one pull request.
