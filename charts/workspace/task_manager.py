@@ -1939,8 +1939,7 @@ class ClaudeTaskManager:
             return ClaudeTaskManager._capacity_rejection()
         if _spend_caps is not None and _server is not None:
             decision = _spend_caps.enforce_for_server(
-                _server, action='create_task',
-                project_id=project_id, workdir=workdir, assistant=assistant)
+                _server, action='create_task', workdir=workdir)
             if decision.get('outcome') == 'deny':
                 return ClaudeTaskManager._spend_cap_rejection(decision)
         ClaudeTaskManager.ensure_tasks_dir()
