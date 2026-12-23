@@ -29,8 +29,7 @@ import * as Clipboard from 'expo-clipboard';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { useIsFocused, useNavigation, useRoute } from '@react-navigation/native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as ImagePicker from 'expo-image-picker';
-import { pickLibraryImages } from '../util/imagePicker';
+import { useImageAttachments } from '../util/useImageAttachments';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import {
   authHeaders,
@@ -52,7 +51,6 @@ import {
   setThreadModel,
   stopThread,
   transcribeAudio,
-  uploadTaskImage,
 } from '../api/client';
 import { AppEmbed } from '../components/AppEmbed';
 import { BoardRequestCards } from '../components/BoardRequestCards';
@@ -132,16 +130,6 @@ function modelsFor(config: HypervisorConfig | null, assistantId: string | null |
   return config?.assistants?.find((a) => a.id === assistantId)?.models ?? [];
 }
 
-/** A picked image being uploaded so the agent can read it — its saved absolute
- *  path is appended to the outgoing message (same as the Build tab). */
-interface Attachment {
-  id: string;
-  uri: string;
-  asset?: ImagePicker.ImagePickerAsset;
-  path?: string;
-  status: 'uploading' | 'ready' | 'error';
-}
-
 /** Params other screens can pass when navigating to the Chat tab: seed +
  *  auto-send a first message (the Desktop composer), open an existing thread
  *  (its Activity feed), or hand off a Feed item to the AI CTO (#683 — the Feed
@@ -182,9 +170,15 @@ export default function HypervisorScreen() {
   const [status, setStatus] = useState<string>('');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const {
+    attachments,
+    pickImage,
+    retryAttachment,
+    removeAttachment,
+    clearAttachments,
+  } = useImageAttachments('hypervisor', setError);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // How many turns from the tail to render (#525). ScrollView mounts every
   // child, so a long transcript kept every turn — and every inline WebView —
@@ -597,50 +591,6 @@ export default function HypervisorScreen() {
     });
   }
 
-  function startAttachmentUpload(id: string, asset: ImagePicker.ImagePickerAsset) {
-    // Reuse the Build tab's uploader; 'hypervisor' → .claude-tasks/hypervisor/attachments.
-    uploadTaskImage('hypervisor', asset)
-      .then((path) =>
-        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, path, status: 'ready' } : x))),
-      )
-      .catch((e) => {
-        setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'error' } : x)));
-        // An error chip can't say *why*, and a full-storage refusal (#556)
-        // won't be cured by retrying: the server's message says what to do.
-        setError(e instanceof Error ? e.message : 'Image upload failed');
-      });
-  }
-
-  function uploadAssets(assets: ImagePicker.ImagePickerAsset[]) {
-    setError(null);
-    for (const asset of assets) {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      setAttachments((a) => [...a, { id, uri: asset.uri, asset, status: 'uploading' }]);
-      startAttachmentUpload(id, asset);
-    }
-  }
-
-  function retryAttachment(id: string) {
-    const target = attachments.find((x) => x.id === id);
-    if (!target?.asset || target.status !== 'error') return;
-    setError(null);
-    setAttachments((a) => a.map((x) => (x.id === id ? { ...x, status: 'uploading' } : x)));
-    startAttachmentUpload(id, target.asset);
-  }
-
-  async function pickImage() {
-    const picked = await pickLibraryImages();
-    if (!picked.ok) {
-      setError(picked.error);
-      return;
-    }
-    if (!picked.canceled) uploadAssets(picked.assets);
-  }
-
-  function removeAttachment(id: string) {
-    setAttachments((a) => a.filter((x) => x.id !== id));
-  }
-
   // Pick the assistant for the next new chat, resetting the model to that
   // assistant's default so the switcher never shows an off-list model (parity
   // with the web setSelectedAssistant).
@@ -689,7 +639,7 @@ export default function HypervisorScreen() {
     setSending(true);
     setError(null);
     setDraft('');
-    setAttachments([]);
+    clearAttachments();
     setStatus('running');
     // Optimistic user turn (negative seq so it never collides with server seqs).
     setTranscript({
