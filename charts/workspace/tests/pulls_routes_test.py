@@ -42,10 +42,28 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
         ('GET', '/api/pulls/../widgets/42'),
         ('GET', '/api/pulls/octo/../42'),
         ('GET', '/api/pullsx/octo/widgets/42'),
+        ('GET', PULL + '/checks'),
+        ('GET', PULL + '/checks/99'),
+        ('GET', PULL + '/checks/not-a-job/log'),
+        ('GET', PULL + '/checks/99/log/more'),
+        ('GET', PULL + '/files/a.py'),
+        ('GET', PULL + '/comments/1'),
     )
-    oauth_samples = (('GET', PULL), ('GET', '/api/pulls'))
-    wrong_verb_samples = (('POST', PULL), ('DELETE', PULL), ('POST', '/api/pulls'))
-    query_handlers = {'handle_pull_get', 'handle_pull_list'}
+    oauth_samples = (('GET', PULL), ('GET', '/api/pulls'), ('GET', PULL + '/checks/99/log'),
+                     ('GET', PULL + '/files'), ('GET', PULL + '/comments'))
+    wrong_verb_samples = (('POST', PULL), ('DELETE', PULL), ('POST', '/api/pulls'),
+                          ('POST', PULL + '/files'), ('POST', PULL + '/comments'),
+                          ('POST', PULL + '/checks/99/log'))
+    query_handlers = {'handle_pull_get', 'handle_pull_list', 'handle_pull_check_log',
+                      'handle_pull_files', 'handle_pull_comments'}
+
+    def test_the_detail_reads_resolve_under_their_pull_request(self):
+        self.assertEqual(self.resolve('GET', PULL + '/checks/99/log'), 'handle_pull_check_log')
+        self.assertEqual(args_for(self.table, 'GET', PULL + '/checks/99/log'),
+                         ('octo', 'widgets', '42', '99'))
+        for tail, name in (('/files', 'handle_pull_files'), ('/comments', 'handle_pull_comments')):
+            self.assertEqual(self.resolve('GET', PULL + tail), name)
+            self.assertEqual(args_for(self.table, 'GET', PULL + tail), ('octo', 'widgets', '42'))
 
     def test_the_list_resolves_ahead_of_the_single_read(self):
         self.assertEqual(self.resolve('GET', '/api/pulls'), 'handle_pull_list')
@@ -64,7 +82,8 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
 
 class PullEndpointTests(DomainEndpointTests, EndpointTestCase):
 
-    oauth_reachable = (('GET', PULL), ('GET', '/api/pulls'))
+    oauth_reachable = (('GET', PULL), ('GET', '/api/pulls'), ('GET', PULL + '/files'),
+                       ('GET', PULL + '/comments'), ('GET', PULL + '/checks/99/log'))
     unmatched_shapes = (
         ('GET', '/api/pulls/octo/widgets'),
         ('GET', '/api/pulls/octo/widgets/42/extra'),
@@ -127,6 +146,68 @@ class PullEndpointTests(DomainEndpointTests, EndpointTestCase):
         status, body = self.read('/api/pulls/octo/widgets/0', reader)
         self.assertEqual((status, body['code']), (400, 'invalid'))
         reader.get.assert_not_called()
+
+
+class PullDetailEndpointTests(EndpointTestCase):
+    """The three reads inside one pull request, with the reader faked. Each is
+    cached per pull request and kind, and does its read with `pull_detail`."""
+
+    READS = (('/checks/99/log', 'log:99', 'fetch_check_log', '99'),
+             ('/files', 'files', 'fetch_files', '42'),
+             ('/comments', 'comments', 'fetch_conversation', '42'))
+
+    def read(self, path, reader):
+        with mock.patch.object(pulls, 'reader', return_value=reader):
+            status, body = self.get(path, headers=SIGNED_IN)
+        return status, json.loads(body)
+
+    def test_each_read_is_cached_per_pull_request_and_does_its_own_fetch(self):
+        for tail, kind, fetch_name, target in self.READS:
+            reader = mock.Mock()
+            reader.read.return_value = {'ok': kind}
+            status, body = self.read(PULL + tail, reader)
+            self.assertEqual((status, body), (200, {'ok': kind}), tail)
+            (key, fetch, fresh), where = reader.read.call_args
+            self.assertEqual((key, fresh), (('octo/widgets', 42, kind), False), tail)
+            self.assertEqual(where, {'repo': 'octo/widgets', 'number': 42, 'kind': kind})
+            with mock.patch.object(pulls.pull_detail, fetch_name, return_value={}) as real:
+                fetch('the-github-client')
+            real.assert_called_once_with('the-github-client', 'octo/widgets', target)
+
+    def test_fresh_skips_the_cache(self):
+        reader = mock.Mock()
+        reader.read.return_value = {}
+        self.read(PULL + '/files?fresh=1', reader)
+        self.assertIs(reader.read.call_args.args[2], True)
+
+    def test_signed_out_is_401_and_never_reaches_github(self):
+        for tail, *_ in self.READS:
+            reader = mock.Mock()
+            with mock.patch.object(pulls, 'reader', return_value=reader):
+                status, _ = self.get(PULL + tail)
+            self.assertEqual(status, 401, tail)
+            reader.read.assert_not_called()
+
+    def test_a_check_without_a_log_is_one_short_line(self):
+        for code, line in (('log_unavailable', 'No log for this check.'),
+                           ('log_too_long', 'This log is too long to show here.')):
+            reader = mock.Mock()
+            reader.read.side_effect = PublishError(code, 'internal wording', 404)
+            status, body = self.read(PULL + '/checks/99/log', reader)
+            self.assertEqual((status, body), (404, {'error': line, 'code': code, 'action': 'open'}))
+
+    def test_github_trouble_is_502_with_the_usual_line(self):
+        reader = mock.Mock()
+        reader.read.side_effect = PublishError('github_unavailable', 'x', 503)
+        status, body = self.read(PULL + '/comments', reader)
+        self.assertEqual((status, body['error'], body['action']),
+                         (502, 'Could not reach GitHub.', 'retry'))
+
+    def test_pull_request_zero_is_refused_before_github_is_asked(self):
+        reader = mock.Mock()
+        status, body = self.read('/api/pulls/octo/widgets/0/files', reader)
+        self.assertEqual((status, body['code']), (400, 'invalid'))
+        reader.read.assert_not_called()
 
 
 class PullListEndpointTests(EndpointTestCase):

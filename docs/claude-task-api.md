@@ -1473,3 +1473,15 @@ The token behind these reads also publishes Builds and reads GitHub Issues board
 | `stale`, `error` | As for one pull request. When one repository cannot be read, the others are still listed and `error` says why, naming the repository when GitHub refused it. A repository that only a project points at and that GitHub does not show to this login is skipped without an error: the project may be on another git host. |
 
 The list costs one GitHub request per repository and is cached for 30 seconds per repository (`KC_PULL_LIST_TTL`). `?fresh=1` and the backoff after a failure work per repository, exactly as for one pull request.
+
+### Inside one pull request
+
+Three reads under `/api/pulls/{owner}/{repo}/{number}`, each one GitHub request, cached for 30 seconds (`KC_PULL_LIST_TTL`), with `?fresh=1` and the backoff after a failure as for one pull request. They only read.
+
+| Path | Returns |
+| --- | --- |
+| `GET .../checks/{id}/log` | Why a check failed: `step` (the command of the step that failed, or `""`) and `excerpt`, at most about 100 lines. `id` is the check's `id` from the pull request's `checks.items`. The excerpt is the lines where the test runner names what failed, not the end of the log, which is clean-up noise. |
+| `GET .../files` | `files`, each with `path`, `status` (GitHub's word: `added`, `modified`, `removed`, `renamed`), `additions`, `deletions`, `patch` and `patch_cut`; and `truncated` when more than 100 files changed. A diff is cut at 400 lines. A binary or very large file has an empty `patch`. |
+| `GET .../comments` | `description` (plain text), `comments` oldest first (`author`, `text`, `note`, `at`, `url`), and `more` for older ones that were not read. A review's verdict is in `note` (`Approved`, `Asked for changes`). A review with only comments on lines of code is left out. |
+
+A check with no log on GitHub (a job that never started, not a GitHub Actions job, or an expired log) answers with GitHub's own failure notes on the check as `excerpt` and `step` `''`; with no notes either it is `404 log_unavailable`. A log over 8 MiB is `404 log_too_long`: its end, where the failure is, would be the part left out. The log is downloaded from the link GitHub hands out, without the workspace's token.

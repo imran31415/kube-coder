@@ -16,6 +16,9 @@ Three layers, kept apart so each can be tested alone:
     panel.
   * `group_pulls`: the list page's groups, in the order they are shown.
 
+What is inside one pull request (a failed check's log, the changed files,
+the conversation) is read by `pull_detail.py`, through `PullReader.read`.
+
 Every failure leaves here as a `PublishError` whose `code` is a key of
 `USER_ERRORS`. The HTTP layer never has to guess what to tell the user.
 """
@@ -39,6 +42,8 @@ USER_ERRORS = {
     'rate_limited': ('GitHub is busy. Trying again soon.', ''),
     'github_unavailable': ('Could not reach GitHub.', 'retry'),
     'not_found': ('This pull request no longer exists.', ''),
+    'log_unavailable': ('No log for this check.', 'open'),
+    'log_too_long': ('This log is too long to show here.', 'open'),
     'invalid': ('That is not a valid pull request.', ''),
 }
 
@@ -420,14 +425,15 @@ def _repository(data, errors):
     return repository
 
 
-def _shaped(repo, node, partial, **where):
-    """`normalize_pull`, with a shape nobody expected answered as an outage
-    (JSON error, stale fallback) instead of a crashed request."""
+def shaped(build, **where):
+    """`build()`, with a shape nobody expected answered as an outage (JSON
+    error, stale fallback) instead of a crashed request. `where` names the
+    thing read in the log."""
     try:
-        return normalize_pull(repo, node, partial=partial)
+        return build()
     except (AttributeError, KeyError, TypeError, ValueError) as e:
         event('workspace', 'pulls.unexpected_shape', logging.WARNING,
-              repo=repo, error=type(e).__name__, **where)
+              error=type(e).__name__, **where)
         raise _fail('github_unavailable') from e
 
 
@@ -438,11 +444,11 @@ def _partial_error(errors):
     return user_error('checks_denied' if code == 'permission_denied' else code)
 
 
-def fetch_pull(github, repo, number):
-    """One pull request, read live. Raises `PublishError` on any failure."""
+def pull_node(github, query, repo, number):
+    """Run `query` for one pull request → `(its node, the error list)`.
+    Raises `PublishError` when the pull request did not come back."""
     owner, name = repo.split('/', 1)
-    data, errors = github.graphql(
-        _PULL_QUERY, {'owner': owner, 'name': name, 'number': number})
+    data, errors = github.graphql(query, {'owner': owner, 'name': name, 'number': number})
     errors = _list(errors)
     node = _repository(data, errors).get('pullRequest')
     if node is None:
@@ -450,7 +456,14 @@ def fetch_pull(github, repo, number):
         raise _fail(_error_code(errors) if errors else 'not_found')
     if not isinstance(node, dict):
         raise _fail('github_unavailable')
-    pull = _shaped(repo, node, bool(errors), number=number)
+    return node, errors
+
+
+def fetch_pull(github, repo, number):
+    """One pull request, read live. Raises `PublishError` on any failure."""
+    node, errors = pull_node(github, _PULL_QUERY, repo, number)
+    pull = shaped(lambda: normalize_pull(repo, node, partial=bool(errors)),
+                  repo=repo, number=number)
     if errors:
         # Show what we have and say why the rest is missing.
         pull['error'] = _partial_error(errors)
@@ -461,7 +474,8 @@ def _listed(repo, nodes, errors, more):
     """A list answer: `{'pulls', 'more', 'error'}`. `more` is how many were
     left out. With `errors` the checks may be incomplete, so every pull
     request is labelled as such and the answer says why."""
-    pulls = [_shaped(repo, node, bool(errors)) for node in nodes if isinstance(node, dict)]
+    pulls = shaped(lambda: [normalize_pull(repo, node, partial=bool(errors))
+                            for node in nodes if isinstance(node, dict)], repo=repo)
     return {'pulls': pulls, 'more': more,
             'error': _partial_error(errors) if errors else None}
 
@@ -616,6 +630,12 @@ class PullReader:
             # Same for the TTL: it counts from when the answer arrived.
             entry.update(last=copy.deepcopy(value), at=self._clock(), fail=None)
             return value
+
+    def read(self, key, fetch, fresh=False, **where):
+        """Any other read of one pull request (`pull_detail`), behind the
+        same cache and stale fallback. `fetch` takes the GitHub client and
+        returns a dict; `where` is logged if it fails."""
+        return self._read(key, self.LIST_TTL, lambda: fetch(self._github), fresh, **where)
 
     def get(self, repo, number, fresh=False):
         """One pull request with every check."""

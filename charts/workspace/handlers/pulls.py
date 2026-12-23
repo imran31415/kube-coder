@@ -25,11 +25,12 @@ import threading
 
 import github_pulls
 import handlers
+import pull_detail
 import pull_list
 from handlers.routing import RouteTable
 from publish_git import PublishError
 
-_STATUS = {'not_found': 404, 'invalid': 400}
+_STATUS = {'not_found': 404, 'invalid': 400, 'log_unavailable': 404, 'log_too_long': 404}
 
 _READER = None
 _READER_LOCK = threading.Lock()
@@ -42,6 +43,11 @@ def reader():
         if _READER is None:
             _READER = github_pulls.PullReader(handlers.server.build_publisher().github)
         return _READER
+
+
+def _fresh(query):
+    """True when the request asks to skip the cache (`?fresh=1`)."""
+    return (query.get('fresh') or [''])[0] == '1'
 
 
 class PullRoutes:
@@ -59,22 +65,50 @@ class PullRoutes:
         self.send_json({'error': err['message'], 'code': err['code'],
                         'action': err['action']}, _STATUS.get(err['code'], 502))
 
+    def _answer_pull(self, number, read):
+        """Check the request, run one read of pull request `number`, and send
+        its answer or its failure."""
+        if not self._pulls_guard():
+            return
+        if int(number) < 1:
+            self._send_pull_error('invalid')
+            return
+        try:
+            self.send_json(read())
+        except PublishError as e:
+            self._send_pull_error(e.code)
+
+    def _answer_pull_detail(self, query, owner, name, number, kind, fetch):
+        """One of `pull_detail`'s reads, cached per pull request and kind.
+        `fetch(github, repo)` does the read."""
+        repo, number = f'{owner}/{name}', int(number)
+        self._answer_pull(number, lambda: reader().read(
+            (repo.lower(), number, kind), lambda github: fetch(github, repo),
+            _fresh(query), repo=repo, number=number, kind=kind))
+
     def handle_pull_get(self, query, owner, name, number):
         """One pull request with its checks. `?fresh=1` skips the cache; the
         Retry button sends it."""
-        if not self._pulls_guard():
-            return
-        number = int(number)
-        if number < 1:
-            self._send_pull_error('invalid')
-            return
-        fresh = (query.get('fresh') or [''])[0] == '1'
-        try:
-            pull = reader().get(f'{owner}/{name}', number, fresh=fresh)
-        except PublishError as e:
-            self._send_pull_error(e.code)
-            return
-        self.send_json(pull)
+        self._answer_pull(number, lambda: reader().get(
+            f'{owner}/{name}', int(number), fresh=_fresh(query)))
+
+    def handle_pull_check_log(self, query, owner, name, number, job):
+        """Why one check failed: the telling part of its job log."""
+        self._answer_pull_detail(
+            query, owner, name, number, f'log:{job}',
+            lambda github, repo: pull_detail.fetch_check_log(github, repo, job))
+
+    def handle_pull_files(self, query, owner, name, number):
+        """The changed files, each with its diff."""
+        self._answer_pull_detail(
+            query, owner, name, number, 'files',
+            lambda github, repo: pull_detail.fetch_files(github, repo, number))
+
+    def handle_pull_comments(self, query, owner, name, number):
+        """The description, then comments and reviews, oldest first."""
+        self._answer_pull_detail(
+            query, owner, name, number, 'comments',
+            lambda github, repo: pull_detail.fetch_conversation(github, repo, number))
 
     def handle_pull_list(self, query):
         """The Pull requests page. `?scope=ours` (the default) lists what a
@@ -96,8 +130,7 @@ class PullRoutes:
                                         srv.BoardReviewManager.list_records),
         }
         repos = pull_list.project_repos(srv.ProjectsManager.list_projects())
-        fresh = (query.get('fresh') or [''])[0] == '1'
-        self.send_json(pull_list.build_list(reader(), origins, repos, scope, fresh))
+        self.send_json(pull_list.build_list(reader(), origins, repos, scope, _fresh(query)))
 
 
 ROUTES = RouteTable()
@@ -107,5 +140,8 @@ ROUTES = RouteTable()
 _NAME = r'(?!\.{1,2}/)([A-Za-z0-9_.-]{1,100})'
 
 ROUTES.add('GET', '/api/pulls', 'handle_pull_list', query=True)
-ROUTES.add('GET', re.compile(rf'^/api/pulls/{_NAME}/{_NAME}/(\d{{1,9}})$'),
-           'handle_pull_get', query=True)
+_PULL = rf'^/api/pulls/{_NAME}/{_NAME}/(\d{{1,9}})'
+ROUTES.add('GET', re.compile(_PULL + '$'), 'handle_pull_get', query=True)
+ROUTES.add('GET', re.compile(_PULL + r'/checks/(\d{1,20})/log$'), 'handle_pull_check_log', query=True)
+ROUTES.add('GET', re.compile(_PULL + '/files$'), 'handle_pull_files', query=True)
+ROUTES.add('GET', re.compile(_PULL + '/comments$'), 'handle_pull_comments', query=True)

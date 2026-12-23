@@ -626,6 +626,26 @@ class ListReaderTests(unittest.TestCase):
         reader.pulls('o/r', [7, 9, 11])     # a new pull request joins
         self.assertEqual(calls, [('o/r', (7, 9)), ('o/r', (7, 9, 11))])
 
+    def test_any_other_read_gets_the_same_cache_and_stale_fallback(self):
+        answers = [{'files': ['a.py']}, PublishError('github_unavailable', 'x', 503)]
+
+        def fetch(github):
+            self.assertEqual(github, 'the-client')
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        reader = gp.PullReader(github='the-client')
+        key = ('o/r', 7, 'files')
+        self.assertEqual(reader.read(key, fetch, repo='o/r'), {'files': ['a.py']})
+        self.assertEqual(reader.read(key, fetch), {'files': ['a.py']})      # cached
+        with mock.patch.object(gp, 'event') as event:
+            stale = reader.read(key, fetch, True, repo='o/r', number=7)
+        self.assertEqual((stale['files'], stale['stale'], stale['error']['code']),
+                         (['a.py'], True, 'github_unavailable'))
+        self.assertEqual(event.call_args.kwargs['number'], 7)
+
     def test_a_list_and_a_pull_request_do_not_share_a_cache_entry(self):
         reader = gp.PullReader(
             github=object(),
