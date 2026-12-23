@@ -5,6 +5,7 @@ import { PrStatus } from '../../components/PrStatus';
 import { listedPull } from '../../store/pulls';
 import { ChangesTab } from './ChangesTab';
 import { DescriptionTab } from './DescriptionTab';
+import { FixWithAgent } from './FixWithAgent';
 
 const TABS = [
   { id: 'description', label: 'Description' },
@@ -60,6 +61,9 @@ export function PullDetail({ repo, number }: { repo: string; number: number }) {
         onError={() => setFailed(true)}
         defaultOpen
       />
+      {pull?.state === 'open' && pull.checks.failed > 0 && (
+        <FixWithAgent repo={repo} number={number} />
+      )}
       {listed?.origin && <OriginLink origin={listed.origin} />}
 
       <div class="pulls-tabs" role="tablist" aria-label="Pull request">

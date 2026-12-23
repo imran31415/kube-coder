@@ -32,6 +32,24 @@ Click a row to open it. You see its title, its branches, one label, and every ch
 
 A pull request opened from a Build or a Factory item has a link back to it at the bottom.
 
+## Fix with agent
+
+When a check has failed, **Fix with agent** hands the failure to the agent that wrote the pull request.
+
+1. Press **Fix with agent**. You see the message the agent will get: what failed and the lines of the log that say why.
+2. Edit the message if you want to. Nothing is sent until you press **Send**.
+3. One line says where it went, with a link to follow it.
+
+Where it goes depends on where the pull request came from:
+
+| Opened from | The message goes to | The fix reaches the pull request |
+| --- | --- | --- |
+| The Factory | The Factory agent, as a send-back on its card. | By itself, when the agent finishes. |
+| A Build that is still open | That Build. | When you publish from that Build. |
+| A Build that has ended | A new Build on the same branch. | When you publish from the new Build. |
+
+A pull request that was not opened here cannot be fixed here, and the page says so.
+
 ## When something is wrong
 
 | The page says | What to do |
@@ -51,4 +69,4 @@ A pull request opened from a Build or a Factory item has a link back to it at th
 | GitHub did not allow that. | This GitHub login may not run checks or merge here. Do it on GitHub, or connect a login that may. |
 | These checks cannot be run again from here. | They come from a service outside GitHub Actions. Start them again there. |
 
-The page only reads from GitHub. It never changes a pull request.
+The page only reads from GitHub. **Fix with agent** talks to your agent, not to GitHub.

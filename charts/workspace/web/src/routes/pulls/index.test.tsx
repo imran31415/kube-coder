@@ -5,7 +5,8 @@ import { getPull, getPullConversation, getPullFiles, getPulls } from '../../api/
 import { ApiError } from '../../api/client';
 import { pullList, pullListError, pullScope } from '../../store/pulls';
 import { currentPath } from '../../store/router';
-import { mkListed, mkPull, mkPullList } from '../../test/pulls';
+import { serverMode } from '../../store/server-mode';
+import { mkCheck, mkListed, mkPull, mkPullList } from '../../test/pulls';
 
 vi.mock('../../api/pulls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/pulls')>()),
@@ -45,8 +46,10 @@ beforeEach(() => {
   pullList.value = null;
   pullListError.value = null;
 });
+const readOnly = serverMode.value;
 afterEach(() => {
   cleanup();
+  serverMode.value = readOnly;
 });
 
 describe('Pull requests list', () => {
@@ -203,6 +206,28 @@ describe('One pull request', () => {
       'href',
       expect.stringMatching(/\/pulls$/),
     );
+  });
+
+  it('offers Fix with agent only when a check has failed', async () => {
+    serverMode.value = { ...serverMode.value, readOnly: false };
+    vi.mocked(getPull).mockResolvedValue(mkPull({ checks: { items: [mkCheck('lint', 'failed')] } as never }));
+    show('/pulls/acme/app/42');
+    expect(await screen.findByRole('button', { name: 'Fix with agent' })).toBeInTheDocument();
+
+    cleanup();
+    vi.mocked(getPull).mockResolvedValue(mkPull({ checks: { items: [mkCheck('lint', 'running')] } as never }));
+    show('/pulls/acme/app/42');
+    expect(await screen.findByText('lint')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fix with agent' })).not.toBeInTheDocument();
+
+    // Merged with a failed check: nothing left to fix.
+    cleanup();
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({ state: 'merged', checks: { items: [mkCheck('lint', 'failed')] } as never }),
+    );
+    show('/pulls/acme/app/42');
+    expect(await screen.findByText('lint')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fix with agent' })).not.toBeInTheDocument();
   });
 
   it('opens from a link alone, without the list', async () => {

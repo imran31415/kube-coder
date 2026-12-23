@@ -162,6 +162,24 @@ export const getPullFiles = (repo: string, number: number, fresh = false) =>
 export const getPullConversation = (repo: string, number: number, fresh = false) =>
   apiGet<PullConversation>(`${pullPath(repo, number)}/comments`, freshly(fresh));
 
+/** Who can fix the failing checks: the Factory agent that opened the pull
+ *  request, the Build working in its folder, or a new Build started there. */
+export type FixTarget =
+  | { kind: 'factory'; board_id: string; item_id: string }
+  | { kind: 'build'; task_id: string }
+  | { kind: 'new_build'; workdir: string; isolate: boolean; worktree_slug: string };
+
+export interface FixPlan {
+  /** null when it cannot be fixed from here; `reason` then says why. */
+  target: FixTarget | null;
+  reason: string;
+  /** What the agent will be told. The user may edit it before it is sent. */
+  message: string;
+}
+
+export const getFixPlan = (repo: string, number: number) =>
+  apiGet<FixPlan>(`${pullPath(repo, number)}/fix`);
+
 /** Where KubeCoder opened a pull request, so the page can link back. */
 export type PullOrigin =
   | { kind: 'build'; repo: string; number: number; task_id: string; title: string }

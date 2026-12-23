@@ -139,6 +139,27 @@
   text-decoration: underline;
 }
 
+/* Fix with agent: the button, then one line saying what happened. */
+.pulls-fix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.pulls-fix a {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+.pulls-fix a:hover {
+  text-decoration: underline;
+}
+.pulls-fix .pr-status-error {
+  margin: 0;
+}
+
 /* One pull request. */
 .pulls-back {
   color: inherit;
