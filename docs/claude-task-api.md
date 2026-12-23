@@ -1437,3 +1437,20 @@ All routes require task API authentication. Mutations also enforce read-only mod
 Errors include `code` and readable `error`. A 409 can mean stale review, concurrent draft edit, changed owner, live writer, divergence or recovery required. No publishing endpoint force-pushes, merges, or authorizes unreviewed changes. A failed operation that already owns a commit must be recovered before creating another operation. After a failure before commit creation, a refreshed review may replace it.
 
 See [Push & Open PR](in-app/build-publishing.md) for the user flow and limitations.
+
+## Pull request status
+
+`GET /api/pulls/{owner}/{repo}/{number}` returns one pull request the way every client shows it: its state, one label, the check counts, each check, the review state and whether GitHub allows the merge. It requires task API authentication. The unauthenticated demo mode is refused, because the read uses the workspace's GitHub login.
+
+| Field | Meaning |
+| --- | --- |
+| `state`, `draft` | `open`, `closed` or `merged`. |
+| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `running`, `review_needed`, `blocked`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. |
+| `summary` | Check counts in words, for example `5 passed, 1 failed`. Empty when there are no checks. |
+| `note` | The one thing in the way of merging, or empty. |
+| `checks` | `passed`, `failed`, `running`, `skipped`, `total`, `truncated`, and `items` (`id`, `name`, `state`, `url`), failed first. |
+| `review` | `approved`, `changes_requested`, `required` or `none`. |
+| `merge` | `can_merge` is GitHub's own answer (`null` while GitHub is still working it out), with `reason` and `text`. A failed check that is not required does not stop a merge. |
+| `stale`, `error` | When GitHub cannot be reached, the last good answer is sent again with `stale: true` and an `error` of `{code, message, action}`. `error` is also set, with `checks_denied`, when the pull request could be read but its checks could not. |
+
+The answer is cached for 15 seconds per pull request (`KC_PULL_STATUS_TTL`); `?fresh=1` skips the cache. A failure is `{error, code, action}`: `404 not_found`, `400 invalid`, and `502` for anything on GitHub's side (`auth_required`, `permission_denied`, `rate_limited`, `github_unavailable`). GitHub trouble is never sent as 401, which clients read as an expired KubeCoder session.

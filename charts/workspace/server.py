@@ -7,19 +7,13 @@ import app_probe
 import metrics_listener
 import poll_cache
 import http.server
-import html
 import subprocess
 import os
-import posixpath
 import sys
 import json
 import time
 import re
-import base64
-import collections
-import hmac
 import hashlib
-import secrets
 import mimetypes
 import shutil
 import threading
@@ -209,6 +203,7 @@ from handlers import gateway as gateway_routes
 from handlers import hypervisor as hypervisor_routes
 from handlers import memory as memory_routes
 from handlers import projects as project_routes
+from handlers import pulls as pull_routes
 from handlers import settings as settings_routes
 from handlers import skills as skills_routes
 from handlers import tasks as task_routes
@@ -2795,6 +2790,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                      hypervisor_routes.HypervisorRoutes,
                      memory_routes.MemoryRoutes,
                      project_routes.ProjectRoutes,
+                     pull_routes.PullRoutes,
                      scan_routes.ScanRoutes,
                      settings_routes.SettingsRoutes,
                      skills_routes.SkillsRoutes,
@@ -2961,6 +2957,10 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         # Its id pattern (`scn_` + 12) cannot match `targets` or `connection`,
         # so unlike most domains here this table has no ordering hazard.
         if scan_routes.ROUTES.dispatch(self, 'GET', claude_path, self.path):
+            return
+
+        # --- Pull requests: state and checks, read from the git host ---
+        if pull_routes.ROUTES.dispatch(self, 'GET', claude_path, self.path):
             return
 
         # --- Feed (#469), and the mobile push that delivers it ---

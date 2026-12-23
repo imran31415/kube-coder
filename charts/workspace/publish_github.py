@@ -152,6 +152,20 @@ class GitHub:
         except (OSError, ValueError) as e:
             raise PublishError('github_unavailable', 'GitHub is unreachable; retry will check what succeeded.', 503) from e
 
+    def graphql(self, query, variables):
+        """Run one GraphQL query. Returns `(data, errors)`.
+
+        GraphQL answers HTTP 200 even when it refuses part of a query, so the
+        caller gets the error list too and decides what a missing field means.
+        """
+        res = self.request('graphql', {'query': query, 'variables': variables})
+        if not isinstance(res, dict):
+            raise PublishError('github_unavailable', 'GitHub sent an unreadable answer.', 503)
+        data, errors = res.get('data'), res.get('errors') or []
+        if data is None and not errors:
+            raise PublishError('github_unavailable', 'GitHub sent an empty answer.', 503)
+        return data or {}, errors
+
     def identity(self):
         mode, _ = self.credentials()
         if mode == 'personal':
