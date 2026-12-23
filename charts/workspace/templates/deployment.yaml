@@ -530,6 +530,12 @@ spec:
         - name: KC_MODEL_PRICING_JSON
           value: {{ .Values.pricing | toJson | quote }}
         {{- end }}
+        {{- if .Values.spendCaps }}
+        # Default Agent Spend soft/hard budget caps (#573, Phase 4) read by
+        # spend_caps.py unless overridden at runtime via PUT /api/spend/caps.
+        - name: KC_SPEND_CAPS_JSON
+          value: {{ .Values.spendCaps | toJson | quote }}
+        {{- end }}
         # DEMO_SHOW_ALL=true makes the SPA render mutation UI (dimmed +
         # click-intercepted) instead of hiding it, so the public demo shows
         # the full surface. Server still 403s every write. Presentation-only;

@@ -3464,18 +3464,9 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         path = self._strip_route_prefix(self.path)
         if self._dispatch_app_proxy(path, 'PUT'):
             return
-        # Messaging provider credentials (#329) — set provider + creds.
-        if gateway_routes.ROUTES.dispatch(self, 'PUT', path, self.path):
-            return
-        # Project registry / AI CTO (#464) — partial-merge update.
-        if project_routes.ROUTES.dispatch(self, 'PUT', path, self.path):
-            return
-        # Board Processor (#588/#589) — board credentials, then full-replace
-        # of a connector (validated as a whole, so a partial merge could
-        # leave it incoherent). Both are in handlers/boards.py's table; this
-        # is the only verb whose table dispatch this domain introduced.
-        if board_routes.ROUTES.dispatch(self, 'PUT', path, self.path):
-            return
+        for domain in (gateway_routes, project_routes, board_routes, system_routes):
+            if domain.ROUTES.dispatch(self, 'PUT', path, self.path):
+                return
         self.send_response(501)
         self.end_headers()
 

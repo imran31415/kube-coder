@@ -5,7 +5,7 @@
  * per-day token & estimated-cost breakdowns (including the explicit
  * `unattributed` project bucket).
  */
-import { apiGet } from './client';
+import { apiGet, apiPut } from './client';
 import type { TokenClassCounts, TokenCostBlock, TokenCoverage } from './metrics';
 
 export interface SpendBucketCoverage {
@@ -82,6 +82,70 @@ export interface SpendAttributionResponse {
   by_day: SpendDayEntry[];
   items: SpendItemEntry[];
   items_total: number;
+  caps?: SpendCapsStatusMap;
+}
+
+export interface SpendCapRule {
+  soft_usd: number | null;
+  hard_usd: number | null;
+  window_days: number;
+}
+
+export interface SpendCapsConfig {
+  workspace: SpendCapRule | null;
+  projects: Record<string, SpendCapRule>;
+}
+
+export type SpendCapOutcome = 'allow' | 'warn' | 'deny';
+
+export interface SpendCapDecision {
+  outcome: SpendCapOutcome;
+  reason: string;
+  scope: 'workspace' | 'project';
+  scope_id: string;
+  window_days: number;
+  spent_micro_usd: number;
+  spent_usd: number;
+  soft_usd: number | null;
+  hard_usd: number | null;
+  pct: number;
+  is_estimate: true;
+  model: 'check_then_measure';
+  coverage: Record<string, unknown>;
+  message: string;
+}
+
+export interface SpendCapsStatusMap {
+  workspace: SpendCapDecision | null;
+  projects: Record<string, SpendCapDecision>;
+}
+
+export interface SpendCapsResponse {
+  ok?: boolean;
+  config: SpendCapsConfig;
+  source: 'file' | 'values' | 'none';
+  status: SpendCapsStatusMap;
+  is_estimate: true;
+  model: 'check_then_measure';
+  prices_as_of: string;
+}
+
+export interface SpendCapReceipt {
+  ts: number;
+  outcome: SpendCapOutcome;
+  reason: string;
+  action: string;
+  scope: 'workspace' | 'project';
+  scope_id: string;
+  window_days: number;
+  spent_micro_usd: number;
+  spent_usd: number;
+  soft_usd: number | null;
+  hard_usd: number | null;
+  pct: number;
+  project_id: string;
+  assistant: string;
+  is_estimate: true;
 }
 
 export interface SpendQuery {
@@ -98,4 +162,16 @@ export async function getSpendAttribution(query: SpendQuery = {}): Promise<Spend
   if (query.assistant) q.assistant = query.assistant;
   if (query.limit != null && query.limit > 0) q.limit = query.limit;
   return apiGet<SpendAttributionResponse>('/api/spend', q);
+}
+
+export async function getSpendCaps(): Promise<SpendCapsResponse> {
+  return apiGet<SpendCapsResponse>('/api/spend/caps');
+}
+
+export async function updateSpendCaps(config: SpendCapsConfig): Promise<SpendCapsResponse> {
+  return apiPut<SpendCapsResponse>('/api/spend/caps', config);
+}
+
+export async function getSpendCapReceipts(limit = 50): Promise<{ receipts: SpendCapReceipt[] }> {
+  return apiGet<{ receipts: SpendCapReceipt[] }>('/api/spend/caps/receipts', { limit });
 }

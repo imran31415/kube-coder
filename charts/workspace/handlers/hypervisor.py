@@ -46,6 +46,10 @@ import sys
 import urllib.parse
 
 import handlers
+try:
+    import spend_caps as _spend_caps
+except ImportError:
+    _spend_caps = None
 import runtimes
 from handlers.routing import RouteTable
 
@@ -411,6 +415,20 @@ class HypervisorRoutes:
             proj = handlers.server.ProjectsManager.get_project(project_id)
             if proj and proj.get('workdirs'):
                 workdir = proj['workdirs'][0]
+        cap_warning = None
+        if message and _spend_caps is not None:
+            decision = _spend_caps.enforce_for_server(
+                handlers.server, action='hypervisor_turn',
+                project_id=project_id, workdir=workdir, assistant=assistant)
+            if decision.get('outcome') == 'deny':
+                self.send_json({
+                    'error': decision.get('message') or 'Spend hard cap exceeded',
+                    'code': 'spend_cap_exceeded',
+                    'spend_cap': decision,
+                }, 429)
+                return
+            if decision.get('outcome') == 'warn':
+                cap_warning = decision
         # cli_cmd is only consumed by the non-structured fallback adapter; the
         # Claude adapter builds its own argv. auto_approve keeps any fallback
         # CLI from blocking on an approval it can't answer.
@@ -439,7 +457,10 @@ class HypervisorRoutes:
         event('workspace', 'hypervisor_thread_created', thread_id=summary.get('id'),
               assistant=assistant, persona=persona, message_chars=len(message),
               titled=bool(title))
-        self.send_json({'thread': summary}, 201)
+        resp = {'thread': summary}
+        if cap_warning is not None:
+            resp['spend_cap_warning'] = cap_warning
+        self.send_json(resp, 201)
 
     def handle_hypervisor_send_message(self, thread_id):
         if not self.check_claude_auth():
@@ -460,12 +481,32 @@ class HypervisorRoutes:
         if session.status() == 'running':
             self.send_json({'error': 'assistant is still responding'}, 409)
             return
+        cap_warning = None
+        if _spend_caps is not None:
+            meta = session.summary() if hasattr(session, 'summary') else {}
+            decision = _spend_caps.enforce_for_server(
+                handlers.server, action='hypervisor_turn',
+                project_id=meta.get('project_id'),
+                workdir=meta.get('workdir'),
+                assistant=meta.get('assistant'))
+            if decision.get('outcome') == 'deny':
+                self.send_json({
+                    'error': decision.get('message') or 'Spend hard cap exceeded',
+                    'code': 'spend_cap_exceeded',
+                    'spend_cap': decision,
+                }, 429)
+                return
+            if decision.get('outcome') == 'warn':
+                cap_warning = decision
         session.send(message)
         # Answering the chat acts on its "reported back" Feed row (#929), so
         # the Needs-you badge does not stay lit for a reply already read.
         feed = handlers.server.FeedManager
         feed.mark_read_by_dedupe_key(feed.watch_reply_key(thread_id))
-        self.send_json({'ok': True})
+        resp = {'ok': True}
+        if cap_warning is not None:
+            resp['spend_cap_warning'] = cap_warning
+        self.send_json(resp)
 
     def handle_hypervisor_transcribe(self):
         """POST /api/hypervisor/transcribe (issue #396, tier 1) — raw audio in

@@ -250,6 +250,9 @@ class SystemRouteOrderTests(DomainRouteTests, unittest.TestCase):
     # VNC routes are raw-only, which the test below asserts instead.
     oauth_samples = (('GET', '/metrics/prometheus'),
                      ('GET', '/api/spend'),
+                     ('GET', '/api/spend/caps'),
+                     ('GET', '/api/spend/caps/receipts'),
+                     ('PUT', '/api/spend/caps'),
                      ('GET', '/api/github/status'),
                      ('GET', '/api/github/config'),
                      ('GET', '/api/workspace/version'),
@@ -258,8 +261,9 @@ class SystemRouteOrderTests(DomainRouteTests, unittest.TestCase):
                           ('DELETE', '/api/github/config'),
                           ('POST', '/vnc'))
     # Routes in this domain that read query parameters (`?idle_minutes=` on
-    # keeper idle #728; `?days=&project_id=&assistant=&limit=` on /api/spend #573).
-    query_handlers = ('send_keeper_idle', 'send_spend')
+    # keeper idle #728; `?days=&project_id=&assistant=&limit=` on /api/spend #573;
+    # `?limit=` on /api/spend/caps/receipts #573 Phase 4).
+    query_handlers = ('send_keeper_idle', 'send_spend', 'send_spend_cap_receipts')
 
     def _handler_for(self, path, raw=None):
         return self.resolve('GET', path, raw)

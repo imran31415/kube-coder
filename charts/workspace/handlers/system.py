@@ -40,6 +40,10 @@ try:
     import spend_attribution as _spend_attribution
 except ImportError:
     _spend_attribution = None
+try:
+    import spend_caps as _spend_caps
+except ImportError:
+    _spend_caps = None
 from handlers.routing import RouteTable
 
 #: The header the keeper proves itself with on GET /api/keeper/idle (#728
@@ -318,7 +322,73 @@ class SystemRoutes:
         except Exception as e:
             self.send_json({'error': f'Failed to compute spend attribution: {e}'}, 500)
             return
+        if _spend_caps is not None:
+            try:
+                caps_info = _spend_caps.get_caps_payload_for_server(handlers.server)
+                payload['caps'] = caps_info['status']
+            except Exception as e:
+                payload['caps_error'] = str(e)
         self.send_json(payload, 200)
+
+    def send_spend_caps(self):
+        """GET /api/spend/caps — workspace and per-project spend cap config + status (#573, Phase 4)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if _spend_caps is None:
+            self.send_json({'error': 'Spend caps unavailable'}, 503)
+            return
+        try:
+            payload = _spend_caps.get_caps_payload_for_server(handlers.server)
+        except Exception as e:
+            self.send_json({'error': f'Failed to read spend caps: {e}'}, 500)
+            return
+        self.send_json(payload, 200)
+
+    def handle_put_spend_caps(self):
+        """PUT /api/spend/caps — validate and persist workspace + per-project spend caps (#573, Phase 4)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if _spend_caps is None:
+            self.send_json({'error': 'Spend caps unavailable'}, 503)
+            return
+        try:
+            data = self.read_json_body()
+        except (json.JSONDecodeError, ValueError):
+            self.send_json({'error': 'Invalid JSON body'}, 400)
+            return
+        try:
+            _spend_caps.save_caps_config(data)
+            payload = _spend_caps.get_caps_payload_for_server(handlers.server)
+        except ValueError as e:
+            self.send_json({'error': str(e)}, 400)
+            return
+        except Exception as e:
+            self.send_json({'error': f'Failed to save spend caps: {e}'}, 500)
+            return
+        payload['ok'] = True
+        self.send_json(payload, 200)
+
+    def send_spend_cap_receipts(self, query):
+        """GET /api/spend/caps/receipts — recent soft/hard spend cap decision receipts (#573, Phase 4)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        if _spend_caps is None:
+            self.send_json({'error': 'Spend caps unavailable'}, 503)
+            return
+        qs = query if isinstance(query, dict) else urllib.parse.parse_qs(query or '', keep_blank_values=False)
+        limit = 50
+        if 'limit' in qs:
+            try:
+                limit = int(qs['limit'][0])
+                if limit <= 0:
+                    raise ValueError('limit must be positive')
+            except (ValueError, IndexError):
+                self.send_json({'error': 'limit must be a positive integer'}, 400)
+                return
+        self.send_json({'receipts': _spend_caps.list_receipts(limit=limit)}, 200)
 
     def send_keeper_idle(self, query):
         """GET /api/keeper/idle — may this workspace be put to sleep? (#728)
@@ -760,6 +830,9 @@ ROUTES.add('GET', '/metrics', 'send_metrics', raw_path=True)
 # a Prometheus scrape may carry a query string.
 ROUTES.add('GET', '/metrics/prometheus', 'send_prometheus_metrics')
 ROUTES.add('GET', '/api/spend', 'send_spend', query=True)
+ROUTES.add('GET', '/api/spend/caps', 'send_spend_caps')
+ROUTES.add('GET', '/api/spend/caps/receipts', 'send_spend_cap_receipts', query=True)
+ROUTES.add('PUT', '/api/spend/caps', 'handle_put_spend_caps')
 ROUTES.add('GET', '/api/github/status', 'send_github_status')
 ROUTES.add('GET', '/api/github/config', 'send_git_config')
 ROUTES.add('GET', '/api/workspace/version', 'send_workspace_version')
