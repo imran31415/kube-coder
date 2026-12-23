@@ -63,6 +63,35 @@ describe('PrStatus', () => {
     expect(screen.getByText('build')).toBeInTheDocument();
   });
 
+  it('shows the first ten of a long list, failed ones before passed ones', async () => {
+    const failed = Array.from({ length: 12 }, (_, i) => mkCheck(`test-${i + 1}`, 'failed'));
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        label: 'checks_failing',
+        label_text: 'Checks failing',
+        summary: '1 passed, 12 failed',
+        checks: { items: [mkCheck('lint'), ...failed] } as never,
+      }),
+    );
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Checks failing/ }));
+    expect(screen.getByText('test-10')).toBeInTheDocument();
+    expect(screen.queryByText('test-11')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
+    expect(screen.getByText('test-12')).toBeInTheDocument();
+    expect(screen.getByText('lint')).toBeInTheDocument();
+  });
+
+  it('folds the end of a long list of passed checks too', async () => {
+    const passed = Array.from({ length: 12 }, (_, i) => mkCheck(`job-${i + 1}`));
+    vi.mocked(getPull).mockResolvedValue(mkPull({ checks: { items: passed } as never }));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Ready/ }));
+    expect(screen.getByText('job-10')).toBeInTheDocument();
+    expect(screen.queryByText('job-11')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show 2 more' })).toBeInTheDocument();
+  });
+
   it('shows every check at once when none failed or is running', async () => {
     vi.mocked(getPull).mockResolvedValue(mkPull());
     show();
@@ -158,6 +187,23 @@ describe('PrStatus', () => {
     const onError = vi.fn();
     render(<PrStatus repo="acme/app" number={42} onError={onError} />);
     await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'github_unavailable' })));
+  });
+
+  it('reads again when the page says something changed, keeping what is on screen', async () => {
+    vi.mocked(getPull).mockResolvedValue(mkPull());
+    const { rerender } = render(<PrStatus repo="acme/app" number={42} reloadKey={0} />);
+    expect(await screen.findByText('Ready')).toBeInTheDocument();
+    expect(getPull).toHaveBeenCalledTimes(1);
+
+    let answer: (pull: ReturnType<typeof mkPull>) => void = () => {};
+    vi.mocked(getPull).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    rerender(<PrStatus repo="acme/app" number={42} reloadKey={1} />);
+    await waitFor(() => expect(getPull).toHaveBeenCalledTimes(2));
+    // No placeholder in between: the old answer stays until the new one lands.
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading pull request' })).not.toBeInTheDocument();
+    answer(mkPull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' }));
+    expect(await screen.findByText('Merged')).toBeInTheDocument();
   });
 
   it('refreshes an open pull request and leaves a merged one alone', async () => {

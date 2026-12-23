@@ -24,7 +24,7 @@ The list refreshes by itself every 30 seconds while the page is open.
 
 ## One pull request
 
-Click a row to open it. You see its title, its branches, one label, and every check. Failed checks come first and passed ones are folded behind **Show more**. A check's name opens that check on GitHub. **Open on GitHub** opens the pull request itself.
+Click a row to open it. You see its title, its branches, one label, and every check. Failed checks come first. Passed ones, and the end of a long list, are folded behind **Show more**. A check's name opens that check on GitHub. **Open on GitHub** opens the pull request itself.
 
 - **Show log** beside a failed check shows why it failed: the lines where the tests name what went wrong, not the whole log. The same button is on the Build panel and the Factory card.
 - **Description** shows what the pull request says it does, then the comments and reviews.
@@ -50,6 +50,19 @@ Where it goes depends on where the pull request came from:
 
 A pull request that was not opened here cannot be fixed here, and the page says so.
 
+## Run checks again and merge
+
+Two more buttons sit beside **Fix with agent**. Each one is only there when it can do something.
+
+- **Run failed checks again** starts the failed checks again on GitHub. Use it when a check failed for a reason that has nothing to do with the change, such as a network hiccup.
+- **Merge** asks how to merge, then merges. **Squash and merge** is chosen for you and suits most cases. If something is in the way, such as a failing check, the dialog says so first and the button reads **Merge anyway**.
+
+A pull request GitHub will not merge, for example one with conflicts, has no **Merge** button. If the pull request changed while you were looking at it, the merge is refused and the page shows what it looks like now.
+
+## On the phone
+
+**Workspace → Pull requests** in the phone app shows the same list. Tap a row to see its checks. **Fix with agent**, **Run failed checks again** and **Merge** are on the dashboard only.
+
 ## When something is wrong
 
 | The page says | What to do |
@@ -69,4 +82,4 @@ A pull request that was not opened here cannot be fixed here, and the page says 
 | GitHub did not allow that. | This GitHub login may not run checks or merge here. Do it on GitHub, or connect a login that may. |
 | These checks cannot be run again from here. | They come from a service outside GitHub Actions. Start them again there. |
 
-The page only reads from GitHub. **Fix with agent** talks to your agent, not to GitHub.
+Only **Run failed checks again** and **Merge** change anything on GitHub. **Fix with agent** talks to your agent.

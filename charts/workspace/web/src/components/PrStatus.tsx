@@ -33,6 +33,10 @@ import './PrStatus.css';
 
 const POLL_MS = 15_000;
 
+/** How many checks show before "Show more". A matrix build can fail dozens
+ *  at once, and whatever sits under the list has to stay in reach. */
+const FIRST_CHECKS = 10;
+
 const MARK: Record<CheckState, string> = {
   passed: '✓',
   failed: '✕',
@@ -52,6 +56,9 @@ export interface PrStatusProps {
   onPull?: (pull: Pull) => void;
   /** Called when a read fails, so a parent can stop waiting for `onPull`. */
   onError?: (error: PullError) => void;
+  /** Change it to read again at once, after something on the page changed
+   *  the pull request. What is on screen stays until the answer arrives. */
+  reloadKey?: number;
   /** Start with the checks showing, where they are the point of the page. */
   defaultOpen?: boolean;
 }
@@ -68,12 +75,13 @@ function Strip({
   url,
   onPull,
   onError,
+  reloadKey = 0,
   defaultOpen = false,
 }: PrStatusProps) {
   const [pull, setPull] = useState<Pull | null>(null);
   const [error, setError] = useState<PullError | null>(null);
   const [open, setOpen] = useState(defaultOpen);
-  const [showQuiet, setShowQuiet] = useState(false);
+  const [showAll, setShowAll] = useState(false);
   const alive = useRef(true);
   const tell = useRef({ onPull, onError });
   tell.current = { onPull, onError };
@@ -116,6 +124,10 @@ function Strip({
   const settled = pull ? pull.state !== 'open' : error?.code === 'not_found';
   usePoll(() => load(), POLL_MS, { enabled: !settled });
 
+  useEffect(() => {
+    if (reloadKey) void load().catch(() => {});
+  }, [reloadKey, load]);
+
   const retry = () => void load(true).catch(() => {});
   const link = safeHref(pull?.url) ?? safeHref(url) ?? undefined;
 
@@ -142,8 +154,12 @@ function Strip({
   const items = pull.checks.items;
   const loud = items.filter((c) => c.state === 'failed' || c.state === 'running');
   const quiet = items.filter((c) => c.state !== 'failed' && c.state !== 'running');
-  // With nothing failing or running there is nothing to fold away.
-  const quietShown = showQuiet || loud.length === 0;
+  // Failed and running ones first. The rest wait behind "Show more", unless
+  // nothing failed or is running; so does the end of a long list.
+  const shown = showAll
+    ? [...loud, ...quiet]
+    : (loud.length ? loud : quiet).slice(0, FIRST_CHECKS);
+  const hidden = items.length - shown.length;
 
   return (
     <div class="pr-status" data-testid="pr-status">
@@ -181,21 +197,13 @@ function Strip({
 
       {open && (
         <ul class="pr-status-checks">
-          {loud.map((c) => (
+          {shown.map((c) => (
             <CheckRow key={c.name + c.id} check={c} repo={repo} number={number} />
           ))}
-          {quietShown &&
-            quiet.map((c) => (
-              <CheckRow key={c.name + c.id} check={c} repo={repo} number={number} />
-            ))}
-          {!quietShown && quiet.length > 0 && (
+          {hidden > 0 && (
             <li>
-              <button
-                type="button"
-                class="pr-status-more"
-                onClick={() => setShowQuiet(true)}
-              >
-                Show {quiet.length} more
+              <button type="button" class="pr-status-more" onClick={() => setShowAll(true)}>
+                Show {hidden} more
               </button>
             </li>
           )}

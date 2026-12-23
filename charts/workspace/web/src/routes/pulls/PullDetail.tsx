@@ -6,6 +6,7 @@ import { listedPull } from '../../store/pulls';
 import { ChangesTab } from './ChangesTab';
 import { DescriptionTab } from './DescriptionTab';
 import { FixWithAgent } from './FixWithAgent';
+import { PullActions } from './PullActions';
 
 const TABS = [
   { id: 'description', label: 'Description' },
@@ -24,6 +25,8 @@ export function PullDetail({ repo, number }: { repo: string; number: number }) {
   const [pull, setPull] = useState<Pull | null>(null);
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<TabId>('description');
+  // Counts the changes made from this page: each one reads the status again.
+  const [changes, setChanges] = useState(0);
   const listed = listedPull(repo, number);
   const title = pull?.title ?? listed?.title;
 
@@ -59,10 +62,14 @@ export function PullDetail({ repo, number }: { repo: string; number: number }) {
         url={listed?.url}
         onPull={setPull}
         onError={() => setFailed(true)}
+        reloadKey={changes}
         defaultOpen
       />
-      {pull?.state === 'open' && pull.checks.failed > 0 && (
-        <FixWithAgent repo={repo} number={number} />
+      {pull?.state === 'open' && (
+        <div class="pulls-actions">
+          {pull.checks.failed > 0 && <FixWithAgent repo={repo} number={number} />}
+          <PullActions pull={pull} onChanged={() => setChanges((n) => n + 1)} />
+        </div>
       )}
       {listed?.origin && <OriginLink origin={listed.origin} />}
 

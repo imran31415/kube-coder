@@ -1,4 +1,4 @@
-import { ApiError, apiGet } from './client';
+import { ApiError, apiGet, apiPost } from './client';
 
 /** The one label the server gives a pull request (github_pulls.label_for). */
 export type PullLabel =
@@ -179,6 +179,22 @@ export interface FixPlan {
 
 export const getFixPlan = (repo: string, number: number) =>
   apiGet<FixPlan>(`${pullPath(repo, number)}/fix`);
+
+export type MergeMethod = 'squash' | 'merge' | 'rebase';
+
+/** The pull request as GitHub has it after a change. null when the change
+ *  went through and only the read after it failed. */
+interface Changed {
+  pull: Pull | null;
+}
+
+export const rerunFailedChecks = (repo: string, number: number) =>
+  apiPost<Changed>(`${pullPath(repo, number)}/rerun`, {});
+
+/** `headSha` is the commit the page is showing: a pull request that has
+ *  moved on since is refused instead of merged unseen. */
+export const mergePull = (repo: string, number: number, headSha: string, method: MergeMethod) =>
+  apiPost<Changed>(`${pullPath(repo, number)}/merge`, { head_sha: headSha, method });
 
 /** Where KubeCoder opened a pull request, so the page can link back. */
 export type PullOrigin =

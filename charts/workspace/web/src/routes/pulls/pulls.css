@@ -139,7 +139,17 @@
   text-decoration: underline;
 }
 
-/* Fix with agent: the button, then one line saying what happened. */
+/* What can be done about a pull request: buttons, each with one line saying
+   what happened. */
+.pulls-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-3);
+}
+.pulls-actions:empty {
+  display: none;
+}
 .pulls-fix {
   display: flex;
   flex-wrap: wrap;
@@ -158,6 +168,44 @@
 }
 .pulls-fix .pr-status-error {
   margin: 0;
+}
+
+/* The merge dialog: what is in the way, then how to merge. */
+.pulls-merge-title {
+  margin: 0;
+  font-size: var(--text-2xl);
+  overflow-wrap: anywhere;
+}
+.pulls-merge-warning {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-sm);
+}
+.pulls-merge-methods {
+  display: grid;
+  gap: var(--size-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pulls-merge-method {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-2);
+  min-height: 44px;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.pulls-merge-method > span {
+  display: grid;
+}
+.pulls-merge-method-name {
+  font-weight: var(--weight-semibold);
+}
+.pulls-merge-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--size-2);
 }
 
 /* One pull request. */
