@@ -554,49 +554,68 @@ const IMAGE_MIME_EXT: Record<string, string> = {
   'image/tiff': 'tiff',
 };
 
-function imageExt(mime?: string, fileName?: string | null): string {
+function imageExt(mime?: string, fileName?: string | null, uri?: string): string {
   const m = mime?.toLowerCase();
   if (m && IMAGE_MIME_EXT[m]) return IMAGE_MIME_EXT[m];
-  const dot = fileName?.match(/\.([a-z0-9]+)$/i);
-  if (dot) return dot[1].toLowerCase();
+  for (const candidate of [fileName, uri?.split('?')[0]]) {
+    const dot = candidate?.match(/\.([a-z0-9]+)$/i);
+    if (dot) return dot[1].toLowerCase();
+  }
   return 'jpg';
 }
 
 let _imgSeq = 0;
 
-/**
- * Upload a picked image into the task's attachments dir (reusing the workspace
- * /api/files/upload endpoint) and return its saved absolute path — the same
- * path the web composer injects into the prompt so Claude Code reads the image.
- * The follow-up path is text-only, so the image travels as a file reference,
- * not inline bytes.
- *
- * React Native can't stream a file:// path as a raw request body, so we fetch
- * the local asset into a Blob first and POST the bytes (Content-Length comes
- * from the blob).
- */
-export async function uploadTaskImage(
-  taskId: string,
-  asset: { uri: string; mimeType?: string; fileName?: string | null },
-): Promise<string> {
-  const ext = imageExt(asset.mimeType, asset.fileName);
-  if (getConfig().mock) {
-    await delay(200);
-    return `/home/dev/.claude-tasks/${taskId}/attachments/pasted-mock.${ext}`;
+// Large iPhone photos over cellular can exceed the 30s default — give binary
+// uploads a 2-minute window (matching mobile web, which has no short cap).
+const UPLOAD_TIMEOUT_MS = 120_000;
+const UPLOAD_RETRY_DELAY_MS = 400;
+
+function isTransientUploadStatus(status: number): boolean {
+  return status === 0 || status === 408 || status === 502 || status === 503 || status === 504;
+}
+
+async function readAssetBlob(asset: { uri: string; file?: Blob }): Promise<Blob> {
+  if (asset.file && asset.file.size > 0) return asset.file;
+  let blob: Blob;
+  try {
+    const fileResp = await fetch(asset.uri);
+    if ('ok' in fileResp && fileResp.ok === false) {
+      throw new Error(`HTTP ${fileResp.status}`);
+    }
+    blob = await fileResp.blob();
+  } catch (e) {
+    throw new ApiError(`Could not read image: ${(e as Error).message}`, 0);
   }
-  const { host, token } = getConfig();
-  if (!host || !token) throw new ApiError('Not configured', 0);
-  const policy = validateHost(host, 'workspace');
-  if (!policy.ok) throw new ApiError(policy.reason ?? 'Insecure host', 0);
+  if (!blob || blob.size === 0) {
+    throw new ApiError('Selected image was empty — please try picking it again.', 0);
+  }
+  return blob;
+}
 
-  const filename = `pasted-${Date.now().toString(36)}-${(_imgSeq++).toString(36)}.${ext}`;
-  const destPath = `.claude-tasks/${taskId}/attachments`;
-  const fileResp = await fetch(asset.uri);
-  const blob = await fileResp.blob();
+function isRetryableUploadError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    isTransientUploadStatus(err.status) &&
+    !err.message.startsWith('Could not read image:') &&
+    !err.message.startsWith('Selected image was empty')
+  );
+}
 
-  const url = buildUrl(host, '/api/files/upload');
+async function postImageAsset(
+  url: string,
+  token: string,
+  destPath: string,
+  seq: string,
+  asset: { uri: string; mimeType?: string; fileName?: string | null; file?: Blob },
+): Promise<string> {
+  const blob = await readAssetBlob(asset);
+  const mime = asset.mimeType || blob.type || 'application/octet-stream';
+  const ext = imageExt(asset.mimeType || blob.type, asset.fileName, asset.uri);
+  const filename = `pasted-${Date.now().toString(36)}-${seq}.${ext}`;
+
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS * 2);
+  const timer = setTimeout(() => abort.abort(), UPLOAD_TIMEOUT_MS);
   let res: ResponseLike;
   try {
     res = await workspaceFetch(url, {
@@ -607,7 +626,7 @@ export async function uploadTaskImage(
         // the server unquotes them (same contract as the web uploadFile()).
         'X-Dest-Path': encodeURIComponent(destPath),
         'X-Filename': encodeURIComponent(filename),
-        'Content-Type': asset.mimeType || blob.type || 'application/octet-stream',
+        'Content-Type': mime,
       },
       body: blob,
       signal: abort.signal,
@@ -625,6 +644,46 @@ export async function uploadTaskImage(
     throw new ApiError(parsed?.error || `Upload failed (${res.status})`, res.status);
   }
   return parsed.absolute_path;
+}
+
+/**
+ * Upload a picked image into the task's attachments dir (reusing the workspace
+ * /api/files/upload endpoint) and return its saved absolute path — the same
+ * path the web composer injects into the prompt so Claude Code reads the image.
+ * The follow-up path is text-only, so the image travels as a file reference,
+ * not inline bytes.
+ *
+ * React Native can't stream a file:// path as a raw request body, so we fetch
+ * the local asset into a Blob first and POST the bytes (Content-Length comes
+ * from the blob). On iOS, returning from the system photo picker can leave
+ * pooled HTTP connections stale, so transient transport/5xx errors retry once
+ * with a fresh local blob read (#1110).
+ */
+export async function uploadTaskImage(
+  taskId: string,
+  asset: { uri: string; mimeType?: string; fileName?: string | null; file?: Blob },
+): Promise<string> {
+  if (getConfig().mock) {
+    const ext = imageExt(asset.mimeType, asset.fileName, asset.uri);
+    await delay(200);
+    return `/home/dev/.claude-tasks/${taskId}/attachments/pasted-mock.${ext}`;
+  }
+  const { host, token } = getConfig();
+  if (!host || !token) throw new ApiError('Not configured', 0);
+  const policy = validateHost(host, 'workspace');
+  if (!policy.ok) throw new ApiError(policy.reason ?? 'Insecure host', 0);
+
+  const destPath = `.claude-tasks/${taskId}/attachments`;
+  const url = buildUrl(host, '/api/files/upload');
+  const seq = (_imgSeq++).toString(36);
+
+  try {
+    return await postImageAsset(url, token, destPath, seq, asset);
+  } catch (err) {
+    if (!isRetryableUploadError(err)) throw err;
+    await delay(UPLOAD_RETRY_DELAY_MS);
+    return postImageAsset(url, token, destPath, seq, asset);
+  }
 }
 
 // ---- Isolated worktrees (#701) -------------------------------------------

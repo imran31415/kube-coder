@@ -23,6 +23,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import { captureCameraImage, deferAfterAlert, pickLibraryImages } from '../util/imagePicker';
 import {
   ApiError,
   continueTask,
@@ -72,6 +73,8 @@ interface Attachment {
   id: string;
   /** Local file URI for the thumbnail preview. */
   uri: string;
+  /** Original picker asset, retained so a failed upload can be retried in place. */
+  asset?: ImagePicker.ImagePickerAsset;
   /** Saved absolute path Claude Code will read; set once uploaded. */
   path?: string;
   status: 'uploading' | 'ready' | 'error';
@@ -312,69 +315,74 @@ export default function TaskDetailScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nav, active, promptKill, splitApp]);
 
+  function startAttachmentUpload(localId: string, asset: ImagePicker.ImagePickerAsset) {
+    void (async () => {
+      try {
+        const path = await uploadTaskImage(id, asset);
+        setAttachments((a) =>
+          a.map((x) => (x.id === localId ? { ...x, path, status: 'ready' } : x)),
+        );
+      } catch (e) {
+        setAttachments((a) =>
+          a.map((x) => (x.id === localId ? { ...x, status: 'error' } : x)),
+        );
+        setSendErr(e instanceof Error ? e.message : 'Image upload failed');
+      }
+    })();
+  }
+
   // Upload each picked/captured asset into the task's attachments dir. Chips
   // flip uploading → ready|error independently.
   function uploadAssets(assets: ImagePicker.ImagePickerAsset[]) {
     setSendErr(null);
     for (const asset of assets) {
       const localId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-      setAttachments((a) => [...a, { id: localId, uri: asset.uri, status: 'uploading' }]);
-      void (async () => {
-        try {
-          const path = await uploadTaskImage(id, asset);
-          setAttachments((a) =>
-            a.map((x) => (x.id === localId ? { ...x, path, status: 'ready' } : x)),
-          );
-        } catch (e) {
-          setAttachments((a) =>
-            a.map((x) => (x.id === localId ? { ...x, status: 'error' } : x)),
-          );
-          setSendErr(e instanceof Error ? e.message : 'Image upload failed');
-        }
-      })();
+      setAttachments((a) => [...a, { id: localId, uri: asset.uri, asset, status: 'uploading' }]);
+      startAttachmentUpload(localId, asset);
     }
+  }
+
+  function retryAttachment(aid: string) {
+    const target = attachments.find((x) => x.id === aid);
+    if (!target?.asset || target.status !== 'error') return;
+    setSendErr(null);
+    setAttachments((a) => a.map((x) => (x.id === aid ? { ...x, status: 'uploading' } : x)));
+    startAttachmentUpload(aid, target.asset);
   }
 
   // Take a photo with the camera and attach it.
   async function captureImage() {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      setSendErr('Camera access is off — enable it in Settings to take a photo.');
+    const picked = await captureCameraImage();
+    if (!picked.ok) {
+      setSendErr(picked.error);
       return;
     }
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.9 });
-    if (result.canceled) return;
-    uploadAssets(result.assets);
+    if (!picked.canceled) uploadAssets(picked.assets);
   }
 
   // Pick one or more images from the photo library and attach them.
   async function pickFromLibrary() {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      setSendErr('Photo access is off — enable it in Settings to attach images.');
+    const picked = await pickLibraryImages();
+    if (!picked.ok) {
+      setSendErr(picked.error);
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: true,
-      quality: 0.9,
-    });
-    if (result.canceled) return;
-    uploadAssets(result.assets);
+    if (!picked.canceled) uploadAssets(picked.assets);
   }
 
   // Attach button → choose between the camera and the photo library. Alert
   // gives a native, dependency-free chooser on iOS/Android. On web there's no
   // camera and react-native-web has no Alert, so go straight to the library
-  // (which opens the browser's file picker).
+  // (which opens the browser's file picker). On iOS, defer presenting the
+  // picker slightly so UIAlertController finishes dismissing first (#1110).
   function chooseImageSource() {
     if (Platform.OS === 'web') {
       void pickFromLibrary();
       return;
     }
     Alert.alert('Attach image', undefined, [
-      { text: 'Take Photo', onPress: () => void captureImage() },
-      { text: 'Choose from Library', onPress: () => void pickFromLibrary() },
+      { text: 'Take Photo', onPress: () => deferAfterAlert(() => void captureImage()) },
+      { text: 'Choose from Library', onPress: () => deferAfterAlert(() => void pickFromLibrary()) },
       { text: 'Cancel', style: 'cancel' },
     ]);
   }
@@ -520,14 +528,20 @@ export default function TaskDetailScreen() {
                   {attachments.map((a) => (
                     <View key={a.id} style={styles.attachChip}>
                       <Image source={{ uri: a.uri }} style={styles.attachThumb} />
-                      {a.status !== 'ready' ? (
+                      {a.status === 'uploading' ? (
                         <View style={styles.attachOverlay}>
-                          {a.status === 'uploading' ? (
-                            <ActivityIndicator size="small" color={colors.accentText} />
-                          ) : (
-                            <Ionicons name="alert-circle" size={18} color={colors.danger} />
-                          )}
+                          <ActivityIndicator size="small" color={colors.accentText} />
                         </View>
+                      ) : null}
+                      {a.status === 'error' ? (
+                        <Pressable
+                          onPress={() => retryAttachment(a.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Retry image upload"
+                          style={styles.attachOverlay}
+                        >
+                          <Ionicons name="refresh" size={18} color={colors.danger} />
+                        </Pressable>
                       ) : null}
                       <Pressable
                         onPress={() => removeAttachment(a.id)}
