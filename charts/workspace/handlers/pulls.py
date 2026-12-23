@@ -26,6 +26,7 @@ import threading
 import github_pulls
 import handlers
 import pull_detail
+import pull_fix
 import pull_list
 from handlers.routing import RouteTable
 from publish_git import PublishError
@@ -43,6 +44,20 @@ def reader():
         if _READER is None:
             _READER = github_pulls.PullReader(handlers.server.build_publisher().github)
         return _READER
+
+
+def _origins():
+    """Every pull request KubeCoder opened → where it opened it.
+
+    A Factory pull request is also in the Build store; the Factory origin is
+    the more useful one, so it is merged in last."""
+    srv = handlers.server
+    return {
+        **pull_list.build_origins(srv.build_publisher().root,
+                                  srv.ClaudeTaskManager.read_meta),
+        **pull_list.factory_origins(srv.BoardsManager.list_boards,
+                                    srv.BoardReviewManager.list_records),
+    }
 
 
 def _fresh(query):
@@ -120,17 +135,24 @@ class PullRoutes:
         if scope not in pull_list.SCOPES:
             self._send_pull_error('invalid')
             return
-        srv = handlers.server
-        # A Factory pull request is also in the Build store; the Factory
-        # origin is the more useful link, so it is merged in last.
-        origins = {
-            **pull_list.build_origins(srv.build_publisher().root,
-                                      srv.ClaudeTaskManager.read_meta),
-            **pull_list.factory_origins(srv.BoardsManager.list_boards,
-                                        srv.BoardReviewManager.list_records),
-        }
-        repos = pull_list.project_repos(srv.ProjectsManager.list_projects())
-        self.send_json(pull_list.build_list(reader(), origins, repos, scope, _fresh(query)))
+        repos = pull_list.project_repos(handlers.server.ProjectsManager.list_projects())
+        self.send_json(pull_list.build_list(reader(), _origins(), repos, scope, _fresh(query)))
+
+    def handle_pull_fix(self, query, owner, name, number):
+        """Fix with agent: where a fix for the failing checks can go and the
+        message to send. It only reads; the page sends the message through
+        the target's own route."""
+        repo, number = f'{owner}/{name}', int(number)
+
+        def read_log(job):
+            return reader().read(
+                (repo.lower(), number, f'log:{job}'),
+                lambda github: pull_detail.fetch_check_log(github, repo, job),
+                repo=repo, number=number, kind=f'log:{job}')
+
+        self._answer_pull(number, lambda: pull_fix.plan(
+            reader().get(repo, number), _origins().get((repo.lower(), number)),
+            handlers.server, read_log))
 
 
 ROUTES = RouteTable()
@@ -145,3 +167,4 @@ ROUTES.add('GET', re.compile(_PULL + '$'), 'handle_pull_get', query=True)
 ROUTES.add('GET', re.compile(_PULL + r'/checks/(\d{1,20})/log$'), 'handle_pull_check_log', query=True)
 ROUTES.add('GET', re.compile(_PULL + '/files$'), 'handle_pull_files', query=True)
 ROUTES.add('GET', re.compile(_PULL + '/comments$'), 'handle_pull_comments', query=True)
+ROUTES.add('GET', re.compile(_PULL + '/fix$'), 'handle_pull_fix', query=True)

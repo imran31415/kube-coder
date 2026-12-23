@@ -1484,4 +1484,24 @@ Three reads under `/api/pulls/{owner}/{repo}/{number}`, each one GitHub request,
 | `GET .../files` | `files`, each with `path`, `status` (GitHub's word: `added`, `modified`, `removed`, `renamed`), `additions`, `deletions`, `patch` and `patch_cut`; and `truncated` when more than 100 files changed. A diff is cut at 400 lines. A binary or very large file has an empty `patch`. |
 | `GET .../comments` | `description` (plain text), `comments` oldest first (`author`, `text`, `note`, `at`, `url`), and `more` for older ones that were not read. A review's verdict is in `note` (`Approved`, `Asked for changes`). A review with only comments on lines of code is left out. |
 
+### Fix with agent
+
+`GET /api/pulls/{owner}/{repo}/{number}/fix` answers who can fix the failing checks and what to tell them. It only reads: the caller sends `message` through the route the target already has, so that route's own checks apply.
+
+```json
+{
+  "target": {"kind": "build", "task_id": "20261223-101500-ab12"},
+  "reason": "",
+  "message": "Fix the failing checks on pull request #42: Add dark mode\n\nFailing: unit tests\n..."
+}
+```
+
+| `target.kind` | Other fields | Send `message` with |
+| --- | --- | --- |
+| `factory` | `board_id`, `item_id` | `POST /api/boards/{board_id}/staged/{item_id}/send-back` as `note`, with a new `approval_id` |
+| `build` | `task_id` | `POST /api/claude/tasks/{task_id}/message` as `prompt` |
+| `new_build` | `workdir`, `isolate`, `worktree_slug` | `POST /api/claude/tasks` as `prompt`, with the same `workdir`, and `isolate` and `worktree_slug` when `isolate` is true |
+
+`target` is `null` when there is nowhere to send it, and `reason` is one short line saying why: no check is failing, the pull request was not opened here, its Factory card is still being worked on or was already decided, or its Build or folder is gone. `message` names the failed checks and quotes the end of the first one's log excerpt; a log that cannot be read leaves the quote out.
+
 A check with no log on GitHub (a job that never started, not a GitHub Actions job, or an expired log) answers with GitHub's own failure notes on the check as `excerpt` and `step` `''`; with no notes either it is `404 log_unavailable`. A log over 8 MiB is `404 log_too_long`: its end, where the failure is, would be the part left out. The log is downloaded from the link GitHub hands out, without the workspace's token.

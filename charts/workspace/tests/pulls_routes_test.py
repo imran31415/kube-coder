@@ -48,20 +48,23 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
         ('GET', PULL + '/checks/99/log/more'),
         ('GET', PULL + '/files/a.py'),
         ('GET', PULL + '/comments/1'),
+        ('GET', PULL + '/fix/preview'),
     )
     oauth_samples = (('GET', PULL), ('GET', '/api/pulls'), ('GET', PULL + '/checks/99/log'),
-                     ('GET', PULL + '/files'), ('GET', PULL + '/comments'))
+                     ('GET', PULL + '/files'), ('GET', PULL + '/comments'),
+                     ('GET', PULL + '/fix'))
     wrong_verb_samples = (('POST', PULL), ('DELETE', PULL), ('POST', '/api/pulls'),
                           ('POST', PULL + '/files'), ('POST', PULL + '/comments'),
-                          ('POST', PULL + '/checks/99/log'))
+                          ('POST', PULL + '/checks/99/log'), ('POST', PULL + '/fix'))
     query_handlers = {'handle_pull_get', 'handle_pull_list', 'handle_pull_check_log',
-                      'handle_pull_files', 'handle_pull_comments'}
+                      'handle_pull_files', 'handle_pull_comments', 'handle_pull_fix'}
 
     def test_the_detail_reads_resolve_under_their_pull_request(self):
         self.assertEqual(self.resolve('GET', PULL + '/checks/99/log'), 'handle_pull_check_log')
         self.assertEqual(args_for(self.table, 'GET', PULL + '/checks/99/log'),
                          ('octo', 'widgets', '42', '99'))
-        for tail, name in (('/files', 'handle_pull_files'), ('/comments', 'handle_pull_comments')):
+        for tail, name in (('/files', 'handle_pull_files'), ('/comments', 'handle_pull_comments'),
+                           ('/fix', 'handle_pull_fix')):
             self.assertEqual(self.resolve('GET', PULL + tail), name)
             self.assertEqual(args_for(self.table, 'GET', PULL + tail), ('octo', 'widgets', '42'))
 
@@ -253,6 +256,58 @@ class PullListEndpointTests(EndpointTestCase):
     def test_an_unknown_scope_is_refused(self):
         status, body = self.listing('/api/pulls?scope=everything')
         self.assertEqual((status, body['code']), (400, 'invalid'))
+
+
+class PullFixEndpointTests(EndpointTestCase):
+    """`GET .../fix` over a real server: the plan is read, never sent."""
+
+    FAILING = {'repo': 'octo/widgets', 'number': 42, 'title': 'Add dark mode',
+               'url': 'https://github.com/octo/widgets/pull/42', 'state': 'open',
+               'checks': {'items': [{'id': '99', 'name': 'unit tests',
+                                     'state': 'failed', 'url': ''}]}}
+
+    def plan(self, origins, headers=SIGNED_IN):
+        self.reader = mock.Mock()
+        self.reader.get.return_value = self.FAILING
+        self.reader.read.return_value = {'step': 'make test', 'excerpt': 'FAIL: test_x'}
+        with mock.patch.object(pulls, 'reader', return_value=self.reader), \
+                mock.patch.object(pulls, '_origins', return_value=origins), \
+                mock.patch.object(server.ClaudeTaskManager, 'read_meta',
+                                  return_value={'workdir': '/'}), \
+                mock.patch.object(server.ClaudeTaskManager, 'task_status',
+                                  return_value='running'):
+            status, body = self.get(PULL + '/fix', headers=headers)
+        return status, json.loads(body)
+
+    def test_signed_out_is_401_and_never_reaches_github(self):
+        status, _ = self.plan({}, headers={})
+        self.assertEqual(status, 401)
+        self.reader.get.assert_not_called()
+
+    def test_a_pull_request_opened_here_gets_a_target_and_a_message(self):
+        origin = {'kind': 'build', 'repo': 'octo/widgets', 'number': 42, 'task_id': 't1',
+                  'title': ''}
+        status, body = self.plan({('octo/widgets', 42): origin})
+        self.assertEqual((status, body['target'], body['reason']),
+                         (200, {'kind': 'build', 'task_id': 't1'}, ''))
+        self.assertIn('FAIL: test_x', body['message'])
+        # The log comes from the same cache entry the log view fills.
+        self.assertEqual(self.reader.read.call_args.args[0], ('octo/widgets', 42, 'log:99'))
+
+    def test_one_opened_elsewhere_gets_a_reason_instead(self):
+        status, body = self.plan({})
+        self.assertEqual((status, body), (200, {
+            'target': None, 'message': '',
+            'reason': 'Only a pull request opened here can be fixed here.'}))
+        self.reader.read.assert_not_called()
+
+    def test_github_trouble_is_502_with_the_usual_line(self):
+        self.reader = mock.Mock()
+        self.reader.get.side_effect = PublishError('github_unavailable', 'x', 503)
+        with mock.patch.object(pulls, 'reader', return_value=self.reader), \
+                mock.patch.object(pulls, '_origins', return_value={}):
+            status, body = self.get(PULL + '/fix', headers=SIGNED_IN)
+        self.assertEqual((status, json.loads(body)['error']), (502, 'Could not reach GitHub.'))
 
 
 class ReaderWiringTests(unittest.TestCase):
