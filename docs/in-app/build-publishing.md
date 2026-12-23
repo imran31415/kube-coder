@@ -6,7 +6,7 @@ An isolated Build keeps its branch and files after its agent stops. Open **Chang
 2. Prepare a review. Check the head repository/branch, base repository/branch, Git author, changed files and snapshot diffs.
 3. Read the generated title and summary. Edit them and use **Save description** to retain edits when closing the screen. **Create as draft PR** keeps the PR out of the ready-for-review state.
 4. Tap **Push & Open PR**. The server commits the reviewed snapshot if needed, pushes its exact commit, and creates or discovers the matching PR. The operation continues if the phone disconnects.
-5. Reopen Changes to see saved progress or **Open PR**. For more changes on an open PR, refresh the review and choose **Push updates**.
+5. Reopen Changes to see saved progress and the pull request's live status: one label, the check counts and **Open on GitHub**. Tap the line to see each check. For more changes on an open PR, refresh the review and choose **Push updates**.
 
 The feature never merges a PR. Existing agent-created PRs are discovered by head repository/branch and base. A closed or merged PR blocks further publishing from that branch; start another Build for new work.
 

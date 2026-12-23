@@ -11,5 +11,5 @@ export interface PublishStatus {
     destination: { head_repo: string; head_branch: string; base_repo: string; base_branch: string; identity: string };
   };
   operation: null | { id: string; stage: string; preparation_id?: string; commit_sha?: string; error?: { code: string; message: string } };
-  pr: null | { number: number; url: string; state: string; draft: boolean; head_sha: string };
+  pr: null | { number: number; url: string; state: string; draft: boolean; head_sha: string; repo?: string };
 }

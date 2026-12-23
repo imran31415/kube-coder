@@ -5,6 +5,8 @@ import type { PublishStatus } from '../api/publishTypes';
 import { chrome, colors } from '../theme';
 import { Button } from './ui';
 import { openLink } from '../util/openLink';
+import { repoFromPullUrl } from '../util/pullStatus';
+import { PrStatus } from './PrStatus';
 
 export type PublishAction = { title: string; disabled: boolean; onPress: () => void };
 type Props = { taskId: string; onAction?: (action: PublishAction | null) => void };
@@ -69,6 +71,7 @@ function Review({ taskId, onAction }: Props) {
   useEffect(() => () => onAction?.(null), [onAction]);
   if (!status?.supported) return error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null;
   const changed = p && (title !== p.title || body !== p.body || draft !== p.draft);
+  const prRepo = status.pr ? status.pr.repo || repoFromPullUrl(status.pr.url) : '';
   const save = () => buildPublishAction(taskId, 'draft', { preparation_id: p!.id, draft_revision: editRevision.current, title, body, draft });
   async function publish() {
     const s = changed ? await save() : status!;
@@ -82,7 +85,9 @@ function Review({ taskId, onAction }: Props) {
     <Text style={styles.text}>Review changes, then commit this snapshot and open a GitHub PR.</Text>
     {!!status.eligibility.reason && <Text style={styles.text}>{status.eligibility.reason.message}</Text>}
     {!!(error || status.preparation_error) && <Text accessibilityRole="alert" style={styles.error}>{error || status.preparation_error?.message}</Text>}
-    {!!status.pr && <Button title={`Open PR #${status.pr.number} · ${status.pr.state}`} onPress={() => { void openLink(status.pr!.url).catch(() => setError('Could not open GitHub')); }} />}
+    {!!status.pr && (prRepo
+      ? <PrStatus repo={prRepo} number={status.pr.number} url={status.pr.url} />
+      : <Button title={`Open PR #${status.pr.number} · ${status.pr.state}`} onPress={() => { void openLink(status.pr!.url).catch(() => setError('Could not open GitHub')); }} />)}
     {!!status.operation && <Text accessibilityLiveRegion="polite" style={styles.text}>Publishing: {status.operation.stage.replaceAll('_', ' ')}</Text>}
     {!!status.operation?.error && <Text style={styles.error}>{status.operation.error.message}</Text>}
     {status.operation?.stage === 'failed' && <Button title="Retry saved publish" disabled={active} onPress={() => void act(() => buildPublishAction(taskId, `${status.operation!.id}/retry`))} />}

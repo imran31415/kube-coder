@@ -103,6 +103,16 @@ describe('demo mode — Settings cards', () => {
   });
 });
 
+describe('demo mode — pull requests', () => {
+  it('shows a published Build as a ready pull request with its checks', async () => {
+    await api.buildPublishAction('publish-demo', 'prepare');
+    const published = await api.buildPublishAction('publish-demo', '');
+    const pull = await api.getPull('demo/example', published.pr!.number);
+    expect(pull).toMatchObject({ repo: 'demo/example', number: 42, label_text: 'Ready', summary: '3 passed', error: null });
+    expect(pull.checks.items).toHaveLength(3);
+  });
+});
+
 describe('demo mode — actions change state', () => {
   it('a new Build progresses: running → waiting on you → (reply) → done', async () => {
     const t0 = Date.now();

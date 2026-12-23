@@ -2388,7 +2388,7 @@ export async function decideBoardItem(
 
 // Durable Build publishing (#710). Old servers return 404; consumers hide it.
 import type { PublishStatus } from './publishTypes';
-import { mockPublish, mockPublishAction } from '../mock/publish';
+import { mockPublish, mockPublishAction, mockPull } from '../mock/publish';
 const publishPath = (id: string) => `/api/claude/tasks/${encodeURIComponent(id)}/publish`;
 export const getBuildPublish = (id: string) => getConfig().mock
   ? Promise.resolve(mockPublish(id))
@@ -2397,6 +2397,14 @@ export const buildPublishAction = (id: string, action: string, body: unknown = {
   getConfig().mock ? Promise.resolve().then(() => mockPublishAction(id, action, body)) : request<PublishStatus>(publishPath(id) + (action ? '/' + action : ''), { method: 'POST', body });
 export const getBuildPublishDiff = (id: string, preparation: string, file: string) =>
   getConfig().mock ? Promise.resolve({ diff: `diff --git a/${file} b/${file}\n+Health check implementation`, truncated: false }) : request<{ diff: string; truncated: boolean }>(publishPath(id) + '/diff', { query: { preparation_id: preparation, file } });
+
+// A pull request's live checks, review and merge state. `repo` is
+// `owner/name`; `fresh` skips the server's short cache (the Retry button).
+// A workspace older than this answers 404 and the strip shows a plain link.
+import type { Pull } from './pullTypes';
+export const getPull = (repo: string, number: number, fresh = false) => getConfig().mock
+  ? Promise.resolve(mockPull(repo, number))
+  : request<Pull>(`/api/pulls/${repo.split('/').map(encodeURIComponent).join('/')}/${number}`, { query: { fresh: fresh ? 1 : undefined } });
 
 // Walkie-Talkie voice settings: loopback local Whisper STT + opt-in Realtime Voice (#1066 slice 2).
 import type { LocalSttProbeResult, VoiceSettingsView } from './types';

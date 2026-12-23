@@ -91,6 +91,10 @@ import type {
   BoardSummary,
 } from '../api/types';
 import { openLink } from '../util/openLink';
+import { confirmAction } from '../util/confirm';
+import { mergeQuestion, repoFromPullUrl } from '../util/pullStatus';
+import { PrStatus } from '../components/PrStatus';
+import type { Pull } from '../api/pullTypes';
 
 const DISPOSITION_LABEL: Record<string, string> = {
   needs_review: 'Needs review',
@@ -1051,8 +1055,22 @@ function ReviewCard({
   onViewChanges: (taskId: string) => void;
 }) {
   const evidence = Object.entries(item.evidence ?? {});
-  const hasOpenPr = Boolean(item.pr?.url && !item.pr?.merged);
+  // The live read, once it arrives. Until then the stored record decides, so
+  // a slow or failed read never takes the Merge button away.
+  const [live, setLive] = useState<Pull | null>(null);
+  const stillOpen = live ? live.state === 'open' : !item.pr?.merged;
+  const hasOpenPr = Boolean(item.pr?.url && stillOpen);
+  const prRepo = item.pr?.url ? item.pr.repo || repoFromPullUrl(item.pr.url) : '';
   const canApprove = item.pending_actions.length > 0 || hasOpenPr;
+  const approve = () => {
+    if (!hasOpenPr) return onDecide(item, 'approve');
+    const merge = () => onDecide(item, 'approve', { mergePr: true });
+    // A pull request that is not ready merges only after the reviewer has
+    // read why it is not.
+    const question = mergeQuestion(live);
+    if (question) confirmAction({ title: 'Merge anyway?', message: question, confirmLabel: 'Merge', onConfirm: merge });
+    else merge();
+  };
   return (
     <Card
       // The item id VERBATIM — it is what a "board:<board>:<item>" ref carries,
@@ -1115,7 +1133,16 @@ function ReviewCard({
         </View>
       ) : null}
 
-      {item.pr?.url ? (
+      {item.pr?.url && prRepo && item.pr.number != null ? (
+        // Live checks, review and merge state, so the decision does not need
+        // a trip to GitHub.
+        <View style={styles.prLive}>
+          <PrStatus repo={prRepo} number={item.pr.number} url={item.pr.url} onPull={setLive} />
+          {!!item.pr.merge_error && (
+            <Text style={[styles.wtStat, { color: colors.danger }]}>{item.pr.merge_error}</Text>
+          )}
+        </View>
+      ) : item.pr?.url ? (
         <Pressable
           style={styles.wtRow}
           accessibilityRole="link"
@@ -1196,7 +1223,7 @@ function ReviewCard({
               accessibilityRole="button"
               accessibilityLabel={hasOpenPr ? 'Approve and merge PR' : 'Approve'}
               accessibilityState={{ disabled: !canApprove }}
-              onPress={() => onDecide(item, 'approve', hasOpenPr ? { mergePr: true } : undefined)}
+              onPress={approve}
             >
               <Text
                 style={
@@ -1418,6 +1445,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.bgElevated,
   },
+  prLive: { gap: space.xs, marginTop: space.sm },
   wtBranch: { color: colors.text, fontFamily: font.mono, fontSize: font.size.sm },
   wtStat: { color: colors.textMuted, fontSize: font.size.sm, marginTop: 2 },
   link: { color: colors.accent, fontSize: font.size.md },

@@ -1,4 +1,5 @@
 import type { PublishStatus } from '../api/publishTypes';
+import type { Pull } from '../api/pullTypes';
 
 const states = new Map<string, PublishStatus>();
 export function mockPublish(id: string): PublishStatus {
@@ -29,4 +30,14 @@ export function mockPublishAction(id: string, action: string, body: unknown): Pu
   }
   states.set(id, s);
   return mockPublish(id);
+}
+
+/** Demo mode: every pull request is ready, with three passed checks. */
+export function mockPull(repo: string, number: number): Pull {
+  const items = ['lint', 'unit tests', 'build'].map((name) => ({ id: '', name, state: 'passed' as const, url: '' }));
+  return {
+    repo, number, title: 'Add a health check endpoint', url: `https://github.com/${repo}/pull/${number}`,
+    state: 'open', draft: false, label: 'ready', label_text: 'Ready', summary: '3 passed', note: '',
+    checks: { total: items.length, items, truncated: false }, stale: false, error: null,
+  };
 }
