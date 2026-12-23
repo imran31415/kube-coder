@@ -2410,7 +2410,7 @@ export async function decideBoardItem(
 
 // Durable Build publishing (#710). Old servers return 404; consumers hide it.
 import type { PublishStatus } from './publishTypes';
-import { mockPublish, mockPublishAction, mockPull } from '../mock/publish';
+import { mockPublish, mockPublishAction, mockPull, mockPullList } from '../mock/publish';
 const publishPath = (id: string) => `/api/claude/tasks/${encodeURIComponent(id)}/publish`;
 export const getBuildPublish = (id: string) => getConfig().mock
   ? Promise.resolve(mockPublish(id))
@@ -2423,10 +2423,14 @@ export const getBuildPublishDiff = (id: string, preparation: string, file: strin
 // A pull request's live checks, review and merge state. `repo` is
 // `owner/name`; `fresh` skips the server's short cache (the Retry button).
 // A workspace older than this answers 404 and the strip shows a plain link.
-import type { Pull } from './pullTypes';
+import type { Pull, PullList, PullScope } from './pullTypes';
 export const getPull = (repo: string, number: number, fresh = false) => getConfig().mock
   ? Promise.resolve(mockPull(repo, number))
   : request<Pull>(`/api/pulls/${repo.split('/').map(encodeURIComponent).join('/')}/${number}`, { query: { fresh: fresh ? 1 : undefined } });
+// The open pull requests of the workspace's repositories, already grouped.
+export const getPulls = (scope: PullScope, fresh = false) => getConfig().mock
+  ? Promise.resolve(mockPullList(scope))
+  : request<PullList>('/api/pulls', { query: { scope, fresh: fresh ? 1 : undefined } });
 
 // Walkie-Talkie voice settings: loopback local Whisper STT + opt-in Realtime Voice (#1066 slice 2).
 import type { LocalSttProbeResult, VoiceSettingsView } from './types';

@@ -44,7 +44,7 @@ const DEMO_BUTTON = 'Try the demo — no account needed';
 // Every drawer destination (src/navGroups.ts), in drawer order. Controller
 // is present because demo mode includes a mock controller connection.
 const SCREENS = [
-  'Overview', 'Feed', 'Board', 'Builds', 'Security', 'Walkie-Talkie', 'Triggers',
+  'Overview', 'Feed', 'Factory', 'Builds', 'Pull requests', 'Security', 'Walkie-Talkie', 'Triggers',
   'Desktop', 'Apps', 'T3 Code', 'Files', 'Metrics',
   'Memory', 'Skills', 'Docs',
   'Controller', 'Settings',
