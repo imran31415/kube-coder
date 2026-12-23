@@ -825,7 +825,7 @@ class TaskRoutes:
         mgr = handlers.server.ClaudeTaskManager
         task, err = mgr.resume_task(self._claude_task_id, prompt=prompt,
                                     actor=self._intervention_actor())
-        if err == 'at_capacity':
+        if err in ('at_capacity', 'spend_cap_exceeded'):
             self.send_json(mgr.rejection_body(task), 429)
             return
         if err:

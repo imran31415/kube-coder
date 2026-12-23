@@ -50,6 +50,10 @@ import runtimes
 import safe_http
 import task_continue
 import task_status
+try:
+    import spend_caps as _spend_caps
+except ImportError:
+    _spend_caps = None
 from devcontainer_manager import DevcontainerManager
 
 try:
@@ -96,11 +100,13 @@ tu = cg = tt = to = cr = devcontainer = worktrees = None
 _MEMORY_AVAILABLE = _HYPERVISOR_AVAILABLE = _TOKEN_USAGE_AVAILABLE = False
 _CONTEXT_GAUGE_AVAILABLE = _TOOL_TRACE_AVAILABLE = False
 _TASK_OUTCOME_AVAILABLE = _DEVCONTAINER_AVAILABLE = False
+_server = None
 
 
 def bind(module):
     """Copy the `_FROM_SERVER` names from server.py's module object."""
     g = globals()
+    g['_server'] = module
     for name in _FROM_SERVER:
         g[name] = getattr(module, name)
 
@@ -1393,13 +1399,35 @@ class ClaudeTaskManager:
         }
 
     @staticmethod
+    def _spend_cap_rejection(decision):
+        return {
+            'status': 'rejected',
+            'task_id': None,
+            'code': 'spend_cap_exceeded',
+            'reason': decision.get('reason', 'hard_cap_exceeded'),
+            'scope': decision.get('scope', 'workspace'),
+            'scope_id': decision.get('scope_id', 'workspace'),
+            'window_days': decision.get('window_days'),
+            'spent_usd': decision.get('spent_usd'),
+            'hard_usd': decision.get('hard_usd'),
+            'soft_usd': decision.get('soft_usd'),
+            'is_estimate': True,
+            'error': decision.get('message') or 'Spend hard cap exceeded',
+        }
+
+    @staticmethod
     def rejection_body(task):
         """The 429 body for a refused create: the error, plus the busy / idle
-        split when the refusal was the task ceiling."""
+        split or spend cap details."""
         body = {'error': task.get('error')}
         if task.get('code') == 'at_capacity':
             body.update({k: task[k] for k in
                          ('code', 'busy', 'idle', 'max_tasks') if k in task})
+        elif task.get('code') == 'spend_cap_exceeded':
+            body.update({k: task[k] for k in
+                         ('code', 'reason', 'scope', 'scope_id', 'window_days',
+                          'spent_usd', 'hard_usd', 'soft_usd', 'is_estimate')
+                         if k in task})
         return body
 
     @staticmethod
@@ -1429,6 +1457,12 @@ class ClaudeTaskManager:
         at_cap, _, _ = ClaudeTaskManager.at_capacity()
         if at_cap:
             return ClaudeTaskManager._capacity_rejection()
+        if _spend_caps is not None and _server is not None:
+            decision = _spend_caps.enforce_for_server(
+                _server, action='create_task',
+                project_id=project_id, workdir=workdir, assistant=assistant)
+            if decision.get('outcome') == 'deny':
+                return ClaudeTaskManager._spend_cap_rejection(decision)
         ClaudeTaskManager.ensure_tasks_dir()
         task_id = f"{int(time.time())}-{secrets.token_hex(4)}"
         session_id = str(uuid.uuid4())
@@ -1903,6 +1937,12 @@ class ClaudeTaskManager:
         at_cap, _, _ = ClaudeTaskManager.at_capacity()
         if at_cap:
             return ClaudeTaskManager._capacity_rejection()
+        if _spend_caps is not None and _server is not None:
+            decision = _spend_caps.enforce_for_server(
+                _server, action='create_task',
+                project_id=project_id, workdir=workdir, assistant=assistant)
+            if decision.get('outcome') == 'deny':
+                return ClaudeTaskManager._spend_cap_rejection(decision)
         ClaudeTaskManager.ensure_tasks_dir()
         task_id = f"{int(time.time())}-{secrets.token_hex(4)}"
         session_id = str(uuid.uuid4())
@@ -2510,6 +2550,13 @@ class ClaudeTaskManager:
             return None, f'{workdir} no longer exists'
         if cls.at_capacity()[0]:
             return cls._capacity_rejection(), 'at_capacity'
+        if _spend_caps is not None and _server is not None:
+            decision = _spend_caps.enforce_for_server(
+                _server, action='resume_task',
+                project_id=meta.get('project_id'), workdir=workdir,
+                assistant=meta.get('assistant'))
+            if decision.get('outcome') == 'deny':
+                return cls._spend_cap_rejection(decision), 'spend_cap_exceeded'
         with cls._resuming_lock:
             if task_id in cls._resuming:
                 return None, 'busy'
@@ -2642,7 +2689,7 @@ class ClaudeTaskManager:
     _continuing_lock = threading.Lock()
 
     #: create_task refusal codes that keep their own user-facing message.
-    _CONTINUE_PASSTHROUGH = frozenset(('at_capacity', 'worktree_cap'))
+    _CONTINUE_PASSTHROUGH = frozenset(('at_capacity', 'worktree_cap', 'spend_cap_exceeded'))
 
     @staticmethod
     def continue_task(task_id, actor='user'):
@@ -3318,7 +3365,7 @@ class ClaudeTaskManager:
     @staticmethod
     def resume_error_text(err, meta=None):
         """A resume_task error code as a sentence for an API caller."""
-        if err == 'at_capacity' and meta:
+        if err in ('at_capacity', 'spend_cap_exceeded') and meta:
             return meta.get('error')
         return {
             'not_parked': 'Task is not parked',

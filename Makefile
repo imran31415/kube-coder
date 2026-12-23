@@ -615,6 +615,7 @@ memory-db-copy: ## Copy the live memory DB to a throwaway path (DEST=<path> opti
 python-tests: ## Run server.py unit + integration tests
 	tmp=$$(mktemp -d) && cd charts/workspace && \
 	  KC_FEED_DIR=$$tmp/feed KC_PUSH_DIR=$$tmp/push \
+	  KC_SPEND_CAPS_DIR=$$tmp/spend-caps \
 	  KC_PROVIDER_KEYS_FILE=$$tmp/provider-keys.json \
 	  KC_TRIGGER_RUNS_DIR=$$tmp/trigger-runs \
 	  KC_PUBLISH_DIR=$$tmp/publish \
@@ -626,6 +627,7 @@ python-tests: ## Run server.py unit + integration tests
 python-coverage: ## Run Python tests with coverage report
 	tmp=$$(mktemp -d) && cd charts/workspace && \
 	  KC_FEED_DIR=$$tmp/feed KC_PUSH_DIR=$$tmp/push \
+	  KC_SPEND_CAPS_DIR=$$tmp/spend-caps \
 	  KC_PROVIDER_KEYS_FILE=$$tmp/provider-keys.json \
 	  KC_TRIGGER_RUNS_DIR=$$tmp/trigger-runs \
 	  KC_PUBLISH_DIR=$$tmp/publish \
