@@ -16,6 +16,24 @@ export type PullLabel =
    *  safe to merge without asking: a check nobody saw may have failed. */
   | 'checks_unknown';
 
+/** The colour each label is shown in, the same wherever it appears. */
+export const LABEL_TONE: Record<
+  PullLabel,
+  'neutral' | 'success' | 'warn' | 'danger' | 'accent'
+> = {
+  ready: 'success',
+  checks_failing: 'danger',
+  conflicts: 'danger',
+  running: 'warn',
+  review_needed: 'warn',
+  blocked: 'warn',
+  merged: 'accent',
+  closed: 'neutral',
+  draft: 'neutral',
+  no_checks: 'neutral',
+  checks_unknown: 'warn',
+};
+
 export type CheckState = 'passed' | 'failed' | 'running' | 'skipped';
 
 export interface PullCheck {
@@ -80,15 +98,51 @@ function pullPath(repo: string, number: number): string {
 export const getPull = (repo: string, number: number, fresh = false) =>
   apiGet<Pull>(pullPath(repo, number), fresh ? { fresh: 1 } : undefined);
 
-const UNREACHABLE: PullError = {
-  code: 'unreachable',
-  message: 'Could not load this pull request.',
-  action: 'retry',
-};
+/** Where KubeCoder opened a pull request, so the page can link back. */
+export type PullOrigin =
+  | { kind: 'build'; repo: string; number: number; task_id: string; title: string }
+  | {
+      kind: 'factory';
+      repo: string;
+      number: number;
+      board_id: string;
+      item_id: string;
+      title: string;
+    };
+
+/** A pull request in the list: counts, but no single checks. */
+export interface ListedPull extends Pull {
+  /** null for a pull request KubeCoder did not open. */
+  origin: PullOrigin | null;
+}
+
+export interface PullGroup {
+  id: 'needs_you' | 'running' | 'ready' | 'draft';
+  title: string;
+  pulls: ListedPull[];
+}
+
+/** `ours`: opened from a Build or the Factory. `all`: every open one. */
+export type PullScope = 'ours' | 'all';
+
+export interface PullList {
+  scope: PullScope;
+  /** In display order; a group with nothing in it is left out. */
+  groups: PullGroup[];
+  total: number;
+  /** Further open pull requests on GitHub that are not listed. */
+  more: number;
+  repos: string[];
+  stale: boolean;
+  error: PullError | null;
+}
+
+export const getPulls = (scope: PullScope, fresh = false) =>
+  apiGet<PullList>('/api/pulls', fresh ? { scope, fresh: 1 } : { scope });
 
 /** The server's `{error, code, action}` body, or a generic retry line when
  *  the request never got that far (offline, workspace restarting). */
-export function pullErrorFrom(e: unknown): PullError {
+export function pullErrorFrom(e: unknown, what = 'this pull request'): PullError {
   const body = e instanceof ApiError ? e.body : null;
   if (body && typeof body === 'object') {
     const b = body as { error?: unknown; code?: unknown; action?: unknown };
@@ -101,7 +155,7 @@ export function pullErrorFrom(e: unknown): PullError {
       };
     }
   }
-  return UNREACHABLE;
+  return { code: 'unreachable', message: `Could not load ${what}.`, action: 'retry' };
 }
 
 /** `url` when it is an absolute http(s) address, else null. A check's link

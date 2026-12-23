@@ -122,6 +122,7 @@ export const ROUTES: RouteDef[] = [
   { path: '/feed', title: 'Feed' },
   { path: '/walkie', title: 'Walkie-Talkie' },
   { path: '/tasks', title: 'Build' },
+  { path: '/pulls', title: 'Pull requests' },
   { path: '/memory', title: 'Memory' },
   { path: '/skills', title: 'Skills' },
   { path: '/apps', title: 'Apps' },
@@ -190,6 +191,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { path: '/board', label: 'Factory' },
       { path: '/feed', label: 'Feed' },
       { path: '/tasks', label: 'Builds' },
+      // Where a Build or a Factory item ends up: its pull request and
+      // whether the checks passed, without a trip to GitHub.
+      { path: '/pulls' },
       // Security scans (#726) answer "what needs me?" about the app the
       // user is building, which is the question this group is for.
       { path: '/security' },

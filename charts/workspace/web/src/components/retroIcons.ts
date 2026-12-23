@@ -152,6 +152,25 @@ export const RETRO_ICON_ROWS: Partial<Record<IconName, readonly string[]>> = {
     '.......kmmk.....',
     '.......kkkk.....',
   ],
+  // Pull requests: a branch, and a second one whose arrow points back into it.
+  pulls: [
+    'kkkkk...........',
+    'kwcck...k.......',
+    'kcbbk..kwkkkkk..',
+    'kcbnk.kwwwwwwk..',
+    'kkkkk..kwkkkwk..',
+    '.kwk....k..kwk..',
+    '.kwk.......kwk..',
+    '.kwk.......kwk..',
+    '.kwk.......kwk..',
+    '.kwk.......kwk..',
+    '.kwk.......kwk..',
+    'kkkkk.....kkkkk.',
+    'kwcck.....kwllk.',
+    'kcbbk.....kleek.',
+    'kcbnk.....kleek.',
+    'kkkkk.....kkkkk.',
+  ],
   // Security: a brass padlock.
   security: [
     '................',

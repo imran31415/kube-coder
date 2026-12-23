@@ -64,13 +64,15 @@
   white-space: nowrap;
 }
 
+/* The error line is also shown on its own by the Pull requests page
+   (`.pulls-route`), above its list. */
 .pr-status .pr-status-note,
-.pr-status .pr-status-error {
+:is(.pr-status, .pulls-route) .pr-status-error {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
-.pr-status .pr-status-error {
+:is(.pr-status, .pulls-route) .pr-status-error {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -78,7 +80,7 @@
 }
 
 /* Reads as a text link whether it is a link or a button. */
-.pr-status .pr-status-action,
+:is(.pr-status, .pulls-route) .pr-status-action,
 .pr-status .pr-status-more {
   min-height: 0;
   padding: 0;
@@ -90,7 +92,7 @@
   text-decoration: none;
   cursor: pointer;
 }
-.pr-status .pr-status-action:hover,
+:is(.pr-status, .pulls-route) .pr-status-action:hover,
 .pr-status .pr-status-more:hover {
   text-decoration: underline;
 }

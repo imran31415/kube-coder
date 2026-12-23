@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
+  LABEL_TONE,
   getPull,
   pullErrorFrom,
   safeHref,
@@ -7,7 +8,6 @@ import {
   type Pull,
   type PullCheck,
   type PullError,
-  type PullLabel,
 } from '../api/pulls';
 import { usePoll } from '../hooks/usePoll';
 import { routeHref } from '../store/router';
@@ -31,22 +31,6 @@ import './PrStatus.css';
 
 const POLL_MS = 15_000;
 
-type Tone = 'neutral' | 'success' | 'warn' | 'danger' | 'accent';
-
-const TONE: Record<PullLabel, Tone> = {
-  ready: 'success',
-  checks_failing: 'danger',
-  conflicts: 'danger',
-  running: 'warn',
-  review_needed: 'warn',
-  blocked: 'warn',
-  merged: 'accent',
-  closed: 'neutral',
-  draft: 'neutral',
-  no_checks: 'neutral',
-  checks_unknown: 'warn',
-};
-
 const MARK: Record<CheckState, string> = {
   passed: '✓',
   failed: '✕',
@@ -54,7 +38,7 @@ const MARK: Record<CheckState, string> = {
   skipped: '○',
 };
 
-const SETTINGS_GITHUB = '/settings/account#github';
+export const SETTINGS_GITHUB = '/settings/account#github';
 
 export interface PrStatusProps {
   /** `owner/name`. */
@@ -64,6 +48,10 @@ export interface PrStatusProps {
   url?: string;
   /** Called with every successful read, for a parent that gates on it. */
   onPull?: (pull: Pull) => void;
+  /** Called when a read fails, so a parent can stop waiting for `onPull`. */
+  onError?: (error: PullError) => void;
+  /** Start with the checks showing, where they are the point of the page. */
+  defaultOpen?: boolean;
 }
 
 /** Keyed on the pull request, so switching to another one starts clean
@@ -72,14 +60,21 @@ export function PrStatus(props: PrStatusProps) {
   return <Strip key={`${props.repo}#${props.number}`} {...props} />;
 }
 
-function Strip({ repo, number, url, onPull }: PrStatusProps) {
+function Strip({
+  repo,
+  number,
+  url,
+  onPull,
+  onError,
+  defaultOpen = false,
+}: PrStatusProps) {
   const [pull, setPull] = useState<Pull | null>(null);
   const [error, setError] = useState<PullError | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [showQuiet, setShowQuiet] = useState(false);
   const alive = useRef(true);
-  const onPullRef = useRef(onPull);
-  onPullRef.current = onPull;
+  const tell = useRef({ onPull, onError });
+  tell.current = { onPull, onError };
 
   useEffect(() => {
     alive.current = true;
@@ -94,13 +89,17 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
       try {
         next = await getPull(repo, number, fresh);
       } catch (e) {
-        if (alive.current) setError(pullErrorFrom(e));
+        if (alive.current) {
+          const failure = pullErrorFrom(e);
+          setError(failure);
+          tell.current.onError?.(failure);
+        }
         throw e; // lets usePoll back off instead of hammering a broken read
       }
       if (!alive.current) return;
       setPull(next);
       setError(null);
-      onPullRef.current?.(next);
+      tell.current.onPull?.(next);
       // An old answer means GitHub is refusing or down: ask less often until
       // it recovers (the server backs off too).
       if (next.stale) throw new Error('pull request read is stale');
@@ -133,7 +132,7 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
           )}
           {link && <OutLink href={link} />}
         </div>
-        {error && <ErrorLine error={error} link={link} onRetry={retry} />}
+        {error && <PullErrorLine error={error} link={link} onRetry={retry} />}
       </div>
     );
   }
@@ -154,7 +153,7 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
           disabled={!items.length}
           onClick={() => setOpen((v) => !v)}
         >
-          <Pill tone={TONE[pull.label]}>{pull.label_text}</Pill>
+          <Pill tone={LABEL_TONE[pull.label]}>{pull.label_text}</Pill>
           <span class="pr-status-number">PR #{pull.number}</span>
           {pull.summary && <span class="pr-status-summary">{pull.summary}</span>}
           {items.length > 0 && (
@@ -170,7 +169,7 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
       )}
 
       {pull.error && (
-        <ErrorLine
+        <PullErrorLine
           error={pull.error}
           link={link}
           onRetry={retry}
@@ -244,7 +243,7 @@ function OutLink({ href }: { href: string }) {
 }
 
 /** One short line and, at most, one thing to press. */
-function ErrorLine({
+export function PullErrorLine({
   error,
   link,
   onRetry,

@@ -27,6 +27,7 @@ import './Shell.css';
 // when a chunk is gone after a redeploy, instead of leaving the route blank
 // (#1141).
 const TasksRoute = lazyRoute(() => import('./tasks/index').then((m) => m.TasksRoute));
+const PullsRoute = lazyRoute(() => import('./pulls/index').then((m) => m.PullsRoute));
 const DesktopRoute = lazyRoute(() => import('./desktop/index').then((m) => m.DesktopRoute));
 const MissionRoute = lazyRoute(() => import('./mission/index').then((m) => m.MissionRoute));
 const CtoRoute = lazyRoute(() => import('./cto/index').then((m) => m.CtoRoute));
@@ -45,6 +46,7 @@ const SecurityRoute = lazyRoute(() => import('./security/index').then((m) => m.S
 
 const ROUTE_COMPONENTS: Record<string, ComponentType> = {
   '/tasks': TasksRoute,
+  '/pulls': PullsRoute,
   '/desktop': DesktopRoute,
   '/mission': MissionRoute,
   '/cto': CtoRoute,

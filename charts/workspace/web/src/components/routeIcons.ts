@@ -8,6 +8,7 @@ import type { IconName } from './Icon';
 export const ROUTE_ICONS: Record<string, IconName> = {
   '/hypervisor': 'hypervisor',
   '/tasks': 'tasks',
+  '/pulls': 'pulls',
   '/desktop': 'desktop',
   '/mission': 'mission',
   '/board': 'board',

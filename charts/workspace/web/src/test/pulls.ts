@@ -1,4 +1,4 @@
-import type { Pull, PullCheck } from '../api/pulls';
+import type { ListedPull, Pull, PullCheck, PullGroup, PullList } from '../api/pulls';
 
 /** A check as the server sends it. */
 export function mkCheck(name: string, state: PullCheck['state'] = 'passed'): PullCheck {
@@ -40,5 +40,38 @@ export function mkPull(over: Partial<Pull> = {}): Pull {
       ...over.checks,
       items,
     },
+  };
+}
+
+/** A pull request as the list sends it: `mkPull` plus where it came from. */
+export function mkListed(over: Partial<ListedPull> = {}): ListedPull {
+  return { ...mkPull(over), origin: over.origin ?? null };
+}
+
+const GROUP_TITLE: Record<PullGroup['id'], string> = {
+  needs_you: 'Needs you',
+  running: 'Running',
+  ready: 'Ready',
+  draft: 'Drafts',
+};
+
+/** The list answer for the given groups, with the totals worked out. */
+export function mkPullList(
+  groups: Partial<Record<PullGroup['id'], ListedPull[]>> = {},
+  over: Partial<PullList> = {},
+): PullList {
+  const built = (Object.keys(GROUP_TITLE) as PullGroup['id'][])
+    .filter((id) => groups[id]?.length)
+    .map((id) => ({ id, title: GROUP_TITLE[id], pulls: groups[id]! }));
+  const pulls = built.flatMap((g) => g.pulls);
+  return {
+    scope: 'ours',
+    groups: built,
+    total: pulls.length,
+    more: 0,
+    repos: [...new Set(pulls.map((p) => p.repo))],
+    stale: false,
+    error: null,
+    ...over,
   };
 }

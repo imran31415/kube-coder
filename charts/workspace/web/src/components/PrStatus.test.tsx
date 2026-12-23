@@ -151,6 +151,13 @@ describe('PrStatus', () => {
     await waitFor(() => expect(onPull).toHaveBeenCalledWith(pull));
   });
 
+  it('tells the parent when a read fails', async () => {
+    vi.mocked(getPull).mockRejectedValue(failure('github_unavailable', 'Could not reach GitHub.', 'retry'));
+    const onError = vi.fn();
+    render(<PrStatus repo="acme/app" number={42} onError={onError} />);
+    await waitFor(() => expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'github_unavailable' })));
+  });
+
   it('refreshes an open pull request and leaves a merged one alone', async () => {
     vi.useFakeTimers();
     vi.mocked(getPull).mockResolvedValue(mkPull());

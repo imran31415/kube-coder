@@ -1,0 +1,180 @@
+/* Pull requests. A plain list: the title, one quiet line under it, and the
+   label on the right. */
+.pulls-route {
+  display: grid;
+  gap: var(--size-4);
+  align-content: start;
+}
+.pulls-route .route-header {
+  margin-bottom: 0;
+}
+
+/* Which pull requests: two choices, one always on. */
+.pulls-scope {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+.pulls-scope-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: color var(--motion-fast), border-color var(--motion-fast),
+    background var(--motion-fast);
+}
+.pulls-scope-btn:hover {
+  color: var(--text);
+  border-color: var(--border-2);
+}
+.pulls-scope-on {
+  color: var(--text);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.pulls-group {
+  display: grid;
+  gap: var(--size-2);
+  min-width: 0;
+}
+.pulls-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-2);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+.pulls-group-count {
+  color: var(--text-subtle);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.pulls-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.pulls-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.pull-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-3);
+  min-height: 44px;
+  padding: var(--size-2) var(--size-3);
+  color: inherit;
+  text-decoration: none;
+}
+.pull-row:hover {
+  background: var(--surface-2);
+}
+/* Retro greys every label but the teal and amber ones, so "Checks failing"
+   and "Ready" would look alike. These two get their colour back. */
+:root[data-skin="retro"] .pull-row .pill-danger { color: var(--danger); border-color: var(--danger); }
+:root[data-skin="retro"] .pull-row .pill-success { color: var(--success); border-color: var(--success); }
+.pull-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.pull-row-text {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.pull-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pull-row-meta {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulls-more {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+.pulls-more:hover {
+  text-decoration: underline;
+}
+.pulls-hint,
+.pulls-origin {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.pulls-origin a {
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+.pulls-origin a:hover {
+  text-decoration: underline;
+}
+
+/* One pull request. */
+.pulls-back {
+  color: inherit;
+  text-decoration: none;
+}
+.pulls-back:hover {
+  text-decoration: underline;
+}
+.pulls-detail-title {
+  margin: var(--size-1) 0 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+/* Holds the title's line while it loads, so the page does not jump. */
+.pulls-title-skel {
+  width: min(360px, 70%);
+  height: 1.1em;
+  margin: var(--size-2) 0;
+  font-size: var(--text-lg);
+}
+
+@media (max-width: 720px) {
+  /* A long title gets two lines on a phone instead of being cut at ten
+     letters beside the label. */
+  .pull-row-title {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  /* The check counts sit at the end of this line; wrap it, do not cut it. */
+  .pull-row-meta {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .pulls-scope-btn,
+  .pulls-more {
+    min-height: 44px;
+  }
+}
