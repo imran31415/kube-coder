@@ -107,10 +107,36 @@
   font-size: var(--text-sm);
 }
 .pr-check {
+  display: grid;
+  gap: var(--size-1);
+  min-width: 0;
+}
+.pr-check-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: var(--size-2);
   min-width: 0;
+}
+/* The part of a failed check's log that says why. Scrolls inside itself, so
+   a long line never widens the panel that hosts the strip. */
+.pr-check-log {
+  display: grid;
+  gap: var(--size-1);
+  min-width: 0;
+}
+.pr-check-log pre {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--size-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre;
 }
 .pr-check-mark {
   flex: none;

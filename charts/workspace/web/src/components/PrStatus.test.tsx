@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { PrStatus } from './PrStatus';
-import { getPull, pullErrorFrom, repoFromPullUrl, safeHref } from '../api/pulls';
+import { getCheckLog, getPull, pullErrorFrom, repoFromPullUrl, safeHref } from '../api/pulls';
 import { ApiError } from '../api/client';
 import { mkCheck, mkPull } from '../test/pulls';
 
 vi.mock('../api/pulls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/pulls')>()),
   getPull: vi.fn(),
+  getCheckLog: vi.fn(),
 }));
 
 const URL_42 = 'https://github.com/acme/app/pull/42';
@@ -22,6 +23,7 @@ function show() {
 
 beforeEach(() => {
   vi.mocked(getPull).mockReset();
+  vi.mocked(getCheckLog).mockReset();
 });
 afterEach(() => {
   cleanup();
@@ -321,5 +323,76 @@ describe('pull request helpers', () => {
     expect(repoFromPullUrl('https://github.com/acme/app/pull/42/files')).toBe('acme/app');
     expect(repoFromPullUrl('https://gitlab.com/acme/app/-/merge_requests/1')).toBe('');
     expect(repoFromPullUrl('')).toBe('');
+  });
+});
+
+describe('PrStatus: why a check failed', () => {
+  async function openChecks() {
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        label: 'checks_failing',
+        label_text: 'Checks failing',
+        checks: {
+          items: [
+            mkCheck('unit-tests', 'failed'),
+            { ...mkCheck('legacy-status', 'failed'), id: '' },
+            mkCheck('lint'),
+          ],
+        } as never,
+      }),
+    );
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Checks failing/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 more' }));
+  }
+
+  it('offers the log only for a failed check that has one', async () => {
+    await openChecks();
+    expect(screen.getByRole('button', { name: 'Show log for unit-tests' })).toBeInTheDocument();
+    // A failed status with no job behind it, and a passed check, have no log.
+    expect(screen.queryByRole('button', { name: /log for legacy-status/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /log for lint/ })).not.toBeInTheDocument();
+    expect(getCheckLog).not.toHaveBeenCalled();
+  });
+
+  it('shows the telling part of the log and the step that failed', async () => {
+    vi.mocked(getCheckLog).mockResolvedValue({
+      step: 'make test',
+      excerpt: 'FAIL: test_login\nAssertionError: 1 != 2',
+    });
+    await openChecks();
+    fireEvent.click(screen.getByRole('button', { name: 'Show log for unit-tests' }));
+
+    const log = await screen.findByLabelText('Log for unit-tests');
+    expect(log).toHaveTextContent('FAIL: test_login');
+    expect(log).toHaveTextContent('AssertionError: 1 != 2');
+    expect(screen.getByText('make test')).toBeInTheDocument();
+    expect(getCheckLog).toHaveBeenCalledWith('acme/app', 42, 'unit-tests', false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide log for unit-tests' }));
+    expect(screen.queryByLabelText('Log for unit-tests')).not.toBeInTheDocument();
+  });
+
+  it('says so in one line when there is no log, with the way to GitHub', async () => {
+    vi.mocked(getCheckLog).mockRejectedValue(failure('log_unavailable', 'No log for this check.', 'open', 404));
+    await openChecks();
+    fireEvent.click(screen.getByRole('button', { name: 'Show log for unit-tests' }));
+    expect(await screen.findByText('No log for this check.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/app/runs/unit-tests',
+    );
+  });
+
+  it('lets a failed read be tried again', async () => {
+    vi.mocked(getCheckLog).mockRejectedValueOnce(new Error('network'));
+    await openChecks();
+    fireEvent.click(screen.getByRole('button', { name: 'Show log for unit-tests' }));
+    expect(await screen.findByText('Could not load this log.')).toBeInTheDocument();
+
+    vi.mocked(getCheckLog).mockResolvedValue({ step: '', excerpt: 'Error: boom' });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByLabelText('Log for unit-tests')).toHaveTextContent('Error: boom');
+    expect(getCheckLog).toHaveBeenLastCalledWith('acme/app', 42, 'unit-tests', true);
   });
 });

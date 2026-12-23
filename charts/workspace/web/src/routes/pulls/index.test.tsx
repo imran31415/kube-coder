@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { PullsRoute } from './index';
-import { getPull, getPulls } from '../../api/pulls';
+import { getPull, getPullConversation, getPullFiles, getPulls } from '../../api/pulls';
 import { ApiError } from '../../api/client';
 import { pullList, pullListError, pullScope } from '../../store/pulls';
 import { currentPath } from '../../store/router';
@@ -11,6 +11,8 @@ vi.mock('../../api/pulls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/pulls')>()),
   getPull: vi.fn(),
   getPulls: vi.fn(),
+  getPullConversation: vi.fn(),
+  getPullFiles: vi.fn(),
 }));
 
 const failing = mkListed({
@@ -35,6 +37,10 @@ function show(path = '/pulls') {
 beforeEach(() => {
   vi.mocked(getPull).mockReset();
   vi.mocked(getPulls).mockReset();
+  vi.mocked(getPullFiles).mockReset();
+  vi.mocked(getPullConversation)
+    .mockReset()
+    .mockResolvedValue({ description: 'What this does.', comments: [], more: 0 });
   pullScope.value = 'ours';
   pullList.value = null;
   pullListError.value = null;
@@ -229,5 +235,113 @@ describe('One pull request', () => {
     show('/pulls/acme/app/not-a-number');
     await waitFor(() => expect(getPulls).toHaveBeenCalled());
     expect(getPull).not.toHaveBeenCalled();
+  });
+});
+
+describe('One pull request: description and changes', () => {
+  function showPull() {
+    vi.mocked(getPull).mockResolvedValue(mkPull());
+    return show('/pulls/acme/app/42');
+  }
+
+  it('opens on the description, with comments and reviews under it', async () => {
+    vi.mocked(getPullConversation).mockResolvedValue({
+      description: 'Fixes the login timeout.',
+      comments: [
+        {
+          author: 'bob',
+          text: 'Please add a test',
+          note: 'Asked for changes',
+          at: '2026-12-02T10:00:00Z',
+          url: 'https://github.com/acme/app/pull/42#pullrequestreview-1',
+        },
+        { author: '', text: '', note: 'Approved', at: '2026-12-04T10:00:00Z', url: '' },
+      ],
+      more: 3,
+    });
+    showPull();
+
+    expect(await screen.findByText('Fixes the login timeout.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Description' })).toHaveAttribute('aria-selected', 'true');
+    const comments = within(screen.getByRole('region', { name: /Comments/ }));
+    expect(comments.getByText('bob')).toBeInTheDocument();
+    expect(comments.getByText('Asked for changes')).toBeInTheDocument();
+    expect(comments.getByText('Please add a test')).toBeInTheDocument();
+    expect(comments.getByText('Someone')).toBeInTheDocument();
+    expect(comments.getByText('3 older ones are on GitHub.')).toBeInTheDocument();
+    expect(getPullConversation).toHaveBeenCalledWith('acme/app', 42, false);
+    // The files are not read until someone asks for them.
+    expect(getPullFiles).not.toHaveBeenCalled();
+  });
+
+  it('says so when there is no description', async () => {
+    vi.mocked(getPullConversation).mockResolvedValue({ description: '', comments: [], more: 0 });
+    showPull();
+    expect(await screen.findByText('No description.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Comments/ })).not.toBeInTheDocument();
+  });
+
+  it('lists the changed files and opens one to show its diff', async () => {
+    vi.mocked(getPullFiles).mockResolvedValue({
+      files: [
+        { path: 'src/login.ts', status: 'modified', additions: 12, deletions: 3, patch: '@@ -1 +1 @@\n-old\n+new', patch_cut: true },
+        { path: 'logo.png', status: 'added', additions: 0, deletions: 0, patch: '', patch_cut: false },
+      ],
+      truncated: false,
+    });
+    showPull();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Changes' }));
+
+    const row = await screen.findByRole('button', { name: /src\/login\.ts/ });
+    expect(row).toHaveTextContent('+12');
+    expect(row).toHaveTextContent('−3');
+    expect(screen.getByRole('button', { name: /logo\.png/ })).toHaveTextContent('New');
+    expect(screen.queryByLabelText('Changes in src/login.ts')).not.toBeInTheDocument();
+
+    fireEvent.click(row);
+    const diff = screen.getByLabelText('Changes in src/login.ts');
+    expect(diff).toHaveTextContent('+new');
+    expect(diff).toHaveTextContent('[Diff truncated]');
+
+    fireEvent.click(screen.getByRole('button', { name: /logo\.png/ }));
+    expect(screen.getByText('No text changes to show for this file.')).toBeInTheDocument();
+    expect(getPullFiles).toHaveBeenCalledWith('acme/app', 42, false);
+  });
+
+  it('says when only the first files are listed', async () => {
+    vi.mocked(getPullFiles).mockResolvedValue({
+      files: [{ path: 'a.ts', status: 'modified', additions: 1, deletions: 1, patch: '', patch_cut: true }],
+      truncated: true,
+    });
+    showPull();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Changes' }));
+    expect(await screen.findByText('Showing the first 1 files. The rest are on GitHub.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /a\.ts/ }));
+    expect(screen.getByText('This diff is too large to show here.')).toBeInTheDocument();
+  });
+
+  it('gives one line and Retry when a tab cannot be loaded', async () => {
+    vi.mocked(getPullFiles).mockRejectedValueOnce(new Error('network'));
+    showPull();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Changes' }));
+    expect(await screen.findByText('Could not load the changed files.')).toBeInTheDocument();
+
+    vi.mocked(getPullFiles).mockResolvedValue({ files: [], truncated: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('No changed files.')).toBeInTheDocument();
+    expect(getPullFiles).toHaveBeenLastCalledWith('acme/app', 42, true);
+  });
+
+  it('keeps an old answer on screen and says it is old', async () => {
+    vi.mocked(getPullConversation).mockResolvedValue({
+      description: 'Fixes the login timeout.',
+      comments: [],
+      more: 0,
+      stale: true,
+      error: { code: 'github_unavailable', message: 'Could not reach GitHub.', action: 'retry' },
+    });
+    showPull();
+    expect(await screen.findByText('Fixes the login timeout.')).toBeInTheDocument();
+    expect(screen.getByText('Not updated. Could not reach GitHub.')).toBeInTheDocument();
   });
 });

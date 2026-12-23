@@ -2,6 +2,9 @@
    label on the right. */
 .pulls-route {
   display: grid;
+  /* One column that may shrink: a wide log or diff scrolls inside its own
+     box instead of pushing the page wider than the screen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--size-4);
   align-content: start;
 }
@@ -159,7 +162,123 @@
   font-size: var(--text-lg);
 }
 
+/* Description and Changes: an underlined pair, quieter than the page's
+   own header. */
+.pulls-tabs {
+  display: flex;
+  gap: var(--size-4);
+  border-bottom: 1px solid var(--border);
+}
+.pulls-tab {
+  min-height: 36px;
+  padding: 0 0 var(--size-2);
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.pulls-tab:hover {
+  color: var(--text);
+}
+.pulls-tab-on {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+  border-bottom-color: var(--accent);
+}
+/* Retro draws every tab as a raised box, so these underline tabs need room
+   at the sides and no gap between them. */
+:root[data-skin="retro"] .pulls-tabs { gap: 0; }
+:root[data-skin="retro"] .pulls-tab { padding: 5px var(--size-3); }
+.pulls-tabpanel {
+  display: grid;
+  gap: var(--size-4);
+  min-width: 0;
+}
+
+/* Text people wrote: keep their line breaks, never widen the page. */
+.pulls-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.pulls-comments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--size-3);
+}
+.pulls-comment {
+  display: grid;
+  gap: var(--size-1);
+  padding: var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.pulls-comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+/* A changed file: the same row as the list, opening to its diff. */
+.pulls-file {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pulls-file-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.pulls-file-counts {
+  display: inline-flex;
+  gap: var(--size-2);
+  flex: none;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.pulls-added {
+  color: var(--success);
+}
+.pulls-removed {
+  color: var(--danger);
+}
+.pulls-diff {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding: var(--size-3);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre;
+}
+.pulls-diff-none {
+  padding: var(--size-2) var(--size-3);
+  border-top: 1px solid var(--border);
+}
+
 @media (max-width: 720px) {
+  .pulls-tab {
+    min-height: 44px;
+  }
   /* A long title gets two lines on a phone instead of being cut at ten
      letters beside the label. */
   .pull-row-title {

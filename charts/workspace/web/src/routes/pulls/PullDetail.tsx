@@ -3,16 +3,26 @@ import type { Pull, PullOrigin } from '../../api/pulls';
 import { AppLink } from '../../components/AppLink';
 import { PrStatus } from '../../components/PrStatus';
 import { listedPull } from '../../store/pulls';
+import { ChangesTab } from './ChangesTab';
+import { DescriptionTab } from './DescriptionTab';
+
+const TABS = [
+  { id: 'description', label: 'Description' },
+  { id: 'changes', label: 'Changes' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
 
 /**
- * One pull request: what it is, its live status with every check, and the
- * way back to the Build or Factory item that opened it.
+ * One pull request: what it is, its live status with every check, what it
+ * says and what it changes, and the way back to the Build or Factory item
+ * that opened it.
  */
 export function PullDetail({ repo, number }: { repo: string; number: number }) {
   // The strip does the reading and the refreshing; this page borrows what it
   // read for the title, so there is one request and one source of truth.
   const [pull, setPull] = useState<Pull | null>(null);
   const [failed, setFailed] = useState(false);
+  const [tab, setTab] = useState<TabId>('description');
   const listed = listedPull(repo, number);
   const title = pull?.title ?? listed?.title;
 
@@ -51,6 +61,35 @@ export function PullDetail({ repo, number }: { repo: string; number: number }) {
         defaultOpen
       />
       {listed?.origin && <OriginLink origin={listed.origin} />}
+
+      <div class="pulls-tabs" role="tablist" aria-label="Pull request">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            id={`pulls-tab-${t.id}`}
+            aria-selected={tab === t.id}
+            aria-controls="pulls-tabpanel"
+            class={`pulls-tab ${tab === t.id ? 'pulls-tab-on' : ''}`}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div
+        class="pulls-tabpanel"
+        id="pulls-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`pulls-tab-${tab}`}
+      >
+        {tab === 'description' ? (
+          <DescriptionTab repo={repo} number={number} />
+        ) : (
+          <ChangesTab repo={repo} number={number} />
+        )}
+      </div>
     </div>
   );
 }

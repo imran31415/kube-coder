@@ -26,6 +26,10 @@ The list refreshes by itself every 30 seconds while the page is open.
 
 Click a row to open it. You see its title, its branches, one label, and every check. Failed checks come first and passed ones are folded behind **Show more**. A check's name opens that check on GitHub. **Open on GitHub** opens the pull request itself.
 
+- **Show log** beside a failed check shows why it failed: the lines where the tests name what went wrong, not the whole log. The same button is on the Build panel and the Factory card.
+- **Description** shows what the pull request says it does, then the comments and reviews.
+- **Changes** lists the changed files. Click a file to see its diff.
+
 A pull request opened from a Build or a Factory item has a link back to it at the bottom.
 
 ## When something is wrong

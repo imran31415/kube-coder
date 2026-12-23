@@ -95,8 +95,72 @@ function pullPath(repo: string, number: number): string {
 }
 
 /** `fresh` skips the server's short cache; the Retry button uses it. */
+const freshly = (fresh: boolean) => (fresh ? { fresh: 1 } : undefined);
+
 export const getPull = (repo: string, number: number, fresh = false) =>
-  apiGet<Pull>(pullPath(repo, number), fresh ? { fresh: 1 } : undefined);
+  apiGet<Pull>(pullPath(repo, number), freshly(fresh));
+
+/** Set by the server when it could not ask GitHub again and sent its last
+ *  good answer instead. */
+interface MaybeStale {
+  stale?: boolean;
+  error?: PullError | null;
+}
+
+/** The part of a failed check's log that says why it failed. */
+export interface CheckLog extends MaybeStale {
+  /** The command of the step that failed; '' when the log does not say. */
+  step: string;
+  excerpt: string;
+}
+
+export interface PullFile {
+  path: string;
+  /** GitHub's word: added, modified, removed, renamed. */
+  status: string;
+  additions: number;
+  deletions: number;
+  /** '' for a binary or very large file. */
+  patch: string;
+  /** True when the diff is longer than what was sent. */
+  patch_cut: boolean;
+}
+
+export interface PullFiles extends MaybeStale {
+  files: PullFile[];
+  /** True when the pull request changes more files than are listed. */
+  truncated: boolean;
+}
+
+export interface PullComment {
+  author: string;
+  text: string;
+  /** A review's verdict in words ("Approved"), or ''. */
+  note: string;
+  /** ISO time. */
+  at: string;
+  url: string;
+}
+
+export interface PullConversation extends MaybeStale {
+  description: string;
+  /** Oldest first. */
+  comments: PullComment[];
+  /** Older ones GitHub has that are not listed. */
+  more: number;
+}
+
+export const getCheckLog = (repo: string, number: number, job: string, fresh = false) =>
+  apiGet<CheckLog>(
+    `${pullPath(repo, number)}/checks/${encodeURIComponent(job)}/log`,
+    freshly(fresh),
+  );
+
+export const getPullFiles = (repo: string, number: number, fresh = false) =>
+  apiGet<PullFiles>(`${pullPath(repo, number)}/files`, freshly(fresh));
+
+export const getPullConversation = (repo: string, number: number, fresh = false) =>
+  apiGet<PullConversation>(`${pullPath(repo, number)}/comments`, freshly(fresh));
 
 /** Where KubeCoder opened a pull request, so the page can link back. */
 export type PullOrigin =

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
   LABEL_TONE,
+  getCheckLog,
   getPull,
   pullErrorFrom,
   safeHref,
@@ -9,6 +10,7 @@ import {
   type PullCheck,
   type PullError,
 } from '../api/pulls';
+import { useLoad } from '../hooks/useLoad';
 import { usePoll } from '../hooks/usePoll';
 import { routeHref } from '../store/router';
 import { Icon } from './Icon';
@@ -180,10 +182,12 @@ function Strip({
       {open && (
         <ul class="pr-status-checks">
           {loud.map((c) => (
-            <CheckRow key={c.name + c.id} check={c} />
+            <CheckRow key={c.name + c.id} check={c} repo={repo} number={number} />
           ))}
           {quietShown &&
-            quiet.map((c) => <CheckRow key={c.name + c.id} check={c} />)}
+            quiet.map((c) => (
+              <CheckRow key={c.name + c.id} check={c} repo={repo} number={number} />
+            ))}
           {!quietShown && quiet.length > 0 && (
             <li>
               <button
@@ -206,26 +210,98 @@ function Strip({
   );
 }
 
-function CheckRow({ check }: { check: PullCheck }) {
+function CheckRow({
+  check,
+  repo,
+  number,
+}: {
+  check: PullCheck;
+  repo: string;
+  number: number;
+}) {
+  const [logOpen, setLogOpen] = useState(false);
+  // Only a failed check that GitHub keeps a log for has a "why".
+  const hasLog = check.state === 'failed' && check.id !== '';
   const href = safeHref(check.url);
   return (
     <li class={`pr-check pr-check-${check.state}`}>
-      <span class="pr-check-mark" role="img" aria-label={check.state}>
-        {MARK[check.state]}
-      </span>
-      {href ? (
-        <a
-          class="pr-check-name"
-          href={href}
-          target="_blank"
-          rel="noreferrer noopener"
-        >
-          {check.name}
-        </a>
-      ) : (
-        <span class="pr-check-name">{check.name}</span>
-      )}
+      <div class="pr-check-line">
+        <span class="pr-check-mark" role="img" aria-label={check.state}>
+          {MARK[check.state]}
+        </span>
+        {href ? (
+          <a
+            class="pr-check-name"
+            href={href}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            {check.name}
+          </a>
+        ) : (
+          <span class="pr-check-name">{check.name}</span>
+        )}
+        {hasLog && (
+          <button
+            type="button"
+            class="pr-status-more"
+            aria-expanded={logOpen}
+            aria-label={`${logOpen ? 'Hide' : 'Show'} log for ${check.name}`}
+            onClick={() => setLogOpen((v) => !v)}
+          >
+            {logOpen ? 'Hide log' : 'Show log'}
+          </button>
+        )}
+      </div>
+      {logOpen && <CheckLogView check={check} repo={repo} number={number} />}
     </li>
+  );
+}
+
+/** Why a check failed: the lines of its log that say so, not the whole log. */
+function CheckLogView({
+  check,
+  repo,
+  number,
+}: {
+  check: PullCheck;
+  repo: string;
+  number: number;
+}) {
+  const { data, error, retry } = useLoad(
+    (fresh) => getCheckLog(repo, number, check.id, fresh),
+    (e) => pullErrorFrom(e, 'this log'),
+  );
+  if (error) {
+    return (
+      <PullErrorLine
+        error={error}
+        link={safeHref(check.url) ?? undefined}
+        onRetry={retry}
+      />
+    );
+  }
+  if (!data) {
+    return (
+      <span
+        class="kc-skel-bar pr-status-skel"
+        role="status"
+        aria-busy="true"
+        aria-label="Loading log"
+      />
+    );
+  }
+  return (
+    <div class="pr-check-log">
+      {data.step && (
+        <p class="pr-status-note">
+          Failed at <code>{data.step}</code>
+        </p>
+      )}
+      <pre tabIndex={0} aria-label={`Log for ${check.name}`}>
+        {data.excerpt}
+      </pre>
+    </div>
   );
 }
 
