@@ -20,18 +20,29 @@ A failure on GitHub's side is never sent as 401: the dashboard reads a 401 as
 trouble is 502, a missing pull request 404, a malformed request 400.
 """
 
+import logging
 import re
 import threading
 
+import approval_auth
 import github_pulls
 import handlers
+import pull_actions
 import pull_detail
 import pull_fix
 import pull_list
 from handlers.routing import RouteTable
+from observability_logging import event
 from publish_git import PublishError
 
-_STATUS = {'not_found': 404, 'invalid': 400, 'log_unavailable': 404, 'log_too_long': 404}
+_STATUS = {'not_found': 404, 'invalid': 400, 'log_unavailable': 404, 'log_too_long': 404,
+           'rerun_unavailable': 409, 'pr_closed': 409, 'stale': 409, 'merge_conflict': 409,
+           'human_required': 403}
+
+#: What a refusal from GitHub means when the request was a write. The read
+#: wording ("did not allow reading this pull request") would be wrong there.
+_WRITE_CODES = {'permission_denied': 'action_denied', 'checks_denied': 'action_denied',
+                'github_validation': 'merge_conflict'}
 
 _READER = None
 _READER_LOCK = threading.Lock()
@@ -154,6 +165,63 @@ class PullRoutes:
             reader().get(repo, number), _origins().get((repo.lower(), number)),
             handlers.server, read_log))
 
+    def _change_pull(self, owner, name, number, act):
+        """Run one write on a pull request, then answer with the pull request
+        as GitHub now has it, so the page shows the result without waiting
+        for its next refresh. `act(github, repo, number)` does the write."""
+        repo, number = f'{owner}/{name}', int(number)
+
+        def run():
+            try:
+                act(handlers.server.build_publisher().github, repo, number)
+            except PublishError as e:
+                code = _WRITE_CODES.get(e.code, e.code)
+                event('workspace', 'pulls.change_failed', logging.WARNING, repo=repo,
+                      number=number, code=code, detail=str(e))
+                raise PublishError(code, str(e)) from e
+            # What was read before the write is no longer true.
+            reader().expire(repo)
+            try:
+                return {'pull': reader().get(repo, number)}
+            except PublishError:
+                # The write went through; only the read after it failed. The
+                # page keeps what it has and refreshes by itself.
+                return {'pull': None}
+
+        self._answer_pull(number, run)
+
+    def handle_pull_rerun(self, owner, name, number):
+        """Run the failed checks again."""
+        self._change_pull(owner, name, number, lambda github, repo, n: pull_actions.rerun_failed(
+            github, reader().get(repo, n, fresh=True)))
+
+    def handle_pull_merge(self, owner, name, number):
+        """Merge. Body: `{head_sha, method}`; `head_sha` is the commit the
+        page was showing, and a pull request that has moved on is refused."""
+        def act(github, repo, n):
+            body = self._merge_request()
+            pull_actions.merge(github, repo, n, body.get('head_sha'),
+                               body.get('method') or 'squash')
+
+        self._change_pull(owner, name, number, act)
+
+    def _merge_request(self):
+        """The merge request's body, once the caller is allowed to merge."""
+        try:
+            body = self.read_json_body()
+        except ValueError as e:         # too large, or not JSON
+            raise PublishError('invalid', 'unreadable merge request', 400) from e
+        # A workspace that asks for a signed-in person before a Factory merge
+        # asks for one here too.
+        if approval_auth.enabled():
+            try:
+                approval_auth.require_human(self)
+            except approval_auth.HandoffError as e:
+                raise PublishError('human_required', str(e), 403) from e
+        if not isinstance(body, dict):
+            raise PublishError('invalid', 'merge request is not an object', 400)
+        return body
+
 
 ROUTES = RouteTable()
 
@@ -168,3 +236,5 @@ ROUTES.add('GET', re.compile(_PULL + r'/checks/(\d{1,20})/log$'), 'handle_pull_c
 ROUTES.add('GET', re.compile(_PULL + '/files$'), 'handle_pull_files', query=True)
 ROUTES.add('GET', re.compile(_PULL + '/comments$'), 'handle_pull_comments', query=True)
 ROUTES.add('GET', re.compile(_PULL + '/fix$'), 'handle_pull_fix', query=True)
+ROUTES.add('POST', re.compile(_PULL + '/rerun$'), 'handle_pull_rerun')
+ROUTES.add('POST', re.compile(_PULL + '/merge$'), 'handle_pull_merge')

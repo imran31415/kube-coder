@@ -45,6 +45,13 @@ USER_ERRORS = {
     'log_unavailable': ('No log for this check.', 'open'),
     'log_too_long': ('This log is too long to show here.', 'open'),
     'invalid': ('That is not a valid pull request.', ''),
+    # Running checks again and merging (`pull_actions`).
+    'action_denied': ('GitHub did not allow that.', 'open'),
+    'rerun_unavailable': ('These checks cannot be run again from here.', 'open'),
+    'pr_closed': ('This pull request is already closed.', ''),
+    'stale': ('It changed since you looked. Check it again.', ''),
+    'merge_conflict': ('GitHub did not merge it.', 'open'),
+    'human_required': ('Sign in to the dashboard to merge.', ''),
 }
 
 LABEL_TEXT = {
@@ -630,6 +637,18 @@ class PullReader:
             # Same for the TTL: it counts from when the answer arrived.
             entry.update(last=copy.deepcopy(value), at=self._clock(), fail=None)
             return value
+
+    def expire(self, repo):
+        """After a write to a pull request of `repo`: the next read of
+        anything in that repository asks GitHub, instead of answering with
+        what was true before the write. A read already running is waited
+        for, so its older answer cannot land after this."""
+        with self._lock:
+            entries = [entry for key, entry in self._entries.items()
+                       if key[0] == repo.lower()]
+        for entry in entries:
+            with entry['lock']:
+                entry['at'] = float('-inf')
 
     def read(self, key, fetch, fresh=False, **where):
         """Any other read of one pull request (`pull_detail`), behind the

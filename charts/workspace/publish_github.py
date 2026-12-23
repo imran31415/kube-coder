@@ -163,7 +163,9 @@ class GitHub:
                                               'User-Agent': 'kube-coder-publishing'})
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)
+                raw = r.read()
+            # Some writes (starting a run again) answer with no body at all.
+            return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 429):
                 raise _refused(e) from e

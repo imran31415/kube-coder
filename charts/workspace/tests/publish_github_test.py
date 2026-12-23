@@ -66,6 +66,15 @@ class GitHubTests(TestCase):
                 self.assertNotIn('secret', str(raised.exception).lower())
 
 
+    def test_a_write_that_answers_with_no_body_is_not_a_failure(self):
+        # Starting a workflow run again answers 201 with nothing in it.
+        for raw, expected in ((b'', {}), (b'  \n', {}), (b'{"ok": true}', {'ok': True})):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value.read.return_value = raw
+            with mock.patch.object(self.github, 'credentials', return_value=('personal', 't')), \
+                 mock.patch('urllib.request.urlopen', return_value=answer):
+                self.assertEqual(self.github.request('repos/a/b/x', {}, method='POST'), expected)
+
 
 class RequestTextTests(TestCase):
     """`request_text` downloads a file the API serves through a redirect, and

@@ -52,10 +52,13 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
     )
     oauth_samples = (('GET', PULL), ('GET', '/api/pulls'), ('GET', PULL + '/checks/99/log'),
                      ('GET', PULL + '/files'), ('GET', PULL + '/comments'),
-                     ('GET', PULL + '/fix'))
+                     ('GET', PULL + '/fix'), ('POST', PULL + '/rerun'),
+                     ('POST', PULL + '/merge'))
     wrong_verb_samples = (('POST', PULL), ('DELETE', PULL), ('POST', '/api/pulls'),
                           ('POST', PULL + '/files'), ('POST', PULL + '/comments'),
-                          ('POST', PULL + '/checks/99/log'), ('POST', PULL + '/fix'))
+                          ('POST', PULL + '/checks/99/log'), ('POST', PULL + '/fix'),
+                          ('GET', PULL + '/rerun'), ('GET', PULL + '/merge'),
+                          ('DELETE', PULL + '/merge'))
     query_handlers = {'handle_pull_get', 'handle_pull_list', 'handle_pull_check_log',
                       'handle_pull_files', 'handle_pull_comments', 'handle_pull_fix'}
 
@@ -308,6 +311,107 @@ class PullFixEndpointTests(EndpointTestCase):
                 mock.patch.object(pulls, '_origins', return_value={}):
             status, body = self.get(PULL + '/fix', headers=SIGNED_IN)
         self.assertEqual((status, json.loads(body)['error']), (502, 'Could not reach GitHub.'))
+
+
+class PullWriteEndpointTests(EndpointTestCase):
+    """Running checks again and merging, over a real server with GitHub
+    faked at the publisher."""
+
+    FRESH = {'number': 42, 'repo': 'octo/widgets', 'state': 'open', 'checks': {'items': [
+        {'id': '1', 'name': 'unit tests', 'state': 'failed',
+         'url': 'https://github.com/octo/widgets/actions/runs/100/job/1'}]}}
+
+    def send(self, tail, body=None, headers=SIGNED_IN, github=None, readonly=False):
+        self.github = github or mock.Mock()
+        self.github.merge_pr.return_value = {'merged': True}
+        self.reader = mock.Mock()
+        self.reader.get.return_value = self.FRESH
+        data = json.dumps(body).encode() if body is not None else b''
+        with mock.patch.object(pulls, 'reader', return_value=self.reader), \
+                mock.patch.object(server, 'build_publisher',
+                                  return_value=mock.Mock(github=self.github)), \
+                mock.patch.object(server, 'READONLY_MODE', readonly):
+            status, answer = self.request(PULL + tail, 'POST', data, dict(
+                headers, **{'Content-Type': 'application/json'}))
+        return status, json.loads(answer)
+
+    def test_signed_out_or_read_only_changes_nothing(self):
+        for kwargs, expected in (({'headers': {}}, 401), ({'readonly': True}, 403)):
+            for tail, body in (('/rerun', None), ('/merge', {'head_sha': 'abc', 'method': 'squash'})):
+                status, _ = self.send(tail, body, **kwargs)
+                self.assertEqual(status, expected, (tail, kwargs))
+                self.github.request.assert_not_called()
+                self.github.merge_pr.assert_not_called()
+
+    def test_rerun_starts_the_failed_run_and_answers_with_the_fresh_pull_request(self):
+        status, body = self.send('/rerun')
+        self.assertEqual((status, body), (200, {'pull': self.FRESH}))
+        self.github.request.assert_called_once_with(
+            'repos/octo/widgets/actions/runs/100/rerun-failed-jobs', {}, method='POST')
+        # Read before (which runs failed), then forget what was cached for
+        # the repository and read what GitHub now says.
+        self.assertEqual(self.reader.mock_calls, [
+            mock.call.get('octo/widgets', 42, fresh=True),
+            mock.call.expire('octo/widgets'),
+            mock.call.get('octo/widgets', 42)])
+
+    def test_merge_passes_the_commit_and_the_method(self):
+        status, body = self.send('/merge', {'head_sha': 'abc123', 'method': 'rebase'})
+        self.assertEqual((status, body), (200, {'pull': self.FRESH}))
+        self.github.merge_pr.assert_called_once_with(
+            'octo/widgets', 42, head_sha='abc123', method='rebase')
+
+    def test_merge_without_a_commit_or_with_a_bad_body_is_refused(self):
+        for body in ({}, {'method': 'squash'}, {'head_sha': 'abc', 'method': 'yolo'}, ['abc']):
+            status, answer = self.send('/merge', body)
+            self.assertEqual((status, answer['code']), (400, 'invalid'), body)
+            self.github.merge_pr.assert_not_called()
+
+    def test_each_refusal_is_one_short_line_about_the_write(self):
+        for code, status, line in (
+                ('permission_denied', 502, 'GitHub did not allow that.'),
+                ('stale', 409, 'It changed since you looked. Check it again.'),
+                ('pr_closed', 409, 'This pull request is already closed.'),
+                ('merge_conflict', 409, 'GitHub did not merge it.'),
+                ('github_validation', 409, 'GitHub did not merge it.'),
+                ('github_unavailable', 502, 'Could not reach GitHub.')):
+            github = mock.Mock()
+            github.merge_pr.side_effect = PublishError(code, 'GitHub wording', 409)
+            # `send` sets a good answer; the failure has to win.
+            with mock.patch.object(github, 'merge_pr',
+                                   side_effect=PublishError(code, 'GitHub wording', 409)):
+                got, answer = self.send('/merge', {'head_sha': 'abc', 'method': 'squash'}, github=github)
+            self.assertEqual((got, answer['error']), (status, line), code)
+            self.assertNotIn('GitHub wording', json.dumps(answer))
+
+    def test_checks_from_an_outside_service_cannot_be_run_again(self):
+        self.FRESH = {**self.FRESH, 'checks': {'items': [
+            {'id': '', 'name': 'ci', 'state': 'failed', 'url': 'https://ci.example.com/1'}]}}
+        status, body = self.send('/rerun')
+        self.assertEqual((status, body['error'], body['action']),
+                         (409, 'These checks cannot be run again from here.', 'open'))
+
+    def test_a_failed_read_after_a_good_write_still_answers_success(self):
+        github = mock.Mock()
+        self.reader = mock.Mock()
+        self.reader.get.side_effect = PublishError('github_unavailable', 'x', 503)
+        with mock.patch.object(pulls, 'reader', return_value=self.reader), \
+                mock.patch.object(server, 'build_publisher', return_value=mock.Mock(github=github)), \
+                mock.patch.object(server, 'READONLY_MODE', False):
+            github.merge_pr.return_value = {'merged': True}
+            status, answer = self.request(
+                PULL + '/merge', 'POST', json.dumps({'head_sha': 'abc', 'method': 'squash'}).encode(),
+                dict(SIGNED_IN, **{'Content-Type': 'application/json'}))
+        self.assertEqual((status, json.loads(answer)), (200, {'pull': None}))
+
+    def test_a_workspace_that_wants_a_person_refuses_a_merge_without_one(self):
+        with mock.patch.object(pulls.approval_auth, 'enabled', return_value=True), \
+                mock.patch.object(pulls.approval_auth, 'require_human',
+                                  side_effect=pulls.approval_auth.HandoffError(
+                                      'human_required', 'internal wording', 403)):
+            status, body = self.send('/merge', {'head_sha': 'abc', 'method': 'squash'})
+        self.assertEqual((status, body['error']), (403, 'Sign in to the dashboard to merge.'))
+        self.github.merge_pr.assert_not_called()
 
 
 class ReaderWiringTests(unittest.TestCase):

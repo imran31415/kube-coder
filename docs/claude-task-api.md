@@ -1504,4 +1504,15 @@ Three reads under `/api/pulls/{owner}/{repo}/{number}`, each one GitHub request,
 
 `target` is `null` when there is nowhere to send it, and `reason` is one short line saying why: no check is failing, the pull request was not opened here, its Factory card is still being worked on or was already decided, or its Build or folder is gone. `message` names the failed checks and quotes the end of the first one's log excerpt; a log that cannot be read leaves the quote out.
 
+### Run checks again and merge
+
+The only two routes under `/api/pulls` that change anything on GitHub. Both are refused on a read-only workspace, and both answer `{"pull": {...}}`: the pull request as GitHub has it after the change (`null` when the change went through and only that read failed).
+
+| Path | Body | Does |
+| --- | --- | --- |
+| `POST .../rerun` | none | Starts the failed jobs again in every GitHub Actions run that has a failed check. `409 rerun_unavailable` when no failed check belongs to GitHub Actions. |
+| `POST .../merge` | `{"head_sha": "...", "method": "squash"}` | Merges with `squash`, `merge` or `rebase`. `head_sha` is the pull request's `head_sha` as last read: if the head has moved the answer is `409 stale` and nothing is merged. |
+
+Failures use the same `{error, code, action}` shape: `409 pr_closed`, `409 merge_conflict` (GitHub refused, for example a required check), `502 action_denied` (the GitHub login may not do it), `403 human_required` (the workspace asks for a signed-in person before a merge, as it does for a Factory merge, and the caller is not one).
+
 A check with no log on GitHub (a job that never started, not a GitHub Actions job, or an expired log) answers with GitHub's own failure notes on the check as `excerpt` and `step` `''`; with no notes either it is `404 log_unavailable`. A log over 8 MiB is `404 log_too_long`: its end, where the failure is, would be the part left out. The log is downloaded from the link GitHub hands out, without the workspace's token.

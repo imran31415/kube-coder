@@ -615,6 +615,19 @@ class ListReaderTests(unittest.TestCase):
         self.reader.open_pulls('o/r')['pulls'].append('junk')
         self.assertEqual(self.reader.open_pulls('o/r')['pulls'], [{'number': 7}])
 
+    def test_a_write_makes_the_next_read_of_that_repository_ask_github(self):
+        pulls = []
+        reader = gp.PullReader(
+            github=object(), clock=lambda: self.now,
+            fetch=lambda g, repo, number: pulls.append(repo) or {'number': number},
+            fetch_list=lambda g, repo: self.calls.append(repo) or {'pulls': [], 'more': 0})
+        for _ in range(2):
+            reader.get('o/r', 7), reader.open_pulls('o/r'), reader.open_pulls('o/other')
+        self.assertEqual((pulls, self.calls), (['o/r'], ['o/r', 'o/other']))
+        reader.expire('O/R')
+        reader.get('o/r', 7), reader.open_pulls('o/r'), reader.open_pulls('o/other')
+        self.assertEqual((pulls, self.calls), (['o/r', 'o/r'], ['o/r', 'o/other', 'o/r']))
+
     def test_named_reads_are_cached_per_set_of_numbers(self):
         calls = []
         reader = gp.PullReader(

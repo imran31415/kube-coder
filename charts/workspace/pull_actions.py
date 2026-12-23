@@ -1,0 +1,62 @@
+"""The two things the Pull requests page changes on GitHub: run the failed
+checks again, and merge.
+
+Both act on what the page last showed. Running again needs the failed checks'
+workflow runs, which their links name. Merging is guarded by the head commit
+the user was looking at, so a pull request that moved in the meantime is
+refused instead of merged unseen.
+"""
+
+import logging
+import re
+
+from observability_logging import event
+from publish_git import PublishError
+
+MERGE_METHODS = ('squash', 'merge', 'rebase')
+
+#: A GitHub Actions check links to `<repository>/actions/runs/<run>/job/<job>`.
+#: Any other check (an outside service) has no run GitHub can start again.
+_RUN = re.compile(r'(\d+)(?:/|$)')
+
+
+def failed_runs(pull):
+    """The workflow runs behind the failed checks, each once, in order.
+
+    A check's link is written by whoever reports the check, so only a link
+    into this pull request's own repository names a run."""
+    prefix = f"https://github.com/{pull['repo']}/actions/runs/".lower()
+    runs = []
+    for check in pull['checks']['items']:
+        url = check['url'] or ''        # None when the link was not a web address
+        if check['state'] != 'failed' or not url.lower().startswith(prefix):
+            continue
+        found = _RUN.match(url, len(prefix))
+        if found and found[1] not in runs:
+            runs.append(found[1])
+    return runs
+
+
+def rerun_failed(github, pull):
+    """Start the failed jobs of every failed run again. Returns how many
+    runs were started."""
+    runs = failed_runs(pull)
+    if not runs:
+        raise PublishError('rerun_unavailable', 'No failed check here can be run again.', 409)
+    for run in runs:
+        github.request(f"repos/{pull['repo']}/actions/runs/{run}/rerun-failed-jobs",
+                       {}, method='POST')
+    event('workspace', 'pulls.rerun', logging.INFO, repo=pull['repo'],
+          number=pull['number'], runs=len(runs))
+    return len(runs)
+
+
+def merge(github, repo, number, head_sha, method):
+    """Merge, only if the head commit is still `head_sha`."""
+    if method not in MERGE_METHODS or not isinstance(head_sha, str) or not head_sha:
+        raise PublishError('invalid', 'A merge needs a method and a head commit.', 400)
+    result = github.merge_pr(repo, number, head_sha=head_sha, method=method)
+    if not result.get('merged'):
+        raise PublishError('merge_conflict', result.get('message') or 'not merged', 409)
+    event('workspace', 'pulls.merged', logging.INFO, repo=repo, number=number,
+          method=method, already=bool(result.get('already_merged')))
