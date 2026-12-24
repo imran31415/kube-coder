@@ -10,8 +10,8 @@
  *
  * Writes `<skin>-<route>-<w>x<h>.png` and `report.json`. The report lists, per
  * shot, any horizontal overflow and — on phones — every visible bottom-nav or
- * topbar control shorter than 44px. The process exits non-zero if either list
- * is non-empty, so it doubles as a layout check.
+ * topbar control shorter than 44px. It exits non-zero on any overflow, or on a
+ * short Retro target, so it doubles as a layout check.
  *
  * Env: SHOT_BASE (default http://127.0.0.1:7070), SKINS=default,retro,
  * ONLY=<route names>, VIEWPORTS=1440x900,768x1024,390x844.
@@ -123,5 +123,8 @@ try {
   await browser.close();
 }
 writeFileSync(`${out}/report.json`, JSON.stringify(report, null, 2));
-const bad = report.filter((x) => x.overflow || x.small.length);
+// Overflow fails in either skin. Small targets fail only in Retro: the
+// default skin's phone topbar (36px icon buttons, 30px search) predates #1119
+// and must stay pixel-identical, so it is reported but not gated here.
+const bad = report.filter((x) => x.overflow || (x.skin === 'retro' && x.small.length));
 process.exit(bad.length ? 1 : 0);
