@@ -65,12 +65,82 @@ responsibility for the corresponding risk:
 |---|---|---|
 | `readOnly` | `false` (writable) | Set with `auth.type=none` only — server.py refuses otherwise. |
 | `ingress.auth.type` | `basic` | `none` exposes the dashboard to the internet (requires `readOnly: true`). |
-| `build.mode` | `kaniko` | `buildkit` adds a privileged DinD sidecar (container-escape surface). |
+| `build.mode` | `kaniko` (chart, `make new-user` scaffold and controller provisioning alike) | `buildkit` adds a privileged DinD sidecar (container-escape surface). Opt in explicitly, per workspace. |
+| `rbac.kanikoBuilds` | `true` | The workspace ServiceAccount may create Jobs, i.e. pods. See *Workspace Jobs and CronJobs*. `false` drops the grant and `docker-build`. |
+| `rbac.scheduledTriggers` | `true` | The workspace ServiceAccount may create CronJobs (and Jobs from them). `false` drops the grant; the dashboard then refuses schedules and page watches. |
 | `networkPolicy.egress.enabled` | `true` (restricted) | `false` lets anything running in the pod reach the cloud metadata endpoint (`169.254.169.254`, which serves node bootstrap credentials) and other tenants' pod IPs. Set the denied ranges to your cluster's pod/service CIDRs rather than disabling. |
 | `ALLOW_INTERNAL_HOOKS` | `false` | Setting `true` lets task completion-hooks POST to RFC1918 / metadata IPs. |
 | `TRUSTED_PROXY` | `true` | Set `false` for any deploy where the ingress doesn't strip client-supplied auth headers. |
 
 See `charts/workspace/values.yaml` for full annotations.
+
+## Workspace Jobs and CronJobs
+
+Each workspace's ServiceAccount (`ws-<user>`) is bound to a Role in its own
+namespace (`charts/workspace/templates/serviceaccount.yaml`). Two of that
+Role's grants exist for features, and each renders only while its feature is
+on (#1115):
+
+| Grant | Needed by | Value |
+|---|---|---|
+| `jobs`: create, get, list, watch, delete | `docker-build`: one Kaniko Job per image build | `rbac.kanikoBuilds` |
+| `cronjobs`: create, get, list, watch, update, patch, delete; `jobs`: create | Scheduled triggers and page watches; a trigger's "Run now" | `rbac.scheduledTriggers` |
+
+**Either grant lets the user create pods.** A Job or CronJob carries a full
+pod template, and the Role doesn't constrain it. Anyone with a shell in the
+workspace can use either grant: the user, an agent, or code a prompt injection
+reached. They can start a pod in the workspace namespace with any image, any
+ServiceAccount in that namespace, and any pod spec the cluster's admission
+control accepts. Without admission control, that includes `privileged: true`,
+`hostPath`, `hostNetwork` and `hostPID`, which means node access. The namespace
+boundary still holds for the Kubernetes API, because the Role is bound in one
+namespace only. It doesn't hold for the node or the network.
+
+To keep one tenant contained on a shared cluster:
+
+- **Turn off grants you don't use.** In `build.mode: buildkit`,
+  `docker build` doesn't need `rbac.kanikoBuilds`. A workspace with no
+  schedules doesn't need `rbac.scheduledTriggers`. With both off, the Role
+  keeps only its Secret and pod-read rules.
+- **Enforce Pod Security Admission on every workspace namespace.** This is
+  the control that decides what those pods may ask for. For `kaniko` mode,
+  enforce `baseline`. It refuses privileged, host-namespace, `hostPath` and
+  added-capability pods. It still admits everything the chart runs, including
+  Kaniko and the ssh-server sidecar, which run as root but ask for nothing
+  `baseline` forbids. `restricted` is too strict for both.
+
+  ```sh
+  kubectl label namespace ws-<user> \
+    pod-security.kubernetes.io/enforce=baseline \
+    pod-security.kubernetes.io/warn=restricted --overwrite
+  ```
+
+  `make deploy` and the controller don't set these labels, so the operator
+  has to. A `buildkit` workspace can't run under `baseline`, because its own
+  pod has the privileged DinD sidecar. Give it `privileged` only together with
+  a sandboxed `runtimeClassName` (Kata, see below), and use `warn`/`audit`
+  labels so you can still see what gets admitted. A policy engine (Kyverno,
+  Gatekeeper, ValidatingAdmissionPolicy) can go further, for example by
+  pinning `image` to the Kaniko digest for Jobs.
+- **Restrict egress for the whole namespace, not just the workspace pod.**
+  The chart's egress policy (`networkPolicy.egress`) selects only the
+  `ws-<user>` pod. Kaniko build pods, scheduled-trigger pods and any other pod
+  started through these grants aren't selected. That means a Dockerfile `RUN`
+  step can reach the cloud metadata endpoint (`169.254.169.254`) and other
+  tenants' pods. Pod labels can't close that gap: a user who can create pods
+  chooses their labels. Use a namespace-wide policy instead, either a
+  NetworkPolicy with an empty `podSelector` in each `ws-*` namespace or a
+  cluster-wide one keyed on the `kube-coder.dev/managed=true` namespace label.
+  It should deny the same ranges as `networkPolicy.egress.deniedCIDRs`. It
+  should still allow DNS, the image registries your builds pull from and push
+  to, and the workspace Service inside the namespace, which scheduled-trigger
+  pods call.
+
+**Not done yet: a separate identity.** Job and CronJob creation could move off
+the workspace ServiceAccount, for example to a build or scheduling broker that
+accepts only fixed Kaniko and trigger templates. That would take pod creation
+away from code in the workspace altogether. Until that exists, the controls
+above are what keep the grants contained.
 
 ## Optional: sandboxed container runtimes (gVisor / Kata)
 

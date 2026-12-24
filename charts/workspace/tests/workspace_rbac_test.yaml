@@ -1,0 +1,162 @@
+suite: workspace Role grants Jobs and CronJobs only for the features that need them (#1115)
+templates:
+  - templates/serviceaccount.yaml
+  - templates/deployment.yaml
+  - templates/claude-configmap.yaml
+  - templates/terminal-entry-configmap.yaml
+  - templates/workspace-entrypoint-configmap.yaml
+  - templates/assistant-secret.yaml
+  - templates/ssh-server-configmap.yaml
+tests:
+  # Defaults: both features on, so the grants match what every workspace had
+  # before #1115.
+  - it: by default grants Jobs for docker-build and CronJobs for scheduled triggers
+    template: templates/serviceaccount.yaml
+    documentIndex: 1
+    set:
+      user.name: alice
+      namespace: ws-alice
+    asserts:
+      - isKind:
+          of: Role
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["jobs"]
+            verbs: ["create", "get", "list", "watch", "delete"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["cronjobs"]
+            verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+
+  - it: with both features off the Role carries no batch rule at all
+    template: templates/serviceaccount.yaml
+    documentIndex: 1
+    set:
+      user.name: alice
+      namespace: ws-alice
+      rbac.kanikoBuilds: false
+      rbac.scheduledTriggers: false
+    asserts:
+      - lengthEqual:
+          path: rules
+          count: 2
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["jobs"]
+          any: true
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["cronjobs"]
+          any: true
+      # The non-batch rules are untouched.
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["secrets"]
+            verbs: ["create", "get", "update", "patch", "delete"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "pods/log"]
+            verbs: ["get", "list", "watch"]
+
+  - it: scheduled triggers alone get CronJobs plus only Job create (for Run now)
+    template: templates/serviceaccount.yaml
+    documentIndex: 1
+    set:
+      user.name: alice
+      namespace: ws-alice
+      rbac.kanikoBuilds: false
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["jobs"]
+            verbs: ["create"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["cronjobs"]
+            verbs: ["create", "get", "list", "watch", "update", "patch", "delete"]
+
+  - it: kaniko builds alone get Jobs and no CronJobs
+    template: templates/serviceaccount.yaml
+    documentIndex: 1
+    set:
+      user.name: alice
+      namespace: ws-alice
+      rbac.scheduledTriggers: false
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["jobs"]
+            verbs: ["create", "get", "list", "watch", "delete"]
+      - notContains:
+          path: rules
+          content:
+            apiGroups: ["batch"]
+            resources: ["cronjobs"]
+          any: true
+
+  # The workspace side of the same switches.
+  - it: mounts docker-build and tells the server schedules are on, by default
+    template: templates/deployment.yaml
+    values:
+      - test-values.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "ide")].volumeMounts
+          content:
+            name: kaniko-wrapper
+            mountPath: /usr/local/bin/docker-build
+            subPath: docker-build
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: kaniko-wrapper
+            configMap:
+              name: kaniko-wrapper
+              defaultMode: 0555
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "ide")].env
+          content:
+            name: KC_SCHEDULED_TRIGGERS
+            value: "1"
+
+  - it: drops docker-build and turns schedules off in the server when both grants are off
+    template: templates/deployment.yaml
+    values:
+      - test-values.yaml
+    set:
+      rbac.kanikoBuilds: false
+      rbac.scheduledTriggers: false
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "ide")].volumeMounts
+          content:
+            name: kaniko-wrapper
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: kaniko-wrapper
+          any: true
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "ide")].env
+          content:
+            name: KC_SCHEDULED_TRIGGERS
+            value: "0"
