@@ -361,9 +361,11 @@ class ProvisionPureLogicTest(unittest.TestCase):
         opts = dict({'login': 'Octo', 'slug': 'octo', 'host': 'octo.dev.scalebase.io', 'imageTag': 'v9.9.9'}, **extra)
         return controller.render_values_yaml(opts, 'Ov23liclientid', 'cookiesecret32xxxxxxxxxxxxxxxxxxx')
 
-    def test_workspaces_outside_the_signup_pipeline_render_as_before(self):
+    def test_workspaces_outside_the_signup_pipeline_get_kaniko_and_no_extras(self):
         text = self.render()
-        for line in ('  pullPolicy: Always\n', '  mode: buildkit\n'):
+        # Kaniko, not buildkit: a fresh workspace gets no privileged DinD
+        # sidecar unless someone opts in (#1115).
+        for line in ('  pullPolicy: Always\n', '  mode: kaniko\n'):
             self.assertIn(line, text)
         self.assertNotIn('runtimeClassName', text)
         self.assertNotIn('keeper:', text)

@@ -96,6 +96,11 @@ spec:
         # — the entrypoint creates the file after first mint.
         - name: BASH_ENV
           value: /home/dev/.profile.d-github-env
+        # Off only when rbac.scheduledTriggers=false withheld the CronJob grant
+        # (#1115): the dashboard then refuses new schedules with that reason
+        # instead of saving ones kubectl is Forbidden to create.
+        - name: KC_SCHEDULED_TRIGGERS
+          value: {{ if .Values.rbac.scheduledTriggers }}"1"{{ else }}"0"{{ end }}
         {{- if eq .Values.build.mode "buildkit" }}
         - name: DOCKER_HOST
           value: "tcp://localhost:2376"
@@ -631,9 +636,11 @@ spec:
           mountPath: /certs/client
           readOnly: true
         {{- end }}
+        {{- if .Values.rbac.kanikoBuilds }}
         - name: kaniko-wrapper
           mountPath: /usr/local/bin/docker-build
           subPath: docker-build
+        {{- end }}
         {{- if eq .Values.build.mode "buildkit" }}
         - name: buildkit-wrapper
           mountPath: /usr/local/bin/docker-buildx
@@ -826,10 +833,12 @@ spec:
           name: github-app-script-{{ .Values.user.name }}
           defaultMode: 0555
       {{- end }}
+      {{- if .Values.rbac.kanikoBuilds }}
       - name: kaniko-wrapper
         configMap:
           name: kaniko-wrapper
           defaultMode: 0555
+      {{- end }}
       {{- if eq .Values.build.mode "buildkit" }}
       - name: buildkit-wrapper
         configMap:
