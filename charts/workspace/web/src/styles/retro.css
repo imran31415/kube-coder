@@ -16,7 +16,9 @@
    paint text straight onto var(--bg) — on the blue desk that text would fail
    contrast. The desk is applied here, to the page and its gutters only. */
 :root[data-skin="retro"] body {
-  background: var(--desk);
+  background-color: var(--desk);
+  background-image: var(--desk-dither);
+  background-size: 4px 4px;
   font-size: var(--text-lg);
   line-height: 1.5;
   font-feature-settings: normal;
@@ -30,9 +32,11 @@
 :root[data-skin="retro"][data-density="compact"] .app-main { font-size: var(--text-lg); }
 
 :root[data-skin="retro"] .app-body {
-  background: var(--desk);
-  padding: 4px;
-  gap: 4px;
+  background-color: var(--desk);
+  background-image: var(--desk-dither);
+  background-size: 4px 4px;
+  padding: 8px;
+  gap: 8px;
 }
 :root[data-skin="retro"] .app-main {
   background: var(--face);
@@ -334,7 +338,7 @@
   margin: 0 -22px 0;
   padding: 4px 10px;
   min-height: 26px;
-  background: var(--titlebar-bg);
+  background: var(--titlebar-grad);
   color: var(--titlebar-ink);
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
@@ -343,7 +347,7 @@
 :root[data-skin="retro"] .drawer-header,
 :root[data-skin="retro"] .sheet-header,
 :root[data-skin="retro"] .sysapps-header {
-  background: var(--titlebar-bg);
+  background: var(--titlebar-grad);
   color: var(--titlebar-ink);
   border-bottom: 1px solid var(--dk);
   min-height: 26px;
@@ -376,7 +380,16 @@
 :root[data-skin="retro"] .sysapps-item-icon { background: var(--face); box-shadow: var(--bevel-out); border: 0; border-radius: 0; color: var(--navy); }
 
 /* Command palette: the input row is a field well under a navy strip. */
-:root[data-skin="retro"] .palette { border-top: 26px solid var(--titlebar-bg); }
+:root[data-skin="retro"] .palette { position: relative; padding-top: 26px; }
+:root[data-skin="retro"] .palette::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 26px;
+  background: var(--titlebar-grad);
+}
 :root[data-skin="retro"] .palette-input-row { background: var(--face); border-bottom: 1px solid var(--lo); }
 :root[data-skin="retro"] .palette-input { background: var(--field); box-shadow: var(--bevel-in); padding-left: 8px; }
 :root[data-skin="retro"] .palette-list { background: var(--field); box-shadow: var(--bevel-in); margin: 4px; }
@@ -394,7 +407,7 @@
   box-shadow: var(--bevel-out);
 }
 :root[data-skin="retro"] .guide-toggle {
-  background: var(--titlebar-bg);
+  background: var(--titlebar-grad);
   color: var(--titlebar-ink);
   border-radius: 0;
   min-height: 26px;
@@ -477,19 +490,19 @@
   margin: 0 calc(-1 * var(--size-5)) var(--size-3);
   padding: 4px 10px;
   min-height: 26px;
-  background: var(--titlebar-bg);
+  background: var(--titlebar-grad);
   color: var(--titlebar-ink);
   font-weight: var(--weight-bold);
 }
 :root[data-skin="retro"] .settings-row { border-top: 1px solid var(--lo); }
 :root[data-skin="retro"] .settings-radio,
 :root[data-skin="retro"] .settings-cat {
-  background: var(--face);
+  background: var(--face-2);
   border: 0;
   border-radius: 0;
   box-shadow: var(--bevel-out);
 }
-:root[data-skin="retro"] .settings-cat:hover { background: var(--face); }
+:root[data-skin="retro"] .settings-cat:hover { background: var(--field-2); }
 :root[data-skin="retro"] .settings-cat:active { box-shadow: var(--bevel-in); }
 :root[data-skin="retro"][data-density="compact"] .settings-row { padding: var(--size-2) 0; }
 :root[data-skin="retro"][data-density="compact"] .route { padding: var(--size-3); }
@@ -509,7 +522,7 @@
 :root[data-skin="retro"] .term-pane-bar,
 :root[data-skin="retro"] .apps-embed-header,
 :root[data-skin="retro"] .hv-embed-head {
-  background: var(--titlebar-bg);
+  background: var(--titlebar-grad);
   color: var(--titlebar-ink);
   border-bottom: 0;
   min-height: 26px;
@@ -580,4 +593,114 @@
   border: 1px solid var(--dk);
   border-radius: 0;
   box-shadow: var(--bevel-out);
+}
+
+/* ── Separation, layers and flair (polish pass) ──────────────────────────
+   Layers read back to front: dithered desk → window face → raised cards
+   (face-2) → white field wells. Grooves (lo over hi) divide sections and flat
+   list rows; cards get full beveled frames with space between them. */
+
+/* Cards and list items: raised panels with a beveled frame. */
+:root[data-skin="retro"] :is(.tl-row, .mem-row, .apps-row, .more-item, .settings-cat, .settings-radio, .scan-start-card) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] :is(.tl-row, .mem-row, .more-item, .settings-cat):active { transform: none; box-shadow: var(--bevel-in); }
+/* Selected: pressed in, teal wash, a teal bar down the left edge. */
+:root[data-skin="retro"] :is(.tl-row-active, .mem-row-active),
+:root[data-skin="retro"] .settings-radio:has(input:checked) {
+  background: var(--teal-tint);
+  box-shadow: inset 4px 0 0 var(--teal), var(--bevel-in);
+}
+:root[data-skin="retro"] .tl-list,
+:root[data-skin="retro"] .mem-list,
+:root[data-skin="retro"] .apps-list { gap: 8px; }
+
+/* Flat list rows: a groove under each, selection as a teal bar. */
+:root[data-skin="retro"] .hv-thread {
+  border: 0;
+  border-radius: 0;
+  margin-bottom: 0;
+  background-image: var(--groove-bottom);
+  background-repeat: no-repeat;
+}
+:root[data-skin="retro"] .hv-thread:hover { background-color: var(--field-2); border-color: transparent; }
+:root[data-skin="retro"] .hv-thread-active,
+:root[data-skin="retro"] .hv-thread-active:hover {
+  background-color: var(--teal-tint);
+  box-shadow: inset 4px 0 0 var(--teal);
+}
+:root[data-skin="retro"] .hv-thread-active::before { display: none; }
+
+/* Section dividers: settings rows and the chat sidebar edge. */
+:root[data-skin="retro"] .settings-row {
+  border-top: 0;
+  background-image: var(--groove-top);
+  background-repeat: no-repeat;
+}
+:root[data-skin="retro"] .settings-row:first-of-type { background-image: none; }
+:root[data-skin="retro"] .hv-sidebar { border-right: 1px solid var(--lo); box-shadow: 1px 0 0 var(--hi); }
+
+/* Section headers: a navy-tinted band with a groove underline. */
+:root[data-skin="retro"] :is(.rail-section-title, .more-section-title, .palette-group, .hv-thread-group-head, .apps-section-title, .settings-subsection-title) {
+  background-color: var(--band);
+  background-image: var(--groove-bottom);
+  background-repeat: no-repeat;
+  background-position: bottom;
+  color: var(--navy);
+  font-weight: var(--weight-bold);
+  border-radius: 0;
+  padding-top: 3px;
+  padding-bottom: 4px;
+}
+:root[data-skin="retro"] :is(.more-section-title, .apps-section-title, .settings-subsection-title) { padding-left: 8px; padding-right: 8px; }
+:root[data-skin="retro"] .hv-thread-group-head :is(.hv-thread-group-name, svg) { color: var(--navy); }
+
+/* Flair: a tiny pixel window glyph on title bars — amber title strip,
+   white body, dk outline. Pure CSS from tokens; no icon assets. */
+:root[data-skin="retro"] :is(
+  .route-settings .settings-section > .settings-section-title:first-child,
+  .drawer-title, .sheet-title, .cd-title,
+  .modal-dialog > :is(h1, h2, h3):first-child
+)::before {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 10px;
+  margin-right: 7px;
+  vertical-align: -1px;
+  border: 1px solid var(--dk);
+  background: linear-gradient(var(--amber) 0 3px, var(--dk) 3px 4px, var(--hi) 4px);
+}
+
+/* Flair: amber marks the active place — rail item, bottom-nav item and the
+   selected tab — and count badges become small amber chips. */
+:root[data-skin="retro"] .rail-item-active::before {
+  display: block;
+  left: 4px;
+  top: 7px;
+  bottom: 7px;
+  width: 4px;
+  background: var(--amber);
+  box-shadow: 0 0 0 1px var(--dk);
+}
+:root[data-skin="retro"] .bn-item-active::before {
+  display: block;
+  top: 5px;
+  width: 24px;
+  height: 3px;
+  border-radius: 0;
+  background: var(--amber);
+  box-shadow: 0 0 0 1px var(--dk);
+}
+:root[data-skin="retro"] :is(.seg-item-active, .settings-nav-tab-active, .board-tab.is-active, [role="tab"][aria-selected="true"]) {
+  box-shadow: inset 0 3px 0 var(--amber), inset 1px 1px 0 var(--hi), inset -1px 0 0 var(--dk), inset 2px 2px 0 var(--hi-2), inset -2px 0 0 var(--lo);
+}
+:root[data-skin="retro"] :is(.hv-tab-count, .tl-seg-count, .board-tab-badge),
+:root[data-skin="retro"] .hv-tab-active .hv-tab-count {
+  background: var(--amber-tint);
+  color: var(--ink);
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px var(--dk);
 }

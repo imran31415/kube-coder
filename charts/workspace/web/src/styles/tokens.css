@@ -300,16 +300,26 @@
   --field:      #ffffff;
   --field-2:    #f3f1ec;
   --desk:       #34446a;
+  /* Polish pass: a second desk tone for the dither, a lighter navy for the
+     title-bar gradient's far end, a navy-tinted band for section headers,
+     and a 1px edge that clears 3:1 on both faces (WCAG 1.4.11 non-text). */
+  --desk-2:     #3d4f7a;
+  --navy-2:     #34509a;
+  --band:       #d3dbee;
+  --edge:       #706d66;
 
   /* The palette mapped onto the existing semantic tokens. */
   /* --bg is the WINDOW face, not the desk: ~40 component rules paint text
      straight onto var(--bg), which would fail contrast on the blue desk.
      retro.css paints var(--desk) behind the windows instead. */
+  /* Layers, back to front: desk → window face (--bg) → raised card
+     (--surface, lighter) → field wells. Cards used to share the window's
+     face, which read as one flat gray sheet. */
   --bg:          var(--face);
-  --surface:     var(--face);
-  --surface-2:   var(--face-2);
-  --surface-3:   var(--field-2);
-  --border:      var(--lo);
+  --surface:     var(--face-2);
+  --surface-2:   var(--field-2);
+  --surface-3:   var(--field);
+  --border:      var(--edge);
   --border-2:    var(--dk);
   --text:        var(--ink);
   --text-muted:  var(--ink-2);
@@ -341,6 +351,14 @@
   --bevel-primary-pressed: inset 1px 1px 0 #001f1d, inset -1px -1px 0 #7ccfc8, inset 2px 2px 0 #00403d, inset -2px -2px 0 #23908a;
   --titlebar-bg:  var(--navy);
   --titlebar-ink: #ffffff;
+  /* Title bars fade navy → lighter navy (white text ≥7.6:1 at both ends). */
+  --titlebar-grad: linear-gradient(90deg, var(--navy), var(--navy-2));
+  /* Sunken groove: a 1px lo line over a 1px hi line, as background images so
+     they never fight a bevel box-shadow or change an element's box. */
+  --groove-top:    linear-gradient(var(--lo) 0 1px, var(--hi) 1px 2px, transparent 2px);
+  --groove-bottom: linear-gradient(to top, var(--hi) 0 1px, var(--lo) 1px 2px, transparent 2px);
+  /* 2×2 checker for the desk — 1.19:1, a texture rather than a pattern. */
+  --desk-dither: conic-gradient(var(--desk-2) 25%, transparent 0 50%, var(--desk-2) 0 75%, transparent 0);
 
   /* Drop shadows become bevels; status glows become flat 1px outlines. */
   --shadow-1:    var(--bevel-out);
