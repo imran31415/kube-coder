@@ -96,10 +96,38 @@ describe('Retro skin contrast (#1119)', () => {
     ['--info', '--surface'],
     ['--ok', '--surface'],
     ['--warn', '--amber-tint'],
+
+    // Polish pass: title-bar gradient end, section bands, selected rows,
+    // amber count chips, and navy accents on the lighter card face.
+    ['#ffffff', '--navy-2'],
+    ['--navy-ink', '--navy-2'],
+    ['--navy', '--band'],
+    ['--ink', '--band'],
+    ['--ink-2', '--band'],
+    ['--ink', '--teal-tint'],
+    ['--ink-2', '--teal-tint'],
+    ['--ink', '--amber-tint'],
+    ['--navy', '--face-2'],
+    ['--teal-text', '--face-2'],
   ];
 
   it.each(PAIRS)('%s on %s is at least 4.5:1', (fg, bg) => {
     const ratio = contrast(fg, bg);
     expect(ratio, `${fg} (${hex(fg)}) on ${bg} (${hex(bg)}) = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('Retro skin non-text contrast (#1119)', () => {
+  // WCAG 1.4.11: borders that delimit a control or card need 3:1 against
+  // what they sit on, or they vanish on the gray face.
+  const EDGES: [string, string][] = [
+    ['--border', '--face'],
+    ['--border', '--face-2'],
+    ['--border', '--field'],
+    ['--border-2', '--face'],
+  ];
+  it.each(EDGES)('%s against %s is at least 3:1', (edge, bg) => {
+    const ratio = contrast(edge, bg);
+    expect(ratio, `${edge} on ${bg} = ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(3);
   });
 });
