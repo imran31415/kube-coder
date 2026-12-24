@@ -545,3 +545,30 @@
 :root[data-skin="retro"] .dt-dock-inner,
 :root[data-skin="retro"] .dt-dock-tip,
 :root[data-skin="retro"] .dt-dock-menu { box-shadow: var(--bevel-out); }
+
+/* ── Route specifics ─────────────────────────────────────────────────── */
+/* System Apps is also a .topbar-link; keep it ink on its face button. */
+:root[data-skin="retro"] .topbar-link.sysapps-trigger,
+:root[data-skin="retro"] .topbar-link.sysapps-trigger:hover,
+:root[data-skin="retro"] .sysapps-trigger.is-open { color: var(--ink); background: var(--face); }
+:root[data-skin="retro"] .sysapps-trigger.is-open { box-shadow: var(--bevel-in); }
+
+/* Chat: title-bar buttons on the app preview, the composer as a window. */
+:root[data-skin="retro"] .hv-embed-btn,
+:root[data-skin="retro"] .hv-embed-live {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .hv-embed-btn:hover { color: var(--ink); }
+:root[data-skin="retro"] .hv-embed-btn:active { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .hv-embed-live * { color: var(--ink); }
+:root[data-skin="retro"] .hv-composer,
+:root[data-skin="retro"] .hv-composer:focus-within {
+  background: var(--face);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}

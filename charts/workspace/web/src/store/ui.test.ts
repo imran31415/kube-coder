@@ -1,7 +1,13 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import {
   theme,
   density,
+  skin,
+  RETRO_THEME_COLOR,
+  WEB_FONT_HREF,
   toasts,
   pushToast,
   dismissToast,
@@ -19,7 +25,9 @@ beforeEach(() => {
   toasts.value = [];
   theme.value = 'system';
   density.value = 'comfortable';
+  skin.value = 'default';
   document.documentElement.removeAttribute('data-theme');
+  document.documentElement.removeAttribute('data-skin');
   document.documentElement.removeAttribute('data-density');
   collapsedRailGroups.value = [];
   autoExpandedGroup.value = null;
@@ -185,5 +193,107 @@ describe('toasts', () => {
     expect(toasts.value).toHaveLength(1);
     await new Promise((r) => setTimeout(r, 60));
     expect(toasts.value).toHaveLength(0);
+  });
+});
+
+describe('skin (#1119)', () => {
+  async function freshUi(stored: unknown) {
+    localStorage.setItem('kube-coder.ui', typeof stored === 'string' ? stored : JSON.stringify(stored));
+    vi.resetModules();
+    return await import('./ui');
+  }
+
+  it('defaults to the default skin', () => {
+    expect(skin.value).toBe('default');
+  });
+
+  it('persists the skin in the kube-coder.ui blob next to theme', () => {
+    skin.value = 'retro';
+    const parsed = JSON.parse(localStorage.getItem('kube-coder.ui')!);
+    expect(parsed.skin).toBe('retro');
+    expect(parsed.theme).toBe('system');
+  });
+
+  it('restores a stored retro skin on load', async () => {
+    const ui = await freshUi({ theme: 'dark', skin: 'retro' });
+    expect(ui.skin.value).toBe('retro');
+    // Theme is its own axis: it survives untouched underneath the skin.
+    expect(ui.theme.value).toBe('dark');
+  });
+
+  it('falls back to the default skin for an unknown or malformed value', async () => {
+    for (const bad of ['neon', 42, null, ['retro'], { name: 'retro' }]) {
+      const ui = await freshUi({ theme: 'light', skin: bad });
+      expect(ui.skin.value, `skin ${JSON.stringify(bad)}`).toBe('default');
+    }
+    expect((await freshUi({ theme: 'light' })).skin.value).toBe('default');
+    expect((await freshUi('{not json')).skin.value).toBe('default');
+  });
+
+  it('applies data-skin="retro" to <html> and removes it again', () => {
+    applyDocumentAttrs('system', 'comfortable', 'retro');
+    expect(document.documentElement.getAttribute('data-skin')).toBe('retro');
+    applyDocumentAttrs('system', 'comfortable', 'default');
+    expect(document.documentElement.hasAttribute('data-skin')).toBe(false);
+  });
+
+  it('keeps theme and density independent of the skin', () => {
+    applyDocumentAttrs('dark', 'compact', 'retro');
+    const html = document.documentElement;
+    expect(html.getAttribute('data-skin')).toBe('retro');
+    expect(html.getAttribute('data-theme')).toBe('dark');
+    expect(html.getAttribute('data-density')).toBe('compact');
+  });
+
+  it('follows the skin signal reactively', () => {
+    skin.value = 'retro';
+    expect(document.documentElement.getAttribute('data-skin')).toBe('retro');
+    skin.value = 'default';
+    expect(document.documentElement.hasAttribute('data-skin')).toBe(false);
+  });
+
+  it('points <meta name="theme-color"> at the retro desk and restores Slate', () => {
+    document.head.innerHTML =
+      '<meta name="theme-color" content="#12171f" media="(prefers-color-scheme: dark)">' +
+      '<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">' +
+      '<link id="kc-web-font">'; // stand-in, see src/test/setup.ts
+    const metas = () => [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map((m) => m.content);
+    applyDocumentAttrs('system', 'comfortable', 'retro');
+    expect(metas()).toEqual([RETRO_THEME_COLOR, RETRO_THEME_COLOR]);
+    applyDocumentAttrs('system', 'comfortable', 'default');
+    expect(metas()).toEqual(['#12171f', '#f6f7f9']);
+  });
+
+  it('never requests the web font while Retro is on, and loads it for the default skin', () => {
+    document.head.innerHTML = '';
+    // Record what ui.ts appends, then defuse rel=stylesheet: happy-dom cannot
+    // load external CSS and would log an error for the real link.
+    const appended: { rel: string; href: string }[] = [];
+    const append = document.head.appendChild.bind(document.head);
+    const spy = vi.spyOn(document.head, 'appendChild').mockImplementation(<T extends Node>(node: T): T => {
+      const link = node as unknown as HTMLLinkElement;
+      appended.push({ rel: link.rel, href: link.getAttribute('href') ?? '' });
+      link.rel = 'x-test';
+      return append(node);
+    });
+    applyDocumentAttrs('system', 'comfortable', 'retro');
+    expect(document.getElementById('kc-web-font')).toBeNull();
+    applyDocumentAttrs('system', 'comfortable', 'default');
+    expect(appended).toEqual([{ rel: 'stylesheet', href: WEB_FONT_HREF }]);
+    const link = document.getElementById('kc-web-font') as HTMLLinkElement | null;
+    expect(link?.getAttribute('href')).toBe(WEB_FONT_HREF);
+    // Switching back to Retro does not add a second copy.
+    applyDocumentAttrs('system', 'comfortable', 'retro');
+    applyDocumentAttrs('system', 'comfortable', 'default');
+    expect(document.querySelectorAll('#kc-web-font')).toHaveLength(1);
+    spy.mockRestore();
+  });
+
+  it('index.html boots the same font URL, and only outside Retro', () => {
+    const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'index.html'), 'utf8');
+    expect(html).toContain(WEB_FONT_HREF);
+    // No static stylesheet <link> to the font: it would load under Retro too.
+    expect(html).not.toMatch(/<link[^>]+fonts\.googleapis\.com/);
+    expect(html).toMatch(/skin === 'retro'/);
   });
 });
