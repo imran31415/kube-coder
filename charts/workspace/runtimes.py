@@ -103,12 +103,13 @@ DSH_MODELS = ('deepseek-v4-flash', 'deepseek-v4-pro')
 DSH_DEFAULT_MODEL = DSH_MODELS[0]
 
 # Codex CLI default model picker lineup (OpenAI GPT-6 family, verified against
-# @openai/codex 0.177.4). `default` stays first as the "let codex pick its
+# @openai/codex 0.179.0). `default` stays first as the "let codex pick its
 # own default" sentinel so existing workspaces keep working on any account tier.
 CODEX_MODELS = (
     'default',
-    'gpt-6.2-sol',
     'gpt-6.3-astra',
+    'gpt-6.2-sol',
+    'gpt-6.2-astra',
     'gpt-6.1-sol',
     'gpt-6.1-terra',
     'gpt-6-luna',
@@ -118,33 +119,53 @@ CODEX_MODELS = (
 # /api/v1/models catalog). Default stays first unless overridden by
 # KC_OPENROUTER_MODEL; operators can fully replace via KC_OPENROUTER_MODELS.
 OPENROUTER_MODELS = (
-    'anthropic/claude-sonnet-5.5',
-    'anthropic/claude-opus-5.5',
-    'deepseek/deepseek-v4.1-flash',
+    'anthropic/claude-sonnet-5.6',
+    'anthropic/claude-opus-5.6',
+    'google/gemini-helium',
+    'google/gemini-4-neon',
+    'openai/gpt-6.3-astra',
     'openai/gpt-6.2-sol',
+    'deepseek/deepseek-v4.1-flash',
+    'deepseek/deepseek-v4-pro',
     'z-ai/glm-5.3:free',
 )
 OPENROUTER_DEFAULT_MODEL = OPENROUTER_MODELS[0]
 
 # Antigravity (#958) model ids, as `agy models` lists them without their
-# effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`; agy 1.5.15 accepts
-# the bare id with a separate `--effort`). Which of these an account may use
+# effort suffix (`gemini-4-neon-medium` → `gemini-4-neon`; agy accepts the
+# bare id with a separate `--effort`). Which of these an account may use
 # depends on its plan, so the pickers follow the account's own listing
 # (agy_model_choices, below); this tuple orders it, Neon first, and is the
 # fallback when agy cannot be asked.
-AGY_MODELS = ('gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon',
-              'gemini-3.8-flash')
+AGY_MODELS = (
+    'gemini-4-neon',
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-4-carbon',
+    'gemini-pro-orchestrator-neon',
+    'gemini-pro-orchestrator',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+    'gemini-3.8-flash',
+)
 AGY_DEFAULT_MODEL = AGY_MODELS[0]
 
-# The highest effort each model accepts. Verified against agy 1.5.15: Neon and
-# Hydrogen take low..xhigh, Carbon and 3.8 Flash low..high, and a level above
-# the model's own ceiling is a hard "invalid model selection" error rather than
-# a silent clamp. A model missing here (an operator's KC_ANTIGRAVITY_MODELS
-# pick) is capped at `high`, the level every adjustable Gemini model offers.
+# The highest effort each model accepts. Verified against agy 1.6.4: Neon,
+# Helium, and Hydrogen take low..xhigh; Carbon, Claude 5.5, and 3.8 Flash take
+# low..high; Orchestrator models are bare (no `--effort`, capped at ''). A
+# level above the model's own ceiling is a hard "invalid model selection" error
+# rather than a silent clamp. A model missing here (an operator's
+# KC_ANTIGRAVITY_MODELS pick) is capped at `high`, the level every adjustable
+# Gemini model offers.
 AGY_MODEL_EFFORT_CAP = {
     'gemini-4-neon': 'xhigh',
+    'gemini-helium': 'xhigh',
     'gemini-4-hydrogen': 'xhigh',
     'gemini-4-carbon': 'high',
+    'gemini-pro-orchestrator-neon': '',
+    'gemini-pro-orchestrator': '',
+    'claude-opus-5-5': 'high',
+    'claude-sonnet-5-5': 'high',
     'gemini-3.8-flash': 'high',
 }
 AGY_FALLBACK_EFFORT_CAP = 'high'
@@ -273,10 +294,10 @@ def antigravity_effort(model, level):
     offered = agy_cached_models() or {}
     if model in offered:
         cap = offered[model]
-        if not cap:
-            return ''
     else:
         cap = AGY_MODEL_EFFORT_CAP.get(model, AGY_FALLBACK_EFFORT_CAP)
+    if not cap:
+        return ''
     if _EFFORT_AXIS.index(level) > _EFFORT_AXIS.index(cap):
         return cap
     return level

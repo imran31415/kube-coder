@@ -1164,7 +1164,7 @@ export async function getHypervisorConfig(): Promise<HypervisorConfig> {
           id: 'claude',
           label: 'Claude Code',
           default: true,
-          models: ['default', 'opus', 'sonnet', 'haiku', 'claude-fable-5'],
+          models: ['default', 'opus', 'sonnet', 'haiku', 'claude-fable-5-2'],
         },
         { id: 'codex', label: 'Codex', models: ['default', 'gpt-5-codex', 'gpt-5-codex-mini'] },
         { id: 'ante', label: 'Ante CLI', model: 'openrouter/auto', models: [] },

@@ -130,10 +130,10 @@ GOLDEN = {
         'orch_headless': "opencode run --auto --model deepseek/deepseek-chat 'hi there'",
     },
     'opencode-openrouter': {
-        'interactive': 'opencode --model openrouter/anthropic/claude-sonnet-5.5',
-        'interactive_auto': 'opencode --model openrouter/anthropic/claude-sonnet-5.5',
-        'orch_interactive': 'opencode --model openrouter/anthropic/claude-sonnet-5.5',
-        'orch_headless': ('opencode run --auto --model openrouter/anthropic/claude-sonnet-5.5 '
+        'interactive': 'opencode --model openrouter/anthropic/claude-sonnet-5.6',
+        'interactive_auto': 'opencode --model openrouter/anthropic/claude-sonnet-5.6',
+        'orch_interactive': 'opencode --model openrouter/anthropic/claude-sonnet-5.6',
+        'orch_headless': ('opencode run --auto --model openrouter/anthropic/claude-sonnet-5.6 '
                           "'hi there'"),
     },
     'opencode-zen': {

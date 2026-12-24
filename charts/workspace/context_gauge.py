@@ -59,6 +59,15 @@ CONTEXT_WINDOWS: Tuple[Tuple[str, int], ...] = (
     ('claude-opus-4', 200_000),
     ('claude-sonnet-4', 200_000),
     ('claude-3', 200_000),
+    # Google Gemini (Antigravity & OpenRouter)
+    ('gemini-helium', 1_048_576),
+    ('gemini-4-', 1_048_576),
+    ('gemini-3', 1_048_576),
+    ('gemini-2.5', 1_048_576),
+    # OpenAI GPT-6 (Codex & OpenRouter)
+    ('gpt-6', 1_050_000),
+    # DeepSeek V4 (DeepSeek Harness & OpenRouter)
+    ('deepseek-v4', 1_048_576),
 )
 
 #: The `[1m]` suffix Claude Code uses to request the 1M-token window.

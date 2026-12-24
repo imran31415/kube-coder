@@ -39,13 +39,32 @@ ENV_MODEL_PRICING_JSON = 'KC_MODEL_PRICING_JSON'
 
 #: Visible freshness date for the built-in default price table. Kept in sync
 #: with `charts/workspace/values.yaml` (verified by unit tests).
-DEFAULT_PRICING_AS_OF = '2026-12-19'
+DEFAULT_PRICING_AS_OF = '2026-12-24'
 
 #: Built-in provider list rates in USD per 1,000,000 tokens, kept in sync with
 #: `charts/workspace/values.yaml`. Keys are matched case-insensitively by exact
 #: name first, then longest boundary-delimited prefix (so dated snapshots like
 #: `claude-sonnet-4-5-20250929` match `claude-sonnet-4-5`, not `claude-sonnet-4`).
 DEFAULT_MODEL_PRICES: Dict[str, Dict[str, str]] = {
+    # Anthropic Claude 5.x
+    'claude-fable-5-2': {
+        'input': '8.00', 'cache_read': '0.80', 'cache_write': '10.00', 'output': '40.00',
+    },
+    'claude-opus-5-6': {
+        'input': '4.00', 'cache_read': '0.40', 'cache_write': '5.00', 'output': '20.00',
+    },
+    'claude-opus-5-5': {
+        'input': '4.00', 'cache_read': '0.40', 'cache_write': '5.00', 'output': '20.00',
+    },
+    'claude-sonnet-5-6': {
+        'input': '2.00', 'cache_read': '0.20', 'cache_write': '2.50', 'output': '10.00',
+    },
+    'claude-sonnet-5-5': {
+        'input': '2.00', 'cache_read': '0.20', 'cache_write': '2.50', 'output': '10.00',
+    },
+    'claude-haiku-5-5': {
+        'input': '0.10', 'cache_read': '0.01', 'cache_write': '0.125', 'output': '0.50',
+    },
     # Anthropic Claude 4.x
     'claude-opus-4-6': {
         'input': '5.00', 'cache_read': '0.50', 'cache_write': '6.25', 'output': '25.00',
@@ -82,11 +101,33 @@ DEFAULT_MODEL_PRICES: Dict[str, Dict[str, str]] = {
         'input': '0.80', 'cache_read': '0.08', 'cache_write': '1.00', 'output': '4.00',
     },
     # Google Gemini (measured on Antigravity chat threads, #958)
+    'gemini-helium': {
+        'input': '1.50', 'cache_read': '0.375', 'cache_write': '0', 'output': '7.50',
+    },
+    'gemini-4-neon': {
+        'input': '3.00', 'cache_read': '0.75', 'cache_write': '0', 'output': '15.00',
+    },
+    'gemini-4-hydrogen': {
+        'input': '1.50', 'cache_read': '0.375', 'cache_write': '0', 'output': '7.50',
+    },
+    'gemini-4-carbon': {
+        'input': '4.00', 'cache_read': '1.00', 'cache_write': '0', 'output': '20.00',
+    },
     'gemini-2.5-pro': {
         'input': '1.25', 'cache_read': '0.3125', 'cache_write': '0', 'output': '10.00',
     },
     'gemini-2.5-flash': {
         'input': '0.30', 'cache_read': '0.075', 'cache_write': '0', 'output': '2.50',
+    },
+    # OpenAI GPT-6 (Codex & OpenRouter)
+    'gpt-6.3-astra': {
+        'input': '8.00', 'cache_read': '2.00', 'cache_write': '0', 'output': '40.00',
+    },
+    'gpt-6.2-astra': {
+        'input': '8.00', 'cache_read': '2.00', 'cache_write': '0', 'output': '40.00',
+    },
+    'gpt-6.2-sol': {
+        'input': '2.00', 'cache_read': '0.50', 'cache_write': '0', 'output': '10.00',
     },
 }
 
