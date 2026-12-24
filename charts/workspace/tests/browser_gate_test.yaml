@@ -18,6 +18,14 @@ tests:
           path: data["start.sh"]
           pattern: "websockify --web=/usr/share/novnc"
 
+  - it: caps the open-files limit for x11vnc (a ~1e9 nofile makes it spin and never accept)
+    set:
+      browser.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["start.sh"]
+          pattern: "\\( ulimit -n 65536; exec x11vnc -display :99"
+
   - it: skips the X/VNC stack when browser.enabled=false
     set:
       browser.enabled: false
