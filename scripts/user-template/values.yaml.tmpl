@@ -70,8 +70,14 @@ resources:
     cpu: "2"
     memory: 4Gi
 
+# kaniko (the default): image builds run as one-shot Jobs via `docker-build`;
+# no privileged container. buildkit is an explicit opt-in: it adds a
+# `privileged: true`, UID 0 DinD sidecar for `docker build` / `docker run`,
+# which on a shared cluster is a container-escape surface (SECURITY.md,
+# "Hardening defaults"). Opt in only on a cluster you trust every tenant of,
+# or with a sandboxed runtimeClassName such as Kata.
 build:
-  mode: buildkit
+  mode: kaniko
   kanikoImage: gcr.io/kaniko-project/executor:latest
   pushSecretName: regcred
   defaultDestinationRepo: registry.digitalocean.com/resourceloop/coder

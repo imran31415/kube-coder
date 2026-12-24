@@ -2125,8 +2125,10 @@ def _signup_workspace_values(workspace):
     policy, the build mode, and the text for the top-level runtime class and
     the keeper (appended at the end of the file, with no `resources` block, so
     _swap_resource_limits keeps editing the workspace's own limits)."""
+    # Kaniko for every new workspace (#1115): buildkit's privileged DinD sidecar
+    # is an explicit opt-in, here as in scripts/user-template/values.yaml.tmpl.
     if not workspace:
-        return 'Always', 'buildkit', '', ''
+        return 'Always', 'kaniko', '', ''
     runtime = workspace.get('runtimeClassName') or ''
     keeper = workspace.get('keeperImage') or ''
     runtime_text = f'\nruntimeClassName: {json.dumps(runtime)}\n' if runtime else ''
