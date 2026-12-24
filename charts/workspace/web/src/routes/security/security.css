@@ -33,6 +33,16 @@
   --sev-low:      #1d4ed8;
 }
 
+/* Retro skin (#1119): the severities are read as TEXT on the gray window
+   face (#cbc8c0), where the light values above drop to ~3:1. These keep the
+   same four hues at ≥4.7:1. After the [data-theme] blocks so it wins. */
+:root[data-skin="retro"] {
+  --sev-critical: #8c1033;
+  --sev-high:     #8a3200;
+  --sev-medium:   #6e4a00;
+  --sev-low:      #1e40af;
+}
+
 .route-security { display: flex; flex-direction: column; gap: var(--size-5); }
 
 .scan-start,

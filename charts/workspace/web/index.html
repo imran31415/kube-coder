@@ -8,10 +8,29 @@
     <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
     <title>kube-coder</title>
     <link rel="icon" type="image/svg+xml" href="/next/favicon.svg" />
-    <!-- Geist + Geist Mono — Vercel's typeface, optimized for reading and code. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
+    <!-- Skin boot (#1119), before first paint. Retro: mark <html data-skin> so
+         the first frame is already Retro, and fetch no web font (it uses system
+         fonts). Default: load Geist + Geist Mono, render-blocking as the static
+         <link> it replaces was. src/store/ui.ts keeps both in sync afterwards
+         (and owns WEB_FONT_HREF, which must match the URL below). -->
+    <script>
+      (function () {
+        var skin = 'default';
+        try {
+          if (JSON.parse(localStorage.getItem('kube-coder.ui') || '{}').skin === 'retro') skin = 'retro';
+        } catch (e) { /* unreadable prefs: default skin */ }
+        if (skin === 'retro') {
+          document.documentElement.setAttribute('data-skin', 'retro');
+          return;
+        }
+        var link = document.createElement('link');
+        link.id = 'kc-web-font';
+        link.rel = 'stylesheet';
+        link.setAttribute('blocking', 'render');
+        link.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap';
+        document.head.appendChild(link);
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

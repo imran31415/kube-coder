@@ -2,10 +2,19 @@ import { signal, effect } from '@preact/signals';
 
 export type Theme = 'system' | 'dark' | 'light';
 export type Density = 'comfortable' | 'compact';
+/**
+ * Visual skin (#1119) — a separate axis from `Theme`. Several call sites treat
+ * theme as a light/dark binary (the topbar toggle, the More sheet and the
+ * command palette flip light ↔ dark), so the 90s Retro look is not a third
+ * theme: it is its own setting, mirrored onto `<html data-skin="retro">`.
+ * Retro has a single palette, so while it is on the light/dark toggles hide.
+ */
+export type Skin = 'default' | 'retro';
 
 interface PersistedPrefs {
   theme: Theme;
   density: Density;
+  skin: Skin;
   railCollapsed: boolean;
   masterCollapsed: boolean;
 }
@@ -16,6 +25,7 @@ function loadPrefs(): PersistedPrefs {
   const fallback: PersistedPrefs = {
     theme: 'system',
     density: 'comfortable',
+    skin: 'default',
     // Default-expanded rail so the dashboard opens with readable text labels
     // (Desktop, Build, Memory, …) next to each icon — new users shouldn't
     // have to hover for tooltips or discover the toggle to learn what the
@@ -33,6 +43,9 @@ function loadPrefs(): PersistedPrefs {
     return {
       theme: parsed.theme === 'dark' || parsed.theme === 'light' ? parsed.theme : 'system',
       density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+      // Anything but a known skin (a typo, a skin from a newer build that was
+      // rolled back) falls back to the default look rather than a blank one.
+      skin: parsed.skin === 'retro' ? 'retro' : 'default',
       railCollapsed: parsed.railCollapsed === true,
       masterCollapsed: parsed.masterCollapsed === true,
     };
@@ -45,6 +58,7 @@ const initial = loadPrefs();
 
 export const theme = signal<Theme>(initial.theme);
 export const density = signal<Density>(initial.density);
+export const skin = signal<Skin>(initial.skin);
 
 /** Collapses the left navigation rail to an icon-only strip on desktop. */
 export const railCollapsed = signal<boolean>(initial.railCollapsed);
@@ -192,6 +206,7 @@ if (typeof localStorage !== 'undefined') {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         theme: theme.value,
         density: density.value,
+        skin: skin.value,
         railCollapsed: railCollapsed.value,
         masterCollapsed: masterCollapsed.value,
       }));
@@ -201,8 +216,41 @@ if (typeof localStorage !== 'undefined') {
   });
 }
 
-// Apply theme + density to <html> so CSS can react via attribute selectors.
-export function applyDocumentAttrs(themeValue: Theme, densityValue: Density) {
+/** Browser-chrome colour while the Retro skin is on: the desk behind the windows. */
+export const RETRO_THEME_COLOR = '#34446a';
+
+/** The Geist stylesheet only the default skin uses (Retro sticks to system fonts). */
+export const WEB_FONT_HREF =
+  'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap';
+
+/**
+ * Point every `<meta name="theme-color">` at the skin's colour. index.html
+ * ships the Slate values (one per colour scheme); Retro overrides both and the
+ * default skin gets the originals back, which are kept in `data-default`.
+ */
+function applyThemeColor(skinValue: Skin) {
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    if (!meta.dataset.default) meta.dataset.default = meta.content;
+    meta.content = skinValue === 'retro' ? RETRO_THEME_COLOR : meta.dataset.default;
+  }
+}
+
+/**
+ * Load the Geist web font for the default skin only. Retro never fetches it:
+ * the stylesheet is added the first time the default skin is shown, so a
+ * browser that boots straight into Retro makes no font request at all.
+ */
+function applyWebFont(skinValue: Skin) {
+  if (skinValue === 'retro' || document.getElementById('kc-web-font')) return;
+  const link = document.createElement('link');
+  link.id = 'kc-web-font';
+  link.rel = 'stylesheet';
+  link.href = WEB_FONT_HREF;
+  document.head.appendChild(link);
+}
+
+// Apply theme + density + skin to <html> so CSS can react via attribute selectors.
+export function applyDocumentAttrs(themeValue: Theme, densityValue: Density, skinValue: Skin = 'default') {
   const html = document.documentElement;
   if (themeValue === 'system') {
     html.removeAttribute('data-theme');
@@ -210,10 +258,17 @@ export function applyDocumentAttrs(themeValue: Theme, densityValue: Density) {
     html.setAttribute('data-theme', themeValue);
   }
   html.setAttribute('data-density', densityValue);
+  if (skinValue === 'retro') {
+    html.setAttribute('data-skin', 'retro');
+  } else {
+    html.removeAttribute('data-skin');
+  }
+  applyThemeColor(skinValue);
+  applyWebFont(skinValue);
 }
 
 if (typeof document !== 'undefined') {
   effect(() => {
-    applyDocumentAttrs(theme.value, density.value);
+    applyDocumentAttrs(theme.value, density.value, skin.value);
   });
 }

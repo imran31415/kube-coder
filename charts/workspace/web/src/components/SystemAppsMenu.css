@@ -124,5 +124,5 @@
 }
 
 .sysapps-dot-down {
-  background: var(--danger, #ef4444);
+  background: var(--danger);
 }

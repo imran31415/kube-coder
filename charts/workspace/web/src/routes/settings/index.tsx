@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { ComponentChildren, ComponentType } from 'preact';
-import { theme, density, type Theme, type Density, pushToast } from '../../store/ui';
+import { theme, density, skin, type Theme, type Density, type Skin, pushToast } from '../../store/ui';
 import { currentPath, pathSuffix, routeHref, navigate } from '../../store/router';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { Button } from '../../components/primitives/Button';
@@ -25,6 +25,11 @@ const THEMES: { id: Theme; label: string }[] = [
   { id: 'system', label: 'System' },
   { id: 'dark', label: 'Dark' },
   { id: 'light', label: 'Light' },
+];
+
+const SKINS: { id: Skin; label: string }[] = [
+  { id: 'default', label: 'Default' },
+  { id: 'retro', label: 'Retro' },
 ];
 
 const DENSITIES: { id: Density; label: string; hint: string }[] = [
@@ -169,19 +174,42 @@ function CategoryList() {
 }
 
 function AppearanceSection() {
+  const retro = skin.value === 'retro';
   return (
     <section class="settings-section">
       <h2 class="settings-section-title">Appearance</h2>
       <p class="settings-row-hint muted">Preferences persist in your browser only.</p>
       <div class="settings-row">
+        <div class="settings-row-label">Skin</div>
+        <div class="settings-row-control settings-row-control-start">
+          <div class="seg" role="group" aria-label="Skin">
+            {SKINS.map((k) => (
+              <button
+                key={k.id}
+                class={`seg-item ${skin.value === k.id ? 'seg-item-active' : ''}`}
+                aria-pressed={skin.value === k.id}
+                onClick={() => (skin.value = k.id)}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+          <p class="settings-row-hint muted">
+            Retro is a 90s desktop look: beveled gray windows, navy title bars and system fonts.
+          </p>
+        </div>
+      </div>
+
+      <div class="settings-row">
         <div class="settings-row-label">Theme</div>
-        <div class="settings-row-control">
+        <div class={`settings-row-control${retro ? ' settings-row-control-start' : ''}`}>
           <div class="seg" role="group" aria-label="Theme">
             {THEMES.map((t) => (
               <button
                 key={t.id}
                 class={`seg-item ${theme.value === t.id ? 'seg-item-active' : ''}`}
                 aria-pressed={theme.value === t.id}
+                disabled={retro}
                 onClick={() => (theme.value = t.id)}
               >
                 {t.id === 'dark' && <Icon name="moon" size={14} />}
@@ -190,6 +218,11 @@ function AppearanceSection() {
               </button>
             ))}
           </div>
+          {retro && (
+            <p class="settings-row-hint muted">
+              The Retro skin has a single palette, so light and dark do not apply while it is on.
+            </p>
+          )}
         </div>
       </div>
 

@@ -17,10 +17,13 @@
 import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromiumPath } from './chromium-path.mjs';
 
+// The mock workspace (`mockAll`) is also imported by shoot-skins.mjs, so the
+// shooting below only runs when this file is the entry point.
+const isMain = import.meta.url === pathToFileURL(process.argv[1] || '').href;
 const out = resolve(process.argv[2] || 'docs/screenshots/readme');
-mkdirSync(out, { recursive: true });
 const BASE = process.env.SHOT_BASE || 'http://127.0.0.1:7070';
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null;
 
@@ -298,7 +301,7 @@ body{margin:0;background:#0d1117;color:#c9d1d9;font:13px/1.55 Menlo,'SF Mono',mo
 <span class="d">  ⏵⏵ auto-accept edits on · 1 sub-agent running</span></body></html>`;
 
 // ── Mocking ────────────────────────────────────────────────────────────────
-async function mockAll(page) {
+export async function mockAll(page) {
   const json = (r, body) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   // Catch-all FIRST: Playwright matches the most recently registered route,
   // so every specific mock below wins over this.
@@ -360,6 +363,8 @@ const SHOTS = [
   { name: 'chat-mobile', path: '/hypervisor/c_ops', theme: 'dark', wait: '.route-hypervisor', viewport: { width: 390, height: 844 } },
 ];
 
+if (isMain) {
+mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ executablePath: chromiumPath(), headless: true });
 try {
   for (const s of SHOTS) {
@@ -377,4 +382,5 @@ try {
   }
 } finally {
   await browser.close();
+}
 }

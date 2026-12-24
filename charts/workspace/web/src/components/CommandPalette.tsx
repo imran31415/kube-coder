@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { paletteOpen, theme, drawerOpen, type DrawerKey } from '../store/ui';
+import { paletteOpen, theme, skin, drawerOpen, type DrawerKey } from '../store/ui';
 import { visibleSystemApps } from '../config/systemApps';
 import { serverMode } from '../store/server-mode';
 import { navigate, ROUTES, navGroupFor, navLabel } from '../store/router';
@@ -85,14 +85,28 @@ function staticActions(): PaletteEntry[] {
         drawerOpen.value = 'trigger-edit' as DrawerKey;
       },
     },
+    // Light/dark means nothing while the Retro skin is on (#1119): it has one
+    // palette, so the theme toggle is withheld until the skin is switched back.
+    ...(skin.value === 'retro'
+      ? []
+      : [{
+          id: 'action:toggle-theme',
+          group: 'Actions',
+          label: 'Toggle theme',
+          icon: (theme.value === 'light' ? 'moon' : 'sun') as IconName,
+          match: 'toggle theme dark light',
+          onSelect: () => {
+            theme.value = theme.value === 'light' ? 'dark' : 'light';
+          },
+        }]),
     {
-      id: 'action:toggle-theme',
+      id: 'action:toggle-skin',
       group: 'Actions',
-      label: 'Toggle theme',
-      icon: theme.value === 'light' ? 'moon' : 'sun',
-      match: 'toggle theme dark light',
+      label: 'Toggle retro skin',
+      icon: 'settings',
+      match: 'toggle retro skin 90s classic look appearance',
       onSelect: () => {
-        theme.value = theme.value === 'light' ? 'dark' : 'light';
+        skin.value = skin.value === 'retro' ? 'default' : 'retro';
       },
     },
   ];
