@@ -398,7 +398,7 @@ class CronManager:
 
     @staticmethod
     def rotate_token(cron_id):
-        """Mint a fresh fire_token and re-apply the companion Secret.
+        """Mint a fresh fire_token and write it to the trigger-token Secret.
 
         The CronJob references the Secret by name, so the next pod that
         spawns reads the new token. In-flight jobs that were already pulled

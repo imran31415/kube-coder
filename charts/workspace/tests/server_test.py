@@ -34,6 +34,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
+import trigger_token_secret  # noqa: E402
 import task_manager  # noqa: E402
 
 sys.path.insert(0, HERE)
@@ -1545,8 +1546,15 @@ class CronManagerTests(unittest.TestCase):
         self.assertIn('fire_token', cfg)
         self.assertGreaterEqual(len(cfg['fire_token']), 16)
 
+    @staticmethod
+    def _token_patches(mock_run):
+        """(argv, parsed patch) for every write to the shared token Secret."""
+        return [(c.args[0], json.loads(c.kwargs.get('input', '')))
+                for c in mock_run.call_args_list
+                if c.args and c.args[0][0:3] == ['kubectl', 'patch', 'secret']]
+
     @mock.patch('server.subprocess.run')
-    def test_create_calls_kubectl_apply_with_secret_and_cronjob(self, mock_run):
+    def test_create_stores_token_then_applies_cronjob(self, mock_run):
         mock_run.side_effect = _fake_kubectl_ok
         cfg, err = server.CronManager.create_or_update({
             'id': 'daily',
@@ -1555,22 +1563,38 @@ class CronManagerTests(unittest.TestCase):
             'timezone': 'America/Los_Angeles',
         })
         self.assertIsNone(err)
-        # Find the kubectl apply call
+        name = server.CronManager.k8s_object_name('daily')
+        shared = trigger_token_secret.secret_name(
+            server.CronManager.detect_user())
+        # The token goes into the shared Secret under the CronJob's name —
+        # base64 only, and on stdin rather than in argv.
+        token_b64 = base64.b64encode(cfg['fire_token'].encode()).decode()
+        patches = self._token_patches(mock_run)
+        self.assertEqual(len(patches), 1)
+        argv, patch = patches[0]
+        self.assertEqual(argv[3], shared)
+        self.assertEqual(patch, {'data': {name: token_b64}})
+        self.assertNotIn(cfg['fire_token'], ' '.join(argv))
+        self.assertNotIn(token_b64, ' '.join(argv))
+        # …before the CronJob that references it is applied.
+        calls = [c.args[0][0:2] for c in mock_run.call_args_list if c.args]
+        self.assertLess(calls.index(['kubectl', 'patch']),
+                        calls.index(['kubectl', 'apply']))
         apply_calls = [c for c in mock_run.call_args_list
                        if c.args and c.args[0][0:2] == ['kubectl', 'apply']]
         self.assertEqual(len(apply_calls), 1)
         manifest = apply_calls[0].kwargs.get('input', '')
-        # Must contain BOTH resources
-        self.assertIn('kind: Secret', manifest)
+        # The manifest is the CronJob alone: no per-trigger Secret, which
+        # the workspace's Role could not read back or delete.
+        self.assertNotIn('kind: Secret', manifest)
         self.assertIn('kind: CronJob', manifest)
+        self.assertIn(f'name: {shared}\n                  key: {name}', manifest)
         # Schedule + timezone applied
         self.assertIn('schedule: "0 9 * * *"', manifest)
         self.assertIn('timeZone: "America/Los_Angeles"', manifest)
-        # The fire_token must NOT appear in plaintext — only base64'd in the Secret.
+        # The fire_token appears in neither form in the CronJob.
         self.assertNotIn(cfg['fire_token'], manifest)
-        # And the base64 must be present
-        token_b64 = base64.b64encode(cfg['fire_token'].encode()).decode()
-        self.assertIn(f'token: {token_b64}', manifest)
+        self.assertNotIn(token_b64, manifest)
 
     @mock.patch('server.subprocess.run', side_effect=_fake_kubectl_ok)
     def test_verify_fire_token_constant_time_compare(self, _run):
@@ -1596,13 +1620,18 @@ class CronManagerTests(unittest.TestCase):
             'schedule': '@daily',
             'prompt_template': 'x',
         })
+        mock_run.reset_mock()
         ok = server.CronManager.delete('daily')
         self.assertTrue(ok)
-        # Verify kubectl delete was called for both cronjob and secret
+        # The CronJob is deleted; its token key is dropped from the shared
+        # Secret, which itself stays (other triggers' tokens live there).
         delete_calls = [c for c in mock_run.call_args_list
                         if c.args and c.args[0][0:2] == ['kubectl', 'delete']]
         kinds = {c.args[0][2] for c in delete_calls}
-        self.assertEqual(kinds, {'cronjob', 'secret'})
+        self.assertEqual(kinds, {'cronjob'})
+        name = server.CronManager.k8s_object_name('daily')
+        self.assertEqual([p for _, p in self._token_patches(mock_run)],
+                         [{'data': {name: None}}])
 
     @mock.patch('server.subprocess.run', side_effect=_fake_kubectl_ok)
     def test_suspend_and_resume_persist(self, _run):
@@ -1633,15 +1662,14 @@ class CronManagerTests(unittest.TestCase):
         self.assertEqual(cfg2['fire_token'], new_token)
         self.assertIn('fire_token_rotated_at', cfg2)
 
-        # Should have called kubectl apply with the new token base64'd
+        # Should have written the new token, base64'd, to the shared Secret
+        name = server.CronManager.k8s_object_name('rot')
+        new_b64 = base64.b64encode(new_token.encode()).decode()
+        self.assertEqual([p for _, p in self._token_patches(mock_run)],
+                         [{'data': {name: new_b64}}])
         apply_calls = [c for c in mock_run.call_args_list
                        if c.args and c.args[0][0:2] == ['kubectl', 'apply']]
         self.assertEqual(len(apply_calls), 1)
-        manifest = apply_calls[0].kwargs.get('input', '')
-        new_b64 = base64.b64encode(new_token.encode()).decode()
-        self.assertIn(f'token: {new_b64}', manifest)
-        old_b64 = base64.b64encode(original.encode()).decode()
-        self.assertNotIn(f'token: {old_b64}', manifest)
 
     @mock.patch('server.subprocess.run', side_effect=_fake_kubectl_ok)
     def test_rotate_token_returns_none_for_unknown_cron(self, _run):

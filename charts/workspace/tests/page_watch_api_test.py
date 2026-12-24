@@ -460,8 +460,23 @@ class SecurityInvariantTests(PageWatchTestBase):
                      if c.args and c.args[0][:2] == ['kubectl', 'apply']]
         self.assertTrue(manifests)
         token_b64 = base64.b64encode(cfg['fire_token'].encode()).decode()
-        self.assertIn(f'token: {token_b64}', manifests[-1])
+        # The CronJob carries neither form; only a reference to the shared
+        # token Secret, keyed by the CronJob's name.
         self.assertNotIn(cfg['fire_token'], manifests[-1])
+        self.assertNotIn(token_b64, manifests[-1])
+        self.assertNotIn('kind: Secret', manifests[-1])
+        self.assertIn('name: ws-octo-trigger-tokens\n                  key: pw-octo-ci',
+                      manifests[-1])
+        # The token itself goes to that Secret, base64'd, on stdin only.
+        patches = [c for c in self.mock_run.call_args_list
+                   if c.args and c.args[0][:3] == ['kubectl', 'patch', 'secret']]
+        self.assertTrue(patches)
+        self.assertEqual(patches[-1].args[0][3], 'ws-octo-trigger-tokens')
+        self.assertEqual(json.loads(patches[-1].kwargs['input']),
+                         {'data': {'pw-octo-ci': token_b64}})
+        for c in patches:
+            self.assertNotIn(cfg['fire_token'], ' '.join(c.args[0]))
+            self.assertNotIn(token_b64, ' '.join(c.args[0]))
 
     def test_public_view_redacts_the_fire_token(self):
         self.make()
@@ -603,7 +618,12 @@ class CreationTests(PageWatchTestBase):
         self.assertFalse(os.path.exists(os.path.join(self.tmpdir, 'ci.json')))
         deletes = [c.args[0] for c in self.mock_run.call_args_list
                    if c.args and c.args[0][:2] == ['kubectl', 'delete']]
-        self.assertEqual({d[2] for d in deletes}, {'cronjob', 'secret'})
+        self.assertEqual({d[2] for d in deletes}, {'cronjob'})
+        # The token key leaves the shared Secret; the Secret itself stays.
+        drops = [json.loads(c.kwargs['input']) for c in self.mock_run.call_args_list
+                 if c.args and c.args[0][:3] == ['kubectl', 'patch', 'secret']
+                 and json.loads(c.kwargs['input']) == {'data': {'pw-octo-ci': None}}]
+        self.assertEqual(len(drops), 1)
 
     def test_cronjob_name_does_not_collide_with_a_cron_of_the_same_id(self):
         self.assertNotEqual(server.PageWatchManager.k8s_object_name('ci'),

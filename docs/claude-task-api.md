@@ -1364,9 +1364,12 @@ pod clock.
 
 ## Crons API
 
-Scheduled triggers backed by a Kubernetes `CronJob` + `Secret` named
-`cron-<user>-<id>`. Each cron has a `fire_token` mounted into the cron-fire
-pod via the Secret; the receiver checks it constant-time.
+Scheduled triggers backed by a Kubernetes `CronJob` named
+`cron-<user>-<id>`. Each cron has a `fire_token`, stored under the key
+`cron-<user>-<id>` in the workspace's one trigger-token Secret
+(`ws-<user>-trigger-tokens`, shared with page watches) and mounted from there
+into the cron-fire pod; the receiver checks it constant-time. That Secret is
+the only one the workspace's ServiceAccount can read (see SECURITY.md).
 
 ### Create
 
@@ -1409,11 +1412,11 @@ A cron-fired task launches the CLI with its skip-permissions flag (see
 |---|---|---|
 | `GET` | `/oauth/api/crons` | List with k8s status (`k8s_suspended`, `k8s_last_schedule_time`, `k8s_active`) |
 | `GET` | `/oauth/api/crons/{id}` | Get one + k8s status |
-| `DELETE` | `/oauth/api/crons/{id}` | Delete config, CronJob, and Secret |
+| `DELETE` | `/oauth/api/crons/{id}` | Delete config and CronJob, and drop its token from the trigger-token Secret |
 | `POST` | `/oauth/api/crons/{id}/suspend` | `spec.suspend: true` on the CronJob |
 | `POST` | `/oauth/api/crons/{id}/resume` | `spec.suspend: false` |
 | `POST` | `/oauth/api/crons/{id}/run` | `kubectl create job --from=cronjob/...` — fires once immediately |
-| `POST` | `/oauth/api/crons/{id}/rotate-token` | Mint new `fire_token`, re-apply Secret; returns it once as `fire_token_once` |
+| `POST` | `/oauth/api/crons/{id}/rotate-token` | Mint new `fire_token`, write it to the trigger-token Secret; returns it once as `fire_token_once` |
 | `POST` | `/api/triggers/cron-fire/{id}` | **Internal receiver** — called by the cron pod's curl. Bearer = `fire_token`. |
 
 
