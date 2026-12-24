@@ -1,6 +1,5 @@
 """CronManager: scheduled trigger manager, moved out of server.py."""
 from observability_logging import legacy_log
-import base64
 import hmac
 import json
 import os
@@ -10,6 +9,7 @@ import subprocess
 import sys
 import time
 
+import trigger_token_secret
 from task_manager import ClaudeTaskManager
 
 
@@ -34,8 +34,10 @@ class CronManager:
     Each cron has TWO pieces of state:
       * Local config JSON at /home/dev/.claude-triggers/crons/<id>.json
         (prompt_template, payload, response_url, fire_token, …)
-      * A Kubernetes CronJob named cron-<user>-<id> + a matching Secret
-        cron-<user>-<id>-token with the bearer the CronJob uses to call back.
+      * A Kubernetes CronJob named cron-<user>-<id>, plus the bearer it uses
+        to call back, stored under the key cron-<user>-<id> in the workspace's
+        one shared token Secret (trigger_token_secret.py explains why it is
+        shared rather than one Secret per trigger).
 
     Why CronJob rather than an in-pod scheduler thread:
       * Native suspend/resume via `spec.suspend`
@@ -103,7 +105,7 @@ class CronManager:
 
     @staticmethod
     def k8s_object_name(cron_id):
-        """Stable name for both the CronJob and its companion Secret.
+        """Stable name for the CronJob, and its key in the token Secret.
         Length-limited because k8s caps object names at 253 but Job names
         get a suffix appended at trigger time (~63 chars practical max)."""
         user = CronManager.detect_user()
@@ -114,6 +116,11 @@ class CronManager:
     # workspace that gains or loses a keeper re-points its existing CronJobs
     # instead of leaving them curling an address that no longer answers.
     INTERNAL_URL_ANNOTATION = 'kube-coder.dev/internal-url'
+    # Which Secret the CronJob reads its token from. A CronJob without it
+    # predates the shared token Secret and still points at its own per-trigger
+    # Secret, which the workspace can no longer read or update; the boot
+    # reconcile moves it over, so the operator can delete the old ones.
+    TOKEN_SECRET_ANNOTATION = 'kube-coder.dev/token-secret'
 
     @staticmethod
     def internal_url():
@@ -153,7 +160,8 @@ class CronManager:
 
     @staticmethod
     def reconcile_internal_url():
-        """Re-apply any CronJob whose receiver URL is out of date (#728 4b).
+        """Re-apply any CronJob whose receiver URL is out of date (#728 4b),
+        or that still reads its token from a per-trigger Secret.
 
         Turning the keeper on changes where a cron fire has to go, and the
         CronJobs already on the cluster have the old address baked into their
@@ -165,13 +173,17 @@ class CronManager:
         Compares the annotation rather than the command line, re-applies only on
         a mismatch, and counts a missing annotation as a mismatch, so CronJobs
         written before this existed self-heal exactly once and then stop costing
-        anything. Needs no new RBAC: the workspace already holds get and patch
-        on cronjobs (serviceaccount.yaml).
+        anything. The token-Secret annotation works the same way, and moves
+        every pre-existing CronJob onto the shared token Secret on the first
+        boot that has it. Needs no new RBAC: the workspace already holds get and
+        patch on cronjobs, and get/patch on the shared Secret
+        (serviceaccount.yaml).
 
         Never raises. A boot step that cannot reach kubectl must not stop the
         server from starting.
         """
         want = CronManager.internal_url()
+        want_secret = trigger_token_secret.secret_name(CronManager.detect_user())
         ns = CronManager.detect_namespace()
         fixed = checked = 0
         for mgr in (CronManager, PageWatchManager):
@@ -188,7 +200,10 @@ class CronManager:
                 name = mgr.k8s_object_name(cid)
                 got = CronManager._cronjob_annotation(
                     name, ns, CronManager.INTERNAL_URL_ANNOTATION)
-                if got is None or got == want:
+                if got is None:
+                    continue
+                if got == want and CronManager._cronjob_annotation(
+                        name, ns, CronManager.TOKEN_SECRET_ANNOTATION) == want_secret:
                     continue
                 cfg = load(cid, include_secrets=True)
                 if cfg is None or not cfg.get('fire_token'):
@@ -199,8 +214,8 @@ class CronManager:
                 except Exception as e:
                     legacy_log('workspace', f'[cron-reconcile] {name}: {e}', file=sys.stderr)
         if fixed:
-            legacy_log('workspace', f'[cron-reconcile] re-pointed {fixed} of {checked} scheduled '
-                  f'trigger(s) at {want}')
+            legacy_log('workspace', f'[cron-reconcile] re-applied {fixed} of {checked} scheduled '
+                  f'trigger(s) against {want} and Secret {want_secret}')
         return fixed
 
     @staticmethod
@@ -344,11 +359,11 @@ class CronManager:
         # Best-effort: tear down k8s objects even if local config is gone
         name = CronManager.k8s_object_name(cron_id)
         ns = CronManager.detect_namespace()
-        for kind in ('cronjob', 'secret'):
-            subprocess.run(
-                ['kubectl', 'delete', kind, name, '-n', ns, '--ignore-not-found'],
-                capture_output=True, text=True, timeout=30,
-            )
+        subprocess.run(
+            ['kubectl', 'delete', 'cronjob', name, '-n', ns, '--ignore-not-found'],
+            capture_output=True, text=True, timeout=30,
+        )
+        trigger_token_secret.drop(CronManager.detect_user(), ns, name)
         TriggerRunsManager.delete('cron', cron_id)   # see WebhookManager.delete
         try:
             os.remove(CronManager._config_path(cron_id))
@@ -493,17 +508,19 @@ class CronManager:
 
     @staticmethod
     def _apply_k8s(cfg):
-        """kubectl apply -f - for the Secret + CronJob. Raises on failure.
-        Re-applies are safe (server-side merge semantics).
+        """Store the token, then kubectl apply -f - the CronJob. Raises on
+        failure. Re-applies are safe (server-side merge semantics).
 
-        The Secret holds the fire_token and is mounted as an env var into the
-        curl pod. We intentionally do NOT pass the token via command-line args
-        (would leak in `ps`) or via the URL (would leak in nginx access logs)."""
+        The fire_token goes into the shared token Secret under this CronJob's
+        name, and is mounted from there as an env var into the curl pod. We
+        intentionally do NOT pass the token via command-line args (would leak
+        in `ps`) or via the URL (would leak in nginx access logs). It is
+        stored first so the CronJob never references a key that is not there."""
         name = CronManager.k8s_object_name(cfg['id'])
         ns = CronManager.detect_namespace()
         user = CronManager.detect_user()
-        # base64 the token for the Secret (kubectl apply requires base64 for `data:`)
-        token_b64 = base64.b64encode(cfg['fire_token'].encode('utf-8')).decode('ascii')
+        token_secret = trigger_token_secret.secret_name(user)
+        trigger_token_secret.put(user, ns, name, cfg['fire_token'])
 
         # The receiver URL: the workspace's own Service, or the keeper when one
         # stands in front of it (#728 step 4b). Recorded as an annotation as
@@ -512,19 +529,6 @@ class CronManager:
         internal_url = CronManager.internal_url()
 
         manifest = f"""
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {name}
-  namespace: {ns}
-  labels:
-    app: kube-coder-cron
-    workspace-user: {user}
-    cron-id: {cfg['id']}
-type: Opaque
-data:
-  token: {token_b64}
----
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -532,6 +536,7 @@ metadata:
   namespace: {ns}
   annotations:
     {CronManager.INTERNAL_URL_ANNOTATION}: {internal_url}
+    {CronManager.TOKEN_SECRET_ANNOTATION}: {token_secret}
   labels:
     app: kube-coder-cron
     workspace-user: {user}
@@ -565,8 +570,8 @@ spec:
             - name: TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {name}
-                  key: token
+                  name: {token_secret}
+                  key: {name}
 """
         r = subprocess.run(
             ['kubectl', 'apply', '-f', '-'],
