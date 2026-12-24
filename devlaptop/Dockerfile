@@ -470,10 +470,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node24/bin/npm \
 # AGY_VERSION, AGY_BUILD (the number after the version in `url`) and both
 # digests together. Not yet wired to Renovate: the path carries a build number
 # the version alone does not give.
-ARG AGY_VERSION=1.5.31
-ARG AGY_BUILD=6688508300099584
-ARG AGY_SHA512_AMD64=b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b
-ARG AGY_SHA512_ARM64=1d9356f01104f43ad851009ad0afd28edf909fe8e3d217469714841a44e38f788617468fa46990b95a53d3e56b7fe3602b76dc8781364215ddd6d498cd1527b9
+ARG AGY_VERSION=1.6.4
+ARG AGY_BUILD=4620199824064512
+ARG AGY_SHA512_AMD64=ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272
+ARG AGY_SHA512_ARM64=4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265
 RUN ARCH=$(dpkg --print-architecture) \
     && case "$ARCH" in \
          amd64) AGY_PLAT=linux-x64/cli_linux_x64; AGY_SHA512="$AGY_SHA512_AMD64" ;; \
