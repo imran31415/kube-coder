@@ -693,9 +693,15 @@ fi
 # reported canvas height. Combined with noVNC's resize=scale (used by
 # the dashboard's Preview pane) this would scale the cache area into
 # the iframe and shrink the visible desktop to a tiny strip at the top.
-x11vnc -display :99 -nopw -listen localhost -xkb -forever -shared -repeat \
-  -cursor -cursorpos -24to32 -nobell -noipv6 \
-  -xrandr resize &
+#
+# `ulimit -n 65536`: some node runtimes hand containers an open-files limit
+# of ~1 billion (seen on DOKS, kubelet 1.34 / containerd 1.7: 1073741816).
+# x11vnc 0.9.16 then spins at ~100% CPU and never accepts a connection, so
+# noVNC sits on "Connecting..." forever. Capping the limit for x11vnc alone
+# fixes it; nothing else in the pod is affected.
+( ulimit -n 65536; exec x11vnc -display :99 -nopw -listen localhost -xkb \
+  -forever -shared -repeat -cursor -cursorpos -24to32 -nobell -noipv6 \
+  -xrandr resize ) &
 sleep 2
 
 log_stage "waiting for VNC port 5900"
