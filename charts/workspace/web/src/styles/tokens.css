@@ -302,7 +302,10 @@
   --desk:       #34446a;
 
   /* The palette mapped onto the existing semantic tokens. */
-  --bg:          var(--desk);
+  /* --bg is the WINDOW face, not the desk: ~40 component rules paint text
+     straight onto var(--bg), which would fail contrast on the blue desk.
+     retro.css paints var(--desk) behind the windows instead. */
+  --bg:          var(--face);
   --surface:     var(--face);
   --surface-2:   var(--face-2);
   --surface-3:   var(--field-2);

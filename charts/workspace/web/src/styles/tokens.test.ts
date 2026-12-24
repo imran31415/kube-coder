@@ -161,3 +161,160 @@ describe('CSS custom-property references', () => {
     expect(raw, `hardcoded type values:\n  ${raw.join('\n  ')}`).toEqual([]);
   });
 });
+
+/* ── Retro skin (#1119) ─────────────────────────────────────────────────── */
+
+/** Strip comments, keeping offsets meaningful enough for ordering checks. */
+const stripComments = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, (m) => ' '.repeat(m.length));
+
+/** Body of the first top-level block whose selector is exactly `selector`. */
+function blockBody(src: string, selector: string): { body: string; index: number } {
+  const clean = stripComments(src);
+  const index = clean.indexOf(`${selector} {`);
+  if (index < 0) return { body: '', index: -1 };
+  const open = clean.indexOf('{', index);
+  let depth = 1;
+  let i = open + 1;
+  while (depth > 0 && i < clean.length) {
+    if (clean[i] === '{') depth++;
+    else if (clean[i] === '}') depth--;
+    i++;
+  }
+  return { body: clean.slice(open + 1, i - 1), index };
+}
+
+/** `--name` → raw value, for the declarations directly inside a block body. */
+function declarations(body: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) out.set(m[1], m[2].trim());
+  return out;
+}
+
+const RETRO = ':root[data-skin="retro"]';
+
+/** Split a selector list on its top-level commas (not those inside :is()). */
+function selectorList(sel: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of sel) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/**
+ * Every selector in a sheet with its enclosing at-rule, from a small
+ * brace-matching walk (enough for this codebase's flat CSS + @media).
+ */
+function selectors(src: string): string[] {
+  const clean = stripComments(src);
+  const out: string[] = [];
+  let buf = '';
+  const stack: boolean[] = []; // true = this brace opened an at-rule group
+  for (const ch of clean) {
+    if (ch === '{') {
+      const head = buf.trim();
+      const isAt = head.startsWith('@');
+      // @keyframes bodies hold `from`/`50%` steps, not selectors.
+      const inKeyframes = stack.includes(true) && /@keyframes/.test(head);
+      if (!isAt && !inKeyframes) out.push(head);
+      stack.push(isAt && !/@keyframes/.test(head) ? true : false);
+      buf = '';
+    } else if (ch === '}') {
+      stack.pop();
+      buf = '';
+    } else if (ch === ';' && stack.length === 0) {
+      buf = '';
+    } else {
+      buf += ch;
+    }
+  }
+  return out;
+}
+
+describe('retro skin tokens (#1119)', () => {
+  const retro = blockBody(tokensSrc, RETRO);
+  const retroDecls = declarations(retro.body);
+
+  it('defines a :root[data-skin="retro"] block', () => {
+    expect(retro.index).toBeGreaterThan(-1);
+    for (const t of ['--bevel-out', '--bevel-in', '--bevel-primary', '--bevel-primary-pressed', '--titlebar-bg']) {
+      expect(retroDecls.has(t), `${t} is set by the retro block`).toBe(true);
+    }
+  });
+
+  it('comes after every theme block, so it wins over [data-theme] and prefers-color-scheme', () => {
+    // [data-skin] and [data-theme] on :root tie on specificity (0,2,0), so
+    // source order decides; the @media block is :root alone (0,1,0).
+    const clean = stripComments(tokensSrc);
+    for (const marker of [':root[data-theme="dark"] {', ':root[data-theme="light"] {', '@media (prefers-color-scheme: light)']) {
+      const at = clean.indexOf(marker);
+      expect(at, `${marker} exists`).toBeGreaterThan(-1);
+      expect(retro.index, `retro block is after ${marker}`).toBeGreaterThan(at);
+    }
+  });
+
+  it('overrides every colour, shadow and glow token a theme block sets', () => {
+    // Anything a theme block sets but Retro does not would leak the Slate
+    // dark (or light) value through underneath the skin.
+    for (const sel of [':root[data-theme="dark"]', ':root[data-theme="light"]']) {
+      for (const name of declarations(blockBody(tokensSrc, sel).body).keys()) {
+        expect(retroDecls.has(name), `${name} (set by ${sel}) is overridden by Retro`).toBe(true);
+      }
+    }
+  });
+
+  it('only references tokens that resolve', () => {
+    const rootDecls = declarations(blockBody(tokensSrc, ':root').body);
+    for (const [name, value] of retroDecls) {
+      for (const ref of value.matchAll(/var\((--[a-z0-9-]+)/g)) {
+        expect(retroDecls.has(ref[1]) || rootDecls.has(ref[1]), `${name} → var(${ref[1]}) resolves`).toBe(true);
+      }
+    }
+  });
+
+  it('keeps the default skin unchanged: bevel hooks resolve to none outside Retro', () => {
+    const rootDecls = declarations(blockBody(tokensSrc, ':root').body);
+    for (const t of ['--bevel-out', '--bevel-in', '--bevel-primary', '--bevel-primary-pressed']) {
+      expect(rootDecls.get(t), `${t} in :root`).toBe('none');
+    }
+  });
+
+  it('uses system fonts only and squares every radius', () => {
+    expect(retroDecls.get('--font-sans')).not.toMatch(/Geist|Inter/);
+    expect(retroDecls.get('--font-mono')).not.toMatch(/Geist|JetBrains/);
+    for (const r of ['--radius-sm', '--radius', '--radius-lg', '--radius-xl', '--radius-pill']) {
+      expect(retroDecls.get(r), r).toBe('0');
+    }
+  });
+});
+
+describe('retro skin scoping (#1119)', () => {
+  it('scopes every rule in retro.css under :root[data-skin="retro"]', () => {
+    const src = readFileSync(join(here, 'retro.css'), 'utf8');
+    const bad = selectors(src)
+      .flatMap(selectorList)
+      .filter((s) => !s.startsWith(RETRO));
+    expect(bad, `unscoped selectors in retro.css:\n  ${bad.join('\n  ')}`).toEqual([]);
+  });
+
+  it('scopes every data-skin rule elsewhere the same way', () => {
+    const bad: string[] = [];
+    for (const { path, src } of sheets) {
+      for (const sel of selectors(src)) {
+        if (!sel.includes('data-skin')) continue;
+        for (const part of selectorList(sel)) {
+          if (!part.startsWith(RETRO)) bad.push(`${path}: ${part}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+});
