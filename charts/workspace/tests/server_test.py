@@ -739,7 +739,11 @@ class HypervisorModelSelectionTests(unittest.TestCase):
 
     def test_openrouter_lists_configured_default_first_then_curated_models(self):
         models = server.ClaudeTaskManager.available_models('opencode-openrouter')
-        self.assertEqual(models[0], 'anthropic/claude-sonnet-5.5')
+        self.assertEqual(models[0], 'anthropic/claude-sonnet-5.6')
+        self.assertIn('anthropic/claude-opus-5.6', models)
+        self.assertIn('google/gemini-helium', models)
+        self.assertIn('google/gemini-4-neon', models)
+        self.assertIn('openai/gpt-6.3-astra', models)
         self.assertIn('deepseek/deepseek-v4.1-flash', models)
         self.assertIn('z-ai/glm-5.3:free', models)
 
@@ -760,6 +764,7 @@ class HypervisorModelSelectionTests(unittest.TestCase):
         self.assertEqual(models[0], 'default')
         self.assertIn('gpt-6.2-sol', models)
         self.assertIn('gpt-6.3-astra', models)
+        self.assertIn('gpt-6.2-astra', models)
         os.environ['KC_CODEX_MODELS'] = 'gpt-6.2-sol, gpt-6-luna'
         self.assertEqual(
             server.ClaudeTaskManager.available_models('codex'),
@@ -810,7 +815,7 @@ class HypervisorModelSelectionTests(unittest.TestCase):
         # OpenRouter junk → its configured default (first entry), not free.
         self.assertEqual(
             server.ClaudeTaskManager.resolve_model('opencode-openrouter', 'nope'),
-            'anthropic/claude-sonnet-5.5')
+            'anthropic/claude-sonnet-5.6')
 
     def test_resolve_model_empty_when_assistant_has_no_choice(self):
         self.assertEqual(

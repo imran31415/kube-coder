@@ -290,18 +290,21 @@ waiting a minute for a pasted code.
 
 The model picker offers the models the signed-in account actually has, read
 from `agy models` (cached for ten minutes). Known models keep the order
-`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-3.8-flash`, and
+`gemini-4-neon`, `gemini-helium`, `gemini-4-hydrogen`, `gemini-4-carbon`,
+`gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`, `claude-opus-5-5`,
+`claude-sonnet-5-5`, `gemini-3.8-flash`, and
 the first one the account offers is the default. A Google sign-in on some plans
 lists only Hydrogen, for example, so Hydrogen becomes the default there. A chat
 saved on a model the account no longer offers moves to that default on its next
 turn. When agy can't answer (not signed in, or a timeout), the picker shows
-those four models. `assistant.antigravity.model` pins the default, and
+that built-in catalog. `assistant.antigravity.model` pins the default, and
 `KC_ANTIGRAVITY_MODELS` replaces the list.
 
 Effort defaults to `medium`. agy rejects an effort level its model does not
 offer, so the level is lowered to the model's ceiling. That ceiling is the
-highest effort `agy models` lists for the model. If agy can't answer, Neon and
-Hydrogen go up to `xhigh` and Carbon and Flash to `high`. A model listed with no
+highest effort `agy models` lists for the model. If agy can't answer, Neon,
+Helium, and Hydrogen go up to `xhigh`, Carbon / Claude 5.5 / Flash to `high`,
+and Orchestrator models get no `--effort` flag. A model listed with no
 effort levels gets no `--effort` flag.
 
 ### Tools, MCP servers and skills

@@ -501,9 +501,13 @@ class ModelsAndEffortTests(unittest.TestCase):
 
     def test_neon_first(self):
         self.assertEqual(CTM.available_models('antigravity'),
-                         ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon',
-                          'gemini-3.8-flash'])
+                         ['gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen',
+                          'gemini-4-carbon', 'gemini-pro-orchestrator-neon',
+                          'gemini-pro-orchestrator', 'claude-opus-5-5',
+                          'claude-sonnet-5-5', 'gemini-3.8-flash'])
         self.assertEqual(CTM.resolve_model('antigravity', ''), 'gemini-4-neon')
+        self.assertEqual(CTM.resolve_model('antigravity', 'gemini-helium'),
+                         'gemini-helium')
         self.assertEqual(CTM.resolve_model('antigravity', 'gemini-4-carbon'),
                          'gemini-4-carbon')
         self.assertEqual(CTM.resolve_model('antigravity', 'gpt-9'), 'gemini-4-neon')
@@ -538,6 +542,9 @@ class ModelsAndEffortTests(unittest.TestCase):
 
     def test_runtime_clamp(self):
         self.assertEqual(runtimes.antigravity_effort('gemini-4-neon', 'max'), 'xhigh')
+        self.assertEqual(runtimes.antigravity_effort('gemini-helium', 'max'), 'xhigh')
+        self.assertEqual(runtimes.antigravity_effort('claude-opus-5-5', 'xhigh'), 'high')
+        self.assertEqual(runtimes.antigravity_effort('gemini-pro-orchestrator-neon', 'high'), '')
         self.assertEqual(runtimes.antigravity_effort('unknown-model', 'xhigh'), 'high')
         self.assertEqual(runtimes.antigravity_effort('', 'low'), '')
         self.assertEqual(runtimes.antigravity_effort('gemini-4-neon', 'bogus'), '')

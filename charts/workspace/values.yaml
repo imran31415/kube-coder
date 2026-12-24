@@ -373,8 +373,38 @@ metrics:
 # built-in defaults completely.
 pricing:
   # Visible freshness date surfaced wherever estimated cost is shown.
-  asOf: "2026-12-19"
+  asOf: "2026-12-24"
   models:
+    claude-fable-5-2:
+      input: 8.00
+      cache_read: 0.80
+      cache_write: 10.00
+      output: 40.00
+    claude-opus-5-6:
+      input: 4.00
+      cache_read: 0.40
+      cache_write: 5.00
+      output: 20.00
+    claude-opus-5-5:
+      input: 4.00
+      cache_read: 0.40
+      cache_write: 5.00
+      output: 20.00
+    claude-sonnet-5-6:
+      input: 2.00
+      cache_read: 0.20
+      cache_write: 2.50
+      output: 10.00
+    claude-sonnet-5-5:
+      input: 2.00
+      cache_read: 0.20
+      cache_write: 2.50
+      output: 10.00
+    claude-haiku-5-5:
+      input: 0.10
+      cache_read: 0.01
+      cache_write: 0.125
+      output: 0.50
     claude-opus-4-6:
       input: 5.00
       cache_read: 0.50
@@ -430,6 +460,26 @@ pricing:
       cache_read: 0.08
       cache_write: 1.00
       output: 4.00
+    gemini-helium:
+      input: 1.50
+      cache_read: 0.375
+      cache_write: 0
+      output: 7.50
+    gemini-4-neon:
+      input: 3.00
+      cache_read: 0.75
+      cache_write: 0
+      output: 15.00
+    gemini-4-hydrogen:
+      input: 1.50
+      cache_read: 0.375
+      cache_write: 0
+      output: 7.50
+    gemini-4-carbon:
+      input: 4.00
+      cache_read: 1.00
+      cache_write: 0
+      output: 20.00
     gemini-2.5-pro:
       input: 1.25
       cache_read: 0.3125
@@ -440,6 +490,21 @@ pricing:
       cache_read: 0.075
       cache_write: 0
       output: 2.50
+    gpt-6.3-astra:
+      input: 8.00
+      cache_read: 2.00
+      cache_write: 0
+      output: 40.00
+    gpt-6.2-astra:
+      input: 8.00
+      cache_read: 2.00
+      cache_write: 0
+      output: 40.00
+    gpt-6.2-sol:
+      input: 2.00
+      cache_read: 0.50
+      cache_write: 0
+      output: 10.00
 
 # Agent Spend budget caps (#573, Phase 4) — optional workspace-level and
 # per-project soft/hard USD caps evaluated on Model A (check-then-measure) at
@@ -915,7 +980,7 @@ assistant:
   # OpenCode → OpenRouter (https://openrouter.ai)
   openrouter:
     apiKey: ""                            # OPENROUTER_API_KEY (per-user; takes precedence)
-    model: "anthropic/claude-sonnet-5.5"
+    model: "anthropic/claude-sonnet-5.6"
     # Optional shared OpenRouter secret so EVERY workspace gets OpenRouter
     # without a per-user key: create one Secret (key: openrouter-api-key) in the
     # namespace and name it here. A per-user apiKey above still wins. Empty by
