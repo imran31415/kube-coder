@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/preact';
+import { render, screen, within, fireEvent } from '@testing-library/preact';
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { currentPath, navigate } from '../../store/router';
 
@@ -189,5 +189,42 @@ describe('SettingsRoute shell (#439)', () => {
   it('keeps navigate() round-trips consistent with matchRoute', () => {
     navigate('/settings/providers');
     expect(currentPath.value).toBe('/settings/providers');
+  });
+});
+
+describe('Appearance → Skin (#1119)', () => {
+  beforeEach(async () => {
+    const ui = await import('../../store/ui');
+    ui.skin.value = 'default';
+    ui.theme.value = 'system';
+  });
+
+  it('switches the skin from the Skin control, live and persisted', async () => {
+    const ui = await import('../../store/ui');
+    renderAt('/settings');
+    const group = screen.getByRole('group', { name: 'Skin' });
+    const retro = within(group).getByRole('button', { name: 'Retro' });
+    expect(within(group).getByRole('button', { name: 'Default' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(retro);
+    expect(ui.skin.value).toBe('retro');
+    expect(document.documentElement.getAttribute('data-skin')).toBe('retro');
+    expect(JSON.parse(localStorage.getItem('kube-coder.ui')!).skin).toBe('retro');
+    expect(retro).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('disables the light/dark Theme control while Retro is on, and explains why', async () => {
+    const ui = await import('../../store/ui');
+    ui.skin.value = 'retro';
+    renderAt('/settings');
+    const theme = screen.getByRole('group', { name: 'Theme' });
+    for (const b of within(theme).getAllByRole('button')) expect(b).toBeDisabled();
+    expect(screen.getByText(/single palette/)).toBeInTheDocument();
+  });
+
+  it('leaves the Theme control enabled in the default skin', () => {
+    renderAt('/settings');
+    const theme = screen.getByRole('group', { name: 'Theme' });
+    for (const b of within(theme).getAllByRole('button')) expect(b).not.toBeDisabled();
+    expect(screen.queryByText(/single palette/)).toBeNull();
   });
 });

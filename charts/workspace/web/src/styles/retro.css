@@ -350,8 +350,9 @@
 }
 :root[data-skin="retro"] .drawer-title,
 :root[data-skin="retro"] .sheet-title { color: var(--titlebar-ink); font-size: var(--text-lg); font-weight: var(--weight-bold); }
-:root[data-skin="retro"] .drawer-header .btn,
-:root[data-skin="retro"] .sheet-header .btn { min-width: 22px; }
+/* Title-bar close buttons: white glyph on navy, a raised face on hover. */
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header) .btn-ghost { color: var(--titlebar-ink); }
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header) .btn-ghost:hover:not(:disabled) { color: var(--ink); }
 :root[data-skin="retro"] .sheet-handle,
 :root[data-skin="retro"] .sheet-grab { background: var(--lo); border-radius: 0; }
 
@@ -418,6 +419,7 @@
 /* ── Tabs and segmented controls: raised tabs, the selected one merges ─── */
 :root[data-skin="retro"] .seg,
 :root[data-skin="retro"] .settings-nav,
+:root[data-skin="retro"] .board-tabs,
 :root[data-skin="retro"] [role="tablist"] {
   background: transparent;
   border: 0;
@@ -430,6 +432,7 @@
 }
 :root[data-skin="retro"] .seg-item,
 :root[data-skin="retro"] .settings-nav-tab,
+:root[data-skin="retro"] .board-tab,
 :root[data-skin="retro"] [role="tab"] {
   background: var(--face);
   color: var(--ink);
@@ -440,9 +443,11 @@
 }
 :root[data-skin="retro"] .seg-item:hover,
 :root[data-skin="retro"] .settings-nav-tab:hover,
+:root[data-skin="retro"] .board-tab:hover,
 :root[data-skin="retro"] [role="tab"]:hover { background: var(--face); color: var(--ink); }
 :root[data-skin="retro"] .seg-item-active,
 :root[data-skin="retro"] .settings-nav-tab-active,
+:root[data-skin="retro"] .board-tab.is-active,
 :root[data-skin="retro"] [role="tab"][aria-selected="true"] {
   position: relative;
   z-index: 1;
@@ -456,7 +461,9 @@
 }
 :root[data-skin="retro"] .seg-item-active:hover,
 :root[data-skin="retro"] .settings-nav-tab-active:hover { background: var(--face); }
-:root[data-skin="retro"] .settings-nav-tab { --tab-pad: 8px; }
+:root[data-skin="retro"] .settings-nav-tab,
+:root[data-skin="retro"] .board-tab { --tab-pad: 8px; }
+:root[data-skin="retro"] .board-tab.is-active { border-bottom-color: var(--face); }
 :root[data-skin="retro"] .seg-item:disabled { color: var(--lo); text-shadow: 1px 1px 0 var(--hi); opacity: 1; }
 
 /* ── Panels and cards become windows ─────────────────────────────────── */
@@ -507,7 +514,8 @@
   border-bottom: 0;
   min-height: 26px;
 }
-:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) :is(.muted, .subtle, span, label) { color: var(--navy-ink); }
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) > :is(.muted, .subtle, label),
+:root[data-skin="retro"] .apps-embed-title .muted { color: var(--navy-ink); }
 :root[data-skin="retro"] :is(.apps-embed-title, .hv-embed-url) { color: var(--titlebar-ink); }
 :root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost { color: var(--hi); }
 :root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost:hover:not(:disabled) { color: var(--ink); }
@@ -518,7 +526,8 @@
   border-radius: 0;
   box-shadow: var(--bevel-in);
 }
-:root[data-skin="retro"] .hv-embed-url * { color: var(--ink-2); }
+:root[data-skin="retro"] .hv-embed-url .hv-embed-host { color: var(--ink); }
+:root[data-skin="retro"] .hv-embed-url .hv-embed-title { color: var(--ink-2); }
 /* The default skin's three coloured window dots are not part of this look. */
 :root[data-skin="retro"] .hv-embed-lights { display: none; }
 :root[data-skin="retro"] :is(.term-pane-frames, .apps-embed-frame, .hv-embed-frame) {

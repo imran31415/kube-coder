@@ -197,8 +197,9 @@ export function CommandPalette() {
 
   const entries = useMemo(
     () => [...staticActions(), ...dataEntries(isMobile)],
-    // Recompute when our live data signals change.
-    [tasks.value.length, memories.value.length, triggers.value.length, flatPages.value.length, theme.value, isMobile],
+    // Recompute when our live data signals change. `skin` gates which
+    // appearance actions exist (no light/dark toggle under Retro, #1119).
+    [tasks.value.length, memories.value.length, triggers.value.length, flatPages.value.length, theme.value, skin.value, isMobile],
   );
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase();

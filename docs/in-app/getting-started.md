@@ -91,8 +91,9 @@ you" pulled to the front.
 | **Skills** | Agent capabilities discovered across every harness — reusable, named workflows Claude can invoke. |
 | **Docs** | This site. |
 
-**Settings** (the last item inside Workspace) holds theme, git
-identity, your Claude connection, browser preview, and live metrics.
+**Settings** (the last item inside Workspace) holds appearance (theme,
+density, and an optional 90s **Retro** skin under Skin), git identity, your
+Claude connection, browser preview, and live metrics.
 
 ## Prefer to drive it yourself?
 
