@@ -189,9 +189,22 @@ tests:
             apiGroups: [""]
             resources: ["secrets"]
             verbs: ["create", "get", "list", "update", "patch", "delete"]
+      # The Secret rules that remain (secret_rbac_test.yaml covers them in
+      # full): unscoped create, and get/patch on the trigger-token Secret
+      # alone. Neither lists.
       - contains:
           path: rules
           content:
             apiGroups: [""]
             resources: ["secrets"]
-            verbs: ["create", "get", "update", "patch", "delete"]
+            verbs: ["create"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["secrets"]
+            resourceNames: ["ws-testuser-trigger-tokens"]
+            verbs: ["get", "patch"]
+      - notContains:
+          path: rules[?(@.resources[*] == "secrets")].verbs
+          content: list
