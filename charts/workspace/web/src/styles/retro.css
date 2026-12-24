@@ -1,0 +1,547 @@
+/* Retro skin (#1119) — structure. tokens.css holds the palette and remaps
+   the semantic tokens; this sheet adds what tokens alone cannot: bevels on
+   the shared primitives, navy title bars on chrome and dialogs, raised tabs,
+   window frames around embedded surfaces.
+
+   EVERY rule here is scoped under :root[data-skin="retro"], so the default
+   (Slate) skin is untouched. The :root prefix also lifts each rule's
+   specificity by (0,2,0), so it beats the component rule it restyles even
+   though route sheets are lazy-loaded after this one.
+
+   Original design, not a copy of any OS: no OS assets, icons or fonts. */
+
+/* ── Foundation ──────────────────────────────────────────────────────────
+   The desk is the page; the rail and the main area sit on it as windows.
+   --bg maps to the window face (not the desk) because ~40 component rules
+   paint text straight onto var(--bg) — on the blue desk that text would fail
+   contrast. The desk is applied here, to the page and its gutters only. */
+:root[data-skin="retro"] body {
+  background: var(--desk);
+  font-size: var(--text-lg);
+  line-height: 1.5;
+  font-feature-settings: normal;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+@media (pointer: coarse) {
+  :root[data-skin="retro"] body { font-size: var(--text-2xl); }
+}
+/* Body text stays ≥14px, compact density included (spacing still tightens). */
+:root[data-skin="retro"][data-density="compact"] .app-main { font-size: var(--text-lg); }
+
+:root[data-skin="retro"] .app-body {
+  background: var(--desk);
+  padding: 4px;
+  gap: 4px;
+}
+:root[data-skin="retro"] .app-main {
+  background: var(--face);
+  box-shadow: var(--bevel-out);
+}
+@media (max-width: 720px) {
+  :root[data-skin="retro"] .app-body { padding: 0; }
+}
+
+:root[data-skin="retro"] ::selection { background: var(--navy); color: var(--hi); }
+
+/* Beveled scrollbars. */
+:root[data-skin="retro"] ::-webkit-scrollbar { width: 16px; height: 16px; }
+:root[data-skin="retro"] ::-webkit-scrollbar-track { background: var(--face-2); }
+:root[data-skin="retro"] ::-webkit-scrollbar-thumb {
+  background: var(--face);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] ::-webkit-scrollbar-thumb:hover { background: var(--face); }
+:root[data-skin="retro"] ::-webkit-scrollbar-corner { background: var(--face); }
+
+/* Pixel-style icons: crisp edges, tinted navy, square caps. */
+:root[data-skin="retro"] svg[stroke="currentColor"] { shape-rendering: crispEdges; }
+:root[data-skin="retro"] .rail-item svg,
+:root[data-skin="retro"] .settings-nav-tab svg,
+:root[data-skin="retro"] .settings-cat svg,
+:root[data-skin="retro"] .empty-state-icon svg,
+:root[data-skin="retro"] .popover-item svg,
+:root[data-skin="retro"] .palette-row svg,
+:root[data-skin="retro"] .bn-item svg { color: var(--navy); }
+
+/* Focus: dotted ink inside buttons, a navy ring inside fields. */
+:root[data-skin="retro"] :is(button, [role="button"], a, summary, .btn):focus-visible {
+  outline: 1px dotted var(--ink);
+  outline-offset: -5px;
+}
+:root[data-skin="retro"] :is(input, textarea, select, .input, .ss-trigger):focus-visible {
+  outline: 2px solid var(--navy);
+  outline-offset: -2px;
+}
+
+/* Route header: an etched groove instead of a hairline. */
+:root[data-skin="retro"] .route-header {
+  border-bottom: 1px solid var(--lo);
+  box-shadow: 0 1px 0 var(--hi);
+}
+:root[data-skin="retro"] .route-title { color: var(--navy); font-family: var(--font-sans); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .route-title::before { color: var(--ink-2); }
+:root[data-skin="retro"] hr { border: 0; border-top: 1px solid var(--lo); border-bottom: 1px solid var(--hi); }
+:root[data-skin="retro"] .route-loading { background: var(--face-2); }
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+:root[data-skin="retro"] .btn {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+  transition: none;
+}
+:root[data-skin="retro"] .btn:hover:not(:disabled) { background: var(--face); color: var(--ink); }
+:root[data-skin="retro"] .btn:active:not(:disabled) { transform: none; box-shadow: var(--bevel-in); }
+/* Pressed: the label moves 1px down and right. */
+:root[data-skin="retro"] .btn-sm:active:not(:disabled):not(.btn-icon) { padding: 5px 9px 3px 11px; }
+:root[data-skin="retro"] .btn-md:active:not(:disabled):not(.btn-icon) { padding: 7px 11px 5px 13px; }
+:root[data-skin="retro"] .btn-lg:active:not(:disabled):not(.btn-icon) { padding: 9px 15px 7px 17px; }
+:root[data-skin="retro"] .btn-icon:active:not(:disabled) > * { transform: translate(1px, 1px); }
+
+:root[data-skin="retro"] .btn-primary,
+:root[data-skin="retro"] .btn-primary:hover:not(:disabled) {
+  background: var(--teal);
+  color: var(--hi);
+  font-weight: var(--weight-bold);
+  box-shadow: var(--bevel-primary);
+}
+:root[data-skin="retro"] .btn-primary:active:not(:disabled) { box-shadow: var(--bevel-primary-pressed); }
+:root[data-skin="retro"] .btn-primary:focus-visible { outline-color: var(--hi); }
+
+/* Ghost = a flat toolbar button that raises on hover. */
+:root[data-skin="retro"] .btn-ghost { background: transparent; box-shadow: none; }
+:root[data-skin="retro"] .btn-ghost:hover:not(:disabled) { background: var(--face); box-shadow: var(--bevel-out); }
+:root[data-skin="retro"] .btn-ghost:active:not(:disabled) { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .btn-danger,
+:root[data-skin="retro"] .btn-danger:hover:not(:disabled) { color: var(--danger); background: var(--face); }
+
+/* Disabled: embossed gray text, no fade. */
+:root[data-skin="retro"] .btn:disabled {
+  opacity: 1;
+  color: var(--lo);
+  text-shadow: 1px 1px 0 var(--hi);
+}
+:root[data-skin="retro"] .btn-primary:disabled { background: var(--face); box-shadow: var(--bevel-out); }
+
+/* ── Fields ───────────────────────────────────────────────────────────── */
+:root[data-skin="retro"] .input,
+:root[data-skin="retro"] :is(input:not([type]), input[type="text"], input[type="search"], input[type="password"],
+  input[type="email"], input[type="number"], input[type="url"], input[type="tel"], textarea, select) {
+  background-color: var(--field);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] .input:hover,
+:root[data-skin="retro"] .input:focus { background: var(--field); }
+:root[data-skin="retro"] :is(input, textarea)::placeholder { color: var(--ink-2); }
+:root[data-skin="retro"] :is(input, textarea, select):disabled { background-color: var(--field-2); color: var(--ink-2); }
+:root[data-skin="retro"] input[type="checkbox"],
+:root[data-skin="retro"] input[type="radio"] { accent-color: var(--navy); }
+
+/* SearchSelect: the trigger is a field well, the list a raised window. */
+:root[data-skin="retro"] .ss-trigger {
+  background: var(--field);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] .ss-pop {
+  background: var(--face);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .ss-list { background: var(--field); box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .ss-opt { border-radius: 0; }
+:root[data-skin="retro"] .ss-opt-cursor { background: var(--navy); color: var(--hi); }
+:root[data-skin="retro"] .ss-opt-cursor .ss-opt-hint { color: var(--navy-ink); }
+:root[data-skin="retro"] .ss-opt-on { color: var(--teal-text); }
+:root[data-skin="retro"] .ss-opt-cursor.ss-opt-on { color: var(--hi); }
+
+/* ── Pill, EmptyState, Skeleton ───────────────────────────────────────── */
+:root[data-skin="retro"] .pill {
+  background: var(--face-2);
+  border: 1px solid var(--lo);
+  border-radius: 0;
+  color: var(--ink-2);
+}
+:root[data-skin="retro"] .pill-accent { background: var(--teal-tint); color: var(--teal-text); border-color: var(--teal-text); }
+:root[data-skin="retro"] .pill-warn { background: var(--amber-tint); color: var(--amber-ink); border-color: var(--amber-ink); }
+
+:root[data-skin="retro"] .empty-state-icon {
+  background: var(--face);
+  border: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .empty-state-title { color: var(--navy); font-weight: var(--weight-bold); }
+
+:root[data-skin="retro"] [class*="skel"] { border-radius: 0; }
+
+/* ── Topbar: the application's navy title bar ─────────────────────────── */
+:root[data-skin="retro"] .topbar {
+  background: var(--navy);
+  color: var(--hi);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 1px solid var(--dk);
+}
+:root[data-skin="retro"] .brand-button:hover { opacity: 1; }
+:root[data-skin="retro"] .brand-button:focus-visible { outline: 1px dotted var(--hi); outline-offset: 2px; }
+/* The amber numbered badge: 20×20 with a 1px dk inset outline. */
+:root[data-skin="retro"] .brand-mark {
+  width: 20px;
+  height: 20px;
+  background: var(--amber);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--dk);
+}
+:root[data-skin="retro"] .brand-name { color: var(--hi); font-weight: var(--weight-bold); font-size: var(--text-lg); letter-spacing: 0; }
+:root[data-skin="retro"] .brand-tag { color: var(--navy-ink); border-color: var(--navy-ink); }
+:root[data-skin="retro"] .topbar-search {
+  background: var(--field);
+  color: var(--ink-2);
+  border: 0;
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] .topbar-search:hover { background: var(--field); }
+:root[data-skin="retro"] .topbar-kbd,
+:root[data-skin="retro"] kbd {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+/* Title-bar controls: small raised face buttons. */
+:root[data-skin="retro"] .topbar-actions .btn,
+:root[data-skin="retro"] .sysapps-trigger,
+:root[data-skin="retro"] .mbar {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .sysapps-trigger:active { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .mbar * { color: var(--ink); }
+:root[data-skin="retro"] .readonly-pill {
+  background: var(--amber);
+  color: var(--ink);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--dk);
+}
+:root[data-skin="retro"] .topbar-link { color: var(--hi); }
+:root[data-skin="retro"] .topbar-link:hover { background: var(--face); color: var(--ink); }
+
+/* Phones: every topbar control is a ≥44px target. */
+@media (max-width: 720px) {
+  :root[data-skin="retro"] { --topbar-h: 56px; }
+  :root[data-skin="retro"] .topbar .brand-button,
+  :root[data-skin="retro"] .topbar-search,
+  :root[data-skin="retro"] .topbar-actions .btn,
+  :root[data-skin="retro"] .topbar-actions button,
+  :root[data-skin="retro"] .topbar-actions a { min-height: 44px; }
+  :root[data-skin="retro"] .topbar-actions .btn-icon { width: 44px; }
+}
+
+/* ── Rail: a window of flat toolbar items ─────────────────────────────── */
+:root[data-skin="retro"] .rail {
+  background: var(--face);
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .rail-item,
+:root[data-skin="retro"] .rail-group-label,
+:root[data-skin="retro"] .rail-group-chev { color: var(--ink); border-radius: 0; transition: none; }
+:root[data-skin="retro"] .rail-item:hover,
+:root[data-skin="retro"] .rail-group-label:hover,
+:root[data-skin="retro"] .rail-group-chev:hover {
+  background: var(--face);
+  color: var(--ink);
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .rail-item:active { box-shadow: var(--bevel-in); }
+/* Active = pressed in. */
+:root[data-skin="retro"] .rail-item-active,
+:root[data-skin="retro"] .rail-item-active:hover {
+  background: var(--face-2);
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] .rail-item-active::before { display: none; }
+:root[data-skin="retro"] .rail-group-header-active .rail-group-label,
+:root[data-skin="retro"] .rail-group-header-active .rail-item,
+:root[data-skin="retro"] .rail-group-header-active .rail-group-chev { color: var(--ink); }
+:root[data-skin="retro"] .rail-section-title { color: var(--navy); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .rail-workspace-items { border-left: 1px solid var(--lo); }
+:root[data-skin="retro"] .rail-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); }
+:root[data-skin="retro"][data-density="compact"] .rail-item { padding-top: 4px; padding-bottom: 4px; }
+
+/* ── Bottom nav: beveled buttons, the active one pressed in ──────────── */
+:root[data-skin="retro"] .bottomnav {
+  background: var(--face);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-top: 1px solid var(--hi);
+  box-shadow: 0 -1px 0 var(--dk);
+  gap: 4px;
+  padding-top: 4px;
+  padding-left: calc(4px + var(--safe-left));
+  padding-right: calc(4px + var(--safe-right));
+  padding-bottom: calc(4px + var(--safe-bottom));
+}
+:root[data-skin="retro"] .bn-item {
+  min-height: 44px;
+  color: var(--ink);
+  background: var(--face);
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .bn-item:active { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .bn-item-active {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  background: var(--face-2);
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] .bn-item-active::before { display: none; }
+
+/* ── Dialogs, drawers, sheets, menus: raised windows with title bars ─── */
+:root[data-skin="retro"] .modal-scrim,
+:root[data-skin="retro"] .cd-scrim,
+:root[data-skin="retro"] .palette-scrim { background: color-mix(in srgb, var(--desk) 55%, transparent); }
+:root[data-skin="retro"] .modal-dialog,
+:root[data-skin="retro"] .cd-dialog,
+:root[data-skin="retro"] .palette,
+:root[data-skin="retro"] .drawer,
+:root[data-skin="retro"] .sheet {
+  background: var(--face);
+  color: var(--ink);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+/* A dialog's first heading becomes its title bar. */
+:root[data-skin="retro"] .modal-dialog { padding-top: 0; }
+:root[data-skin="retro"] .modal-dialog > :is(h1, h2, h3):first-child,
+:root[data-skin="retro"] .cd-title {
+  margin: 0 -22px 0;
+  padding: 4px 10px;
+  min-height: 26px;
+  background: var(--titlebar-bg);
+  color: var(--titlebar-ink);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+}
+:root[data-skin="retro"] .cd-title { margin: -2px -2px 0; }
+:root[data-skin="retro"] .drawer-header,
+:root[data-skin="retro"] .sheet-header,
+:root[data-skin="retro"] .sysapps-header {
+  background: var(--titlebar-bg);
+  color: var(--titlebar-ink);
+  border-bottom: 1px solid var(--dk);
+  min-height: 26px;
+}
+:root[data-skin="retro"] .drawer-title,
+:root[data-skin="retro"] .sheet-title { color: var(--titlebar-ink); font-size: var(--text-lg); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .drawer-header .btn,
+:root[data-skin="retro"] .sheet-header .btn { min-width: 22px; }
+:root[data-skin="retro"] .sheet-handle,
+:root[data-skin="retro"] .sheet-grab { background: var(--lo); border-radius: 0; }
+
+:root[data-skin="retro"] .popover-menu,
+:root[data-skin="retro"] .sysapps-menu {
+  background: var(--face);
+  color: var(--ink);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .popover-item,
+:root[data-skin="retro"] .sysapps-item { border-radius: 0; color: var(--ink); }
+:root[data-skin="retro"] .popover-item:hover,
+:root[data-skin="retro"] .popover-item:focus-visible,
+:root[data-skin="retro"] .sysapps-item:hover,
+:root[data-skin="retro"] .sysapps-item:focus-visible { background: var(--navy); color: var(--hi); }
+:root[data-skin="retro"] .popover-item:hover *,
+:root[data-skin="retro"] .sysapps-item:hover * { color: var(--hi); }
+:root[data-skin="retro"] .popover-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); }
+:root[data-skin="retro"] .sysapps-item-icon { background: var(--face); box-shadow: var(--bevel-out); border: 0; border-radius: 0; color: var(--navy); }
+
+/* Command palette: the input row is a field well under a navy strip. */
+:root[data-skin="retro"] .palette { border-top: 26px solid var(--titlebar-bg); }
+:root[data-skin="retro"] .palette-input-row { background: var(--face); border-bottom: 1px solid var(--lo); }
+:root[data-skin="retro"] .palette-input { background: var(--field); box-shadow: var(--bevel-in); padding-left: 8px; }
+:root[data-skin="retro"] .palette-list { background: var(--field); box-shadow: var(--bevel-in); margin: 4px; }
+:root[data-skin="retro"] .palette-group { color: var(--navy); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .palette-row { border-radius: 0; }
+:root[data-skin="retro"] .palette-row-active { background: var(--navy); }
+:root[data-skin="retro"] .palette-row-active,
+:root[data-skin="retro"] .palette-row-active :is(.palette-row-label, .palette-row-hint, svg) { color: var(--hi); }
+
+/* GuidePanel: a raised window whose toggle is the title bar. */
+:root[data-skin="retro"] .guide {
+  background: var(--face);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .guide-toggle {
+  background: var(--titlebar-bg);
+  color: var(--titlebar-ink);
+  border-radius: 0;
+  min-height: 26px;
+}
+:root[data-skin="retro"] .guide-toggle :is(.guide-toggle-title, .guide-toggle-icon, .guide-toggle-chevron, svg) { color: var(--titlebar-ink); }
+:root[data-skin="retro"] .guide-step-num {
+  background: var(--amber);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: inset 0 0 0 1px var(--dk);
+}
+
+:root[data-skin="retro"] .toast {
+  background: var(--face);
+  color: var(--ink);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+
+/* ── Tabs and segmented controls: raised tabs, the selected one merges ─── */
+:root[data-skin="retro"] .seg,
+:root[data-skin="retro"] .settings-nav,
+:root[data-skin="retro"] [role="tablist"] {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: 0 1px 0 var(--hi);
+  padding: 2px 2px 0;
+  gap: 2px;
+  align-items: flex-end;
+}
+:root[data-skin="retro"] .seg-item,
+:root[data-skin="retro"] .settings-nav-tab,
+:root[data-skin="retro"] [role="tab"] {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 3px 3px 0 0;
+  box-shadow: inset 1px 1px 0 var(--hi), inset -1px 0 0 var(--dk), inset 2px 2px 0 var(--hi-2), inset -2px 0 0 var(--lo);
+  transition: none;
+}
+:root[data-skin="retro"] .seg-item:hover,
+:root[data-skin="retro"] .settings-nav-tab:hover,
+:root[data-skin="retro"] [role="tab"]:hover { background: var(--face); color: var(--ink); }
+:root[data-skin="retro"] .seg-item-active,
+:root[data-skin="retro"] .settings-nav-tab-active,
+:root[data-skin="retro"] [role="tab"][aria-selected="true"] {
+  position: relative;
+  z-index: 1;
+  background: var(--face);
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  padding-top: calc(var(--tab-pad, 5px) + 3px);
+  margin-top: -3px;
+  margin-bottom: -1px;
+  border-bottom: 1px solid var(--face);
+}
+:root[data-skin="retro"] .seg-item-active:hover,
+:root[data-skin="retro"] .settings-nav-tab-active:hover { background: var(--face); }
+:root[data-skin="retro"] .settings-nav-tab { --tab-pad: 8px; }
+:root[data-skin="retro"] .seg-item:disabled { color: var(--lo); text-shadow: 1px 1px 0 var(--hi); opacity: 1; }
+
+/* ── Panels and cards become windows ─────────────────────────────────── */
+:root[data-skin="retro"] .route-settings .settings-section {
+  background: var(--face);
+  border: 1px solid var(--dk);
+  box-shadow: var(--bevel-out);
+  padding-top: 0;
+}
+:root[data-skin="retro"] .route-settings .settings-section > .settings-section-title:first-child {
+  margin: 0 calc(-1 * var(--size-5)) var(--size-3);
+  padding: 4px 10px;
+  min-height: 26px;
+  background: var(--titlebar-bg);
+  color: var(--titlebar-ink);
+  font-weight: var(--weight-bold);
+}
+:root[data-skin="retro"] .settings-row { border-top: 1px solid var(--lo); }
+:root[data-skin="retro"] .settings-radio,
+:root[data-skin="retro"] .settings-cat {
+  background: var(--face);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .settings-cat:hover { background: var(--face); }
+:root[data-skin="retro"] .settings-cat:active { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"][data-density="compact"] .settings-row { padding: var(--size-2) 0; }
+:root[data-skin="retro"][data-density="compact"] .route { padding: var(--size-3); }
+
+/* ── Embedded surfaces (VS Code / terminal / VNC / app previews) ───────
+   Their contents cannot be skinned, so their frames become retro windows:
+   a raised frame, a navy title bar, the iframe set into an inset well. */
+:root[data-skin="retro"] .term-pane,
+:root[data-skin="retro"] .apps-embed,
+:root[data-skin="retro"] .hv-embed {
+  background: var(--face);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+  padding: 3px;
+}
+:root[data-skin="retro"] .term-pane-bar,
+:root[data-skin="retro"] .apps-embed-header,
+:root[data-skin="retro"] .hv-embed-head {
+  background: var(--titlebar-bg);
+  color: var(--titlebar-ink);
+  border-bottom: 0;
+  min-height: 26px;
+}
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) :is(.muted, .subtle, span, label) { color: var(--navy-ink); }
+:root[data-skin="retro"] :is(.apps-embed-title, .hv-embed-url) { color: var(--titlebar-ink); }
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost { color: var(--hi); }
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost:hover:not(:disabled) { color: var(--ink); }
+:root[data-skin="retro"] .hv-embed-url {
+  background: var(--field);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] .hv-embed-url * { color: var(--ink-2); }
+/* The default skin's three coloured window dots are not part of this look. */
+:root[data-skin="retro"] .hv-embed-lights { display: none; }
+:root[data-skin="retro"] :is(.term-pane-frames, .apps-embed-frame, .hv-embed-frame) {
+  border: 0;
+  box-shadow: var(--bevel-in);
+  padding: 2px;
+}
+
+/* ── Data colours that had a light-only variant ──────────────────────────
+   Retro is a light palette, so it takes the light values wherever a sheet
+   only switched them for [data-theme="light"] / prefers-color-scheme. */
+:root[data-skin="retro"] .popover-menu { box-shadow: var(--bevel-out); }
+:root[data-skin="retro"] .hv-ap-log { color: var(--text); }
+:root[data-skin="retro"] .route-desktop { background-image: none; background-color: var(--face); }
+:root[data-skin="retro"] .dt-composer-box,
+:root[data-skin="retro"] .dt-composer-box:focus-within {
+  background: var(--face);
+  border: 1px solid var(--dk);
+  border-radius: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .dt-dock-inner,
+:root[data-skin="retro"] .dt-dock-tip,
+:root[data-skin="retro"] .dt-dock-menu { box-shadow: var(--bevel-out); }

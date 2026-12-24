@@ -1,4 +1,4 @@
-import { theme, paletteOpen } from '../store/ui';
+import { theme, skin, paletteOpen } from '../store/ui';
 import { Button } from './primitives/Button';
 import { Icon } from './Icon';
 import { HealthDot } from './HealthDot';
@@ -12,6 +12,8 @@ import './Topbar.css';
 
 export function Topbar() {
   const isDark = theme.value !== 'light';
+  // The Retro skin has one palette (#1119), so there is no light/dark to flip.
+  const showThemeToggle = skin.value !== 'retro';
   return (
     <header class="topbar" role="banner">
       <button
@@ -48,16 +50,18 @@ export function Topbar() {
         <ReadOnlyPill />
         <MetricsBar />
         <SystemAppsMenu />
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          onClick={() => (theme.value = isDark ? 'light' : 'dark')}
-          title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          <Icon name={isDark ? 'sun' : 'moon'} size={16} />
-        </Button>
+        {showThemeToggle && (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            onClick={() => (theme.value = isDark ? 'light' : 'dark')}
+            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            <Icon name={isDark ? 'sun' : 'moon'} size={16} />
+          </Button>
+        )}
       </div>
     </header>
   );

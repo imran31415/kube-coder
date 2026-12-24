@@ -1533,7 +1533,7 @@
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: var(--embed-bg);
 }
 
 .hv-media { margin: 2px 0; }
@@ -1598,7 +1598,7 @@
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: var(--embed-bg);
 }
 .hv-file-media {
   display: block;
@@ -1766,7 +1766,7 @@
   justify-content: center;
   width: 18px;
   height: 18px;
-  color: #fff;
+  color: var(--scrim-ink);
   background: rgba(0, 0, 0, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: var(--radius-pill);
@@ -1943,16 +1943,18 @@
   font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--text-muted);
-  background: #0c0c0e;
+  background: var(--log-bg);
   border-radius: var(--radius);
   white-space: pre-wrap;
   word-break: break-word;
 }
-:root[data-theme="light"] .hv-ap-log { background: #f4f4f5; color: var(--text); }
+:root[data-theme="light"] .hv-ap-log { color: var(--text); }
 
 /* ── Activity: category-aware tool rows (Claude-Code-style working log) ───── */
 .hv-ap { --hv-ap-agent: #a78bfa; --hv-ap-app: #60a5fa; }
 :root[data-theme="light"] .hv-ap { --hv-ap-agent: #7c3aed; --hv-ap-app: #2563eb; }
+/* Retro (#1119): the series are text on the gray face — darker to stay ≥4.5:1. */
+:root[data-skin="retro"] .hv-ap { --hv-ap-agent: #5b21b6; --hv-ap-app: #1e40af; }
 
 /* The category icon pill that leads a tool row, tinted per category. */
 .hv-ap-cat {

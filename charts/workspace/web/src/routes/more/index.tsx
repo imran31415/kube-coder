@@ -1,5 +1,5 @@
 import { navigate, visibleNavGroups, navLabel, WORKSPACE_TAIL } from '../../store/router';
-import { sheetOpen, theme } from '../../store/ui';
+import { sheetOpen, theme, skin } from '../../store/ui';
 import { Icon, type IconName } from '../../components/Icon';
 import { Button } from '../../components/primitives/Button';
 import { visibleSystemApps } from '../../config/systemApps';
@@ -64,16 +64,29 @@ export function MoreSheet() {
     },
     hint: app.hint,
   }));
-  const quickActions: MoreEntry[] = [
-    {
-      label: theme.value === 'light' ? 'Switch to dark' : 'Switch to light',
-      icon: theme.value === 'light' ? 'moon' : 'sun',
-      onSelect: () => {
-        theme.value = theme.value === 'light' ? 'dark' : 'light';
-        sheetOpen.value = null;
-      },
-    },
-  ];
+  // While the Retro skin is on there is no light/dark to switch (#1119), so
+  // the theme flip gives way to a way back to the default skin.
+  const quickActions: MoreEntry[] = skin.value === 'retro'
+    ? [
+        {
+          label: 'Switch to default skin',
+          icon: 'settings',
+          onSelect: () => {
+            skin.value = 'default';
+            sheetOpen.value = null;
+          },
+        },
+      ]
+    : [
+        {
+          label: theme.value === 'light' ? 'Switch to dark' : 'Switch to light',
+          icon: theme.value === 'light' ? 'moon' : 'sun',
+          onSelect: () => {
+            theme.value = theme.value === 'light' ? 'dark' : 'light';
+            sheetOpen.value = null;
+          },
+        },
+      ];
   // The Workspace sheet: the narrow-screen twin of the rail's Workspace
   // disclosure, opened from the bottom bar's Workspace slot. Same sections
   // as the rail (NAV_GROUPS is the single source of truth), then the

@@ -44,7 +44,7 @@
   background: var(--accent-strong);
   color: var(--on-accent);
 }
-:root[data-theme="light"] .btn-primary:hover:not(:disabled) { color: #ffffff; }
+:root[data-theme="light"] .btn-primary:hover:not(:disabled) { color: var(--on-accent); }
 
 /* Borderless secondary / danger to reduce overall chrome noise. The
    subtle fill on secondary is enough to read as a button; the danger
