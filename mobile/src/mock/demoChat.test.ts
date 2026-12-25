@@ -19,6 +19,7 @@ import {
   setDemoClock,
 } from './demoChat';
 import { syncTranscript, type HeldTranscript } from '../util/hvTranscript';
+import { chatStatusDot } from '../util/chatStatusDot';
 
 let clock = 1_800_000_000_000;
 
@@ -105,6 +106,15 @@ describe('demoChat', () => {
     demoRestore('th-cto-1');
     expect(demoListThreads().map((t) => t.id)).toContain('th-cto-1');
     expect(demoListThreads(true)).toEqual([]);
+  });
+
+  it("the chat list blinks a thread's dot while its turn runs, and only then (#1124)", () => {
+    const blinking = () => demoListThreads().filter((t) => chatStatusDot(t.status).blink).map((t) => t.id);
+    expect(blinking()).toEqual([]);
+    demoSendMessage('th-1', 'run the tests');
+    expect(blinking()).toEqual(['th-1']);
+    clock += DEMO_REPLY_MS;
+    expect(blinking()).toEqual([]);
   });
 
   it('an unknown thread is an error, not a crash', () => {

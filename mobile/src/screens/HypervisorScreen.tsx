@@ -100,8 +100,10 @@ import { isDesktop } from '../desktop/bridge';
 import { ProjectBriefSheet } from '../components/ProjectBriefSheet';
 import { MODE_OPTIONS, personaLabel } from '../util/threadMode';
 import { assistantMarker, missingKeyMessage } from '../util/assistantReady';
-import { chrome, colors, font, radius, round, shadow, space } from '../theme';
+import { chrome, colors, font, radius, round, space } from '../theme';
 import { ContextGaugeChip } from '../components/ContextGaugeChip';
+import { ChatStatusDot } from '../components/ChatStatusDot';
+import { CHAT_LIST_POLL_MS, chatListPolls, chatRowLabel, threadListChanged } from '../util/chatStatusDot';
 import { gaugeKey } from '../util/contextGauge';
 import type { ContextGauge } from '../api/types';
 import { openLink } from '../util/openLink';
@@ -351,7 +353,8 @@ export default function HypervisorScreen() {
 
   const refreshThreads = useCallback(async () => {
     try {
-      setThreads(await listThreads());
+      const next = await listThreads();
+      setThreads((prev) => (threadListChanged(prev, next) ? next : prev));
     } catch {
       /* keep last-good */
     } finally {
@@ -446,6 +449,17 @@ export default function HypervisorScreen() {
       if (alive()) setThreadLoading(false);
     }
   }, []);
+
+  // Keep the chat list's status dots live while the sheet is open (#1124): a
+  // chat that starts or finishes a turn blinks on/off without a manual
+  // refresh. Nothing extra polls while the sheet is closed or the app is away.
+  const listPolling = chatListPolls(chatsOpen, focused, visible);
+  useEffect(() => {
+    if (!listPolling) return;
+    void refreshThreads();
+    const timer = setInterval(() => void refreshThreads(), CHAT_LIST_POLL_MS);
+    return () => clearInterval(timer);
+  }, [listPolling, refreshThreads]);
 
   // Poll the open thread while it is on screen: the tab is focused and the
   // window can be seen. Coming back to it reads what was missed at once.
@@ -1540,8 +1554,20 @@ function ChatsSheet({
             }
             return (
               <View key={t.id} style={[styles.chatRow, on && styles.chatRowOn]}>
-                <Pressable onPress={() => onOpen(t.id)} onLongPress={() => startRename(t)} style={styles.chatRowMain}>
-                  <View style={[styles.dot, t.status === 'running' ? [{ backgroundColor: colors.running }, shadow.glow(colors.running)] : { backgroundColor: colors.killed }]} />
+                <Pressable
+                  onPress={() => onOpen(t.id)}
+                  onLongPress={() => startRename(t)}
+                  style={styles.chatRowMain}
+                  accessibilityRole="button"
+                  accessibilityLabel={chatRowLabel(
+                    t.title,
+                    t.status,
+                    [personaLabel(t.persona), t.assistant || 'agent', t.updated_at ? relativeTime(t.updated_at) : '']
+                      .filter(Boolean)
+                      .join(' · '),
+                  )}
+                >
+                  <ChatStatusDot status={t.status} />
                   <View style={styles.chatRowBody}>
                     <Text numberOfLines={1} style={[styles.chatRowTitle, on && { color: colors.text }]}>
                       {t.title || 'New chat'}

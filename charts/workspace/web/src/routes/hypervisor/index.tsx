@@ -1611,7 +1611,9 @@ export function HypervisorRoute() {
           )}
           {active && status && (
             <span
-              class={`hv-dot ${status === 'running' ? 'hv-dot-running' : status === 'error' ? 'hv-dot-error' : ''}`}
+              // Same class as the chat's row in the list, so the header dot
+              // blinks exactly when the list's does (#1124).
+              class={`hv-dot hv-dot-${status}`}
               title={statusLabel(status as ThreadStatus)}
               role="img"
               aria-label={`Status: ${statusLabel(status as ThreadStatus)}`}

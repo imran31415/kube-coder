@@ -46,6 +46,7 @@ const slateColors = {
   dangerBorder: 'rgba(248,113,113,0.35)',
   infoSoft: 'rgba(96,165,250,0.10)', // info wash (#60a5fa)
   infoBorder: 'rgba(96,165,250,0.45)',
+  successBorder: 'rgba(16,185,129,0.45)', // success hairline (#10b981)
   // task status colours (the one place chromatic hues appear, as tints)
   running: '#60a5fa',
   waiting: '#f59e0b',
