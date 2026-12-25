@@ -35,7 +35,7 @@ import type { FileEntry, FilePreview } from '../api/types';
 import { Button, EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
 import { CardListSkeleton } from '../components/Skeleton';
 import { confirmAction } from '../util/confirm';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 
 function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -419,6 +419,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: space.lg,
     gap: space.md,
+    ...chrome.raised,
   },
   dialogTitle: { color: colors.text, fontSize: font.size.lg, fontWeight: '700' },
   dialogBody: { color: colors.textMuted, fontSize: font.size.sm, fontFamily: font.mono },
@@ -432,6 +433,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: font.size.md,
     fontFamily: font.mono,
+    ...chrome.well,
   },
   dialogActions: { flexDirection: 'row', gap: space.md },
   dialogBtn: { flex: 1 },

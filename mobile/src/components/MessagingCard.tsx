@@ -35,7 +35,7 @@ import type {
   GatewayPairingCode,
 } from '../api/types';
 import { useConfig } from '../store/useConfig';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { Button, Card, Label } from './ui';
 import { openLink } from '../util/openLink';
@@ -461,6 +461,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   chipActive: { borderColor: colors.accent, backgroundColor: colors.accent },
   chipText: { color: colors.text, fontSize: font.size.sm, fontWeight: '600' },
@@ -497,6 +498,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     color: colors.text,
     fontSize: font.size.md,
+    ...chrome.well,
   },
   error: { color: colors.danger, fontSize: font.size.sm, marginTop: space.md },
 });

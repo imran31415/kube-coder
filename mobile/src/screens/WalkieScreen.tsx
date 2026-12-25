@@ -75,7 +75,7 @@ import {
   type VoicePhase,
   type VoiceSignal,
 } from '../util/walkieVoice';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, round, space } from '../theme';
 
 const SIGNAL_COLOR: Record<string, string> = {
   live: colors.success,
@@ -967,10 +967,10 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  status: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 6, ...chrome.onTitleBar },
   led: { width: 8, height: 8, borderRadius: 4 },
   statusText: { fontSize: font.size.xs, fontWeight: '700', letterSpacing: 0.4 },
-  menuBtn: { padding: 2 },
+  menuBtn: { padding: 2, ...chrome.onTitleBar },
 
   menuBackdrop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9 },
   menu: {
@@ -990,6 +990,7 @@ const styles = StyleSheet.create({
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
+    ...chrome.raised,
   },
   readout: {
     gap: 3,
@@ -1016,6 +1017,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.card,
     alignSelf: 'flex-start',
+    ...chrome.raised,
   },
   resetText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '600' },
 
@@ -1078,6 +1080,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.borderStrong,
+    ...chrome.raised,
   },
   cardTemplate: { borderColor: colors.warning },
   cardText: { color: colors.text, fontSize: font.size.lg, lineHeight: 25 },
@@ -1096,12 +1099,13 @@ const styles = StyleSheet.create({
   ctlBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: round(17),
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   ctlBtnOn: { borderColor: colors.accent },
 
@@ -1183,6 +1187,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderStrong,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   stopText: { color: colors.text, fontSize: font.size.sm, fontWeight: '700' },
   hint: {
@@ -1208,10 +1213,11 @@ const styles = StyleSheet.create({
   sendBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: round(20),
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    ...chrome.primary,
   },
   sendOff: { opacity: 0.4 },
   typeLink: { paddingVertical: 6, paddingHorizontal: space.md },

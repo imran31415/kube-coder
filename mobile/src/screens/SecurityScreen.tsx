@@ -40,7 +40,7 @@ import type {
   ScanTarget,
 } from '../api/types';
 import type { SecurityNav, SecurityStackParams } from '../navigation';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { usePolling } from '../util/usePolling';
 import { useKeyboardVisible } from '../util/useKeyboard';
 import {
@@ -424,6 +424,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     color: colors.text,
     fontSize: font.size.md,
+    ...chrome.well,
   },
   formActions: { flexDirection: 'row', gap: space.sm, marginTop: space.sm },
   fineprint: { color: colors.textMuted, fontSize: font.size.xs, lineHeight: 17 },

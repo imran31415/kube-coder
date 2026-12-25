@@ -156,13 +156,21 @@ export const FINDING_FACTS: { key: string; label: string }[] = [
 /**
  * The four severity colours, each its own so critical never looks like high.
  * The dashboard carries the same values in routes/security/security.css
- * (its dark set: this app is dark only); change them together.
+ * (its dark set, for the default skin); change them together.
  */
 export const SEVERITY_COLORS: Record<Severity, string> = {
   critical: '#fb7185',
   high: '#fb923c',
   medium: '#facc15',
   low: '#60a5fa',
+};
+
+/** The same four for the Retro skin's light surfaces, all ≥4.5:1 there. */
+export const SEVERITY_COLORS_RETRO: Record<Severity, string> = {
+  critical: '#9f1239',
+  high: '#8f3500',
+  medium: '#6e4a00',
+  low: '#1b4a9e',
 };
 
 /** A finding's severity as one of ours, or '' for anything else. */

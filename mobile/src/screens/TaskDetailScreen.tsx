@@ -44,7 +44,7 @@ import { TerminalView } from '../components/TerminalView';
 import { getItem, setItem } from '../store/storage';
 import type { TaskDetail } from '../api/types';
 import type { TasksNav, TasksStackParams } from '../navigation';
-import { colors, font, gradients, radius, space, statusColor } from '../theme';
+import { chrome, colors, font, gradients, radius, round, space, statusColor } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { relativeTime } from '../util/format';
 import { isActiveStatus } from '../util/taskStatus';
@@ -766,7 +766,7 @@ const styles = StyleSheet.create({
   },
   keyChip: {
     height: 34,
-    borderRadius: 17,
+    borderRadius: round(17),
     paddingHorizontal: space.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -786,7 +786,7 @@ const styles = StyleSheet.create({
   attachChip: {
     width: 56,
     height: 56,
-    borderRadius: 10,
+    borderRadius: round(10),
     overflow: 'hidden',
     backgroundColor: colors.bgElevated,
     borderWidth: 1,
@@ -809,7 +809,7 @@ const styles = StyleSheet.create({
     right: 2,
     width: 18,
     height: 18,
-    borderRadius: 9,
+    borderRadius: round(9),
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.6)',
@@ -830,12 +830,13 @@ const styles = StyleSheet.create({
   keysBtn: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: round(22),
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.bgElevated,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.raised,
   },
   keysBtnActive: { backgroundColor: colors.accent + '1f', borderColor: colors.accent + '66' },
   composerInput: {
@@ -843,7 +844,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     maxHeight: 120,
     backgroundColor: colors.bgElevated,
-    borderRadius: 22,
+    borderRadius: round(22),
     borderWidth: 1,
     borderColor: colors.border,
     color: colors.text,
@@ -852,14 +853,16 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     fontSize: font.size.md,
     lineHeight: 20,
+    ...chrome.well,
   },
-  sendWrap: { borderRadius: 22 },
+  sendWrap: { borderRadius: round(22) },
   sendBtn: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: round(22),
     alignItems: 'center',
     justifyContent: 'center',
+    ...chrome.primary,
   },
 
   // ---- finished ----

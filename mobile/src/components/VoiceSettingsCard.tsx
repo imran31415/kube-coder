@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { getVoiceSettings, testLocalStt, updateVoiceSettings } from '../api/client';
 import type { LocalSttProbeResult, VoiceSettingsView } from '../api/types';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { Button, Card, Label } from './ui';
 
 const STT_OPTIONS: Array<{ id: 'auto' | 'local' | 'cloud'; label: string }> = [
@@ -199,6 +199,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface2,
+    ...chrome.raised,
   },
   segBtnActive: {
     borderColor: colors.accent,
@@ -216,6 +217,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface2,
     fontFamily: font.mono,
     fontSize: font.size.xs,
+    ...chrome.well,
   },
   btnRow: { flexDirection: 'row', gap: space.sm },
   probe: { fontSize: font.size.xs },

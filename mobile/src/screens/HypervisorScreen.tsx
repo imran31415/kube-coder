@@ -100,7 +100,7 @@ import { isDesktop } from '../desktop/bridge';
 import { ProjectBriefSheet } from '../components/ProjectBriefSheet';
 import { MODE_OPTIONS, personaLabel } from '../util/threadMode';
 import { assistantMarker, missingKeyMessage } from '../util/assistantReady';
-import { colors, font, radius, shadow, space } from '../theme';
+import { chrome, colors, font, radius, round, shadow, space } from '../theme';
 import { ContextGaugeChip } from '../components/ContextGaugeChip';
 import { gaugeKey } from '../util/contextGauge';
 import type { ContextGauge } from '../api/types';
@@ -1998,6 +1998,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.xs + 2,
     borderRadius: radius.md,
+    ...chrome.primary,
   },
   newBtnText: { color: colors.accentText, fontWeight: '700', fontSize: font.size.sm },
   // Icon-only New on a 320pt phone — the same 34pt square as its neighbours.
@@ -2022,6 +2023,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   chatsBtnText: { color: colors.text, fontWeight: '600', fontSize: font.size.sm },
   // The header's chat-settings button — same footprint as the brief button.
@@ -2034,6 +2036,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   // Lit while replies are read aloud — the one setting worth a glance.
   settingsDot: {
@@ -2054,7 +2057,7 @@ const styles = StyleSheet.create({
     minWidth: 17,
     height: 17,
     paddingHorizontal: 4,
-    borderRadius: 9,
+    borderRadius: round(9),
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface3,
@@ -2136,6 +2139,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     paddingHorizontal: space.sm,
     paddingVertical: space.xs + 2,
+    ...chrome.well,
   },
   chatRowMain: {
     flex: 1,
@@ -2186,7 +2190,7 @@ const styles = StyleSheet.create({
   trashCount: {
     minWidth: 18,
     height: 18,
-    borderRadius: 9,
+    borderRadius: round(9),
     paddingHorizontal: 5,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2203,6 +2207,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.raised,
   },
   restoreBtnText: { color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600' },
   transcript: { padding: space.lg, gap: space.md },
@@ -2218,6 +2223,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   earlierText: { color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600' },
   earlierCount: {
@@ -2276,7 +2282,7 @@ const styles = StyleSheet.create({
   choiceNum: {
     width: 20,
     height: 20,
-    borderRadius: 10,
+    borderRadius: round(10),
     textAlign: 'center',
     lineHeight: 20,
     fontSize: font.size.xs,
@@ -2347,6 +2353,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
+    ...chrome.well,
   },
   sendBtn: {
     width: 40,
@@ -2355,6 +2362,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    ...chrome.primary,
   },
   sendBtnOff: { opacity: 0.4 },
   stopBtn: { backgroundColor: colors.danger },
@@ -2367,6 +2375,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface2,
+    ...chrome.raised,
   },
   // Voice interface (issue #396): a hot mic is unmissable.
   micBtnOn: { borderColor: colors.danger, backgroundColor: colors.danger + '22' },
@@ -2402,7 +2411,7 @@ const styles = StyleSheet.create({
     right: 2,
     width: 16,
     height: 16,
-    borderRadius: 8,
+    borderRadius: round(8),
     backgroundColor: 'rgba(0,0,0,0.6)',
     alignItems: 'center',
     justifyContent: 'center',

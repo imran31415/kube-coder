@@ -18,7 +18,7 @@ import {
 import { pingController } from '../api/controller';
 import { validateHost } from '../util/urlPolicy';
 import { getConfig, saveControllerConnection } from '../store/config';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { Button, Label } from './ui';
 
 export function ControllerConnectModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
@@ -130,6 +130,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     color: colors.text,
     fontSize: font.size.md,
+    ...chrome.well,
   },
   error: { color: colors.danger, fontSize: font.size.sm, marginTop: space.md },
 });

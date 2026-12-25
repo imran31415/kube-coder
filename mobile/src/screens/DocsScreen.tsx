@@ -15,7 +15,7 @@ import type { DocsManifest } from '../api/types';
 import { EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
 import type { DocsNav } from '../navigation';
 import { filterDocs, flattenDocs, groupDocs } from '../util/docs';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 
 export default function DocsScreen() {
   const nav = useNavigation<DocsNav>();
@@ -156,6 +156,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.well,
   },
   search: { flex: 1, color: colors.text, fontSize: font.size.md, padding: 0 },
   list: { paddingBottom: space.xl },

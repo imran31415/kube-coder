@@ -26,7 +26,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { canUseCustom, filterOptions, showsSearch, type PickerOption } from '../util/pickerFilter';
 import { sheetMaxHeight } from '../util/sheetSizing';
 import { useKeyboardHeight } from '../util/useKeyboard';
@@ -220,6 +220,7 @@ const styles = StyleSheet.create({
     // A full touch target: these sit in a dense toolbar and were previously
     // chips small enough to miss.
     minHeight: 44,
+    ...chrome.well,
   },
   fieldPressed: { backgroundColor: colors.surface3 },
   fieldDisabled: { opacity: 0.5 },
@@ -258,6 +259,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     color: colors.text,
     fontSize: font.size.sm,
+    ...chrome.well,
   },
   list: { marginTop: space.sm, flexShrink: 1 },
   row: {
