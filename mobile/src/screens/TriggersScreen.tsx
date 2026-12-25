@@ -62,7 +62,7 @@ import {
   mergeTriggers,
   triggerIdHint,
 } from '../util/triggers';
-import { colors, font, gradients, radius, space } from '../theme';
+import { chrome, colors, font, gradients, radius, space } from '../theme';
 
 type Scope = 'all' | 'webhook' | 'cron' | 'page-watch';
 // Four chips share one flex:1 row, so the labels stay short — "Page watches"
@@ -914,6 +914,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
     borderRadius: radius.md,
+    ...chrome.primary,
   },
   newBtnText: { color: colors.accentText, fontWeight: '700', fontSize: font.size.sm },
 
@@ -944,6 +945,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.well,
   },
   search: { flex: 1, color: colors.text, fontSize: font.size.md, padding: 0 },
 
@@ -1005,6 +1007,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.surface2,
+    ...chrome.raised,
   },
   rowActionText: { fontSize: font.size.xs, fontWeight: '600' },
 
@@ -1055,6 +1058,7 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: font.size.md,
     fontFamily: font.mono,
+    ...chrome.well,
   },
   inputLocked: { color: colors.textFaint, backgroundColor: colors.surface2 },
   textarea: { minHeight: 96, textAlignVertical: 'top' },
@@ -1093,6 +1097,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: space.lg,
     gap: space.sm,
+    ...chrome.raised,
   },
   dialogTitle: { color: colors.text, fontSize: font.size.lg, fontWeight: '700' },
   dialogBody: { color: colors.textMuted, fontSize: font.size.sm, lineHeight: 19 },

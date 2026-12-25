@@ -26,7 +26,7 @@ import { validateHost } from '../util/urlPolicy';
 import { openLink } from '../util/openLink';
 import { enterDemoMode } from '../store/config';
 import { connectWorkspace } from '../store/connect';
-import { colors, font, gradients, radius, space } from '../theme';
+import { chrome, colors, font, gradients, radius, space } from '../theme';
 
 // Where a newcomer gets a workspace (the public signup page, #963). Unset
 // hides the link, so a store build can leave it out.
@@ -177,6 +177,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: space.lg,
     gap: space.sm,
+    ...chrome.raised,
   },
   logo: {
     width: 76,
@@ -199,6 +200,7 @@ const styles = StyleSheet.create({
     fontSize: font.size.md,
     paddingHorizontal: space.lg,
     height: 50,
+    ...chrome.well,
   },
   error: { color: colors.danger, fontSize: font.size.sm, marginTop: space.md },
   divider: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginVertical: space.lg },

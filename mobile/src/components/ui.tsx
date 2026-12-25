@@ -11,7 +11,7 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { colors, font, gradients, isLiveStatus, radius, shadow, space, statusColor } from '../theme';
+import { chrome, colors, currentSkin, font, gradients, isLiveStatus, radius, shadow, space, statusColor } from '../theme';
 import { statusLabel } from '../util/format';
 import { openDrawer } from '../store/nav';
 import { useWideLayout } from './WideLayout';
@@ -112,7 +112,7 @@ export function Button({
           colors={gradients.primary}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={styles.btn}
+          style={[styles.btn, chrome.primary]}
         >
           {body}
         </LinearGradient>
@@ -136,6 +136,8 @@ export function Button({
           borderColor: isDanger ? colors.danger + '55' : colors.border,
           opacity: disabled ? 0.45 : pressed ? 0.9 : 1,
         },
+        chrome.raised,
+        pressed && chrome.pressed,
         style,
       ]}
     >
@@ -188,11 +190,11 @@ export function ScreenHeader({
           </LinearGradient>
         ) : null}
         <View style={{ flexShrink: 1 }}>
-          <Text style={styles.headerTitle} numberOfLines={1}>
+          <Text style={[styles.headerTitle, chrome.titleText]} numberOfLines={1}>
             {title}
           </Text>
           {subtitle ? (
-            <Text style={styles.headerSubtitle} numberOfLines={1}>
+            <Text style={[styles.headerSubtitle, chrome.titleSubtext]} numberOfLines={1}>
               {subtitle}
             </Text>
           ) : null}
@@ -271,6 +273,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: space.lg,
+    ...chrome.raised,
   },
   pressed: { opacity: 0.85, transform: [{ scale: 0.997 }] },
   pill: {
@@ -293,7 +296,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
   },
   btnRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  btnFlat: { borderWidth: 1 },
+  btnFlat: { borderWidth: 1, ...chrome.raised },
   btnText: { fontSize: font.size.md, fontWeight: '600' },
   header: {
     flexDirection: 'row',
@@ -303,6 +306,8 @@ const styles = StyleSheet.create({
     paddingTop: space.md,
     paddingBottom: space.md,
     gap: space.md,
+    ...chrome.titleBar,
+    ...(currentSkin() === 'retro' ? { marginBottom: space.md } : null),
   },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: space.md, flexShrink: 1 },
   menuBtn: {
@@ -314,6 +319,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.card,
+    ...chrome.raised,
   },
   brandMark: { width: 32, height: 32, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   brandGlyph: { color: colors.accentText, fontSize: 13, fontWeight: '800', fontFamily: font.mono },
@@ -329,6 +335,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    ...chrome.raised,
   },
   muted: { color: colors.textMuted, fontSize: font.size.sm, lineHeight: 20 },
   emptyTitle: { color: colors.text, fontSize: font.size.lg, fontWeight: '600' },

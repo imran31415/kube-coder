@@ -11,7 +11,7 @@ import { EmptyState, ErrorBanner, ScreenHeader } from '../components/ui';
 import { CardListSkeleton } from '../components/Skeleton';
 import type { MemoryRecord } from '../api/types';
 import { reviewReason } from '../util/memoryReview';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 
 const rowKey = (m: MemoryRecord) => `${m.namespace}/${m.key}`;
 
@@ -164,6 +164,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.well,
   },
   search: { flex: 1, color: colors.text, fontSize: font.size.md, padding: 0 },
   list: { paddingBottom: space.xl },

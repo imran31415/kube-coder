@@ -27,7 +27,7 @@ import { useWindowVisible } from '../util/useWindowVisible';
 import { countBoardsAwaitingReview } from '../util/feed';
 import { SIDEBAR_WIDTH } from '../util/wideLayout';
 import type { NavItemDef } from '../navGroups';
-import { colors, font, gradients, radius, space } from '../theme';
+import { chrome, colors, currentSkin, font, gradients, radius, space } from '../theme';
 
 const WIDTH = Math.min(320, Math.round(Dimensions.get('window').width * 0.82));
 
@@ -164,9 +164,9 @@ function NavPanelBody({
           <Text style={styles.brandGlyph}>{'</>'}</Text>
         </LinearGradient>
         <View style={{ flexShrink: 1 }}>
-          <Text style={styles.brandName}>kube-coder</Text>
+          <Text style={[styles.brandName, chrome.titleText]}>kube-coder</Text>
           {host ? (
-            <Text style={styles.brandHost} numberOfLines={1}>
+            <Text style={[styles.brandHost, chrome.titleSubtext]} numberOfLines={1}>
               {host}
             </Text>
           ) : null}
@@ -318,6 +318,11 @@ const styles = StyleSheet.create({
     paddingBottom: space.lg,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
+    ...chrome.titleBar,
+    // The navy bar runs edge to edge, so it undoes the panel's side padding.
+    ...(currentSkin() === 'retro'
+      ? { marginHorizontal: -space.md, paddingHorizontal: space.lg, paddingTop: space.lg }
+      : null),
   },
   brandMark: { width: 36, height: 36, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   brandGlyph: { color: colors.accentText, fontSize: 14, fontWeight: '800', fontFamily: font.mono },
@@ -365,7 +370,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: radius.md,
   },
-  itemActive: { backgroundColor: colors.accent + '1a' },
+  itemActive: { backgroundColor: colors.accent + '1a', ...chrome.pressed },
   itemPressed: { backgroundColor: colors.cardHover },
   itemLabel: { color: colors.textMuted, fontSize: font.size.md, fontWeight: '600' },
   itemLabelActive: { color: colors.text },

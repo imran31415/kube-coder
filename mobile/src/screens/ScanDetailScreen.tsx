@@ -13,13 +13,14 @@ import { Button, Card, ErrorBanner, Loading } from '../components/ui';
 import type { Finding, ScanCounts, ScanDetail, ScanReport, Severity } from '../api/types';
 import { SCAN_SEVERITIES } from '../api/types';
 import type { SecurityStackParams } from '../navigation';
-import { colors, font, radius, space } from '../theme';
+import { colors, currentSkin, font, radius, round, space } from '../theme';
 import { shareText } from '../util/shareText';
 import { usePolling } from '../util/usePolling';
 import {
   FINDING_FACTS,
   MORE_SECTIONS,
   SEVERITY_COLORS,
+  SEVERITY_COLORS_RETRO,
   STATUS_LABELS,
   emptyFindingsText,
   evidenceParts,
@@ -33,8 +34,9 @@ import {
   severityOf,
 } from '../util/scans';
 
+const severityPalette = currentSkin() === 'retro' ? SEVERITY_COLORS_RETRO : SEVERITY_COLORS;
 const severityColor = (severity: Severity | '') =>
-  severity ? SEVERITY_COLORS[severity] : colors.textMuted;
+  severity ? severityPalette[severity] : colors.textMuted;
 
 export default function ScanDetailScreen() {
   const route = useRoute<RouteProp<SecurityStackParams, 'ScanDetail'>>();
@@ -527,7 +529,7 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 3,
     paddingHorizontal: 10,
-    borderRadius: 999,
+    borderRadius: round(999),
     borderWidth: 1,
     borderColor: colors.infoBorder,
     backgroundColor: colors.infoSoft,

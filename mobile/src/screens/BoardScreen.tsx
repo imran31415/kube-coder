@@ -56,7 +56,7 @@ import {
 import { Card, EmptyState, ErrorBanner, ScreenHeader, StaleNote } from '../components/ui';
 import { CardListSkeleton } from '../components/Skeleton';
 import { useOnAwake, useWorkspaceState } from '../store/useWorkspaceState';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { isDownError } from '../util/workspaceReach';
 import { relativeTime } from '../util/format';
 import { usePolling } from '../util/usePolling';
@@ -1263,6 +1263,7 @@ const styles = StyleSheet.create({
     // is half the fix, not a flourish.
     minHeight: 44,
     justifyContent: 'center',
+    ...chrome.raised,
   },
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.textMuted, fontSize: font.size.sm },
@@ -1434,8 +1435,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
+    ...chrome.raised,
   },
-  btnPrimary: { backgroundColor: colors.accent, borderColor: colors.accent },
+  btnPrimary: { backgroundColor: colors.accent, borderColor: colors.accent, ...chrome.primary },
   btnDisabled: { opacity: 0.45 },
   btnText: { color: colors.text, fontSize: font.size.md },
   btnPrimaryText: { color: colors.accentText, fontSize: font.size.md },
@@ -1452,6 +1454,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: space.md,
     gap: space.sm,
+    ...chrome.raised,
   },
   modalTitle: { color: colors.text, fontSize: font.size.lg },
   modalBody: { color: colors.textMuted, fontSize: font.size.sm },
@@ -1463,6 +1466,7 @@ const styles = StyleSheet.create({
     padding: space.sm,
     minHeight: 88,
     textAlignVertical: 'top',
+    ...chrome.well,
   },
   modalActions: {
     flexDirection: 'row',

@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import type { DesktopAction, DesktopActionType, DesktopItem, DesktopItemDraft } from '../api/types';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { Button, Label } from './ui';
 
 const ACTION_TYPES: { key: DesktopActionType; label: string; hint: string }[] = [
@@ -239,6 +239,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: space.xl,
     paddingBottom: space.xxl,
+    ...chrome.raised,
   },
   grabber: {
     alignSelf: 'center',
@@ -259,6 +260,7 @@ const styles = StyleSheet.create({
     fontSize: font.size.md,
     paddingHorizontal: space.md,
     height: 46,
+    ...chrome.well,
   },
   multiline: { height: undefined, minHeight: 80, paddingTop: space.md, textAlignVertical: 'top' },
   hint: { color: colors.textFaint, fontSize: font.size.xs, lineHeight: 16 },
@@ -269,6 +271,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
+    ...chrome.raised,
   },
   chipActive: { backgroundColor: colors.accent + '22', borderColor: colors.accent },
   chipText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '500' },

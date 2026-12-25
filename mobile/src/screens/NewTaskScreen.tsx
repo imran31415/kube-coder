@@ -25,7 +25,7 @@ import {
   missingKeyMessage,
 } from '../util/assistantReady';
 import type { TasksNav } from '../navigation';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 
 // Shown until the backend list loads (or if it fails) so the picker is never
 // empty. The live list from /api/claude/assistants replaces this and reflects
@@ -214,6 +214,7 @@ const styles = StyleSheet.create({
     minHeight: 130,
     textAlignVertical: 'top',
     lineHeight: 22,
+    ...chrome.well,
   },
   input: {
     backgroundColor: colors.bgElevated,
@@ -225,6 +226,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     height: 50,
     fontFamily: font.mono,
+    ...chrome.well,
   },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
@@ -233,6 +235,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
+    ...chrome.raised,
   },
   chipActive: { backgroundColor: colors.accent + '22', borderColor: colors.accent },
   chipText: { color: colors.textMuted, fontSize: font.size.sm, fontWeight: '500' },

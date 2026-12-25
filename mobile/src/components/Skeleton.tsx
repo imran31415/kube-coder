@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useRef } from 'react';
 import { AccessibilityInfo, Animated, StyleSheet, View, type DimensionValue } from 'react-native';
-import { colors, radius, space } from '../theme';
+import { chrome, colors, radius, space } from '../theme';
 
 function useSkeletonOpacity(): Animated.Value {
   const opacity = useRef(new Animated.Value(0.45)).current;
@@ -272,6 +272,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     padding: space.md,
     gap: 9,
+    ...chrome.raised,
   },
   cardCompact: {
     paddingVertical: space.sm + 2,

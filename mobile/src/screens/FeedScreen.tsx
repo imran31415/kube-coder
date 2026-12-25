@@ -14,7 +14,7 @@ import { CardListSkeleton } from '../components/Skeleton';
 import { Markdown } from '../components/Markdown';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { FeedItem, FeedKind, FeedLink } from '../api/types';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { relativeTime } from '../util/format';
 import { usePolling } from '../util/usePolling';
 import { groupByDay, resolveFeedRef, feedSourceLabel, discussPrefix } from '../util/feed';
@@ -259,7 +259,7 @@ const styles = StyleSheet.create({
   metaTime: { color: colors.textFaint, fontSize: 10 },
   title: { color: colors.text, fontSize: font.size.sm, fontWeight: '600', marginTop: 4, lineHeight: 19 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: space.md },
-  chip: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.card },
+  chip: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.card, ...chrome.raised },
   chipPrimary: { borderColor: colors.accent },
   chipText: { color: colors.text, fontSize: font.size.xs },
   dismiss: { marginLeft: 'auto', padding: 4 },

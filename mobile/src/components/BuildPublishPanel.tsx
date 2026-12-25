@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { ApiError, buildPublishAction, getBuildPublish, getBuildPublishDiff } from '../api/client';
 import type { PublishStatus } from '../api/publishTypes';
-import { colors } from '../theme';
+import { chrome, colors } from '../theme';
 import { Button } from './ui';
 import { openLink } from '../util/openLink';
 
@@ -115,10 +115,10 @@ function Review({ taskId, onAction }: Props) {
   </View>;
 }
 const styles = StyleSheet.create({
-  panel: { padding: 12, gap: 12, borderColor: colors.border, borderWidth: 1, marginVertical: 12 },
+  panel: { padding: 12, gap: 12, borderColor: colors.border, borderWidth: 1, marginVertical: 12, ...chrome.raised },
   heading: { color: colors.text, fontSize: 18, fontWeight: '700' },
   text: { color: colors.text, fontSize: 15 }, error: { color: colors.danger, fontSize: 15 },
-  input: { color: colors.text, backgroundColor: colors.surface2, borderColor: colors.border, borderWidth: 1, minHeight: 44, padding: 10, fontSize: 16 },
+  input: { color: colors.text, backgroundColor: colors.surface2, borderColor: colors.border, borderWidth: 1, minHeight: 44, padding: 10, fontSize: 16, ...chrome.well },
   file: { minHeight: 44, justifyContent: 'center', borderBottomColor: colors.border, borderBottomWidth: 1 },
   row: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 });

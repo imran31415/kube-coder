@@ -30,7 +30,7 @@ import {
   type ProviderKeysView,
   type SubscriptionStatus,
 } from '../api/client';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { Button, Card, Label } from './ui';
 import { SearchPicker } from './SearchPicker';
 import { isAssistantReady } from '../util/assistantReady';
@@ -330,6 +330,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     color: colors.text,
     fontSize: font.size.md,
+    ...chrome.well,
   },
   error: { color: colors.danger, fontSize: font.size.sm, marginTop: space.md },
 });

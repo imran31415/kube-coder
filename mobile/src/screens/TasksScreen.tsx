@@ -12,7 +12,7 @@ import { getConfig } from '../store/config';
 import { useOnAwake, useWorkspaceState } from '../store/useWorkspaceState';
 import type { TasksNav } from '../navigation';
 import type { TaskSummary } from '../api/types';
-import { colors, font, gradients, radius, space, statusColor } from '../theme';
+import { chrome, colors, font, gradients, radius, space, statusColor } from '../theme';
 import { relativeTime } from '../util/format';
 import { isActiveStatus } from '../util/taskStatus';
 import { usePolling } from '../util/usePolling';
@@ -241,6 +241,7 @@ const styles = StyleSheet.create({
     paddingLeft: space.md,
     paddingRight: space.lg,
     paddingVertical: 9,
+    ...chrome.primary,
   },
   newBtnText: { color: colors.accentText, fontWeight: '700', fontSize: font.size.sm },
   list: { paddingHorizontal: space.lg, paddingBottom: space.xl, gap: space.md },
@@ -255,6 +256,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.well,
   },
   search: { flex: 1, color: colors.text, fontSize: font.size.md, padding: 0 },
   segments: {

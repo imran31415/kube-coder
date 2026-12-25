@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Card, Label, ScreenHeader } from '../components/ui';
+import { AppearanceCard } from '../components/AppearanceCard';
 import { ControllerConnectModal } from '../components/ControllerConnectModal';
 import { GitIdentityCard } from '../components/GitIdentityCard';
 import { McpServersCard } from '../components/McpServersCard';
@@ -24,7 +25,7 @@ import { isDesktop } from '../desktop/bridge';
 import { unregisterForPush } from '../push/notifications';
 import { useConfig } from '../store/useConfig';
 import { reportDown } from '../store/workspaceState';
-import { colors, font, space } from '../theme';
+import { colors, font, round, space } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { SLEEPING } from '../util/workspaceReach';
 
@@ -142,6 +143,8 @@ export default function SettingsScreen() {
           />
         )}
 
+        <AppearanceCard />
+
         {/* Push on/off for this phone (#685). Not on the public demo, which
             refuses registration; in demo mode it saves the choice but never
             asks for permission (there is no workspace to push from). */}
@@ -218,7 +221,7 @@ const styles = StyleSheet.create({
   value: { color: colors.text, fontSize: font.size.md },
   demoBadge: {
     backgroundColor: colors.warning + '22',
-    borderRadius: 8,
+    borderRadius: round(8),
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
     alignSelf: 'flex-start',
