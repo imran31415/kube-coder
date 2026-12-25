@@ -56,6 +56,7 @@ export const retroColors: ThemeColors = {
   dangerBorder: 'rgba(138,22,22,0.45)',
   infoSoft: 'rgba(27,74,158,0.08)',
   infoBorder: 'rgba(27,74,158,0.45)',
+  successBorder: 'rgba(29,90,39,0.45)', // success hairline (#1d5a27)
   running: INFO,
   waiting: p.amberInk,
   done: SUCCESS,
