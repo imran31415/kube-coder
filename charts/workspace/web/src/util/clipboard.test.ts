@@ -64,6 +64,73 @@ describe('writeClipboard', () => {
     await expect(writeClipboard('x')).rejects.toThrow();
   });
 
+  it('copies synchronously inside the click on an insecure page, even if a Clipboard API is present', () => {
+    // On plain http writeText can only be refused, and awaiting that refusal
+    // can outlive the click's user activation (WebKit allows ~1s), so the
+    // selection copy must run before writeClipboard first yields.
+    const writeText = vi.fn().mockRejectedValue(new Error('NotAllowedError'));
+    setClipboard({ writeText });
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+    try {
+      const { copied } = stubExecCommand(true);
+      const p = writeClipboard('sync');
+      expect(copied).toEqual(['sync']); // before any await
+      expect(writeText).not.toHaveBeenCalled();
+      return p;
+    } finally {
+      delete (window as { isSecureContext?: boolean }).isSecureContext;
+    }
+  });
+
+  it('keeps iOS from zooming or scrolling to the helper textarea', async () => {
+    setClipboard(undefined);
+    let fontSize = '';
+    const focusOpts: unknown[] = [];
+    const orig = HTMLElement.prototype.focus;
+    HTMLElement.prototype.focus = function (this: HTMLElement, o?: FocusOptions) {
+      if (this instanceof HTMLTextAreaElement) {
+        fontSize = this.style.fontSize;
+        focusOpts.push(o);
+      }
+      return orig.call(this, o);
+    };
+    try {
+      stubExecCommand(true);
+      await writeClipboard('x');
+    } finally {
+      HTMLElement.prototype.focus = orig;
+    }
+    // iOS Safari zooms the page when a field under 16px takes focus.
+    expect(fontSize).toBe('16px');
+    expect(focusOpts).toEqual([{ preventScroll: true }]);
+  });
+
+  it("puts back the user's text selection after a selection copy", async () => {
+    setClipboard(undefined);
+    const p = document.createElement('p');
+    p.textContent = 'some selected words';
+    document.body.appendChild(p);
+    const range = document.createRange();
+    range.setStart(p.firstChild!, 5);
+    range.setEnd(p.firstChild!, 13);
+    const sel = document.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    // A real browser moves the document selection into the helper textarea
+    // when it is selected (checked in Chromium, Firefox and WebKit); happy-dom
+    // doesn't, so mimic it where the copy happens.
+    Object.defineProperty(document, 'execCommand', {
+      value: () => {
+        document.getSelection()!.removeAllRanges();
+        return true;
+      },
+      configurable: true,
+    });
+    await writeClipboard('x');
+    expect(document.getSelection()!.toString()).toBe('selected');
+    p.remove();
+  });
+
   it('rejects when execCommand does not exist at all', async () => {
     setClipboard(undefined);
     await expect(writeClipboard('x')).rejects.toThrow();

@@ -1,5 +1,5 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/preact';
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import type { GithubFullStatus, GitAuthMode } from '../../api/github';
 
 let status: () => Promise<GithubFullStatus>;
@@ -56,6 +56,12 @@ describe('GitSection SSH key copy', () => {
     toasts.value = [];
     status = () =>
       Promise.resolve({ auth_mode: 'app', app_available: true, ssh: { configured: true, public_key: KEY } });
+  });
+
+  afterEach(() => {
+    // Leave no stubbed clipboard or execCommand behind for later tests.
+    delete (navigator as { clipboard?: unknown }).clipboard;
+    delete (document as { execCommand?: unknown }).execCommand;
   });
 
   function setClipboard(value: unknown) {
