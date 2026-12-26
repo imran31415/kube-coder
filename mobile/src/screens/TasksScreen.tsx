@@ -1,4 +1,5 @@
 /** Task list — the home of the app. Polls every few seconds. */
+import { AuthNotices, ProviderAuthBadge } from '../components/ProviderAuthCard';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -198,6 +199,7 @@ export default function TasksScreen() {
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />
           }
+          ListHeaderComponent={<AuthNotices tasks={tasks} onOpen={(t) => nav.navigate('TaskDetail', { id: t.id })} />}
           renderItem={({ item }) => {
             const active = isActive(item);
             return (
@@ -213,6 +215,7 @@ export default function TasksScreen() {
                 <Text style={styles.prompt} numberOfLines={2}>
                   {item.prompt}
                 </Text>
+                {item.auth_required ? <ProviderAuthBadge auth={item.auth_required} /> : null}
                 <View style={styles.metaRow}>
                   <Ionicons name="hardware-chip-outline" size={13} color={colors.textFaint} />
                   <Text style={styles.meta}>{item.assistant ?? 'claude'}</Text>

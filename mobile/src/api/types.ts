@@ -1,5 +1,7 @@
 /** Shared API types mirroring server.py's JSON shapes. */
 
+import type { ProviderAuth } from '../util/providerAuth';
+
 export type WaitingReason = 'question' | 'trust_dialog' | 'undelivered' | 'idle';
 
 export interface TaskSummary {
@@ -13,6 +15,8 @@ export interface TaskSummary {
   waiting_for_input?: boolean;
   /** Present only while waiting. `idle` means no question was detected, not done. */
   waiting_reason?: WaitingReason;
+  /** Its provider refused it for want of a sign-in (#1142). Masked. */
+  auth_required?: ProviderAuth;
   /** Present only for a Build running in an isolated worktree (#701). */
   worktree?: WorktreeBrief;
   /** A restart stopped it and it can be continued (#957). Set on the detail. */
@@ -525,6 +529,8 @@ export type HvEventType = 'message' | 'tool_call' | 'tool_result' | 'error' | 's
 
 export interface HvEvent {
   auth_required?: boolean;
+  /** Which provider refused the turn and how to fix it (#1142). */
+  auth?: unknown;
   setup_required?: boolean;
   seq: number;
   ts: number;

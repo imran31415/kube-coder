@@ -5,6 +5,7 @@
  * scraping), which buildTurns() folds into user bubbles + agent turns (prose +
  * expandable tool-activity chips). See charts/workspace/hypervisor_session.py.
  */
+import { ChatAuthTurn } from '../components/ProviderAuthCard';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Image,
@@ -1177,15 +1178,9 @@ export default function HypervisorScreen() {
                       onChoose={(t) => void send(t)}
                     />
                   ))}
-                  {!config?.readOnly && !blocked && turn.blocks.some((b) => b.kind === 'activity' && b.authRequired) &&
-                    turns[i - 1]?.role === 'user' && (
-                    <Pressable accessibilityRole="button" onPress={() => {
-                      const previous = turns[i - 1];
-                      if (previous?.role === 'user') setDraft(previous.text);
-                    }}>
-                      <Text style={styles.activityDetail}>Use prompt again</Text>
-                    </Pressable>
-                  )}
+                  <ChatAuthTurn blocks={turn.blocks} previous={turns[i - 1]} latest={i === turns.length - 1}
+                    canRetry={!config?.readOnly && !blocked} working={working}
+                    onRetry={(t) => send(t)} onUsePrompt={setDraft} />
                 </View>
               );
             })}
@@ -1741,7 +1736,7 @@ function ActivityRow({
         </Text>
         <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={colors.textFaint} />
       </Pressable>
-      {block.authRequired && (
+      {block.authRequired && !block.auth && (
         <Pressable accessibilityRole="link" onPress={() => navigation.navigate('Settings' as never)}>
           <Text style={styles.activityDetail}>Check this agent's authentication and provider setup in Provider settings, then retry your message. Open settings →</Text>
         </Pressable>

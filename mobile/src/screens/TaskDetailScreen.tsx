@@ -1,4 +1,6 @@
 /** Task detail: the live ttyd session (or archived output) + follow-up composer. */
+import { ProviderAuthCard } from '../components/ProviderAuthCard';
+import { coerceProviderAuth } from '../util/providerAuth';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useHeaderHeight } from '@react-navigation/elements';
@@ -489,6 +491,20 @@ export default function TaskDetailScreen() {
               </Pressable>
             ) : null}
           </View>
+
+          {/* Its provider refused it (#1142): the sign-in card. Retry nudges
+              the same session, or continues a finished Build as a new one. */}
+          {coerceProviderAuth(task.auth_required) ? (
+            <View style={{ paddingHorizontal: space.md }}>
+              <ProviderAuthCard
+                auth={coerceProviderAuth(task.auth_required)!}
+                retryLabel={active ? 'Continue build' : 'Retry as a new build'}
+                onRetry={active
+                  ? async () => { await sendMessage(id, 'continue'); await load(); }
+                  : task.can_continue && !task.continued_by ? onContinue : undefined}
+              />
+            </View>
+          ) : null}
 
           {/* The real workspace terminal (ttyd/xterm.js) — the same session the
               web dashboard renders — with an archived-output fallback for

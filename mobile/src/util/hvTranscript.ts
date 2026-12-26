@@ -5,11 +5,12 @@
  * (assistant prose, tool calls/results, errors), so there is NO screen
  * scraping: we just fold events into user bubbles and agent turns.
  */
+import { coerceProviderAuth, type ProviderAuth } from './providerAuth';
 import type { HvEvent, TranscriptSource } from '../api/types';
 
 export type HvBlock =
   | { kind: 'prose'; text: string }
-  | { kind: 'activity'; label: string; detail: string; error?: boolean; authRequired?: boolean }
+  | { kind: 'activity'; label: string; detail: string; error?: boolean; authRequired?: boolean; auth?: ProviderAuth }
   | { kind: 'embed'; port: number; title?: string; height?: number }
   | { kind: 'media'; mediaKind: 'image' | 'video'; path?: string; url?: string; title?: string; height?: number }
   | { kind: 'file'; path: string; title?: string; height?: number }
@@ -343,6 +344,7 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
         kind: 'activity',
         label: e.auth_required ? 'Authentication required' : e.setup_required ? 'Agent setup required' : 'Error',
         ...(recovery ? { authRequired: true } : {}),
+        ...(e.auth_required && coerceProviderAuth(e.auth, e.ts) ? { auth: coerceProviderAuth(e.auth, e.ts) } : {}),
         detail: e.text || 'unknown error',
         error: true,
       });
