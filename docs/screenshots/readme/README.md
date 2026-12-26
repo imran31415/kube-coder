@@ -6,7 +6,7 @@ screenshot of a real workspace: check what is on screen before replacing it.
 Regenerate the rest after a visual change:
 
 ```bash
-# Dashboard (Chat, Mission Control, Home, Builds, Settings) — 1440×900 @2x
+# Dashboard (Chat, Mission Control, Home, Builds) — 1440×900 @2x
 yarn --cwd charts/workspace/web build
 python3 charts/workspace/web/dev_server.py 7070 &
 node charts/workspace/web/scripts/shoot-readme.mjs docs/screenshots/readme
@@ -19,8 +19,20 @@ node charts/workspace-controller/web/scripts/shoot-readme.mjs docs/screenshots/r
 (cd mobile && npm run export:web && node scripts/shoot-readme.mjs)
 ```
 
-Dashboard and mobile shots use the default Retro skin, except the two
-`desktop-home-slate-*` images.
+Dashboard and mobile shots use the default Retro skin.
+
+The README's **Appearance & design** grid (`appearance/`) shows the same five
+desktop screens and one phone screen in Retro, Slate dark and Slate light. It
+uses the same mock workspace, and the script re-encodes each PNG to 256 colours
+when python3 with Pillow is available:
+
+```bash
+node charts/workspace/web/scripts/shoot-appearance.mjs docs/screenshots/readme/appearance
+```
+
+The Home dock uses emoji icons. Headless Chromium needs an emoji font, for
+example Noto Color Emoji in `~/.local/share/fonts`; without one, the icons
+render as empty boxes.
 
 The dashboard and console scripts need a Playwright Chromium; set `KC_CHROMIUM` to its binary if it
 isn't found automatically.

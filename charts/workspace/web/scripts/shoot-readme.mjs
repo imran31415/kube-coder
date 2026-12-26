@@ -301,6 +301,13 @@ body{margin:0;background:#0d1117;color:#c9d1d9;font:13px/1.55 Menlo,'SF Mono',mo
 <span class="d">  ⏵⏵ auto-accept edits on · 1 sub-agent running</span></body></html>`;
 
 // ── Mocking ────────────────────────────────────────────────────────────────
+// The id after a collection segment. The SPA may prefix API calls with
+// /oauth, so a fixed index into the path would read 'tasks' as the id.
+function idAfter(route, collection) {
+  const parts = new URL(route.request().url()).pathname.split('/');
+  return parts[parts.indexOf(collection) + 1] || '';
+}
+
 export async function mockAll(page) {
   const json = (r, body) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   // Catch-all FIRST: Playwright matches the most recently registered route,
@@ -323,20 +330,20 @@ export async function mockAll(page) {
   await page.route(/\/api\/hypervisor\/config/, (r) => json(r, CONFIG));
   await page.route(/\/api\/hypervisor\/threads(\?|$)/, (r) => json(r, { threads: THREADS }));
   await page.route(/\/api\/hypervisor\/threads\/[^/?]+/, (r) => {
-    const id = new URL(r.request().url()).pathname.split('/')[4];
+    const id = idAfter(r, 'threads');
     const thread = THREADS.find((t) => t.id === id) || THREADS[0];
     return json(r, { thread, events: EVENTS[thread.id] || [], source: 'session_log' });
   });
   await page.route(/\/api\/claude\/tasks(\?|$)/, (r) => json(r, { tasks: TASKS }));
   await page.route(/\/api\/hypervisor\/threads\/[^/?]+\/board-requests/, (r) => json(r, { requests: [] }));
   await page.route(/\/api\/claude\/tasks\/t_[a-z0-9]+(\?|$)/, (r) => {
-    const id = new URL(r.request().url()).pathname.split('/')[4];
+    const id = idAfter(r, 'tasks');
     const t = TASKS.find((x) => x.task_id === id) || TASKS[1];
     return json(r, { ...t, workdir: '/home/dev/storefront', assistant: 'claude', recent_output: OUTPUT[id] || '', pending_prompt: null });
   });
   await page.route(/\/terminal\//, (r) => r.fulfill({ contentType: 'text/html', body: TERMINAL }));
   await page.route(/\/api\/claude\/tasks\/[^/]+\/output/, (r) => {
-    const id = new URL(r.request().url()).pathname.split('/')[4];
+    const id = idAfter(r, 'tasks');
     return json(r, { output: OUTPUT[id] || '' });
   });
   await page.route(/\/api\/app-proxy\/5173/, (r) => r.fulfill({ contentType: 'text/html', body: STOREFRONT }));
@@ -352,16 +359,14 @@ export async function mockAll(page) {
 // ── Shots ──────────────────────────────────────────────────────────────────
 const VP = { width: 1440, height: 900 };
 // Retro (the default skin) unless a shot names another. Slate is saved as
-// 'default'; only it has light and dark.
+// 'default'; only it has light and dark. The skin-by-skin comparison is
+// shoot-appearance.mjs.
 const SHOTS = [
   { name: 'chat-app-preview', path: '/hypervisor/c_live', theme: 'dark', wait: '.hv-embed' },
   { name: 'chat-tools', path: '/hypervisor/c_ops', theme: 'dark', wait: '.route-hypervisor' },
   { name: 'chat-cto-brief', path: '/hypervisor/c_cto', theme: 'dark', wait: '.cto-brief' },
   { name: 'mission-control', path: '/mission', theme: 'dark', wait: '.route-mission' },
   { name: 'desktop-home', path: '/desktop', theme: 'dark', wait: 'main' },
-  { name: 'settings-appearance', path: '/settings', theme: 'dark', wait: '[aria-label="Skin"]' },
-  { name: 'desktop-home-slate-dark', path: '/desktop', skin: 'default', theme: 'dark', wait: 'main' },
-  { name: 'desktop-home-slate-light', path: '/desktop', skin: 'default', theme: 'light', wait: 'main' },
   { name: 'builds', path: '/tasks/t_checkout', theme: 'dark', wait: '.tl-row-preview' },
   { name: 'mission-control-mobile', path: '/mission', theme: 'dark', wait: '.route-mission', viewport: { width: 390, height: 844 } },
   { name: 'chat-mobile', path: '/hypervisor/c_ops', theme: 'dark', wait: '.route-hypervisor', viewport: { width: 390, height: 844 } },
