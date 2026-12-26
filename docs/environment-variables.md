@@ -297,4 +297,4 @@ Default values are defined in code. To override, set the environment variable to
 
 ### Pull request status
 
-`KC_PULL_STATUS_TTL` is how many seconds a pull request's status is kept before GitHub is asked again (default: `15`).
+`KC_PULL_STATUS_TTL` is how many seconds a pull request's status is kept before GitHub is asked again (default: `15`). `KC_PULL_FRESH_MIN` is the least number of seconds between two reads of one pull request that skip that cache (`?fresh=1`, the Retry button; default: `10`).

@@ -269,11 +269,18 @@ class FetchTests(unittest.TestCase):
             gp.fetch_pull(self.github, 'o/r', 999)
         self.assertEqual((ctx.exception.code, ctx.exception.status), ('not_found', 404))
 
-    def test_a_missing_repository_is_not_found_too(self):
-        self.github.graphql.return_value = ({'repository': None}, [])
-        with self.assertRaises(PublishError) as ctx:
-            gp.fetch_pull(self.github, 'o/gone', 1)
-        self.assertEqual(ctx.exception.code, 'not_found')
+    def test_a_repository_that_does_not_resolve_is_not_reported_as_gone(self):
+        # GitHub answers a repository the token cannot see exactly like one
+        # that does not exist: `repository: null` plus NOT_FOUND. Saying "this
+        # pull request no longer exists" would make every client stop polling
+        # for good over what is usually a missing permission.
+        for errors in ([{'type': 'NOT_FOUND', 'path': ['repository']}], []):
+            self.github.graphql.return_value = ({'repository': None}, errors)
+            with self.assertRaises(PublishError) as ctx:
+                gp.fetch_pull(self.github, 'o/private', 1)
+            self.assertEqual((ctx.exception.code, ctx.exception.status),
+                             ('permission_denied', 502), errors)
+            self.assertEqual(gp.user_error(ctx.exception.code)['action'], 'open')
 
     def test_a_refused_pull_request_is_permission_denied(self):
         self.answer(None, [{'type': 'FORBIDDEN',
@@ -312,7 +319,9 @@ class ReaderTests(unittest.TestCase):
             return {'repo': repo, 'number': number, 'label': 'ready',
                     'stale': False, 'error': None}
 
-        self.reader = gp.PullReader(github=object(), fetch=fetch)
+        self.now = 1000.0
+        self.reader = gp.PullReader(github=object(), fetch=fetch,
+                                    clock=lambda: self.now)
 
     def test_two_reads_inside_the_ttl_cost_one_request(self):
         first = self.reader.get('o/r', 7)
@@ -365,6 +374,8 @@ class ReaderTests(unittest.TestCase):
         with mock.patch.object(gp, 'event'):
             self.assertIs(self.reader.get('o/r', 7, fresh=True)['stale'], True)
         self.fail_with = None
+        # GitHub is asked again once the rate-limit backoff has passed.
+        self.now += gp.PullReader.RATE_LIMIT_BACKOFF + 1
         pull = self.reader.get('o/r', 7, fresh=True)
         self.assertEqual((pull['stale'], pull['error']), (False, None))
 
@@ -400,6 +411,304 @@ class GraphqlTransportTests(unittest.TestCase):
                 with self.assertRaises(PublishError) as ctx:
                     self.github.graphql('q', {})
             self.assertEqual(ctx.exception.code, 'github_unavailable')
+
+
+class CheckLinkTests(unittest.TestCase):
+    """A check's link is shown as a clickable `href` by every client, and its
+    value is set by whoever runs the check (any app or a commit status), not
+    by GitHub. Only a web address is passed on."""
+
+    def url(self, value, kind='CheckRun'):
+        key = 'targetUrl' if kind == 'StatusContext' else 'detailsUrl'
+        return gp.normalize_check({'__typename': kind, 'name': 'x',
+                                   'context': 'x', 'state': 'SUCCESS',
+                                   'status': 'COMPLETED', 'conclusion': 'SUCCESS',
+                                   key: value})['url']
+
+    def test_web_addresses_are_kept(self):
+        for value in ('https://github.com/o/r/actions/runs/1',
+                      'http://ci.example.test/job/2', 'HTTPS://example.test/x'):
+            self.assertEqual(self.url(value), value)
+            self.assertEqual(self.url(value, 'StatusContext'), value)
+
+    def test_anything_else_becomes_null(self):
+        for value in ('javascript:alert(1)', 'JavaScript:alert(1)',
+                      ' javascript:alert(1)', 'data:text/html,<b>x</b>',
+                      'vbscript:msgbox', '//evil.test/x', '/relative/path',
+                      'https:', 'https://', 'http:/nohost', 'ftp://example.test/x',
+                      'https://exa mple.test/', 'https://example.test/\nx',
+                      '', None, 42, ['https://x.test']):
+            self.assertIsNone(self.url(value), repr(value))
+            self.assertIsNone(self.url(value, 'StatusContext'), repr(value))
+
+    def test_the_pull_request_link_is_checked_too(self):
+        pull = gp.normalize_pull('o/r', node(url='javascript:alert(1)'))
+        self.assertEqual(pull['url'], '')
+        self.assertEqual(gp.normalize_pull('o/r', node())['url'],
+                         'https://github.com/o/r/pull/7')
+
+
+class IncompleteChecksTests(unittest.TestCase):
+    """When not every check could be read, the label must not say the pull
+    request is safe: both clients merge `ready` and `no_checks` without
+    asking."""
+
+    def setUp(self):
+        self.github = mock.Mock()
+
+    def test_refused_checks_are_unknown_not_none(self):
+        self.github.graphql.return_value = (
+            {'repository': {'pullRequest': node(
+                commits={'nodes': [{'commit': {'statusCheckRollup': None}}]})}},
+            [{'type': 'FORBIDDEN', 'path': ['repository', 'pullRequest',
+                                           'commits', 'nodes', 0]}])
+        pull = gp.fetch_pull(self.github, 'o/r', 7)
+        self.assertEqual((pull['label'], pull['label_text']),
+                         ('checks_unknown', 'Checks unknown'))
+        self.assertEqual(pull['error']['code'], 'checks_denied')
+
+    def test_any_partial_error_makes_the_checks_unknown(self):
+        self.github.graphql.return_value = (
+            {'repository': {'pullRequest': node()}},
+            [{'type': 'SOMETHING_ELSE', 'path': ['repository']}])
+        self.assertEqual(gp.fetch_pull(self.github, 'o/r', 7)['label'],
+                         'checks_unknown')
+
+    def test_more_checks_than_one_page_is_unknown_not_ready(self):
+        # 100 green checks came back; 40 more did not, and any of them could
+        # have failed.
+        passed = [run(f'c{i}', db_id=i) for i in range(gp.MAX_CHECKS)]
+        pull = gp.normalize_pull('o/r', with_checks(*passed, total=140))
+        self.assertIs(pull['checks']['truncated'], True)
+        self.assertEqual(pull['label'], 'checks_unknown')
+
+    def test_a_failure_that_did_come_back_still_says_failing(self):
+        pull = gp.normalize_pull('o/r', with_checks(
+            run('a', 'FAILURE'), total=140))
+        self.assertEqual(pull['label'], 'checks_failing')
+
+    def test_unknown_is_never_ready_or_no_checks(self):
+        for n in (node(), with_checks(), node(reviewDecision='APPROVED')):
+            self.assertEqual(gp.normalize_pull('o/r', n, partial=True)['label'],
+                             'checks_unknown')
+
+    def test_a_finished_pull_request_keeps_its_state(self):
+        self.assertEqual(gp.normalize_pull(
+            'o/r', node(merged=True, state='MERGED'), partial=True)['label'],
+            'merged')
+        self.assertEqual(gp.normalize_pull(
+            'o/r', node(isDraft=True), partial=True)['label'], 'draft')
+
+
+class OddShapeTests(unittest.TestCase):
+    """GraphQL can hand back partial data with nulls in odd places. None of it
+    may escape as a crash: it is an outage, with the stale fallback."""
+
+    def setUp(self):
+        self.github = mock.Mock()
+
+    def test_a_null_commit_node_normalizes_as_no_rollup(self):
+        for commits in ({'nodes': [None]}, {'nodes': None}, {'nodes': 'x'},
+                        {'nodes': [{'commit': None}]},
+                        {'nodes': [{'commit': {'statusCheckRollup': 'x'}}]},
+                        {'nodes': [{'commit': {'statusCheckRollup': {
+                            'contexts': {'nodes': [None, 'x', 5]}}}}]},
+                        'x'):
+            pull = gp.normalize_pull('o/r', node(commits=commits))
+            self.assertEqual(pull['checks']['total'], 0, commits)
+
+    def test_an_unexpected_shape_is_an_outage_not_a_crash(self):
+        for answer in (({'repository': {'pullRequest': 'nope'}}, []),
+                       ({'repository': 'nope'}, []),
+                       ({'repository': {'pullRequest': node(
+                           commits={'nodes': [{'commit': {'statusCheckRollup': {
+                               'contexts': {'totalCount': 'many',
+                                            'nodes': []}}}}]})}}, [])):
+            self.github.graphql.return_value = answer
+            with self.assertRaises(PublishError) as ctx:
+                gp.fetch_pull(self.github, 'o/r', 7)
+            self.assertEqual(ctx.exception.code, 'github_unavailable', answer)
+
+    def test_a_crash_while_shaping_falls_back_to_the_last_good_read(self):
+        reader = gp.PullReader(self.github, clock=lambda: 0.0)
+        self.github.graphql.return_value = ({'repository': {'pullRequest': node()}}, [])
+        reader.get('o/r', 7)
+        self.github.graphql.return_value = ({'repository': {'pullRequest': node(
+            commits={'nodes': [{'commit': {'statusCheckRollup': {
+                'contexts': {'totalCount': 'many', 'nodes': []}}}}]})}}, [])
+        with mock.patch.object(gp, 'event'):
+            pull = reader.get('o/r', 7, fresh=True)
+        self.assertEqual((pull['stale'], pull['error']['code']),
+                         (True, 'github_unavailable'))
+
+
+class BackoffTests(unittest.TestCase):
+    """While GitHub refuses or is down, polling clients must not keep asking
+    it: the token is shared with Build publishing and GitHub Issues boards."""
+
+    def setUp(self):
+        self.calls = 0
+        self.fail = None
+        self.now = 1000.0
+
+        def fetch(github, repo, number):
+            self.calls += 1
+            if self.fail:
+                raise self.fail
+            return {'repo': repo, 'number': number, 'label': 'ready',
+                    'stale': False, 'error': None}
+
+        self.reader = gp.PullReader(github=object(), fetch=fetch,
+                                    clock=lambda: self.now)
+        patcher = mock.patch.object(gp, 'event')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def poll(self, times, every=15, fresh=False):
+        """`times` polls `every` seconds apart; the answers."""
+        out = []
+        for _ in range(times):
+            self.now += every
+            try:
+                out.append(self.reader.get('o/r', 7, fresh=fresh))
+            except PublishError as e:
+                out.append(e)
+        return out
+
+    def test_a_stale_answer_does_not_ask_github_on_every_poll(self):
+        self.reader.get('o/r', 7)
+        self.fail = PublishError('github_unavailable', 'x', 503)
+        answers = self.poll(4)     # one minute of a tab polling every 15 s
+        self.assertTrue(all(a['stale'] for a in answers))
+        self.assertEqual(self.calls, 3)   # the good read, a failure, one retry
+        answers = self.poll(36)    # ten minutes: 41 requests before the fix
+        self.assertTrue(all(a['stale'] for a in answers))
+        self.assertLessEqual(self.calls, 7)
+
+    def test_a_failure_with_nothing_cached_is_remembered_too(self):
+        self.fail = PublishError('rate_limited', 'x', 403)
+        answers = self.poll(4)
+        self.assertTrue(all(isinstance(a, PublishError) and a.code == 'rate_limited'
+                            for a in answers))
+        self.assertEqual(self.calls, 1)
+
+    def test_an_outage_backs_off_more_each_time_up_to_a_cap(self):
+        self.reader.get('o/r', 7)
+        self.fail = PublishError('github_unavailable', 'x', 503)
+        self.poll(1)
+        windows = []
+        for _ in range(8):
+            before = self.calls
+            seconds = 0
+            while self.calls == before:
+                self.poll(1, every=1)
+                seconds += 1
+            windows.append(seconds)
+        self.assertEqual(windows, sorted(windows))
+        self.assertGreater(windows[-1], windows[0])
+        self.assertLessEqual(windows[-1], gp.PullReader.MAX_BACKOFF + 1)
+
+    def test_retry_after_from_github_is_honoured(self):
+        err = PublishError('rate_limited', 'x', 403)
+        err.retry_after = 600
+        self.fail = err
+        self.poll(1, every=0)
+        self.poll(39)                     # 585 s later, still waiting
+        self.assertEqual(self.calls, 1)
+        self.poll(2)                      # past 600 s: GitHub is asked again
+        self.assertEqual(self.calls, 2)
+
+    def test_a_silly_retry_after_is_capped(self):
+        err = PublishError('rate_limited', 'x', 403)
+        err.retry_after = 10 ** 9
+        self.fail = err
+        self.poll(1, every=0)
+        self.now += gp.PullReader.MAX_RATE_LIMIT_WAIT + 1
+        self.poll(1, every=0)
+        self.assertEqual(self.calls, 2)
+
+    def test_fresh_does_not_jump_the_backoff(self):
+        self.reader.get('o/r', 7)
+        self.fail = PublishError('rate_limited', 'x', 403)
+        self.poll(1, every=0, fresh=True)
+        self.poll(5, every=1, fresh=True)
+        self.assertEqual(self.calls, 2)
+
+    def test_fresh_is_throttled_per_pull_request(self):
+        self.reader.get('o/r', 7)
+        self.assertEqual(self.calls, 1)
+        self.poll(10, every=0.5, fresh=True)   # a user hammering Retry
+        self.assertEqual(self.calls, 2)
+        self.now += gp.PullReader.FRESH_MIN_INTERVAL
+        self.reader.get('o/r', 7, fresh=True)
+        self.assertEqual(self.calls, 3)
+        # Another pull request has its own allowance.
+        self.reader.get('o/r', 8, fresh=True)
+        self.assertEqual(self.calls, 4)
+
+    def test_a_good_read_ends_the_backoff(self):
+        self.reader.get('o/r', 7)
+        self.fail = PublishError('github_unavailable', 'x', 503)
+        self.poll(1)
+        self.fail = None
+        self.now += gp.PullReader.MAX_BACKOFF + 1
+        pull = self.reader.get('o/r', 7)
+        self.assertIs(pull['stale'], False)
+        # And the next outage starts from the shortest wait again.
+        self.fail = PublishError('github_unavailable', 'x', 503)
+        self.now += 60
+        before = self.calls
+        self.reader.get('o/r', 7)
+        self.assertEqual(self.calls, before + 1)
+
+    def test_permission_denied_is_remembered_and_not_final(self):
+        self.fail = PublishError('permission_denied', 'x', 502)
+        answers = self.poll(3)
+        self.assertEqual(self.calls, 1)
+        self.assertTrue(all(a.code == 'permission_denied' for a in answers))
+
+    def test_a_deleted_pull_request_is_still_never_stale(self):
+        self.reader.get('o/r', 7)
+        self.fail = PublishError('not_found', 'x', 404)
+        answers = self.poll(1, every=gp.PullReader.FRESH_MIN_INTERVAL, fresh=True)
+        self.assertEqual(answers[0].code, 'not_found')
+
+
+class RetryAfterTransportTests(unittest.TestCase):
+    """`GitHub.request` tells the reader how long GitHub asked it to wait."""
+
+    def refuse(self, code, headers):
+        import email.message
+        import io
+        import urllib.error
+        msg = email.message.Message()
+        for k, v in headers.items():
+            msg[k] = v
+        err = urllib.error.HTTPError('https://api.github.com/graphql', code,
+                                     'x', msg, io.BytesIO(b'{}'))
+        github = GitHub()
+        with mock.patch.object(github, 'credentials', return_value=('app', 't')), \
+                mock.patch('urllib.request.urlopen', side_effect=err), \
+                mock.patch('time.time', return_value=1_000_000):
+            with self.assertRaises(PublishError) as ctx:
+                github.request('graphql', {})
+        return ctx.exception
+
+    def test_retry_after_seconds(self):
+        e = self.refuse(429, {'Retry-After': '120'})
+        self.assertEqual((e.code, e.retry_after), ('rate_limited', 120))
+
+    def test_the_rate_limit_reset(self):
+        e = self.refuse(403, {'X-RateLimit-Remaining': '0',
+                              'X-RateLimit-Reset': str(1_000_000 + 900)})
+        self.assertEqual((e.code, e.retry_after), ('rate_limited', 900))
+
+    def test_no_hint_leaves_it_to_the_reader(self):
+        e = self.refuse(429, {})
+        self.assertEqual((e.code, getattr(e, 'retry_after', None)),
+                         ('rate_limited', None))
+        e = self.refuse(429, {'Retry-After': 'Wed, 21 Oct 2015 07:28:00 GMT'})
+        self.assertIsNone(getattr(e, 'retry_after', None))
 
 
 if __name__ == '__main__':

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -105,6 +106,20 @@ def resolve_workspace_github_auth(
     return mode, token, None
 
 
+def _retry_after(headers):
+    """Seconds GitHub asked us to wait before the next request, or None.
+
+    `Retry-After` (secondary rate limits) wins; otherwise the primary limit's
+    `X-RateLimit-Reset` epoch when the remaining count is zero."""
+    value = str(headers.get('Retry-After') or '').strip()
+    if value.isdigit():
+        return int(value)
+    reset = str(headers.get('X-RateLimit-Reset') or '').strip()
+    if headers.get('X-RateLimit-Remaining') == '0' and reset.isdigit():
+        return max(0, int(reset) - int(time.time()))
+    return None
+
+
 class GitHub:
     def __init__(self, mode_file='/home/dev/.credentials/.github-auth-mode',
                  token_file='/home/dev/.credentials/.github-token', home='/home/dev'):
@@ -133,9 +148,12 @@ class GitHub:
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 429):
                 limited = e.code == 429 or e.headers.get('Retry-After') or e.headers.get('X-RateLimit-Remaining') == '0'
-                raise PublishError('rate_limited' if limited else 'permission_denied',
+                err = PublishError('rate_limited' if limited else 'permission_denied',
                                    'GitHub rate limit reached; retry later.' if limited else
-                                   'GitHub access was refused. Check the selected account and repository permissions.', 403) from e
+                                   'GitHub access was refused. Check the selected account and repository permissions.', 403)
+                if limited:
+                    err.retry_after = _retry_after(e.headers)
+                raise err from e
             if e.code in (405, 409):
                 msg = ''
                 try:
