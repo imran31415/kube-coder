@@ -1,0 +1,41 @@
+.stream-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.stream-status-reconnecting {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--border));
+}
+.stream-status-connected {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
+}
+.stream-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.stream-status-reconnecting .stream-status-dot {
+  animation: stream-status-pulse 1.2s ease-in-out infinite;
+}
+@keyframes stream-status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-status-reconnecting .stream-status-dot { animation: none; }
+}
+/* Phones: the topbar has no room for the words; the coloured dot stays. */
+@media (max-width: 480px) {
+  .stream-status { padding: 4px; }
+  .stream-status-label { display: none; }
+}

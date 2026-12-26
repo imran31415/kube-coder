@@ -115,11 +115,69 @@ function redirectToSignIn(): void {
   window.location.href = `/oauth2/start?rd=${rd}`;
 }
 
+export type SessionState = 'ok' | 'expired' | 'offline' | 'unavailable';
+
+let _sessionCheck: Promise<SessionState> | null = null;
+
+/**
+ * Ask the server whether this tab's sign-in is still good, and go to sign-in
+ * if it is not (issue #1141). Called when an idle tab comes back and when the
+ * event stream gives up, since EventSource never sees the auth redirect itself.
+ *
+ * It probes /api/mode (cheap, behind the same auth prefix as every API call)
+ * with `redirect: 'manual'`, so an oauth2-proxy 302 shows up as an
+ * `opaqueredirect` response instead of a cross-origin fetch failure. That
+ * keeps "signed out" apart from "no network": only a redirect, or a 401 under
+ * the /oauth prefix, counts as expired. A network error or a 5xx (the pod is
+ * restarting) never sends the user to sign in; the caller retries later.
+ * Concurrent calls share one request.
+ */
+export function checkSession(): Promise<SessionState> {
+  if (_sessionCheck) return _sessionCheck;
+  _sessionCheck = (async (): Promise<SessionState> => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    const url = withOauthPrefix('/api/mode');
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+        redirect: 'manual',
+        cache: 'no-store',
+        headers: {
+          Accept: 'application/json',
+          ...(devToken() ? { Authorization: `Bearer ${devToken()}` } : {}),
+        },
+      });
+    } catch {
+      return 'offline';
+    }
+    const redirected = res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400);
+    if (redirected || (res.status === 401 && url.startsWith('/oauth/'))) {
+      redirectToSignIn();
+      return 'expired';
+    }
+    return res.ok ? 'ok' : 'unavailable';
+  })().finally(() => {
+    _sessionCheck = null;
+  });
+  return _sessionCheck;
+}
+
+/** Exposed for tests: forget that a sign-in redirect already fired. */
+export function _resetAuthRedirectForTest(): void {
+  _authRedirectFired = false;
+}
+
 function isAuthExpiredError(e: unknown): boolean {
   // Browser fetch raises TypeError when it tries to follow a cross-origin
   // redirect with credentials (oauth2-proxy 302 → github.com/login/...).
   // No status code reaches us — only a generic "Failed to fetch".
   if (!(e instanceof TypeError)) return false;
+  // While the browser says it is offline (a laptop just woke, the wifi
+  // dropped), a failed fetch is the network, not the session. Redirecting
+  // then would swap the dashboard for an offline error page (#1141).
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   const msg = (e.message || '').toLowerCase();
   return msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('load failed');
 }

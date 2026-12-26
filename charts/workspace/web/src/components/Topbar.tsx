@@ -6,6 +6,7 @@ import { MetricsBar } from './MetricsBar';
 import { ReadOnlyPill } from './MutatorOnly';
 import { SystemAppsMenu } from './SystemAppsMenu';
 import { WaitingBadge } from './WaitingBadge';
+import { StreamStatus } from './StreamStatus';
 import { navigate, HOME_PATH } from '../store/router';
 import { drawerOpen, sheetOpen } from '../store/ui';
 import './Topbar.css';
@@ -46,6 +47,7 @@ export function Topbar() {
         <kbd class="topbar-kbd">⌘K</kbd>
       </button>
       <div class="topbar-actions">
+        <StreamStatus />
         <WaitingBadge />
         <ReadOnlyPill />
         <MetricsBar />
