@@ -509,5 +509,116 @@ class CloseOnMergeBehaviorTests(unittest.TestCase):
         self.assertIn(('set_status', {'status': 'Done'}), calls)
 
 
+class MergedOnGitHubTests(unittest.TestCase):
+    """A PR merged on GitHub directly, then approved on the review card. The
+    clients keep sending `merge_pr` so close-on-merge runs; that has to work
+    for records saved before `repo` (or `head_sha`) was stored beside the PR,
+    which the clients address through the PR URL alone."""
+
+    # The same fixtures as CloseOnMergeBehaviorTests, without its tests.
+    setUp = CloseOnMergeBehaviorTests.setUp
+    tearDown = CloseOnMergeBehaviorTests.tearDown
+    _make_gh_board = CloseOnMergeBehaviorTests._make_gh_board
+
+    def _stage(self, cfg, item, pr):
+        BRM.stage(cfg, item, 'comment', {'body': 'Fixed!'},
+                  task_id='task-1', preview='Fixed!')
+        BRM.report(cfg, item, 'needs_review', reason='Ready', task_id='task-1')
+        server.boards.factory_ops.attach_pr(server, cfg['id'], item['id'], pr)
+        return BRM.get(cfg['id'], item['id'])
+
+    def _approve(self, cfg, number, item_id, rec, *, gh_state, approval_id):
+        """Approve with merge_pr the way the clients send it, against a real
+        `GitHub.merge_pr` whose GitHub says `gh_state`. Returns
+        `(res, err, actions, github)`."""
+        from publish_github import GitHub
+        github = GitHub()
+        status = {'number': 42, 'url': 'https://github.com/acme/calc/pull/42',
+                  'repo': 'acme/calc', 'state': gh_state, 'draft': False,
+                  'merged': gh_state == 'merged', 'head_sha': 'sha-on-github',
+                  'node_id': 'n', 'mergeable': None, 'mergeable_state': ''}
+        github.pr_status = mock.Mock(return_value=status)
+        # Any real write (the merge PUT) would go through request(): none may.
+        github.request = mock.Mock(side_effect=AssertionError('no write expected'))
+        pub = mock.MagicMock()
+        pub.github = github
+        actions = []
+
+        def _fake_run_action(c, it, action_name, params, limiter=None):
+            actions.append(action_name)
+            return {'ok': True}, None
+
+        with mock.patch.object(safe_http, 'fetch',
+                               return_value=J([_gh_issue_raw(number, int(item_id))])), \
+                mock.patch.object(BM, 'run_action', side_effect=_fake_run_action), \
+                mock.patch.object(server, 'build_publisher', return_value=pub):
+            res, err = BRM.approve(
+                cfg, item_id, content_hash=rec['content_hash'],
+                approval_id=approval_id, merge_pr=True,
+                pr_head_sha=(rec.get('pr') or {}).get('head_sha') or '')
+        return res, err, actions, github
+
+    OLD = {'number': 42, 'url': 'https://github.com/acme/calc/pull/42',
+           'state': 'open', 'draft': False, 'merged': False}
+
+    def assert_closed_on_merge(self, res, err, actions, cfg, item_id):
+        self.assertIsNone(err, getattr(err, 'detail', err))
+        self.assertTrue(res['result']['ok'], res)
+        self.assertTrue(res['result']['pr_merge']['merged'])
+        self.assertEqual(actions, ['comment', 'set_status'])
+        self.assertTrue(res['result']['item_close']['closed'])
+        after = BRM.get(cfg['id'], item_id)
+        self.assertEqual(after['state'], 'approved')
+        self.assertTrue(after['pr']['merged'])
+
+    def test_new_record_merged_on_github_closes_the_issue(self):
+        cfg = self._make_gh_board('gh-merged-new')
+        item = _gh_normalized_item(30, '5030')
+        rec = self._stage(cfg, item, {**self.OLD, 'repo': 'acme/calc', 'head_sha': 'sha-42'})
+        res, err, actions, _ = self._approve(cfg, 30, '5030', rec, gh_state='merged',
+                                             approval_id='appr-merged-new-1')
+        self.assert_closed_on_merge(res, err, actions, cfg, '5030')
+
+    def test_old_record_without_repo_or_head_sha_merged_on_github_closes_the_issue(self):
+        cfg = self._make_gh_board('gh-merged-old')
+        item = _gh_normalized_item(31, '5031')
+        rec = self._stage(cfg, item, dict(self.OLD))
+        self.assertFalse(rec['pr'].get('repo'))
+        res, err, actions, github = self._approve(cfg, 31, '5031', rec, gh_state='merged',
+                                                  approval_id='appr-merged-old-1')
+        self.assert_closed_on_merge(res, err, actions, cfg, '5031')
+        # The repo came from the PR URL, and GitHub was asked.
+        github.pr_status.assert_called_with('acme/calc', 42)
+
+    def test_record_with_repo_but_no_head_sha_merged_on_github_closes_the_issue(self):
+        cfg = self._make_gh_board('gh-merged-nosha')
+        item = _gh_normalized_item(32, '5032')
+        rec = self._stage(cfg, item, {**self.OLD, 'repo': 'acme/calc'})
+        res, err, actions, _ = self._approve(cfg, 32, '5032', rec, gh_state='merged',
+                                             approval_id='appr-merged-nosha-1')
+        self.assert_closed_on_merge(res, err, actions, cfg, '5032')
+
+    def test_old_record_whose_pr_is_still_open_is_refused_before_anything_is_written(self):
+        # Without a repo and head SHA on record there is nothing to guard a
+        # merge with, so an open PR is still refused, as before, and nothing
+        # is posted or consumed.
+        for n, item_id, pr, code in (
+                (33, '5033', dict(self.OLD), 'no_pr'),
+                (34, '5034', {**self.OLD, 'repo': 'acme/calc'}, 'stale')):
+            cfg = self._make_gh_board(f'gh-open-old-{n}')
+            item = _gh_normalized_item(n, item_id)
+            rec = self._stage(cfg, item, pr)
+            for gh_state in ('open', 'closed'):
+                res, err, actions, _ = self._approve(
+                    cfg, n, item_id, rec, gh_state=gh_state,
+                    approval_id=f'appr-open-old-{n}-{gh_state}')
+                self.assertIsNone(res)
+                self.assertEqual(err.code, code, (pr, gh_state))
+                self.assertEqual(actions, [])
+                after = BRM.get(cfg['id'], item_id)
+                self.assertEqual(after['state'], rec['state'])
+                self.assertFalse(after.get('approval_id'))
+
+
 if __name__ == '__main__':
     unittest.main()

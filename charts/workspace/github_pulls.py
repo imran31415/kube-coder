@@ -438,6 +438,11 @@ class PullReader:
             try:
                 pull = self._fetch(self._github, repo, number)
             except PublishError as e:
+                # The window starts when the failure arrives, not when the
+                # read began: a read that hung for the 30 s timeout would
+                # otherwise come back with its window already over, and every
+                # caller queued behind it would ask GitHub again in turn.
+                now = self._clock()
                 event('workspace', 'pulls.read_failed', logging.WARNING,
                       repo=repo, number=number, code=e.code)
                 count = (fail['count'] if fail else 0) + 1
@@ -447,5 +452,6 @@ class PullReader:
                 if e.code == 'not_found':
                     entry['last'] = None
                 return self._fallback(entry, e.code)
-            entry.update(last=copy.deepcopy(pull), at=now, fail=None)
+            # Same for the TTL: it counts from when the answer arrived.
+            entry.update(last=copy.deepcopy(pull), at=self._clock(), fail=None)
             return pull
