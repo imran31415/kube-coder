@@ -37,9 +37,12 @@ INVALID_KEY = 'invalid_key'
 NO_CREDITS = 'no_credits'
 REASONS = (SIGNED_OUT, EXPIRED, INVALID_KEY, NO_CREDITS)
 
-#: How many non-blank lines at the bottom of a screen are searched. A CLI that
-#: stopped on an auth error prints it just above its composer and footer.
-PANE_TAIL_LINES = 30
+#: How many lines at the bottom of a screen are searched (frame-only and blank
+#: rows not counted). A CLI that stopped on an auth error prints it as its
+#: final block, just above its composer and footer; an error further up has
+#: been scrolled past by later work, and the rest of the screen is the
+#: agent's prose and its tools' output.
+PANE_TAIL_LINES = 12
 
 # Explicit provider failures only. A generic exit, timeout, or failing tool
 # does not establish that this agent needs credentials. Do not probe files:
@@ -59,96 +62,154 @@ GENERIC_AUTH_FAILURE = re.compile(
     r'|\bplease (?:log in|login|sign in|authenticate)\b', re.IGNORECASE)
 
 
-def _sig(pattern, reason, pane=True):
-    return (re.compile(pattern, re.IGNORECASE | re.MULTILINE), reason, pane)
+def _sig(pattern, reason, pane=True, login_screen=False):
+    """One signature. `pane=True` marks the CLI's own error FRAME, which may
+    decide on a Build's screen: such a pattern must be anchored to the start
+    of the line the CLI prints (tests/provider_auth_anchoring_test.py checks
+    every one starts with ``^``), so a phrase quoted in prose, in a diff or
+    in a test's output never matches. `pane=False` patterns read only a CLI's
+    own error channel (a chat error event, a headless run's stderr), where
+    the CLI is known to have failed. `reason=None` derives the reason from
+    the matched text. `login_screen` marks a sign-in menu or prompt: typing
+    into it ("continue⏎") picks an option, so no surface offers Continue."""
+    return (re.compile(pattern, re.IGNORECASE | re.MULTILINE), reason, pane, login_screen)
 
 
-# Each family: (pattern, reason, safe_in_a_pane). The comment above each
-# pattern is the CLI output it was written against; tests/provider_auth_test.py
-# holds the captured text. `pane=False` marks phrases a program under test
-# could print too: they decide only on a CLI's own error channel.
+#: The start of a line Claude Code prints an error on: bare (print mode), or
+#: under the prompt with its result glyph (TUI). Not the agent's own ⏺ / ●
+#: bullets, not a diff's +/-, not a quote's >.
+_CLAUDE = r'^[^\S\n]*(?:[⎿∷✗✘⚠][^\S\n]*)?'
+#: Codex's error line: "ERROR:" (exec) or "■" (TUI).
+_CODEX = r'^[^\S\n]*(?:ERROR:|■)[^\S\n]*'
+
+# Each family: (pattern, reason, safe_in_a_pane, login_screen). The comment
+# above each pattern is the CLI output it was written against;
+# tests/fixtures/provider_auth_cli_errors.json holds the captured text.
 SIGNATURES = {
     'claude': (
-        # claude 2.1.353, no credential: "Not logged in · Please run /login"
-        _sig(r'Not logged in\s*·\s*Please run /login', SIGNED_OUT),
+        # claude 2.1.353 TUI: "<message> · Please run /login" under the prompt
+        # (also -p's whole output for "Not logged in"). Messages from the
+        # binary: Not logged in / Login expired / OAuth token revoked / Login
+        # reached its time limit.
+        _sig(_CLAUDE + r'Not logged in[^\S\n]*·[^\S\n]*Please run /login[^\S\n]*$', SIGNED_OUT),
+        _sig(_CLAUDE + r'(?:Login expired|OAuth token revoked|Login reached its time limit)'
+             r'[^\S\n]*·[^\S\n]*Please run /login[^\S\n]*$', EXPIRED),
         # Bad or expired subscription token. TUI: "Please run /login · API
         # Error: 401 OAuth access token is invalid."; -p: "Failed to
         # authenticate. API Error: 401 OAuth access token is invalid."
-        _sig(r'Please run /login\s*·\s*API Error: 401', EXPIRED),
-        _sig(r'Failed to authenticate\.\s*API Error: 401', EXPIRED),
-        _sig(r'OAuth (?:access )?token (?:has expired|is invalid)', EXPIRED),
+        _sig(_CLAUDE + r'Please run /login[^\S\n]*·[^\S\n]*API Error: 401\b', EXPIRED),
+        _sig(_CLAUDE + r'Failed to authenticate\.[^\S\n]*API Error: 401\b', EXPIRED),
+        # "API Error: 401 {…"OAuth token has expired…"} · Please run /login"
+        _sig(_CLAUDE + r'API Error: 401\b.*\bexpired\b.*·[^\S\n]*Please run /login[^\S\n]*$', EXPIRED),
+        _sig(_CLAUDE + r'API Error: 401\b.*·[^\S\n]*Please run /login[^\S\n]*$', INVALID_KEY),
+        # claude 2.1.353 -p: "Failed to authenticate: <why>" for a login it
+        # cannot renew; and the TUI's "Your login expired, so nothing was sent."
+        _sig(_CLAUDE + r'Failed to authenticate: (?:OAuth token revoked|OAuth session expired and '
+             r'could not be refreshed|your claude\.ai login expired|this login reached its time limit)',
+             EXPIRED),
+        _sig(_CLAUDE + r'Your login expired(?:, so nothing was sent)?\.[^\S\n]*'
+             r'(?:Run /login|Sign in again)', EXPIRED),
         # Rejected ANTHROPIC_API_KEY: "Invalid API key · Fix external API key"
         # (older builds: "Invalid API key · Please run /login").
-        _sig(r'Invalid API key\s*·\s*(?:Fix external API key|Please run /login)', INVALID_KEY),
-        _sig(r'Credit balance is too low', NO_CREDITS),
+        _sig(_CLAUDE + r'Invalid API key[^\S\n]*·[^\S\n]*(?:Fix external API key|Please run /login)[^\S\n]*$',
+             INVALID_KEY),
+        # The whole line, optionally with its "· <what to do>" tail.
+        _sig(_CLAUDE + r'Credit balance is too low(?:[^\S\n]*·.*)?[^\S\n]*$', NO_CREDITS),
+        # Chat only: everything the #494 regex (_CLAUDE_AUTH_ERR_RE) caught on
+        # Claude's own error channel, plus the 2.1.353 wordings.
         _sig(r'"type"\s*:\s*"authentication_error"', INVALID_KEY, pane=False),
-        _sig(r'\bAPI Error: 401\b', INVALID_KEY, pane=False),
-        _sig(r'\binvalid api key\b', INVALID_KEY, pane=False),
+        _sig(r'credit balance is too low', NO_CREDITS, pane=False),
+        _sig(r'oauth token (?:has )?expired|oauth token revoked|session expired|login expired'
+             r'|could not be refreshed|reached its time limit|cannot be renewed', EXPIRED, pane=False),
+        _sig(r'invalid api key|authentication[_ ]error|\bunauthorized\b|\b401\b', INVALID_KEY, pane=False),
+        _sig(r'please run [`\'"]?/?login|not (?:logged in|authenticated)|failed to authenticate'
+             r'|no (?:valid )?(?:api key|credentials|auth)\b', SIGNED_OUT, pane=False),
     ),
     'codex': (
         # codex-cli 0.179.0 exec: "Error: Not logged in. Run `codex login` or
         # set CODEX_API_KEY."
-        _sig(r'Not logged in\. Run `?codex login', SIGNED_OUT),
-        # The interactive first-run screen a signed-out Build sits on.
-        _sig(r'Choose how you want to use Codex', SIGNED_OUT),
-        # "ERROR: unexpected status 401 Unauthorized: Incorrect API key
-        # provided: sk-… auth error code: invalid_api_key"
-        _sig(r'unexpected status 401 Unauthorized', INVALID_KEY),
-        _sig(r'auth error code: invalid_api_key', INVALID_KEY),
-        _sig(r'access token could not be refreshed', EXPIRED),
-        _sig(r'refresh token (?:was already used|has expired|is invalid)', EXPIRED, pane=False),
+        _sig(r'^[^\S\n]*(?:Error:[^\S\n]*)?Not logged in\. Run `?codex login', SIGNED_OUT),
+        # The interactive first-run menu a signed-out Build sits on, and the
+        # browser sign-in it opens when Enter picks its first option.
+        _sig(r'^[^\S\n]*Choose how you want to use Codex\.?[^\S\n]*$', SIGNED_OUT, login_screen=True),
+        _sig(r'^[^\S\n]*Finish signing in via your browser[^\S\n]*$', SIGNED_OUT, login_screen=True),
+        # exec: "ERROR: unexpected status 401 Unauthorized: Incorrect API key
+        # provided: sk-…"; TUI: "■ unexpected status 401 Unauthorized: …"
+        _sig(_CODEX + r'unexpected status 401 Unauthorized: ', INVALID_KEY),
+        # "Your access token could not be refreshed because your refresh token
+        # has expired. Please log out and sign in again." (and siblings)
+        _sig(r'^[^\S\n]*(?:(?:ERROR:|■)[^\S\n]*)?Your (?:access token|authentication session) '
+             r'could not be refreshed\b', EXPIRED),
+        _sig(r'auth error code: invalid_api_key', INVALID_KEY, pane=False),
+        _sig(r'refresh token (?:was already used|has expired|is invalid|was revoked)', EXPIRED, pane=False),
     ),
     'antigravity': (
         # agy 1.6.4 signed out: "Authentication required. Please visit the URL
-        # to log in:" … "error: authentication failed or timed out"
-        _sig(r'Authentication required\. Please visit the URL to log in', SIGNED_OUT),
-        _sig(r'^\s*error: authentication failed or timed out', SIGNED_OUT),
-        _sig(r"authentication required\. Run 'agy' to log in", SIGNED_OUT),
-        _sig(r'GEMINI_API_KEY environment variable is not set', SIGNED_OUT),
+        # to log in:" … "Or, paste the authorization code here and press
+        # Enter:" … "error: authentication failed or timed out"
+        _sig(r'^[^\S\n]*Authentication required\. Please visit the URL to log in', SIGNED_OUT,
+             login_screen=True),
+        _sig(r'^[^\S\n]*error: authentication failed or timed out[^\S\n]*$', SIGNED_OUT),
+        _sig(r"^[^\S\n]*(?:Error:[^\S\n]*)?authentication required\. Run 'agy' to log in", SIGNED_OUT),
+        _sig(r'GEMINI_API_KEY environment variable is not set', SIGNED_OUT, pane=False),
         _sig(r'API_KEY_INVALID|API key not valid', INVALID_KEY, pane=False),
         _sig(r'\bPlease sign in\b', SIGNED_OUT, pane=False),
     ),
     'ante': (
         # ante 0.5.0, no key: "Provider 'anthropic' needs setup. Open
         # /providers to manage access."
-        _sig(r"Provider '[^']+' needs setup", SIGNED_OUT),
-        # Rejected key: "✗ Failed: authentication error / HTTP 401
-        # Unauthorized / … Open /providers and choose Manage access …"
-        _sig(r'✗ (?:Failed: )?authentication error', INVALID_KEY),
-        _sig(r'Task failed: authentication error', INVALID_KEY),
-        _sig(r'Open /providers and choose Manage access', INVALID_KEY),
+        _sig(r"^\W{0,4}Provider '[^']+' needs setup\. Open /providers", SIGNED_OUT),
+        # Rejected key, -p: "✗ Failed: authentication error" / "HTTP 401
+        # Unauthorized" / … / "Task failed: authentication error"; TUI: "✗
+        # authentication error" / "└─ HTTP 401 Unauthorized" … "Check the
+        # account or API key used for this provider."
+        _sig(r'^[^\S\n]*✗ (?:Failed: )?authentication error[^\S\n]*\n[^\S\n]*(?:└─[^\S\n]*)?HTTP 401\b',
+             INVALID_KEY),
+        _sig(r'^[^\S\n]*(?:└─[^\S\n]*)?Open /providers and choose Manage access\b', INVALID_KEY),
+        _sig(r'^[^\S\n]*Check the account or API key used for this provider\.[^\S\n]*$', INVALID_KEY),
+        _sig(r'Task failed: authentication error', INVALID_KEY, pane=False),
     ),
     'opencode': (
         # OpenCode's typed error for a provider it has no credential for.
-        _sig(r'\bProviderAuthError\b', SIGNED_OUT),
+        _sig(r'\bProviderAuthError\b', SIGNED_OUT, pane=False),
     ),
     'openrouter': (
-        # opencode 1.19.6 + OpenRouter, bad key: "Error: User not found." (log:
-        # "AI_APICallError: User not found."). The bare sentence is also a
-        # common application error, so only the SDK-prefixed form reads a pane.
-        _sig(r'AI_APICallError: User not found', INVALID_KEY),
+        # opencode 1.19.6 + OpenRouter, bad key: its log line `… level=ERROR …
+        # error.error="AI_APICallError: User not found."`, then "Error: User
+        # not found." The bare sentence is also a common application error,
+        # so only OpenCode's own log line reads a pane.
+        _sig(r'^[^\S\n]*(?:timestamp=\S+[^\S\n]+)?level=ERROR\b.*"AI_APICallError: User not found\.?"',
+             INVALID_KEY),
         _sig(r'^\W*Error:\s*User not found\.?\s*$', INVALID_KEY, pane=False),
     ),
     'zen': (
         # opencode 1.19.6 + Zen, bad key: "Error: Invalid credential"
-        _sig(r'AI_APICallError: Invalid credential', INVALID_KEY),
+        _sig(r'^[^\S\n]*(?:timestamp=\S+[^\S\n]+)?level=ERROR\b.*"AI_APICallError: Invalid credential"',
+             INVALID_KEY),
         _sig(r'^\W*Error:\s*Invalid credential\.?\s*$', INVALID_KEY, pane=False),
     ),
     'deepseek': (
-        # DeepSeek API via OpenCode or dsh: "Authentication Fails, Your api
-        # key: ****ogus is invalid"
-        _sig(r'Authentication Fails, Your api key\b', INVALID_KEY),
-        # dsh 0.3.0-rc.2, no key: "llm-deepseek: no API key for provider route"
-        _sig(r'no API key for provider route', SIGNED_OUT),
+        # DeepSeek API via OpenCode ("Error: Authentication Fails, Your api
+        # key: ****ogus is invalid") or dsh ("x error  Internal error: turn
+        # failed: Authentication Fails, …").
+        _sig(r'^[^\S\n]*(?:Error:|x error\b).*Authentication Fails, Your api key: \S+ is invalid',
+             INVALID_KEY),
+        # dsh 0.3.0-rc.2, no key: "x error  … llm-deepseek: no API key for
+        # provider route"
+        _sig(r'^[^\S\n]*(?:Error:|x error\b).*no API key for provider route', SIGNED_OUT),
+        _sig(r'Authentication Fails, Your api key\b', INVALID_KEY, pane=False),
+        _sig(r'no API key for provider route', SIGNED_OUT, pane=False),
     ),
     'librefang': (
-        # librefang 2026.10.16: "Error: LLM driver error: Request failed: All
-        # providers exhausted (2): openrouter=auth_failed, …"
-        _sig(r'\b[\w.-]+=auth_failed\b', INVALID_KEY),
+        # librefang 2026.10.16 in its bordered TUI: "│ Error: LLM driver error:
+        # Request failed: All providers exhausted (2): openrouter=auth_failed"
+        _sig(r'^(?:[^\S\n]|│)*Error: LLM driver error: .*\b[\w.-]+=auth_failed\b', INVALID_KEY),
+        _sig(r'\b[\w.-]+=auth_failed\b', INVALID_KEY, pane=False),
     ),
     'harness': (
-        # harness.py reports urllib's "HTTP Error 401: Unauthorized".
-        _sig(r'upstream API error: HTTP Error 40[13]\b', INVALID_KEY),
+        # harness.py reports urllib's error as "= upstream API error: HTTP
+        # Error 401: Unauthorized".
+        _sig(r'^\W{0,3}upstream API error: HTTP Error 40[13]\b', INVALID_KEY),
     ),
 }
 
@@ -198,7 +259,7 @@ def _generic_reason(text):
     low = text.lower()
     if 'credit' in low or 'balance' in low:
         return NO_CREDITS
-    if 'expired' in low:
+    if re.search(r'expired|revoked|time limit|cannot be renewed|could not be refreshed', low):
         return EXPIRED
     if re.search(r'missing|not (?:logged|signed) in|no (?:api|cred)|required|please|not (?:set|found|configured)', low):
         return SIGNED_OUT
@@ -216,9 +277,11 @@ def pane_tail(screen, lines=PANE_TAIL_LINES):
     return '\n'.join(kept[-lines:])
 
 
-def payload(runtime_id, reason, text=''):
+def payload(runtime_id, reason, text='', login_screen=False):
     """The masked, render-ready description of one auth failure. `text` is
-    read only to name the provider for Ante/LibreFang; none of it is kept."""
+    read only to name the provider for Ante/LibreFang; none of it is kept.
+    `login_screen`: the CLI sits on a sign-in menu or prompt, so typing into
+    it would pick an option; Continue is not offered (#1142 review)."""
     rt = runtimes.RUNTIMES.get(runtime_id) or {}
     fix = dict(rt.get('auth_fix') or {})
     out = {
@@ -240,6 +303,8 @@ def payload(runtime_id, reason, text=''):
     for k in ('connect', 'key_var', 'command'):
         if fix.get(k):
             out[k] = fix[k]
+    if login_screen:
+        out['login_screen'] = True
     return out
 
 
@@ -259,11 +324,12 @@ def classify(runtime_id, text, source='error'):
     families = FAMILIES.get(runtime_id) or tuple(
         (fam, runtime_id) for fam in SIGNATURES)
     for family, provider in families:
-        for pattern, reason, pane_safe in SIGNATURES.get(family, ()):
+        for pattern, reason, pane_safe, login_screen in SIGNATURES.get(family, ()):
             if pane and not pane_safe:
                 continue
-            if pattern.search(text):
-                return payload(provider, reason, text)
+            m = pattern.search(text)
+            if m:
+                return payload(provider, reason or _generic_reason(m.group(0)), text, login_screen)
     if not pane and GENERIC_AUTH_FAILURE.search(text):
         return payload(runtime_id, _generic_reason(text), text)
     return None
@@ -286,6 +352,21 @@ def output_tail(task_dir, nbytes=OUTPUT_TAIL_BYTES):
     except OSError:
         return ''
     return _ANSI.sub('', raw).replace('\r', '\n')
+
+
+#: The statuses in which a Build's `auth_required` still means something:
+#: waiting on the sign-in, or ended by the refusal (where the detail page
+#: still offers the sign-in and a new Build). Anywhere else (completed,
+#: killed, parked, terminated) it is history, and no list, badge, toast or
+#: sub-agent status may report it.
+AUTH_STATUSES = frozenset(('waiting-for-input', 'error'))
+
+
+def current(meta):
+    """`meta`'s auth_required if its status still makes it current, else None."""
+    if not isinstance(meta, dict) or meta.get('status') not in AUTH_STATUSES:
+        return None
+    return meta.get('auth_required') or None
 
 
 def for_build(meta, screen, at):

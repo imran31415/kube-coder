@@ -27,7 +27,8 @@ import mcp_agent_orchestrator as orch  # noqa: E402
 import server  # noqa: E402
 import task_status  # noqa: E402
 from provider_auth_test import CODE_UNDER_TEST, _fixtures  # noqa: E402
-from task_waiting_reason_test import WAITING, WaitingBase, digest  # noqa: E402
+from task_waiting_reason_test import WAITING, WaitingBase, digest, pane  # noqa: E402
+from provider_auth_anchoring_test import MUST_NOT_FLAG  # noqa: E402
 
 CTM = server.ClaudeTaskManager
 
@@ -123,10 +124,54 @@ class BuildAuthRequiredTest(WaitingBase):
         self._static(CLAUDE_EXPIRED, assistant='claude')
         self._task('other', status='completed', boot_id='boot-1')
         self._poll(CLAUDE_EXPIRED)
-        with mock.patch.object(server.subprocess, 'run', side_effect=gone):
+        # Still on the sign-in screen when listed (a gone session would
+        # complete it, and a completed Build's record is history).
+        with mock.patch.object(server.subprocess, 'run', side_effect=pane(CLAUDE_EXPIRED)):
             rows = {r['task_id']: r for r in CTM.list_tasks()}
         self.assertEqual(rows['t']['auth_required']['provider'], 'claude')
         self.assertNotIn('auth_required', rows['other'])
+
+    def test_a_quoted_phrase_never_shortcuts_the_idle_window(self):
+        # The fast path flips a Build to waiting on its FIRST unchanged poll,
+        # which emits a feed event and returns wait_for_agent early. Only the
+        # CLI's own anchored error frame may take it.
+        for name, (runtime, screen) in MUST_NOT_FLAG.items():
+            with self.subTest(example=name):
+                self._static(screen, tid=name, assistant=runtime)
+                self._poll(screen)
+                m = self._read(name)
+                self.assertEqual(m['status'], 'running')
+                self.assertNotIn('auth_required', m)
+
+    def _refused(self, tid='t', status=WAITING, **meta):
+        return self._task(tid, status=status, waiting_for_input=status == WAITING,
+                          boot_id='boot-1', assistant='claude',
+                          auth_required={'provider': 'claude', 'reason': 'expired', 'at': 1.0},
+                          **meta)
+
+    def test_a_finished_build_drops_it(self):
+        for to in (task_status.COMPLETED, task_status.KILLED, task_status.PARKED):
+            with self.subTest(to=to):
+                d = self._refused(tid=f'fin-{to}')
+                CTM._transition(d, to)
+                m = self._read(f'fin-{to}')
+                self.assertEqual(m['status'], to)
+                self.assertNotIn('auth_required', m)
+
+    def test_an_errored_build_keeps_it(self):
+        d = self._refused()
+        CTM._transition(d, task_status.ERROR)
+        self.assertEqual(self._read()['auth_required']['provider'], 'claude')
+
+    def test_a_stale_record_on_a_finished_build_is_never_reported(self):
+        # Written before this rule, or by a writer that does not clear it.
+        for status in (task_status.COMPLETED, task_status.KILLED, task_status.PARKED,
+                       task_status.TERMINATED):
+            self._refused(tid=f'old-{status}', status=status)
+        with mock.patch.object(server.subprocess, 'run', side_effect=gone):
+            rows = CTM.list_tasks()
+        self.assertEqual([r for r in rows if r.get('auth_required')], [])
+        self.assertNotIn('auth_required', CTM.get_task('old-completed') or {})
 
 
 class OrchestratorAuthRequiredTest(WaitingBase):
@@ -150,6 +195,14 @@ class OrchestratorAuthRequiredTest(WaitingBase):
             f.write(CODE_UNDER_TEST)
         with open(task_status.exit_code_path(d), 'w') as f:
             f.write('1')
+        with mock.patch.object(orch, '_task_dir', return_value=d), \
+                mock.patch.object(orch.subprocess, 'run', side_effect=gone):
+            out = orch._tool_get_agent_status({'task_id': 'sub'})
+        self.assertIsNone(json.loads(out['content'][0]['text'])['auth_required'])
+
+    def test_a_sub_agent_that_finished_after_a_refusal_reports_none(self):
+        d = self._task('sub', status='completed', boot_id='boot-1', assistant='claude',
+                       auth_required={'provider': 'claude', 'reason': 'expired'})
         with mock.patch.object(orch, '_task_dir', return_value=d), \
                 mock.patch.object(orch.subprocess, 'run', side_effect=gone):
             out = orch._tool_get_agent_status({'task_id': 'sub'})

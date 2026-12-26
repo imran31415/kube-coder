@@ -2074,7 +2074,7 @@ class ClaudeTaskManager:
                     row['waiting_reason'] = meta['waiting_reason']
                 # A provider refused it (#1142): one field every list, badge
                 # and notification reads. Masked: provider, reason, fix.
-                if meta.get('auth_required'):
+                if provider_auth.current(meta):
                     row['auth_required'] = meta['auth_required']
                 # Parked Builds only (#928): when, and on which reason.
                 if meta.get('status') == task_status.PARKED:
@@ -2888,6 +2888,8 @@ class ClaudeTaskManager:
             meta = json.load(f)
         ClaudeTaskManager._reconcile_status(meta, task_dir)
         ClaudeTaskManager._deliveries_view(task_id, meta)
+        if not provider_auth.current(meta):
+            meta.pop('auth_required', None)   # history, not a sign-in to ask for
 
         # Parallel isolated Build overlap / merge-conflict prediction (#945).
         if _WORKTREE_CONFLICTS_AVAILABLE and isinstance(meta.get('worktree'), dict):
@@ -3574,7 +3576,8 @@ class ClaudeTaskManager:
                 m.pop('waiting_for_input', None)
                 m.pop('last_input_prompt', None)
                 m.pop('waiting_reason', None)
-                if to == task_status.RUNNING:
+                # Current only while waiting on the sign-in or ended by it.
+                if to not in provider_auth.AUTH_STATUSES:
                     m.pop('auth_required', None)
             if terminal:
                 m['finished_at'] = at

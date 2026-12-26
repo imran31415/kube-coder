@@ -78,7 +78,8 @@ class FixtureTest(unittest.TestCase):
             for leak in ('sk-', '****', 'REDACTED', 'request', 'http', 'API Error'):
                 self.assertNotIn(leak, blob, fx['id'])
             self.assertLessEqual(set(got), {'provider', 'label', 'reason', 'help',
-                                             'fixable_in', 'connect', 'key_var', 'command'})
+                                             'fixable_in', 'connect', 'key_var', 'command',
+                                             'login_screen'})
 
 
 class FalsePositiveTest(unittest.TestCase):
@@ -94,7 +95,8 @@ class FalsePositiveTest(unittest.TestCase):
         self.assertIsNone(pa.classify('claude', old + later, source='pane'))
 
     def test_frame_only_rows_do_not_push_the_error_out_of_the_tail(self):
-        screen = '│ Error: x=1 openrouter=auth_failed │\n' + '│        │\n' * 60
+        screen = ('│ Error: LLM driver error: Request failed: All providers exhausted (1): '
+                  'openrouter=auth_failed │\n' + '│        │\n' * 60)
         self.assertIsNotNone(pa.classify('librefang', screen, source='pane'))
 
     def test_another_providers_phrase_is_not_this_runtimes_failure(self):

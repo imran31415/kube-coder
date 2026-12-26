@@ -76,6 +76,25 @@ class ChatAuthPayloadTest(unittest.TestCase):
         plain = _claude_result_error_event('Prompt is too long')
         self.assertEqual(plain, {'role': 'system', 'type': 'error', 'text': 'Prompt is too long'})
 
+    def test_every_phrase_the_old_claude_regex_caught_stays_friendly(self):
+        # The #494 regex (_CLAUDE_AUTH_ERR_RE) gave each of these the connect
+        # prompt; folding it into provider_auth must not lose one.
+        from hypervisor_session import _claude_result_error_event, CLAUDE_AUTH_NEEDED_MSG
+        for raw in ('Please run /login',
+                    'Session expired. Please run /login to sign in again.',
+                    'OAuth token revoked · Please run /login',
+                    'Not authenticated',
+                    'Failed to authenticate: OAuth token revoked. Log in again.',
+                    'Failed to authenticate: this login reached its time limit and cannot be renewed.',
+                    'Credit balance is too low',
+                    'API Error: 401 Unauthorized',
+                    'Invalid API key · Please run /login'):
+            with self.subTest(raw=raw):
+                ev = _claude_result_error_event(raw)
+                self.assertEqual(ev['text'], CLAUDE_AUTH_NEEDED_MSG)
+                self.assertTrue(ev['auth_required'])
+                self.assertEqual(ev['auth']['provider'], 'claude')
+
     def test_read_events_annotates_with_the_thread_assistant(self):
         import json, os, tempfile
         s = HypervisorSession.__new__(HypervisorSession)

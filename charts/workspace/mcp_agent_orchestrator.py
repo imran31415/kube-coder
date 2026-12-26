@@ -734,7 +734,7 @@ def _tool_get_agent_status(args: Dict[str, Any]) -> Dict[str, Any]:
         # Set when its provider refused it for want of a sign-in (#1142):
         # {provider, label, reason, fixable_in, help, ...}. Retrying will
         # fail the same way until the user signs in.
-        'auth_required': meta.get('auth_required'),
+        'auth_required': provider_auth.current(meta),
         'prompt': (meta.get('prompt', '') or '')[:200],
     }
     if worktree_conflicts is not None and isinstance(meta.get('worktree'), dict):
@@ -908,7 +908,7 @@ def _tool_wait_for_agents(args: Dict[str, Any]) -> Dict[str, Any]:
         entry = {'task_id': tid, 'status': status}
         if meta.get('waiting_reason'):
             entry['waiting_reason'] = meta['waiting_reason']
-        if meta.get('auth_required'):
+        if provider_auth.current(meta):
             entry['auth_required'] = meta['auth_required']
         if status not in task_status.LIVE_STATUSES:
             entry['exit_code'] = meta.get('exit_code')
