@@ -6,8 +6,11 @@ import {
   credentialState,
   isResolved,
   keyLabel,
+  loadProviderAuth,
   markSignedIn,
   refusedProviders,
+  retryPlan,
+  setProviderAuthStorage,
   signInLabel,
   type ProviderAuth,
 } from './providerAuth';
@@ -49,12 +52,12 @@ describe('provider sign-in payload (mobile)', () => {
   });
 
   it('six Builds refused by one login are one notice, cleared by one sign-in', () => {
-    const builds = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, auth_required: claude(100 + i) }));
-    const mixed: { id: string; auth_required?: ProviderAuth }[] = [...builds, { id: 'ok' }];
+    const builds = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, status: 'waiting-for-input', auth_required: claude(100 + i) }));
+    const mixed: { id: string; status: string; auth_required?: ProviderAuth }[] = [...builds, { id: 'ok', status: 'running' }];
     const groups = refusedProviders(mixed);
     expect(groups).toHaveLength(1);
     expect(groups[0].tasks).toHaveLength(6);
-    markSignedIn(claude(1));
+    markSignedIn(claude(1), 'connect');
     expect(refusedProviders(builds)).toEqual([]);
     expect(builds.every((b) => isResolved(b.auth_required))).toBe(true);
   });
@@ -65,10 +68,73 @@ describe('provider sign-in payload (mobile)', () => {
   });
 
   it('reads a sign-in done elsewhere from the masked status', () => {
-    expect(credentialState(claude(1), { claude_ready: true }, null)).toEqual({ fp: 'true', good: true });
+    expect(credentialState(claude(1), { claude_ready: true }, null)).toEqual({ fp: 'true', good: true, via: 'connect' });
     expect(credentialState({ provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal' },
-      { subscriptions: { codex: { logged_in: false } } }, null)).toEqual({ fp: 'false', good: false });
+      { subscriptions: { codex: { logged_in: false } } }, null)).toEqual({ fp: 'false', good: false, via: 'provider' });
     expect(credentialState({ provider: 'opencode-openrouter', label: 'OpenRouter', reason: 'invalid_key', fixable_in: 'settings', key_var: 'OPENROUTER_API_KEY' },
-      null, { OPENROUTER_API_KEY: { set: true, hint: '…ab12' } })).toEqual({ fp: 'true:…ab12', good: true });
+      null, { OPENROUTER_API_KEY: { set: true, hint: '…ab12' } })).toEqual({ fp: 'true:…ab12', good: true, via: 'key' });
+  });
+});
+
+describe('#1149 review fixes (mobile)', () => {
+  const ante = (at: number): ProviderAuth => ({
+    provider: 'ante', label: 'Ante', reason: 'signed_out', fixable_in: 'settings', key_var: 'ANTHROPIC_API_KEY', at,
+  });
+
+  it('a Claude subscription sign-in does not resolve a card that needs the Anthropic key', () => {
+    markSignedIn(claude(100), 'connect');
+    expect(isResolved(ante(100))).toBe(false);
+    markSignedIn(ante(100), 'key');
+    expect(isResolved(ante(100))).toBe(true);
+    expect(isResolved(claude(100))).toBe(true);
+  });
+
+  it('finished Builds are never "waiting on it"', () => {
+    const list = ['completed', 'killed', 'parked', 'error', 'terminated', 'waiting-for-input']
+      .map((status, i) => ({ id: `b${i}`, status, auth_required: claude(100) }));
+    const groups = refusedProviders(list);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].tasks.map((t) => t.status)).toEqual(['waiting-for-input']);
+  });
+
+  it('keeps the login-screen flag', () => {
+    expect(coerceProviderAuth({ provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal', login_screen: true })?.login_screen).toBe(true);
+  });
+
+  it('a sign-in survives an app restart', async () => {
+    const mem = new Map<string, string>();
+    setProviderAuthStorage({ getItem: async (k) => mem.get(k) ?? null, setItem: async (k, v) => { mem.set(k, v); } });
+    markSignedIn(claude(100), 'connect');
+    await Promise.resolve();
+    _resetProviderAuth();
+    setProviderAuthStorage({ getItem: async (k) => mem.get(k) ?? null, setItem: async (k, v) => { mem.set(k, v); } });
+    await loadProviderAuth();
+    expect(isResolved(claude(100))).toBe(true);
+  });
+
+  describe('retryPlan', () => {
+    const codex: ProviderAuth = { provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal', login_screen: true };
+    const base = { id: 'b1', prompt: 'Fix the login bug', workdir: '/home/dev/app', assistant: 'codex' };
+
+    it('nudges a live Build that is not on a sign-in menu', () => {
+      expect(retryPlan({ ...base, status: 'waiting-for-input', auth_required: claude(1) })).toEqual({ kind: 'continue' });
+    });
+
+    it('never types into a sign-in menu: ends it and starts the task again in its worktree', () => {
+      expect(retryPlan({
+        ...base, status: 'waiting-for-input', auth_required: codex,
+        workdir: '/home/dev/.worktrees/app/issue-7',
+        worktree: { slug: 'issue-7', source_workdir: '/home/dev/app' },
+      })).toEqual({
+        kind: 'new', end: true,
+        input: { prompt: 'Fix the login bug', workdir: '/home/dev/app', assistant: 'codex', isolate: true, worktree_slug: 'issue-7' },
+      });
+    });
+
+    it('starts a Build that ended on the refusal again', () => {
+      expect(retryPlan({ ...base, status: 'error', auth_required: claude(1), original_prompt: 'As asked' })).toEqual({
+        kind: 'new', end: false, input: { prompt: 'As asked', workdir: '/home/dev/app', assistant: 'codex' },
+      });
+    });
   });
 });

@@ -41,13 +41,21 @@ import {
   isResolved,
   keyLabel,
   markSignedIn,
+  loadProviderAuth,
   noteSeen,
+  setProviderAuthStorage,
   refusedProviders,
   signInLabel,
   useSignedIn,
   type ProviderAuth,
 } from '../util/providerAuth';
 import type { HvBlock, HvTurn } from '../util/hvTranscript';
+import { getItem, setItem } from '../store/storage';
+
+// Sign-in times survive an app restart, so the phone does not re-ask for a
+// sign-in already done (timestamps and provider ids only, no credential).
+setProviderAuthStorage({ getItem, setItem });
+void loadProviderAuth();
 
 const POLL_MS = 5000;
 
@@ -66,7 +74,7 @@ function useWatchSignIn(auth: ProviderAuth, active: boolean) {
       if (!live) return;
       const st = credentialState(auth, subs, keys as never);
       if (!st) return;
-      if (baseline !== undefined && baseline !== st.fp && st.good) markSignedIn(auth);
+      if (baseline !== undefined && baseline !== st.fp && st.good) markSignedIn(auth, st.via);
       baseline = st.fp;
     };
     void tick();
@@ -117,8 +125,10 @@ export function ProviderAuthCard({
     else if (auth.fixable_in === 'terminal') openTerminal();
     else void openLink(dashboardUrl(`/settings/providers?provider=${encodeURIComponent(auth.provider)}#providers`));
   };
-  const connected = () => {
-    markSignedIn(auth);
+  // Record the credential the sheet actually supplied, so a Claude
+  // subscription does not clear a card that needs the Anthropic key.
+  const connected = (via: 'connect' | 'key') => {
+    markSignedIn(auth, via);
     setSheet(null);
   };
 
@@ -198,7 +208,7 @@ function SignInSheet({
   auth: ProviderAuth;
   mode: 'connect' | 'key';
   onClose: () => void;
-  onConnected: () => void;
+  onConnected: (via: 'connect' | 'key') => void;
 }) {
   const [value, setValue] = useState('');
   const [url, setUrl] = useState<string | null>(null);
@@ -229,13 +239,13 @@ function SignInSheet({
     try {
       if (mode === 'key') {
         await setProviderKey(auth.key_var as ProviderVar, v);
-        onConnected();
+        onConnected('key');
         return;
       }
       await submitAgentConnectCode(flow!, v);
       for (let i = 0; i < 30; i += 1) {
         const p = await pollAgentConnect(flow!);
-        if (p.connected) { onConnected(); return; }
+        if (p.connected) { onConnected('connect'); return; }
         if (!p.in_progress) { setError(p.error || 'Sign-in did not complete. Try again.'); return; }
         await new Promise((r) => setTimeout(r, 1000));
       }

@@ -46,6 +46,9 @@ export interface WorktreeBrief {
   removed?: boolean;
   removed_at?: number | null;
   stat?: WorktreeStat | null;
+  /** On the detail view: where a retry puts the new Build (#1142). */
+  slug?: string;
+  source_workdir?: string;
 }
 
 export interface WorktreeFile {

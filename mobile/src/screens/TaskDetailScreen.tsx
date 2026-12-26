@@ -1,6 +1,6 @@
 /** Task detail: the live ttyd session (or archived output) + follow-up composer. */
 import { ProviderAuthCard } from '../components/ProviderAuthCard';
-import { coerceProviderAuth } from '../util/providerAuth';
+import { coerceProviderAuth, retryPlan } from '../util/providerAuth';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useHeaderHeight } from '@react-navigation/elements';
@@ -29,6 +29,7 @@ import { captureCameraImage, deferAfterAlert, pickLibraryImages } from '../util/
 import {
   ApiError,
   continueTask,
+  createTask,
   getTask,
   getTaskOutput,
   killTask,
@@ -498,10 +499,21 @@ export default function TaskDetailScreen() {
             <View style={{ paddingHorizontal: space.md }}>
               <ProviderAuthCard
                 auth={coerceProviderAuth(task.auth_required)!}
-                retryLabel={active ? 'Continue build' : 'Retry as a new build'}
-                onRetry={active
-                  ? async () => { await sendMessage(id, 'continue'); await load(); }
-                  : task.can_continue && !task.continued_by ? onContinue : undefined}
+                retryLabel={retryPlan(task).kind === 'continue' ? 'Continue build' : 'Retry as a new build'}
+                onRetry={async () => {
+                  // A live Build is nudged in place, unless its CLI sits on a
+                  // sign-in menu (typing "continue" there picks an option);
+                  // then, or once it ended, the task runs again anew.
+                  const plan = retryPlan(task);
+                  if (plan.kind === 'continue') {
+                    await sendMessage(id, 'continue');
+                    await load();
+                    return;
+                  }
+                  if (plan.end) await killTask(id);
+                  const next = await createTask(plan.input);
+                  nav.replace('TaskDetail', { id: next.id });
+                }}
               />
             </View>
           ) : null}

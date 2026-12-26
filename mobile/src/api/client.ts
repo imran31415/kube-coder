@@ -495,6 +495,8 @@ export async function createTask(input: {
   assistant?: string;
   /** Run in an isolated git worktree on its own branch and port (#701). */
   isolate?: boolean;
+  /** With isolate: continue in this worktree instead of a fresh one. */
+  worktree_slug?: string;
 }): Promise<TaskSummary> {
   if (getConfig().mock) {
     await delay(150);
