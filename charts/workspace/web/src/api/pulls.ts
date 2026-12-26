@@ -11,7 +11,10 @@ export type PullLabel =
   | 'review_needed'
   | 'blocked'
   | 'ready'
-  | 'no_checks';
+  | 'no_checks'
+  /** Not every check could be read (refused, or more than one page). Never
+   *  safe to merge without asking: a check nobody saw may have failed. */
+  | 'checks_unknown';
 
 export type CheckState = 'passed' | 'failed' | 'running' | 'skipped';
 
@@ -20,7 +23,9 @@ export interface PullCheck {
   id: string;
   name: string;
   state: CheckState;
-  url: string;
+  /** The check's own page. Null unless it is an http(s) address; pass it
+   *  through `safeHref` anyway before it becomes a link. */
+  url: string | null;
 }
 
 /** A failure the user can act on: one line and the one thing that helps. */
@@ -97,6 +102,22 @@ export function pullErrorFrom(e: unknown): PullError {
     }
   }
   return UNREACHABLE;
+}
+
+/** `url` when it is an absolute http(s) address, else null. A check's link
+ *  is set by whoever reports the check, not by GitHub, so it must never reach
+ *  an `href` as `javascript:` or `data:`. The server drops those too; this is
+ *  the second line. */
+export function safeHref(url: string | null | undefined): string | null {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `owner/name` out of a pull request URL, for records saved before the

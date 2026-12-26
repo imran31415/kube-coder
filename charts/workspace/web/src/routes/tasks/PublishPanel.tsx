@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError } from '../../api/client';
 import { getPublish, getPublishDiff, publishAction, publishing, type PublishStatus } from '../../api/publish';
-import { repoFromPullUrl } from '../../api/pulls';
+import { repoFromPullUrl, safeHref } from '../../api/pulls';
 import { PrStatus } from '../../components/PrStatus';
 import './publish.css';
 
@@ -88,7 +88,9 @@ function Review({ taskId }: { taskId: string }) {
     {(error || status.preparation_error?.message) && <p role="alert">{error || status.preparation_error?.message}</p>}
     {status.pr && (prRepo
       ? <PrStatus repo={prRepo} number={status.pr.number} url={status.pr.url} />
-      : <a class="publish-action" href={status.pr.url} target="_blank" rel="noopener noreferrer">Open PR #{status.pr.number} · {status.pr.state}</a>)}
+      : safeHref(status.pr.url)
+        ? <a class="publish-action" href={safeHref(status.pr.url) ?? undefined} target="_blank" rel="noopener noreferrer">Open PR #{status.pr.number} · {status.pr.state}</a>
+        : <span class="publish-action">PR #{status.pr.number} · {status.pr.state}</span>)}
     {status.operation && <p role="status" aria-live="polite">Publishing: {status.operation.stage.replaceAll('_', ' ')}{status.operation.commit_sha && ` · ${status.operation.commit_sha.slice(0, 7)}`}</p>}
     {status.operation?.error && <p role="alert">{status.operation.error.message}</p>}
     {checkResults.length > 0 && (

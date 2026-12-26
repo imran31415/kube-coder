@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { PrStatus } from './PrStatus';
-import { getPull, pullErrorFrom, repoFromPullUrl } from '../api/pulls';
+import { getPull, pullErrorFrom, repoFromPullUrl, safeHref } from '../api/pulls';
 import { ApiError } from '../api/client';
 import { mkCheck, mkPull } from '../test/pulls';
 
@@ -179,9 +179,121 @@ describe('PrStatus', () => {
     expect(getPull).toHaveBeenCalledTimes(1);
     expect(screen.getByText('This pull request no longer exists.')).toBeInTheDocument();
   });
+
+  it('never turns a check or pull request link that is not a web address into a link', async () => {
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        url: 'javascript:alert(1)',
+        label: 'checks_failing',
+        label_text: 'Checks failing',
+        checks: {
+          items: [
+            { ...mkCheck('evil', 'failed'), url: 'javascript:alert(document.cookie)' },
+            { ...mkCheck('data', 'failed'), url: 'data:text/html,<script>1</script>' },
+            { ...mkCheck('none', 'failed'), url: null },
+            mkCheck('good', 'failed'),
+          ],
+        } as never,
+      }),
+    );
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Checks failing/ }));
+    for (const name of ['evil', 'data', 'none']) {
+      expect(screen.getByText(name).tagName).toBe('SPAN');
+    }
+    expect(screen.getByRole('link', { name: 'good' })).toHaveAttribute(
+      'href',
+      'https://github.com/acme/app/runs/good',
+    );
+    // The bad pull request URL is dropped; the known-good one is used.
+    expect(screen.getByRole('link', { name: /Open on GitHub/ })).toHaveAttribute('href', URL_42);
+    for (const a of screen.getAllByRole('link')) {
+      expect(a.getAttribute('href') ?? '').toMatch(/^https?:\/\//);
+    }
+  });
+
+  it('has no link out at all when no URL is a web address', async () => {
+    vi.mocked(getPull).mockResolvedValue(mkPull({ url: 'javascript:alert(1)' }));
+    render(<PrStatus repo="acme/app" number={42} url="vbscript:x" />);
+    expect(await screen.findByText('Ready')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('says plainly when not every check could be read', async () => {
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        label: 'checks_unknown',
+        label_text: 'Checks unknown',
+        summary: '',
+        checks: { items: [] } as never,
+        error: { code: 'checks_denied', message: 'GitHub did not allow reading checks.', action: 'open' },
+      }),
+    );
+    show();
+    expect(await screen.findByText('Checks unknown')).toBeInTheDocument();
+    expect(screen.getByText('Not every check could be read.')).toBeInTheDocument();
+    expect(screen.getByText('GitHub did not allow reading checks.')).toBeInTheDocument();
+  });
+
+  it('keeps asking, more slowly, when GitHub will not show the repository', async () => {
+    vi.useFakeTimers();
+    vi.mocked(getPull).mockRejectedValue(
+      failure('permission_denied', 'GitHub did not allow reading this pull request.', 'open'),
+    );
+    show();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText('GitHub did not allow reading this pull request.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute('href', URL_42);
+    await vi.advanceTimersByTimeAsync(120_000);
+    const calls = vi.mocked(getPull).mock.calls.length;
+    // Not final like not_found: it is asked again...
+    expect(calls).toBeGreaterThan(1);
+    // ...but backing off, not every 15 s (9 reads in two minutes).
+    expect(calls).toBeLessThan(6);
+  });
+
+  it('backs off while the server can only send an old answer', async () => {
+    vi.useFakeTimers();
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        stale: true,
+        error: { code: 'rate_limited', message: 'GitHub is busy. Trying again soon.', action: '' },
+      }),
+    );
+    show();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(vi.mocked(getPull).mock.calls.length).toBeLessThan(6);
+    expect(screen.getByText('Ready')).toBeInTheDocument();
+  });
 });
 
 describe('pull request helpers', () => {
+  it('only lets http(s) addresses become links', () => {
+    for (const good of [
+      'https://github.com/acme/app/pull/42',
+      'http://ci.example.test/job/1',
+      'HTTPS://github.com/x',
+    ]) {
+      expect(safeHref(good)).toBe(good);
+    }
+    for (const bad of [
+      'javascript:alert(1)',
+      ' javascript:alert(1)',
+      'JAVASCRIPT:alert(1)',
+      'data:text/html,x',
+      '//evil.test/x',
+      '/relative',
+      'https://',
+      'ftp://example.test',
+      '',
+      null,
+      undefined,
+    ]) {
+      expect(safeHref(bad as string | null | undefined)).toBeNull();
+    }
+  });
+
   it('reads the server error body, and falls back to a retry line', () => {
     expect(pullErrorFrom(failure('rate_limited', 'GitHub is busy. Trying again soon.', ''))).toEqual({
       code: 'rate_limited',
