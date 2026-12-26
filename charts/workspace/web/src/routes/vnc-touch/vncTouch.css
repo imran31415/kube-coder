@@ -95,7 +95,11 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  /* Size to the unwrapped rows so a wide screen gets two rows; the rows wrap
+     only once the viewport is narrower than that. */
+  width: max-content;
   max-width: calc(100vw - 16px);
+  box-sizing: border-box;
   padding: 6px;
   border: 1px solid var(--vt-border);
   border-radius: 14px;
@@ -124,10 +128,20 @@
 /* Phones in portrait: icon-only keyboard button and tighter keys, so the bar
    is three short rows (actions, modifiers, keys) rather than running off the
    edge. The groups wrap as units. */
+/* Phones in landscape: little height to spare, so slimmer keys. */
+@media (max-height: 480px) {
+  .vt-bar {
+    gap: 4px;
+    padding: 4px;
+  }
+  .vt-btn {
+    min-height: 32px;
+  }
+}
+
 @media (max-width: 480px) {
   .vt-bar:not(.is-collapsed) {
     width: calc(100vw - 16px);
-    box-sizing: border-box;
   }
   .vt-wide-only {
     display: none;
