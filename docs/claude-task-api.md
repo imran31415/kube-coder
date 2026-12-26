@@ -1445,12 +1445,16 @@ See [Push & Open PR](in-app/build-publishing.md) for the user flow and limitatio
 | Field | Meaning |
 | --- | --- |
 | `state`, `draft` | `open`, `closed` or `merged`. |
-| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `running`, `review_needed`, `blocked`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. |
+| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `checks_unknown`, `running`, `review_needed`, `blocked`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. `checks_unknown` means not every check could be read: GitHub refused part of the answer (for example a token without the Checks permission), or there are more checks than one page (`truncated`). A check nobody saw may have failed, so clients must treat `checks_unknown` like any other label that is not `ready` or `no_checks` and ask before merging. |
 | `summary` | Check counts in words, for example `5 passed, 1 failed`. Empty when there are no checks. |
 | `note` | The one thing in the way of merging, or empty. |
-| `checks` | `passed`, `failed`, `running`, `skipped`, `total`, `truncated`, and `items` (`id`, `name`, `state`, `url`), failed first. |
+| `checks` | `passed`, `failed`, `running`, `skipped`, `total`, `truncated`, and `items` (`id`, `name`, `state`, `url`), failed first. A check's `url` is set by whoever reports the check, so it is passed on only when it is an absolute `http://` or `https://` address; anything else is `null`. |
 | `review` | `approved`, `changes_requested`, `required` or `none`. |
 | `merge` | `can_merge` is GitHub's own answer (`null` while GitHub is still working it out), with `reason` and `text`. A failed check that is not required does not stop a merge. |
 | `stale`, `error` | When GitHub cannot be reached, the last good answer is sent again with `stale: true` and an `error` of `{code, message, action}`. `error` is also set, with `checks_denied`, when the pull request could be read but its checks could not. |
 
-The answer is cached for 15 seconds per pull request (`KC_PULL_STATUS_TTL`); `?fresh=1` skips the cache. A failure is `{error, code, action}`: `404 not_found`, `400 invalid`, and `502` for anything on GitHub's side (`auth_required`, `permission_denied`, `rate_limited`, `github_unavailable`). GitHub trouble is never sent as 401, which clients read as an expired KubeCoder session.
+The answer is cached for 15 seconds per pull request (`KC_PULL_STATUS_TTL`); `?fresh=1` skips the cache, at most once every 10 seconds per pull request (`KC_PULL_FRESH_MIN`). A failure is `{error, code, action}`: `404 not_found`, `400 invalid`, and `502` for anything on GitHub's side (`auth_required`, `permission_denied`, `rate_limited`, `github_unavailable`). GitHub trouble is never sent as 401, which clients read as an expired KubeCoder session.
+
+`not_found` is final: the repository was read and has no such pull request, so clients stop polling. A repository that does not resolve at all is `permission_denied`, not `not_found`, because GitHub answers a repository the login cannot see exactly like one that does not exist; clients keep polling (with a backoff) and offer to open it on GitHub.
+
+The token behind these reads also publishes Builds and reads GitHub Issues boards, so a failure is remembered. After `rate_limited`, `github_unavailable` or `permission_denied`, GitHub is not asked again about that pull request until a backoff has passed: the `Retry-After` or rate-limit reset GitHub sent (at most 15 minutes), otherwise 60 seconds for a rate limit, 30 for an outage and 60 for a refusal, doubling while failures repeat (at most 5 minutes). Meanwhile every poll, `?fresh=1` included, gets the last good answer marked `stale`, or the same failure when there is none.

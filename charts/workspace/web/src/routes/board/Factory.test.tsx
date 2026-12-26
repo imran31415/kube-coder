@@ -121,6 +121,29 @@ function showPrCard(): string[] {
   return posts;
 }
 
+/** Like showPrCard, for any records, keeping each write's body. */
+function captureWrites(items: StagedRecord[]): { url: string; body: Record<string, unknown> }[] {
+  const groups = [{ disposition: 'completed', count: items.length, open: items.length, items }];
+  const writes: { url: string; body: Record<string, unknown> }[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      writes.push({ url: String(input), body: JSON.parse(String(init.body ?? '{}')) });
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ replayed: false, result: { ok: true }, groups, runs: [] }),
+      text: async () => '{}',
+    };
+  }) as unknown as typeof fetch;
+  boards.value = [mkBoard()];
+  selectedBoardId.value = 'gh-factory';
+  reviewBoardId.value = 'gh-factory';
+  reviewGroups.value = groups as never;
+  return writes;
+}
+
 describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
   beforeEach(() => {
     _resetBoardsForTest();
@@ -215,17 +238,85 @@ describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
     expect(calls[0]).toContain('/staged/101/approve');
   });
 
-  it('takes the Merge button away once GitHub says the PR is merged', async () => {
+  it('keeps sending merge_pr once GitHub says the PR is merged, so the server can finish', async () => {
     vi.mocked(getPull).mockResolvedValue(
       mkPull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' }),
     );
     // The stored record still says open: it was merged on GitHub directly.
-    showPrCard();
+    const writes = captureWrites([mkPrRecord()]);
 
     render(<ReviewPanel />);
-    expect(screen.getByRole('button', { name: MERGE })).toBeInTheDocument();
     await screen.findByText('Merged');
+    // No "merge anyway?": there is nothing left to merge. The server sees the
+    // PR is already merged, posts "Fixed in" and runs close-on-merge.
+    fireEvent.click(screen.getByRole('button', { name: 'Approve · PR merged' }));
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(writes[0].url).toContain('/staged/101/approve');
+    expect(writes[0].body.merge_pr).toBe(true);
+    expect(writes[0].body.pr_head_sha).toBe('abc1234567890');
+  });
+
+  it('can approve a PR merged on GitHub even with nothing staged', async () => {
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' }),
+    );
+    const writes = captureWrites([mkPrRecord({ actions: [], pending_actions: [] })]);
+
+    render(<ReviewPanel />);
+    await screen.findByText('Merged');
+    const approve = screen.getByRole('button', { name: 'Approve · PR merged' });
+    expect(approve).not.toBeDisabled();
+    fireEvent.click(approve);
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0].body.merge_pr).toBe(true);
+  });
+
+  it('says when the PR was closed without merging, and asks before posting "Fixed in"', async () => {
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({ state: 'closed', label: 'closed', label_text: 'Closed', summary: '' }),
+    );
+    const writes = captureWrites([mkPrRecord()]);
+
+    render(<ReviewPanel />);
+    expect(
+      await screen.findByText(/PR #42 was closed without merging/),
+    ).toBeInTheDocument();
+    // There is nothing to merge, so no Merge button.
     expect(screen.queryByRole('button', { name: MERGE })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('closed without merging');
+    expect(writes).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(writes).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve anyway' }));
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0].body.merge_pr).toBeUndefined();
+  });
+
+  it('asks before merging when not every check could be read', async () => {
+    const calls = showPrCard();
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({
+        label: 'checks_unknown',
+        label_text: 'Checks unknown',
+        summary: '',
+        checks: { items: [] } as never,
+        error: { code: 'checks_denied', message: 'GitHub did not allow reading checks.', action: 'open' },
+      }),
+    );
+    render(<ReviewPanel />);
+    await screen.findByText('Checks unknown');
+    fireEvent.click(screen.getByRole('button', { name: MERGE }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Merge anyway?');
+    expect(dialog.textContent).toContain('Checks unknown');
+    expect(calls).toEqual([]);
   });
 
   it('keeps the Merge button when the live read fails', async () => {

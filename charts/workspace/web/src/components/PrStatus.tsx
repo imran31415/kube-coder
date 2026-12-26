@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
   getPull,
   pullErrorFrom,
+  safeHref,
   type CheckState,
   type Pull,
   type PullCheck,
@@ -43,6 +44,7 @@ const TONE: Record<PullLabel, Tone> = {
   closed: 'neutral',
   draft: 'neutral',
   no_checks: 'neutral',
+  checks_unknown: 'warn',
 };
 
 const MARK: Record<CheckState, string> = {
@@ -88,27 +90,33 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
 
   const load = useCallback(
     async (fresh = false) => {
+      let next: Pull;
       try {
-        const next = await getPull(repo, number, fresh);
-        if (!alive.current) return;
-        setPull(next);
-        setError(null);
-        onPullRef.current?.(next);
+        next = await getPull(repo, number, fresh);
       } catch (e) {
         if (alive.current) setError(pullErrorFrom(e));
         throw e; // lets usePoll back off instead of hammering a broken read
       }
+      if (!alive.current) return;
+      setPull(next);
+      setError(null);
+      onPullRef.current?.(next);
+      // An old answer means GitHub is refusing or down: ask less often until
+      // it recovers (the server backs off too).
+      if (next.stale) throw new Error('pull request read is stale');
     },
     [repo, number],
   );
 
   // A finished pull request cannot change, and a deleted one will not come
-  // back, so both are read once and left alone.
+  // back, so both are read once and left alone. Every other failure
+  // (permission_denied included: GitHub answers a repository it will not
+  // show as if it did not exist) keeps being asked, with usePoll's backoff.
   const settled = pull ? pull.state !== 'open' : error?.code === 'not_found';
   usePoll(() => load(), POLL_MS, { enabled: !settled });
 
   const retry = () => void load(true).catch(() => {});
-  const link = pull?.url || url;
+  const link = safeHref(pull?.url) ?? safeHref(url) ?? undefined;
 
   if (!pull) {
     return (
@@ -157,6 +165,9 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
       </div>
 
       {pull.note && <p class="pr-status-note">{pull.note}</p>}
+      {pull.label === 'checks_unknown' && (
+        <p class="pr-status-note">Not every check could be read.</p>
+      )}
 
       {pull.error && (
         <ErrorLine
@@ -197,15 +208,16 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
 }
 
 function CheckRow({ check }: { check: PullCheck }) {
+  const href = safeHref(check.url);
   return (
     <li class={`pr-check pr-check-${check.state}`}>
       <span class="pr-check-mark" role="img" aria-label={check.state}>
         {MARK[check.state]}
       </span>
-      {check.url ? (
+      {href ? (
         <a
           class="pr-check-name"
-          href={check.url}
+          href={href}
           target="_blank"
           rel="noreferrer noopener"
         >
