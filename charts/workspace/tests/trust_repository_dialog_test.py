@@ -1,0 +1,394 @@
+"""Claude Code 2.1.353's "Trust this repository?" dialog (issue #1130).
+
+Two isolated Builds sat on the dialog below and lost their initial prompt:
+
+  * its wording was new, so `_pane_shows_trust_dialog` missed it and nothing
+    answered it;
+  * the CLI asks about the REPOSITORY ROOT, not the worktree it was opened
+    in, so seeding `projects[<worktree>]` did not stop the dialog;
+  * a paste into the modal was taken as delivered.
+
+Covered here: detection of all three dialog generations, the keystrokes that
+answer each one, trust seeding for a git worktree, and prompt delivery
+through a simulated Claude session whose dialog swallows pastes.
+
+Run with:    python3 -m unittest tests.trust_repository_dialog_test
+(from charts/workspace/)
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import server  # noqa: E402
+
+CTM = server.ClaudeTaskManager
+
+
+# Claude Code 2.1.353, verbatim from the stalled Build's pane (#1130).
+TRUST_REPO_2_1_353 = (
+    " Trust this repository?\n"
+    "\n"
+    " /home/dev/kube-coder\n"
+    " Opened from /home/dev/.worktrees/kube-coder/issue-1113\n"
+    "\n"
+    " Files here can run code without asking. Learn more\n"
+    "\n"
+    " ❯ No, exit\n"
+    "   Yes, I trust this repository\n"
+    "\n"
+    " enter to confirm · esc to cancel\n"
+)
+
+TRUST_REPO_2_1_353_YES_SELECTED = TRUST_REPO_2_1_353.replace(
+    " ❯ No, exit\n   Yes, I trust this repository\n",
+    "   No, exit\n ❯ Yes, I trust this repository\n")
+
+# Claude Code 2.1.310: "No, exit" first, no numbering (#810).
+TRUST_FOLDER_2_1_310 = (
+    " Quick safety check: Is this a project you created or one you trust?\n"
+    " Claude Code'll be able to read, edit, and execute files here.\n"
+    " ❯ No, exit\n"
+    "   Yes, I trust this folder\n"
+    " Enter to confirm · Esc to cancel\n"
+)
+
+# Older numbered layout, selector on "Yes".
+TRUST_FOLDER_NUMBERED = (
+    "│ Quick safety check: Is this a project you created or one you trust? │\n"
+    "│ ❯ 1. Yes, I trust this folder                                     │\n"
+    "│   2. No, exit                                                     │\n"
+)
+
+# A future rename: neither the question nor the folder/repository noun is one
+# we know, but the shape — a live "No, exit" / "Yes, I trust …" select at
+# the foot of the screen — is the same dialog.
+TRUST_RENAMED = (
+    " Allow this workspace?\n"
+    " /home/dev/project\n"
+    " ❯ No, exit\n"
+    "   Yes, I trust this workspace\n"
+    " enter to confirm · esc to cancel\n"
+)
+
+COMPOSER_READY = (
+    "╭──────────────────────────────────────────────╮\n"
+    "│ >                                            │\n"
+    "╰──────────────────────────────────────────────╯\n"
+    "  ? for shortcuts\n"
+)
+
+# An agent reading this very issue: the dialog's text is in the TRANSCRIPT,
+# and the live composer sits below it. Not a dialog — answering it would send
+# Down/Enter into a working session.
+TRANSCRIPT_QUOTING_THE_DIALOG = (
+    "● Read the issue:\n"
+    "   Trust this repository?\n"
+    "   Files here can run code without asking. Learn more\n"
+    "   ❯ No, exit\n"
+    "     Yes, I trust this repository\n"
+    "\n" + COMPOSER_READY
+)
+
+API_KEY_DIALOG = (
+    " Detected a custom API key in your environment\n"
+    " Do you want to use this API key?\n"
+    " ❯ 1. Yes\n"
+    "   2. No (recommended)\n"
+    " Enter to confirm · Esc to cancel\n"
+)
+
+
+class DetectionTests(unittest.TestCase):
+    def test_every_dialog_generation_is_detected(self):
+        for name, pane in [('2.1.353', TRUST_REPO_2_1_353),
+                           ('2.1.353 yes', TRUST_REPO_2_1_353_YES_SELECTED),
+                           ('2.1.310', TRUST_FOLDER_2_1_310),
+                           ('numbered', TRUST_FOLDER_NUMBERED),
+                           ('renamed', TRUST_RENAMED)]:
+            with self.subTest(name):
+                self.assertTrue(CTM._pane_shows_trust_dialog(pane))
+                self.assertTrue(CTM._pane_shows_blocking_modal(pane))
+
+    def test_composer_and_quoted_transcript_are_not_a_dialog(self):
+        for pane in (COMPOSER_READY, TRANSCRIPT_QUOTING_THE_DIALOG, None, ''):
+            with self.subTest(pane=pane):
+                self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+                self.assertFalse(CTM._pane_shows_blocking_modal(pane))
+
+    def test_option_prose_without_a_selector_is_not_the_generic_dialog(self):
+        pane = ("No, exit\nYes, I trust this workspace\n")
+        self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+
+    def test_api_key_dialog_is_a_blocking_modal_but_not_the_trust_dialog(self):
+        self.assertFalse(CTM._pane_shows_trust_dialog(API_KEY_DIALOG))
+        self.assertTrue(CTM._pane_shows_blocking_modal(API_KEY_DIALOG))
+
+
+class AnswerKeysTests(unittest.TestCase):
+    """Down to "Yes", then Enter — and never Enter on "No, exit"."""
+
+    def test_2_1_353_moves_down_then_confirms(self):
+        self.assertEqual(('Down',),
+                         CTM._trust_dialog_answer_keys(TRUST_REPO_2_1_353))
+        self.assertEqual(
+            ('Enter',),
+            CTM._trust_dialog_answer_keys(TRUST_REPO_2_1_353_YES_SELECTED))
+
+    def test_2_1_310_moves_down(self):
+        self.assertEqual(('Down',),
+                         CTM._trust_dialog_answer_keys(TRUST_FOLDER_2_1_310))
+
+    def test_numbered_layout_confirms_the_selected_yes(self):
+        self.assertEqual(('Enter',),
+                         CTM._trust_dialog_answer_keys(TRUST_FOLDER_NUMBERED))
+
+    def test_renamed_dialog_moves_down(self):
+        self.assertEqual(('Down',),
+                         CTM._trust_dialog_answer_keys(TRUST_RENAMED))
+
+    def test_clear_trust_dialog_answers_2_1_353_without_exiting(self):
+        panes = iter([TRUST_REPO_2_1_353, TRUST_REPO_2_1_353_YES_SELECTED,
+                      COMPOSER_READY])
+        with mock.patch.object(CTM, '_capture_pane',
+                               side_effect=lambda s: next(panes)), \
+             mock.patch.object(server.subprocess, 'run',
+                               return_value=mock.Mock(returncode=0)) as run, \
+             mock.patch.object(server.time, 'sleep'):
+            self.assertEqual(CTM._clear_trust_dialog('sess'), (True, True))
+        self.assertEqual([c.args[0][4:] for c in run.call_args_list],
+                         [['Down'], ['Enter']])
+
+
+def _git(*args, cwd):
+    subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True,
+                   text=True)
+
+
+class WorktreeTrustSeedTests(unittest.TestCase):
+    """2.1.353 asks about the repository root for a worktree, so the seed must
+    cover the root as well as the folder the CLI is opened in."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = os.path.join(self.tmp, '.claude.json')
+        self.repo = os.path.join(self.tmp, 'repo')
+        os.makedirs(self.repo)
+        _git('init', '-q', cwd=self.repo)
+        _git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+             'commit', '-q', '--allow-empty', '-m', 'init', cwd=self.repo)
+        self.wt = os.path.join(self.tmp, 'worktrees', 'issue-1')
+        _git('worktree', 'add', '-q', '-b', 'kc/issue-1', self.wt,
+             cwd=self.repo)
+
+    def _projects(self):
+        with open(self.cfg) as f:
+            return json.load(f)['projects']
+
+    def test_worktree_and_main_repo_root_are_both_trusted(self):
+        self.assertTrue(CTM._ensure_claude_trust(self.wt, config_path=self.cfg))
+        projects = self._projects()
+        self.assertIs(projects[self.wt]['hasTrustDialogAccepted'], True)
+        self.assertIs(projects[self.repo]['hasTrustDialogAccepted'], True)
+
+    def test_subfolder_of_a_worktree_also_trusts_its_toplevel(self):
+        sub = os.path.join(self.wt, 'charts')
+        os.makedirs(sub)
+        self.assertTrue(CTM._ensure_claude_trust(sub, config_path=self.cfg))
+        projects = self._projects()
+        for path in (sub, self.wt, self.repo):
+            self.assertIs(projects[path]['hasTrustDialogAccepted'], True, path)
+
+    def test_a_clobbered_root_entry_is_reseeded(self):
+        real = CTM._write_claude_trust
+        calls = {'n': 0}
+
+        def drop_root(paths, **kw):
+            wrote = real(paths, **kw)
+            calls['n'] += 1
+            if calls['n'] == 1:       # a concurrent CLI drops the root entry
+                with open(self.cfg) as f:
+                    cfg = json.load(f)
+                del cfg['projects'][self.repo]
+                with open(self.cfg, 'w') as f:
+                    json.dump(cfg, f)
+            return wrote
+
+        with mock.patch.object(CTM, '_write_claude_trust', drop_root), \
+             mock.patch.object(server.time, 'sleep'):
+            self.assertTrue(CTM._ensure_claude_trust(self.wt,
+                                                     config_path=self.cfg))
+        self.assertEqual(calls['n'], 2)
+        self.assertIs(self._projects()[self.repo]['hasTrustDialogAccepted'],
+                      True)
+
+    def test_trust_paths_outside_git_is_just_the_workdir(self):
+        plain = os.path.join(self.tmp, 'plain')
+        os.makedirs(plain)
+        self.assertEqual(CTM._claude_trust_paths(plain), [plain])
+        self.assertEqual(CTM._claude_trust_paths('/no/such/dir'),
+                         ['/no/such/dir'])
+
+
+class FakeClaude:
+    """A tmux session running a Claude Code whose trust dialog eats pastes.
+
+    Enough of the 2.1.353 TUI to drive the real delivery code: the dialog
+    starts on "No, exit"; Down/Up move the selector; Enter confirms it (on
+    "No, exit" the CLI exits, which a test must never see); a paste into the
+    dialog is swallowed; a paste into the composer sits there until Enter
+    sends it.
+    """
+
+    def __init__(self, dialog_at_start=True, dialog_on_paste=0):
+        self.dialog = dialog_at_start
+        self.selected = 'no'
+        self.dialog_on_paste = dialog_on_paste   # pastes that pop the dialog
+        self.box = ''
+        self.busy = False
+        self.exited = False
+        self.sent = []
+        self.swallowed = 0
+        self.buffers = {}
+        self.now = 1000.0
+
+    def pane(self, _session=None):
+        if self.exited:
+            return None
+        if self.dialog:
+            pane = TRUST_REPO_2_1_353
+            return (pane if self.selected == 'no'
+                    else TRUST_REPO_2_1_353_YES_SELECTED)
+        footer = '  esc to interrupt\n' if self.busy else '  ? for shortcuts\n'
+        return ('╭──────────────────────────────────────────────╮\n'
+                f'│ > {self.box:<43}│\n'
+                '╰──────────────────────────────────────────────╯\n'
+                + footer)
+
+    def run(self, cmd, *a, **k):
+        ok = mock.Mock(returncode=0, stdout='', stderr='')
+        if cmd[:1] != ['tmux']:
+            return mock.Mock(returncode=1, stdout='', stderr='')
+        op = cmd[1]
+        if op == 'load-buffer':
+            with open(cmd[-1]) as f:
+                self.buffers[cmd[3]] = f.read()
+        elif op == 'paste-buffer':
+            text = self.buffers[cmd[cmd.index('-b') + 1]]
+            if not self.dialog and self.dialog_on_paste:
+                self.dialog_on_paste -= 1
+                self.dialog, self.selected = True, 'no'
+            if self.dialog:
+                self.swallowed += 1
+            else:
+                self.box += text
+        elif op == 'send-keys':
+            keys = cmd[4:]
+            if keys[:1] == ['-l']:
+                return ok
+            for key in keys:
+                self._key(key)
+        return ok
+
+    def _key(self, key):
+        if self.dialog:
+            if key == 'Down':
+                self.selected = 'yes'
+            elif key == 'Up':
+                self.selected = 'no'
+            elif key in ('Enter', 'Escape'):
+                if key == 'Enter' and self.selected == 'yes':
+                    self.dialog = False
+                else:
+                    self.exited = True
+            return
+        if key == 'Enter' and self.box:
+            self.sent.append(self.box)
+            self.box, self.busy = '', True
+        elif key in ('C-u', 'Escape'):
+            self.box = ''
+
+    def sleep(self, s):
+        self.now += s
+
+    def time(self):
+        return self.now
+
+
+class DeliveryThroughTheDialogTests(unittest.TestCase):
+    PROMPT = 'Fix issue 1130 end to end'
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.prompt_file = os.path.join(tmp, 'prompt.txt')
+        with open(self.prompt_file, 'w') as f:
+            f.write(self.PROMPT)
+
+    def _drive(self, fake, fn, *args, **kw):
+        with mock.patch.object(CTM, '_capture_pane', side_effect=fake.pane), \
+             mock.patch.object(server.subprocess, 'run', side_effect=fake.run), \
+             mock.patch.object(server.time, 'sleep', side_effect=fake.sleep), \
+             mock.patch.object(server.time, 'time', side_effect=fake.time):
+            return fn(*args, **kw)
+
+    def test_launch_answers_the_2_1_353_dialog_then_delivers(self):
+        fake = FakeClaude(dialog_at_start=True)
+        delivered, saw = self._drive(
+            fake, CTM._deliver_launch_prompt, 'sess', self.prompt_file, 'buf')
+        self.assertFalse(fake.exited, 'confirmed "No, exit"')
+        self.assertEqual((delivered, saw), (True, True))
+        self.assertEqual(fake.sent, [self.PROMPT])
+
+    def test_a_paste_the_dialog_swallowed_is_not_delivered(self):
+        # The dialog pops up as the prompt is pasted; nothing ever reached
+        # the composer, so this is NOT a delivery.
+        fake = FakeClaude(dialog_at_start=False, dialog_on_paste=10)
+        outcome = self._drive(
+            fake, CTM._deliver_prompt_outcome, 'sess', self.prompt_file, 'buf',
+            appear_timeout=5)
+        self.assertNotEqual(outcome['state'], CTM.DELIVERED)
+        self.assertEqual(fake.sent, [])
+        self.assertFalse(fake.exited)
+
+    def test_a_swallowed_paste_is_re_sent_once_the_dialog_clears(self):
+        fake = FakeClaude(dialog_at_start=False, dialog_on_paste=1)
+        delivered, saw = self._drive(
+            fake, CTM._deliver_launch_prompt, 'sess', self.prompt_file, 'buf')
+        self.assertFalse(fake.exited, 'confirmed "No, exit"')
+        self.assertTrue(delivered)
+        self.assertGreaterEqual(fake.swallowed, 1)
+        self.assertEqual(fake.sent, [self.PROMPT])   # once, not stacked
+
+    def test_wait_for_paste_never_lands_on_a_modal(self):
+        # No fingerprint (tiny prompt) used to fall back to "the screen
+        # changed", which the dialog satisfies.
+        with mock.patch.object(CTM, '_capture_pane',
+                               return_value=TRUST_REPO_2_1_353), \
+             mock.patch.object(server.time, 'sleep'):
+            landed, _ = CTM._wait_for_paste('sess', None, COMPOSER_READY,
+                                            timeout=0)
+        self.assertFalse(landed)
+
+    def test_submit_is_not_confirmed_by_a_modal(self):
+        # Enter "emptied the box" only because a dialog replaced it.
+        with mock.patch.object(CTM, '_capture_pane',
+                               return_value=TRUST_REPO_2_1_353), \
+             mock.patch.object(server.subprocess, 'run',
+                               return_value=mock.Mock(returncode=0)), \
+             mock.patch.object(server.time, 'sleep'):
+            sent = CTM._submit_and_confirm('sess', 'needle', COMPOSER_READY,
+                                           tries=1, timeout=0)
+        self.assertIsNot(sent, True)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -3695,6 +3695,10 @@ class ClaudeTaskManager:
         do zero writes and don't race a live Claude rewriting the same file.
         Best-effort — never raises, never clobbers an unreadable/invalid config.
 
+        `workdir` is one path or a list of them (_claude_trust_paths: a git
+        worktree also needs its repository root trusted, #1130); every one of
+        them is seeded in the same write.
+
         Returns True if the file was written, False otherwise — which is NOT
         the same question as "is `workdir` trusted now?": False covers both
         "already seeded, nothing to do" and "the write failed". Callers want
@@ -3702,6 +3706,7 @@ class ClaudeTaskManager:
         reads the file back (#800).
         """
         path = config_path or ClaudeTaskManager.CLAUDE_CONFIG_PATH
+        paths = [workdir] if isinstance(workdir, str) else list(workdir)
         lock_path = path + '.kc.lock'
         try:
             with open(lock_path, 'a') as lockf:
@@ -3724,13 +3729,14 @@ class ClaudeTaskManager:
                     if not isinstance(projects, dict):
                         projects = {}
                         cfg['projects'] = projects
-                    proj = projects.get(workdir)
-                    if not isinstance(proj, dict):
-                        proj = {}
-                        projects[workdir] = proj
-                    if proj.get('hasTrustDialogAccepted') is not True:
-                        proj['hasTrustDialogAccepted'] = True
-                        changed = True
+                    for p in paths:
+                        proj = projects.get(p)
+                        if not isinstance(proj, dict):
+                            proj = {}
+                            projects[p] = proj
+                        if proj.get('hasTrustDialogAccepted') is not True:
+                            proj['hasTrustDialogAccepted'] = True
+                            changed = True
 
                     changed |= ClaudeTaskManager._dismiss_auto_mode_setup(cfg)
 
@@ -3761,7 +3767,7 @@ class ClaudeTaskManager:
                 finally:
                     fcntl.flock(lockf, fcntl.LOCK_UN)
         except (OSError, json.JSONDecodeError) as e:
-            legacy_log('workspace', f'[ClaudeTaskManager] trust-seed for {workdir} failed: {e}',
+            legacy_log('workspace', f'[ClaudeTaskManager] trust-seed for {", ".join(paths)} failed: {e}',
                   file=sys.stderr)
             return False
 
@@ -3769,11 +3775,13 @@ class ClaudeTaskManager:
     def _trust_accepted(workdir, config_path=None):
         """True when Claude's config records `workdir` as a trusted folder.
 
-        The read half of the seed. Unreadable, invalid or non-dict configs
+        The read half of the seed. `workdir` may be a list, and then EVERY
+        path in it must be trusted. Unreadable, invalid or non-dict configs
         answer False — if we cannot see the entry we must assume the CLI
         cannot either.
         """
         path = config_path or ClaudeTaskManager.CLAUDE_CONFIG_PATH
+        paths = [workdir] if isinstance(workdir, str) else list(workdir)
         try:
             with open(path) as f:
                 cfg = json.load(f)
@@ -3784,8 +3792,42 @@ class ClaudeTaskManager:
         projects = cfg.get('projects')
         if not isinstance(projects, dict):
             return False
-        proj = projects.get(workdir)
-        return isinstance(proj, dict) and proj.get('hasTrustDialogAccepted') is True
+        return all(isinstance(projects.get(p), dict)
+                   and projects[p].get('hasTrustDialogAccepted') is True
+                   for p in paths)
+
+    @staticmethod
+    def _claude_trust_paths(workdir):
+        """Every path Claude may ask to trust when opened in `workdir`.
+
+        `workdir` itself, its git toplevel, and — for a linked worktree — the
+        MAIN worktree's root. Claude Code 2.1.353 keys the trust question on
+        the repository root ("Trust this repository? /home/dev/kube-coder,
+        Opened from …/issue-1113"), so seeding only the worktree path no
+        longer prevents the dialog (#1130). Outside git, or when git fails,
+        this is just `[workdir]`. Never raises.
+        """
+        paths = [workdir]
+        if not isinstance(workdir, str) or not os.path.isdir(workdir):
+            return paths
+
+        def git(*args):
+            try:
+                r = subprocess.run(['git', '-C', workdir, *args],
+                                   capture_output=True, text=True, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                return None
+            out = r.stdout.strip() if isinstance(r.stdout, str) else ''
+            return out if r.returncode == 0 and os.path.isabs(out) else None
+
+        common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+        # The common dir of a non-bare repository is `<main root>/.git`.
+        main_root = (os.path.dirname(common)
+                     if common and os.path.basename(common) == '.git' else None)
+        for p in (git('rev-parse', '--show-toplevel'), main_root):
+            if p and p not in paths:
+                paths.append(p)
+        return paths
 
     #: Seed → read-back rounds before we give up on the shared config (#800).
     TRUST_SEED_TRIES = 3
@@ -3811,13 +3853,17 @@ class ClaudeTaskManager:
         is trusted at the end, False when it is not — in which case the launch
         is expected to hit the dialog and `_clear_trust_dialog` answers it.
         Best-effort, never raises.
+
+        Inside a git worktree the repository root is seeded and read back
+        too (_claude_trust_paths, #1130).
         """
         tries = ClaudeTaskManager.TRUST_SEED_TRIES if tries is None else tries
         delay = ClaudeTaskManager.TRUST_SEED_RETRY_DELAY if delay is None else delay
+        paths = ClaudeTaskManager._claude_trust_paths(workdir)
         for attempt in range(max(1, tries)):
             ClaudeTaskManager._write_claude_trust(
-                workdir, config_path=config_path, reject_api_key=reject_api_key)
-            if ClaudeTaskManager._trust_accepted(workdir, config_path=config_path):
+                paths, config_path=config_path, reject_api_key=reject_api_key)
+            if ClaudeTaskManager._trust_accepted(paths, config_path=config_path):
                 return True
             if attempt + 1 < max(1, tries):
                 legacy_log('workspace', f'[ClaudeTaskManager] trust seed for {workdir} did not '
@@ -3887,11 +3933,96 @@ class ClaudeTaskManager:
     # folder?" in older ones), so a wording change to one line still leaves the
     # others. Every needle is specific enough that no ordinary agent output
     # trips it.
+    #
+    # Claude Code 2.1.353 renamed it again (#1130), and for a git worktree it
+    # asks about the REPOSITORY ROOT:
+    #
+    #     Trust this repository?
+    #     /home/dev/kube-coder
+    #     Opened from /home/dev/.worktrees/kube-coder/issue-1113
+    #     Files here can run code without asking. Learn more
+    #     ❯ No, exit
+    #       Yes, I trust this repository
+    #
+    # So the needles are backed by a shape rule that survives the next rename:
+    # a live select (see _pane_shows_trust_select) offering "No, exit" next to
+    # "Yes, I trust …".
     TRUST_DIALOG_MARKERS = (
         'a project you created or one you trust',
         'yes, i trust this folder',
         'do you trust the files in this folder',
+        'trust this repository',
+        'yes, i trust this repository',
+        'files here can run code without asking',
     )
+
+    #: Other first-run modals that cover the composer: the API-key question
+    #: (#375) and the auto-mode setup nudge (#762, both wordings). The config
+    #: seed pre-answers them; these catch a seed that did not stick, so a
+    #: paste into one is never reported as delivered (#1130).
+    BLOCKING_MODAL_MARKERS = (
+        'do you want to use this api key',
+        'auto mode for your environment',
+        'auto mode about your environment',
+    )
+
+    #: Footers only a LIVE composer draws. Dialog text with one of these
+    #: BELOW it is transcript (an agent quoting the dialog), not a modal.
+    LIVE_COMPOSER_FOOTERS = ('for shortcuts', 'esc to interrupt')
+
+    @staticmethod
+    def _modal_lines(pane):
+        """The pane's lowercased lines down to the last one that matters.
+
+        None when a live composer footer follows the last non-blank line that
+        is not a footer itself — i.e. whatever dialog text is on screen sits
+        in the transcript above a working composer, which no modal does.
+        """
+        if not pane:
+            return None
+        lines = [_normalize_prompt_line(l).lower()
+                 for l in strip_ansi(pane).splitlines()]
+        lines = [l for l in lines if l]
+        if not lines:
+            return None
+        if any(f in lines[-1] for f in
+               ClaudeTaskManager.LIVE_COMPOSER_FOOTERS):
+            return None
+        return lines
+
+    @staticmethod
+    def _trust_option(line):
+        """'yes' / 'no' / None: which trust-dialog option `line` renders.
+
+        `line` is normalized (see _modal_lines). The selector and the old
+        `1.`/`2.` numbering are dropped before matching, so every layout
+        reads alike.
+        """
+        s = re.sub(r'^\d+\.\s*', '', line.lstrip('❯>').strip())
+        if s.startswith('no, exit'):
+            return 'no'
+        if s.startswith('yes, i trust') or any(
+                s.startswith(n)
+                for n in ClaudeTaskManager.TRUST_DIALOG_YES_NEEDLES):
+            return 'yes'
+        return None
+
+    @staticmethod
+    def _pane_shows_trust_select(lines):
+        """The rename-proof rule: a live "No, exit" / "Yes, I trust …" select.
+
+        Both options on screen, the `❯` selector on one of them, and at most
+        a short footer ("enter to confirm · esc to cancel") below them.
+        """
+        opts = [(i, ClaudeTaskManager._trust_option(l))
+                for i, l in enumerate(lines)]
+        opts = [(i, k) for i, k in opts if k]
+        kinds = {k for _, k in opts}
+        if kinds != {'yes', 'no'}:
+            return False
+        if not any(lines[i].startswith('❯') for i, _ in opts):
+            return False
+        return len(lines) - 1 - opts[-1][0] <= 3
 
     @staticmethod
     def _pane_shows_trust_dialog(pane):
@@ -3900,10 +4031,29 @@ class ClaudeTaskManager:
         This is the robust half of the #800 fix: it reads the SCREEN, so it is
         immune to whatever a concurrent CLI did to the shared config.
         """
-        if not pane:
+        lines = ClaudeTaskManager._modal_lines(pane)
+        if lines is None:
             return False
-        low = strip_ansi(pane).lower()
-        return any(m in low for m in ClaudeTaskManager.TRUST_DIALOG_MARKERS)
+        low = '\n'.join(lines)
+        if any(m in low for m in ClaudeTaskManager.TRUST_DIALOG_MARKERS):
+            return True
+        return ClaudeTaskManager._pane_shows_trust_select(lines)
+
+    @staticmethod
+    def _pane_shows_blocking_modal(pane):
+        """True when ANY first-run modal has the keyboard (#1130).
+
+        The trust dialog, or one of BLOCKING_MODAL_MARKERS. While one is up a
+        paste goes to the modal, not the composer, so nothing on screen can
+        confirm a delivery.
+        """
+        if ClaudeTaskManager._pane_shows_trust_dialog(pane):
+            return True
+        lines = ClaudeTaskManager._modal_lines(pane)
+        if lines is None:
+            return False
+        low = '\n'.join(lines)
+        return any(m in low for m in ClaudeTaskManager.BLOCKING_MODAL_MARKERS)
 
     #: Answer attempts before we declare the dialog un-clearable (#800).
     #: Four, not three: on a dialog whose selector starts on "No, exit"
@@ -3911,9 +4061,12 @@ class ClaudeTaskManager:
     #: attempts (arrow, then Enter), and a mid-redraw capture may spend one.
     TRUST_DIALOG_ANSWER_TRIES = 4
 
-    #: The affirmative option's wording across CLI generations. Current CLIs
-    #: say "Yes, I trust this folder"; older ones said "Yes, proceed".
-    TRUST_DIALOG_YES_NEEDLES = ('yes, i trust this folder', 'yes, proceed')
+    #: The affirmative option's wording across CLI generations: "Yes, I trust
+    #: this repository" (2.1.353, #1130), "Yes, I trust this folder", and
+    #: "Yes, proceed" in the oldest. Any other "Yes, I trust …" also counts
+    #: (_trust_option).
+    TRUST_DIALOG_YES_NEEDLES = ('yes, i trust this repository',
+                                'yes, i trust this folder', 'yes, proceed')
 
     @staticmethod
     def _trust_dialog_answer_keys(pane):
@@ -3931,19 +4084,17 @@ class ClaudeTaskManager:
           * no selector at all (oldest numbered prompt) ->  ('1', 'Enter'),
             the historical answer, still correct there
 
-        Only option lines (the affirmative wording or "No, exit") are
-        considered when locating the selector, so a `❯` composer prompt
-        elsewhere on screen can never be mistaken for it.
+        Only option lines (the affirmative wording or "No, exit", see
+        _trust_option) are considered when locating the selector, so a `❯`
+        composer prompt elsewhere on screen can never be mistaken for it.
         """
         yes_i = sel_i = None
         for i, raw in enumerate((pane or '').splitlines()):
-            line = strip_ansi(raw).strip().lower()
-            is_yes = any(n in line for n in
-                         ClaudeTaskManager.TRUST_DIALOG_YES_NEEDLES)
-            if is_yes and yes_i is None:
+            line = _normalize_prompt_line(strip_ansi(raw)).lower()
+            kind = ClaudeTaskManager._trust_option(line)
+            if kind == 'yes' and yes_i is None:
                 yes_i = i
-            if (is_yes or 'no, exit' in line) and sel_i is None \
-                    and line.lstrip('│| ').startswith('❯'):
+            if kind and sel_i is None and line.startswith('❯'):
                 sel_i = i
         if yes_i is None or sel_i is None:
             return ('1', 'Enter')
@@ -4206,7 +4357,9 @@ class ClaudeTaskManager:
         pasting again into a session we cannot see is how text gets duplicated.
         Gives up at once on the folder-trust dialog — nothing is going to
         appear in a composer that is covered by a modal, so waiting out the
-        ceiling only delays the caller that can answer it (#800).
+        ceiling only delays the caller that can answer it (#800). Any modal is
+        checked BEFORE the box: a dialog's `❯` option line can read as a
+        composer, and the modal changing the screen is not a paste (#1130).
         """
         timeout = (ClaudeTaskManager.PASTE_APPEAR_TIMEOUT
                    if timeout is None else timeout)
@@ -4224,11 +4377,11 @@ class ClaudeTaskManager:
                     return True, None
             else:
                 misses = 0
+                if ClaudeTaskManager._pane_shows_blocking_modal(pane):
+                    return False, pane
                 copies = ClaudeTaskManager._paste_copies(pane, needle)
                 if copies > 0:
                     return True, pane
-                if ClaudeTaskManager._pane_shows_trust_dialog(pane):
-                    return False, pane
                 if copies < 0 and ClaudeTaskManager._screen_advanced(before, pane):
                     return True, pane
             if time.time() >= deadline:
@@ -4250,6 +4403,10 @@ class ClaudeTaskManager:
     #: than sending it, so the prompt is gone and has to be pasted again.
     SUBMIT_CLEARED = 'cleared'
 
+    #: `_submit_and_confirm` result: a modal took the keyboard, so the box
+    #: "emptying" proves nothing (#1130).
+    SUBMIT_BLOCKED = 'blocked'
+
     #: How long one Enter gets to empty the box before the next nudge.
     SUBMIT_CONFIRM_TIMEOUT = 2.5
 
@@ -4266,7 +4423,8 @@ class ClaudeTaskManager:
         bare Enter after a paste never submits and repeating it never helps
         (#813).
 
-        Returns True (sent), False (never registered), or `SUBMIT_CLEARED`.
+        Returns True (sent), False (never registered), `SUBMIT_CLEARED`, or
+        `SUBMIT_BLOCKED` when a modal is on screen instead of the composer.
         """
         tries = ClaudeTaskManager.SUBMIT_ENTER_TRIES if tries is None else tries
         timeout = (ClaudeTaskManager.SUBMIT_CONFIRM_TIMEOUT
@@ -4292,6 +4450,8 @@ class ClaudeTaskManager:
                 # late Enter, or a human's), and pasting again is exactly the
                 # duplicate #927 found in the box ten minutes later.
                 pane = ClaudeTaskManager._capture_pane(session_name)
+                if ClaudeTaskManager._pane_shows_blocking_modal(pane):
+                    return ClaudeTaskManager.SUBMIT_BLOCKED
                 if ClaudeTaskManager._paste_copies(pane, needle) == 0:
                     if not busy_before and \
                             ClaudeTaskManager._pane_shows_busy(pane):
@@ -4305,6 +4465,8 @@ class ClaudeTaskManager:
             while True:
                 time.sleep(interval)
                 pane = ClaudeTaskManager._capture_pane(session_name)
+                if ClaudeTaskManager._pane_shows_blocking_modal(pane):
+                    return ClaudeTaskManager.SUBMIT_BLOCKED
                 copies = ClaudeTaskManager._paste_copies(pane, needle)
                 if copies == 0:
                     return True
@@ -4320,6 +4482,33 @@ class ClaudeTaskManager:
     LEFT_UNSENT = 'left_unsent'      # the prompt is in the box, NOT sent
     NOT_DELIVERED = 'not_delivered'  # the box does not hold it; nothing sent
     UNKNOWN = 'unknown'              # failed, and the box cannot be read
+
+    @staticmethod
+    def _clear_blocking_modal(session_name):
+        """Get a first-run modal out of the composer's way, if one is up.
+
+        Only the trust dialog is answered here: its answer is known-safe (the
+        folder is the task's own, #800) and its keystrokes are read off the
+        pane. The API-key and auto-mode modals are pre-answered in the config
+        and are not guessed at; they are reported instead. Returns
+        `(clear, answered)`: whether the composer is free of modals now, and
+        whether a trust dialog was answered to get there. No modal costs one
+        capture and sends no keys.
+        """
+        cls = ClaudeTaskManager
+        pane = cls._capture_pane(session_name)
+        if not cls._pane_shows_blocking_modal(pane):
+            return True, False
+        if not cls._pane_shows_trust_dialog(pane):
+            return False, False
+        seen, cleared = cls._clear_trust_dialog(session_name)
+        if not cleared or cls._pane_shows_blocking_modal(
+                cls._capture_pane(session_name)):
+            return False, seen
+        # The composer was behind the dialog and has to paint before a paste
+        # can land in it.
+        cls._wait_for_pane_ready(session_name, floor=0.0, expect_composer=True)
+        return True, seen
 
     @staticmethod
     def _deliver_prompt(session_name, prompt_file, buf_name, submit=True,
@@ -4374,6 +4563,11 @@ class ClaudeTaskManager:
         (it is not) or `UNKNOWN` (unreadable). A failure is loud, because the
         honest state is a Build that visibly never received its prompt rather
         than one quietly holding it unsent.
+
+        Nothing counts as delivered while a modal covers the box: before each
+        paste a trust dialog is answered (any other modal stops delivery), and
+        a paste or Enter the dialog took is done again once it is gone
+        (#1130).
         """
         cls = ClaudeTaskManager
         needle = cls._paste_needle(prompt_file)
@@ -4383,6 +4577,10 @@ class ClaudeTaskManager:
         spend_by = time.time() + max(0.0, budget)
         reason = 'no attempt ran'
         for attempt in range(attempts):
+            clear, _ = cls._clear_blocking_modal(session_name)
+            if not clear:
+                reason = 'a dialog is covering the input box'
+                break
             # Never paste on top of a copy of this prompt. On the first attempt
             # that can only be a previous delivery round's leftovers (the
             # launch path retries around the trust dialog); on a retry it is
@@ -4411,7 +4609,7 @@ class ClaudeTaskManager:
             landed, pasted = cls._wait_for_paste(
                 session_name, needle, before,
                 timeout=max(cls.PASTE_RETRY_FLOOR, spend_by - time.time()))
-            if not landed and not cls._pane_shows_trust_dialog(pasted):
+            if not landed and not cls._pane_shows_blocking_modal(pasted):
                 # A paste the composer is still INSIDE is buffered, not drawn,
                 # so it reads as dropped -- and pasting again would stack a
                 # second copy into the same open paste (#927). Close it and
@@ -4422,13 +4620,13 @@ class ClaudeTaskManager:
                     timeout=cls.PASTE_END_SETTLE)
             cls._delete_buffer(buf_name)
             if not landed:
-                if cls._pane_shows_trust_dialog(pasted):
+                if cls._pane_shows_blocking_modal(pasted):
                     # The modal has the keyboard, so the prompt never reached
-                    # the composer. Re-pasting would just feed the dialog
-                    # again; the launch path answers it and comes back (#800).
-                    reason = ('the folder-trust dialog is covering the input '
-                              'box')
-                    break
+                    # the composer. The next attempt answers it first, then
+                    # pastes again; one it cannot answer ends delivery
+                    # (#800, #1130).
+                    reason = 'a dialog covered the input box and took the paste'
+                    continue
                 # The box is still empty at the deadline, so this paste really
                 # was dropped rather than late — paste it again (#288).
                 legacy_log('workspace', f'[ClaudeTaskManager] {session_name}: pasted prompt never '
@@ -4444,6 +4642,20 @@ class ClaudeTaskManager:
                 return {'state': cls.DELIVERED, 'reason': 'submitted'}
             if sent == cls.SUBMIT_CLEARED:
                 reason = 'Escape emptied the input box before it was sent'
+                continue
+            if sent == cls.SUBMIT_BLOCKED:
+                # A dialog took the keyboard mid-submit. Whether our Enter got
+                # there first shows once it is answered: a working CLI with an
+                # empty box was sent, anything else is pasted again (#1130).
+                clear, _ = cls._clear_blocking_modal(session_name)
+                if not clear:
+                    reason = 'a dialog is covering the input box'
+                    break
+                pane = cls._capture_pane(session_name)
+                if cls._paste_copies(pane, needle) == 0 and \
+                        cls._pane_shows_busy(pane):
+                    return {'state': cls.DELIVERED, 'reason': 'submitted'}
+                reason = 'a dialog covered the input box during the submit'
                 continue
             # The prompt IS in the box and Enter did not clear it. Say so and
             # stop: another paste would only add a second copy of a prompt that
