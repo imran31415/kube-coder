@@ -50,7 +50,8 @@ describe('provider sign-in payload (mobile)', () => {
 
   it('six Builds refused by one login are one notice, cleared by one sign-in', () => {
     const builds = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, auth_required: claude(100 + i) }));
-    const groups = refusedProviders([...builds, { id: 'ok' }]);
+    const mixed: { id: string; auth_required?: ProviderAuth }[] = [...builds, { id: 'ok' }];
+    const groups = refusedProviders(mixed);
     expect(groups).toHaveLength(1);
     expect(groups[0].tasks).toHaveLength(6);
     markSignedIn(claude(1));
