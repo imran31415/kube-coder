@@ -45,8 +45,8 @@ Clipboard, both ways, through the bar:
   Unicode keysym.
 - **Copy** puts the text the remote desktop last copied onto this device's
   clipboard, or shows it to copy by hand where the browser refuses. It is
-  enabled once the remote has copied something. The same Latin-1 limit applies
-  in this direction: x11vnc sends `?` for characters it can't encode.
+  enabled once the remote has copied something. Text comes back through the
+  same Latin-1 clipboard, so characters outside it may not survive the trip.
 
 `vite.config.ts` sets `optimizeDeps.esbuildOptions.target: 'es2022'`, because
 noVNC uses top-level await and Vite's default pre-bundle target can't compile it
