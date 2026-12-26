@@ -144,23 +144,6 @@ A workspace home you drive from one composer, every agent in one queue, and a ch
 <img width="100%" alt="Chat in CTO mode, with the project brief open beside it" src="docs/screenshots/readme/chat-cto-brief.png" />
 <p align="center"><sub><b>One chat surface</b> — Workspace, CTO and Board chats in one list grouped by project, a Mode picker beside Agent and Folder, and the project brief (north star, decisions, live tasks) as a pane of any chat filed into a project</sub></p>
 
-### Pick your look
-
-The dashboard and the mobile app open in **Retro**, a 90s desktop look. Prefer something modern? Switch to **Slate**, which has light and dark themes on the web, in **Settings → Appearance**. The choice is saved per browser or device.
-
-<img width="100%" alt="Settings → Appearance, with the Skin control set to Retro and Slate beside it" src="docs/screenshots/readme/settings-appearance.png" />
-
-<table>
-  <tr>
-    <td width="50%"><img width="100%" alt="Desktop home in the Slate skin, dark theme" src="docs/screenshots/readme/desktop-home-slate-dark.png" /></td>
-    <td width="50%"><img width="100%" alt="Desktop home in the Slate skin, light theme" src="docs/screenshots/readme/desktop-home-slate-light.png" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub><b>Slate</b>, dark</sub></td>
-    <td align="center"><sub><b>Slate</b>, light</sub></td>
-  </tr>
-</table>
-
 ### More surfaces
 
 <table>
@@ -187,6 +170,87 @@ The dashboard and the mobile app open in **Retro**, a 90s desktop look. Prefer s
 </table>
 
 ▶️ **Videos:** [new-user provisioning](#videos) · [product demo](#videos) · [marketing](#videos)
+
+---
+
+## Appearance & design
+
+The dashboard has two **skins**. New browsers and devices open in **Retro**, an original 90s desktop-software look: gray beveled windows, navy title bars, one teal primary action and system fonts. **Slate** is the flat, modern look, with a dark and a light theme. Retro has a single palette, so there is no light or dark Retro. Pick a skin in **Settings → Appearance**, or with *Toggle retro skin* in the command palette (<kbd>⌘K</kbd>). The choice is saved per browser or device.
+
+The same screens below use the same mock workspace in the same state. Only the look changes.
+
+<table>
+  <tr>
+    <th width="16%"></th>
+    <th width="28%">Retro <sub>(default)</sub></th>
+    <th width="28%">Slate, dark</th>
+    <th width="28%">Slate, light</th>
+  </tr>
+  <tr>
+    <td><sub><b>Home</b><br/>composer and the Mission Control strip</sub></td>
+    <td><img width="100%" alt="Home in the Retro skin" src="docs/screenshots/readme/appearance/home-retro.png" /></td>
+    <td><img width="100%" alt="Home in the Slate skin, dark theme" src="docs/screenshots/readme/appearance/home-slate-dark.png" /></td>
+    <td><img width="100%" alt="Home in the Slate skin, light theme" src="docs/screenshots/readme/appearance/home-slate-light.png" /></td>
+  </tr>
+  <tr>
+    <td><sub><b>Builds</b><br/>a session open beside the list</sub></td>
+    <td><img width="100%" alt="Builds with a Claude Code session open, Retro skin" src="docs/screenshots/readme/appearance/builds-retro.png" /></td>
+    <td><img width="100%" alt="Builds with a Claude Code session open, Slate dark" src="docs/screenshots/readme/appearance/builds-slate-dark.png" /></td>
+    <td><img width="100%" alt="Builds with a Claude Code session open, Slate light" src="docs/screenshots/readme/appearance/builds-slate-light.png" /></td>
+  </tr>
+  <tr>
+    <td><sub><b>Chat</b><br/>tool calls and a table answer</sub></td>
+    <td><img width="100%" alt="Chat thread in the Retro skin" src="docs/screenshots/readme/appearance/chat-retro.png" /></td>
+    <td><img width="100%" alt="Chat thread in the Slate skin, dark theme" src="docs/screenshots/readme/appearance/chat-slate-dark.png" /></td>
+    <td><img width="100%" alt="Chat thread in the Slate skin, light theme" src="docs/screenshots/readme/appearance/chat-slate-light.png" /></td>
+  </tr>
+  <tr>
+    <td><sub><b>Mission Control</b><br/>every agent in one queue</sub></td>
+    <td><img width="100%" alt="Mission Control board in the Retro skin" src="docs/screenshots/readme/appearance/mission-retro.png" /></td>
+    <td><img width="100%" alt="Mission Control board in the Slate skin, dark theme" src="docs/screenshots/readme/appearance/mission-slate-dark.png" /></td>
+    <td><img width="100%" alt="Mission Control board in the Slate skin, light theme" src="docs/screenshots/readme/appearance/mission-slate-light.png" /></td>
+  </tr>
+  <tr>
+    <td><sub><b>Settings → Appearance</b><br/>skin, theme and density</sub></td>
+    <td><img width="100%" alt="Settings Appearance with Retro selected and the theme buttons disabled" src="docs/screenshots/readme/appearance/settings-retro.png" /></td>
+    <td><img width="100%" alt="Settings Appearance with Slate and the dark theme selected" src="docs/screenshots/readme/appearance/settings-slate-dark.png" /></td>
+    <td><img width="100%" alt="Settings Appearance with Slate and the light theme selected" src="docs/screenshots/readme/appearance/settings-slate-light.png" /></td>
+  </tr>
+  <tr>
+    <td><sub><b>On a phone</b><br/>Mission Control at 390×844</sub></td>
+    <td align="center"><img width="80%" alt="Mission Control on a phone in the Retro skin" src="docs/screenshots/readme/appearance/phone-mission-retro.png" /></td>
+    <td align="center"><img width="80%" alt="Mission Control on a phone in the Slate skin, dark theme" src="docs/screenshots/readme/appearance/phone-mission-slate-dark.png" /></td>
+    <td align="center"><img width="80%" alt="Mission Control on a phone in the Slate skin, light theme" src="docs/screenshots/readme/appearance/phone-mission-slate-light.png" /></td>
+  </tr>
+</table>
+
+<sub>Desktop shots are 1440×900 and the phone row is 390×844. Regenerate them with [`charts/workspace/web/scripts/shoot-appearance.mjs`](charts/workspace/web/scripts/shoot-appearance.mjs); see [docs/screenshots/readme/README.md](docs/screenshots/readme/README.md).</sub>
+
+### Design principles
+
+- **Retro is the default, and a saved choice wins.** A browser or device with no saved skin starts on Retro. Anyone who picked Slate stays on it, because Slate keeps its old stored id `default` ([`store/ui.ts`](charts/workspace/web/src/store/ui.ts), [`mobile/src/skin.ts`](mobile/src/skin.ts)). Retro uses system fonts, so it loads no web font ([`index.html`](charts/workspace/web/index.html)). The first frame is already in the right skin, because a small script in `index.html` sets it before the app loads.
+- **One set of tokens, two skins.** Components use semantic CSS tokens such as `--bg`, `--text` and `--accent` from [`tokens.css`](charts/workspace/web/src/styles/tokens.css). Slate dark, Slate light and Retro each set those same tokens, so all three looks share one set of components. Retro's extra chrome (bevels, title bars, tabs) is in [`retro.css`](charts/workspace/web/src/styles/retro.css), and every rule there is scoped to `:root[data-skin="retro"]`. Skin and theme are separate settings ([#1119](https://github.com/imran31415/kube-coder/issues/1119)), because the topbar, the More sheet and the command palette all treat theme as a light/dark switch. Tests keep this honest: [`tokens.test.ts`](charts/workspace/web/src/styles/tokens.test.ts) checks the block order and that Retro rules stay scoped, and [`rawColors.test.ts`](charts/workspace/web/src/styles/rawColors.test.ts) fails on any new hard-coded hex colour outside `tokens.css`.
+- **Dense, with a Compact option.** The Builds list shows each session's last lines of output inline, so you can see what an agent is doing without opening it. **Settings → Appearance → Density → Compact** tightens rows and the rail, clamps long text and hides those inline previews ([`tasks.css`](charts/workspace/web/src/routes/tasks/tasks.css)). In Retro, body text stays at 14px or more even in Compact ([`retro.css`](charts/workspace/web/src/styles/retro.css)).
+- **Plain words on screen.** Labels describe what happened, not the internals. The memories panel says *Given at start*, *Looked up* and *Saved*, and a test fails if words like `inject` or `recall` appear on screen ([`MemoriesUsed.test.tsx`](charts/workspace/web/src/components/MemoriesUsed.test.tsx)). A webhook that started nothing says why in a sentence ([`store/triggers.ts`](charts/workspace/web/src/store/triggers.ts)).
+- **Built for phones too.** Under 720px wide the rail turns into a bottom nav ([`BottomNav.css`](charts/workspace/web/src/components/BottomNav.css)). On touch screens, buttons and inputs are at least 44px tall ([`Button.css`](charts/workspace/web/src/components/primitives/Button.css), [`Input.css`](charts/workspace/web/src/components/primitives/Input.css)). Layouts respect the phone's safe areas (notch and home bar). [`shoot-skins.mjs`](charts/workspace/web/scripts/shoot-skins.mjs) fails if any screen overflows sideways, or if any Retro phone topbar or bottom-nav control is shorter than 44px.
+- **Accessibility.** Each Retro text and background pair is tested to meet WCAG AA contrast of at least 4.5:1, and borders at least 3:1 ([`contrast.test.ts`](charts/workspace/web/src/styles/contrast.test.ts)). With *reduce motion* set in the OS, the motion tokens drop to zero and a global rule stops animations ([`globals.css`](charts/workspace/web/src/styles/globals.css)). Controls show a visible `:focus-visible` outline in both skins.
+- **The same skins in every app.** The [mobile app](#mobile-app-ios--android) offers Retro (the default) and Slate. Its Retro palette is copied from the dashboard's, so the two match. Its Slate is dark only, and changing skin reloads the app. The [desktop app](#desktop-app-macos-windows--linux) packages the mobile app's web build, so it has the same two skins. The palettes are kept in sync by hand: `tokens.css`, [`mobile/src/theme.ts`](mobile/src/theme.ts) and [`mobile/src/retro.ts`](mobile/src/retro.ts) each say to change them together.
+
+**Adding or changing a skin.** On the web:
+
+1. Add the id to `Skin` and to the `loadPrefs` check in [`store/ui.ts`](charts/workspace/web/src/store/ui.ts).
+2. Add the id to the script that runs before the first frame in [`index.html`](charts/workspace/web/index.html).
+3. Add a `:root[data-skin="…"]` token block after the theme blocks in [`tokens.css`](charts/workspace/web/src/styles/tokens.css).
+4. Put any structural rules in a sheet scoped like [`retro.css`](charts/workspace/web/src/styles/retro.css).
+5. Add it to the Skin control in [`routes/settings/index.tsx`](charts/workspace/web/src/routes/settings/index.tsx).
+6. Update the light/dark switches in [`Topbar.tsx`](charts/workspace/web/src/components/Topbar.tsx), [`CommandPalette.tsx`](charts/workspace/web/src/components/CommandPalette.tsx) and [`routes/more/index.tsx`](charts/workspace/web/src/routes/more/index.tsx).
+7. Extend the token, contrast and raw-colour tests.
+
+On mobile and desktop:
+
+1. Add the id to `Skin`, `SKINS` and `parseSkin` in [`mobile/src/skin.ts`](mobile/src/skin.ts). The picker in [`AppearanceCard.tsx`](mobile/src/components/AppearanceCard.tsx) lists `SKINS`.
+2. Add a palette file like [`mobile/src/retro.ts`](mobile/src/retro.ts).
+3. Apply it in `applySkin` in [`mobile/src/theme.ts`](mobile/src/theme.ts), and check the colour-scheme override in [`mobile/src/Boot.tsx`](mobile/src/Boot.tsx).
 
 ---
 
