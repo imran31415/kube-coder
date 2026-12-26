@@ -1126,3 +1126,5 @@
 .term-pane-navbtn-reload { font-size: var(--text-xl); }
 .term-pane-navbtn:hover { background: var(--surface-3); color: var(--text); }
 .term-pane-navbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.term-pane-navbtn.is-active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.term-pane-navbtn-text { padding: 0 8px; font-size: var(--text-sm); }

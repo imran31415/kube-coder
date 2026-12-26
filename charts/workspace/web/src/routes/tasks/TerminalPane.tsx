@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { prefersTouchVnc, setVncViewerPref } from '../../config/vncViewer';
 import { prepareTerminal, terminalUrl, vncUrl, openLocalhostPort, getTaskOutput, scrollTerminal } from '../../api/tasks';
 import { proxyUrl } from '../../api/apps';
 import { isErrorResponse } from '../../api/client';
@@ -367,6 +368,16 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
     requestAnimationFrame(() => setVncSrc(vncUrl()));
   }
 
+  // Which VNC viewer the Browser pane shows (#1113): auto-picked by pointer
+  // type, switchable here and remembered per browser.
+  const [touchVnc, setTouchVnc] = useState<boolean>(() => prefersTouchVnc());
+  function toggleTouchVnc() {
+    const next = !touchVnc;
+    setVncViewerPref(next ? 'touch' : 'classic');
+    setTouchVnc(next);
+    refreshVnc();
+  }
+
   /**
    * Open this task's terminal in a new tab. The terminal-entry script is
    * one-shot (reads `/tmp/.claude-terminal-pending` then deletes it), so
@@ -659,6 +670,20 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
                 </span>
               )}
             </div>
+          )}
+          {showBrowser && (
+            <button
+              type="button"
+              class={`term-pane-navbtn term-pane-navbtn-text ${touchVnc ? 'is-active' : ''}`}
+              aria-pressed={touchVnc}
+              onClick={toggleTouchVnc}
+              title={touchVnc
+                ? 'Touch controls on — switch to the classic noVNC viewer'
+                : 'Switch to the touch viewer (trackpad cursor, modifier bar)'}
+              aria-label="Touch controls"
+            >
+              Touch
+            </button>
           )}
           {showPreview && (
             <button
