@@ -210,8 +210,6 @@
   flex: none;
   width: 13px;
   height: 13px;
-  margin: 0 4px 0 0;
-  vertical-align: -2px;
   background-color: var(--field);
   background-repeat: no-repeat;
   background-position: center;
@@ -420,9 +418,13 @@
 /* ── Dialogs, drawers, sheets, menus: raised windows with title bars ─── */
 :root[data-skin="retro"] .modal-scrim,
 :root[data-skin="retro"] .cd-scrim,
+:root[data-skin="retro"] .sh-scrim,
+:root[data-skin="retro"] .ob-scrim,
 :root[data-skin="retro"] .palette-scrim { background: color-mix(in srgb, var(--dk) 25%, transparent); }
 :root[data-skin="retro"] .modal-dialog,
 :root[data-skin="retro"] .cd-dialog,
+:root[data-skin="retro"] .sh,
+:root[data-skin="retro"] .ob,
 :root[data-skin="retro"] .palette,
 :root[data-skin="retro"] .drawer,
 :root[data-skin="retro"] .sheet {
@@ -445,33 +447,52 @@
   font-weight: var(--weight-bold);
   letter-spacing: 0;
 }
-:root[data-skin="retro"] .drawer { padding: 3px; }
+:root[data-skin="retro"] :is(.drawer, .sh) { padding: 3px; }
+/* Onboarding: its step/skip row becomes the title bar. */
+:root[data-skin="retro"] .ob { padding-top: 0; }
+:root[data-skin="retro"] .ob-header {
+  margin: 3px calc(3px - var(--size-5)) 0;
+  padding: 3px 3px 3px 6px;
+  min-height: 24px;
+  background: var(--titlebar-bg);
+}
+:root[data-skin="retro"] .ob-step { color: var(--titlebar-ink); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .ob-skip,
+:root[data-skin="retro"] .ob-skip:hover {
+  background: var(--face);
+  color: var(--ink);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .ob-skip:active { box-shadow: var(--bevel-pressed); }
 :root[data-skin="retro"] .sheet { padding: 3px 3px 0; }
 :root[data-skin="retro"] .drawer-header,
 :root[data-skin="retro"] .sheet-header,
+:root[data-skin="retro"] .sh-header,
 :root[data-skin="retro"] .sysapps-header {
   background: var(--titlebar-bg);
   color: var(--titlebar-ink);
   border-bottom: 0;
   min-height: 26px;
 }
-:root[data-skin="retro"] .drawer-header { padding-top: 4px; padding-bottom: 4px; }
+:root[data-skin="retro"] :is(.drawer-header, .sh-header) { padding-top: 3px; padding-bottom: 3px; padding-right: 3px; }
 :root[data-skin="retro"] .drawer-title,
+:root[data-skin="retro"] .sh-title,
 :root[data-skin="retro"] .sheet-title { color: var(--titlebar-ink); font-size: var(--text-lg); font-weight: var(--weight-bold); letter-spacing: 0; }
 /* Title-bar buttons (close and friends): small raised grey squares with a
    black glyph — the same on navy as anywhere else. */
-:root[data-skin="retro"] :is(.drawer-header, .sheet-header) :is(.btn, .btn-ghost, .btn-icon),
-:root[data-skin="retro"] :is(.drawer-header, .sheet-header) :is(.btn, .btn-ghost, .btn-icon):hover:not(:disabled) {
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) :is(.btn, .btn-ghost, .btn-icon),
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) :is(.btn, .btn-ghost, .btn-icon):hover:not(:disabled) {
   background: var(--face);
   color: var(--ink);
   border: 0;
   border-radius: 0;
   box-shadow: var(--bevel-out);
 }
-:root[data-skin="retro"] :is(.drawer-header, .sheet-header) :is(.btn, .btn-ghost, .btn-icon):active:not(:disabled) { box-shadow: var(--bevel-pressed); }
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) :is(.btn, .btn-ghost, .btn-icon):active:not(:disabled) { box-shadow: var(--bevel-pressed); }
 @media (pointer: fine) {
-  :root[data-skin="retro"] :is(.drawer-header, .sheet-header) .btn-icon { width: 24px; height: 22px; padding: 0; }
-  :root[data-skin="retro"] :is(.drawer-header, .sheet-header) .btn-icon svg { width: 12px; height: 12px; stroke-width: 3; }
+  :root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) .btn-icon { width: 24px; height: 22px; padding: 0; }
+  :root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) .btn-icon svg { width: 12px; height: 12px; stroke-width: 3; }
 }
 :root[data-skin="retro"] .sheet-handle,
 :root[data-skin="retro"] .sheet-grab { background: var(--lo); border-radius: 0; }
@@ -585,6 +606,7 @@
   z-index: 1;
   background: var(--face);
   color: var(--ink);
+  font-weight: var(--weight-bold);
   padding-top: calc(var(--tab-pad, 5px) + 2px);
   margin: -2px -2px -1px;
   border-bottom: 1px solid var(--face);
@@ -780,6 +802,8 @@
 :root[data-skin="retro"] .hv-thread-active,
 :root[data-skin="retro"] .hv-thread-active * { color: var(--hi); }
 :root[data-skin="retro"] .hv-thread-active :is(button, [role="button"]):focus-visible { outline-color: var(--hi); }
+/* The mode badge keeps its own light fill, so it keeps ink text. */
+:root[data-skin="retro"] .hv-thread-active .hv-thread-mode { color: var(--ink); }
 :root[data-skin="retro"] .hv-thread-active::before { display: none; }
 
 /* Section dividers: settings rows and the chat sidebar edge. */
@@ -801,13 +825,13 @@
   padding-bottom: 2px;
 }
 :root[data-skin="retro"] :is(.more-section-title, .apps-section-title, .settings-subsection-title) { padding-left: 6px; padding-right: 6px; }
-:root[data-skin="retro"] .hv-thread-group-head :is(.hv-thread-group-name, svg, *) { color: var(--hi); }
+:root[data-skin="retro"] .hv-thread-group-head :is(.hv-thread-group-name, svg) { color: var(--hi); }
 
 /* A small window mark at the left of title bars: white frame, navy caption
    strip, white body. Drawn from tokens; no icon assets. */
 :root[data-skin="retro"] :is(
   .route-settings .settings-section > .settings-section-title:first-child,
-  .drawer-title, .sheet-title, .cd-title,
+  .drawer-title, .sheet-title, .sh-title, .cd-title,
   .modal-dialog > :is(h1, h2, h3):first-child
 )::before {
   content: '';
