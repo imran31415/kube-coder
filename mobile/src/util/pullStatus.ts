@@ -113,7 +113,9 @@ export function mergeQuestion(pull: Pull | null): string | null {
  *  `merge_pr` follows the stored record (a PR that is not recorded as
  *  merged), never the live read alone: the server is what handles a PR that
  *  was merged or closed on GitHub. Already merged, it skips the merge, posts
- *  "Fixed in" and closes the item; closed, it refuses and posts nothing. The
+ *  "Fixed in" and closes the item (for a record saved without `repo` or
+ *  `head_sha` too: it asks GitHub first); closed, it refuses and posts
+ *  nothing. The
  *  one exception is a live read that says closed without merging: there is
  *  nothing to merge, so the card says so and asks before running the staged
  *  actions (whose comment may still claim a fix). */

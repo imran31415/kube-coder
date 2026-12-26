@@ -200,6 +200,16 @@ describe('approvalPlan', () => {
     expect(approvalPlan(stored, 0, merged)).toMatchObject({ mergePr: true, canApprove: true });
   });
 
+  it('keeps merge_pr for a merged PR on a record saved before repo and head_sha were stored', () => {
+    // The server asks GitHub for such a record (repo from the URL) and runs
+    // close-on-merge when it is merged; a plain approval never would.
+    const merged = pull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' });
+    const old = { url: 'https://github.com/acme/app/pull/42', merged: false, number: 42 };
+    expect(approvalPlan(old, 1, merged)).toMatchObject({ mergePr: true, canApprove: true, question: null });
+    expect(approvalPlan(old, 0, merged)).toMatchObject({ mergePr: true, canApprove: true });
+    expect(approvalPlan({ ...old, number: null }, 0, merged).mergePr).toBe(true);
+  });
+
   it('says a PR closed without merging, and asks before posting staged comments', () => {
     const closed = pull({ state: 'closed', label: 'closed', label_text: 'Closed', summary: '' });
     const plan = approvalPlan(stored, 1, closed);
