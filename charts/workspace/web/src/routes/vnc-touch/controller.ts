@@ -30,6 +30,9 @@ const BUTTON_BIT: Record<MouseButton, number> = {
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
+const insideRect = (r: FrameRect, x: number, y: number) =>
+  x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height;
+
 export class TouchInputController {
   readonly gestures: GestureMachine;
   readonly modifiers = new ModifierLatch();
@@ -43,6 +46,12 @@ export class TouchInputController {
   /** Physical-keyboard modifiers held during the current touch (iPad with a
    *  keyboard), applied to the click a gesture produces. */
   private touchMods: Modifier[] = [];
+  /** Touch pointers that went down on the letterbox in Direct mode: never
+   *  handed to the gesture machine, so they click nothing. */
+  private ignoredTouches = new Set<number>();
+  /** Mouse buttons (RFB bits) pressed on the letterbox, ignored until their
+   *  release. */
+  private ignoredButtons = 0;
   private gain: number;
   private session: VncSession | null = null;
   private rect: () => FrameRect | null;
@@ -80,21 +89,37 @@ export class TouchInputController {
 
   /** `mods`: physical-keyboard modifiers held with the touch. */
   pointerDown(p: PointerSample, mods: Modifier[] = []): void {
+    // Direct mode clicks where the finger is, so a finger on the black
+    // letterbox around the screen means nothing: without this the clamp
+    // would click the nearest edge (a portrait phone's bottom bar is right on
+    // top of the remote taskbar). Trackpad mode clicks at the cursor, so it
+    // takes touches anywhere.
+    const r = this.rect();
+    if (this.mode === 'direct' && r && r.width && r.height && !insideRect(r, p.x, p.y)) {
+      this.ignoredTouches.add(p.id);
+      return;
+    }
     this.touchMods = mods;
     this.apply(this.gestures.down(p));
   }
   pointerMove(p: PointerSample, mods: Modifier[] = this.touchMods): void {
+    if (this.ignoredTouches.has(p.id)) return;
     this.touchMods = mods;
     this.apply(this.gestures.move(p));
   }
   pointerUp(p: PointerSample, mods: Modifier[] = this.touchMods): void {
+    if (this.ignoredTouches.delete(p.id)) return;
     this.touchMods = mods;
     this.apply(this.gestures.up(p));
   }
   pointerCancel(p: PointerSample): void {
+    if (this.ignoredTouches.delete(p.id)) return;
+    // Only the contact driving the gesture can hold anything on the remote;
+    // a stray finger's cancel (an ignored second finger, palm rejection)
+    // must not drop a drag in progress.
+    const owned = this.gestures.owns(p.id);
     this.apply(this.gestures.cancel(p));
-    // A cancelled contact must not leave anything pressed on the remote.
-    this.releaseAll();
+    if (owned) this.releaseAll();
   }
   poll(t: number): void {
     this.apply(this.gestures.poll(t));
@@ -120,6 +145,8 @@ export class TouchInputController {
       this.clickMods = [];
     }
     this.touchMods = [];
+    this.ignoredTouches.clear();
+    this.ignoredButtons = 0;
     this.onChange();
   }
 
@@ -181,15 +208,27 @@ export class TouchInputController {
    * button stuck down on the remote.
    */
   mouse(x: number, y: number, domButtons: number, mods: Modifier[] = []): void {
-    const r = this.rect();
-    if (r && r.width && r.height) {
-      this.fx = clamp01((x - r.left) / r.width);
-      this.fy = clamp01((y - r.top) / r.height);
-    }
     // DOM: 1 left, 2 right, 4 middle. RFB: 1 left, 2 middle, 4 right.
-    const mask = (domButtons & 1 ? BUTTON_MASK.left : 0)
+    const pressed = (domButtons & 1 ? BUTTON_MASK.left : 0)
       | (domButtons & 2 ? BUTTON_MASK.right : 0)
       | (domButtons & 4 ? BUTTON_MASK.middle : 0);
+    const r = this.rect();
+    const sized = !!(r && r.width && r.height);
+    const inside = sized && insideRect(r!, x, y);
+    // A button pressed on the letterbox stays ignored until it is released.
+    this.ignoredButtons &= pressed;
+    let mask = pressed & ~this.ignoredButtons;
+    if (this.mask === 0 && mask !== 0 && sized && !inside) {
+      this.ignoredButtons |= mask;
+      mask = 0;
+    }
+    // Off the screen with nothing held: no hover — a clamped move would
+    // still reach the edge (and an auto-hiding panel there).
+    if (sized && !inside && mask === 0 && this.mask === 0) return;
+    if (sized) {
+      this.fx = clamp01((x - r!.left) / r!.width);
+      this.fy = clamp01((y - r!.top) / r!.height);
+    }
     if (mask === this.mask) this.sendPointer();
     else this.setMask(mask, mods);
   }
@@ -243,9 +282,10 @@ export class TouchInputController {
     return true;
   }
 
-  /** Type text one character at a time. */
+  /** Type text one character at a time. Line breaks are one Return each,
+   *  whatever the source used (CRLF from Windows clipboards, lone CR). */
   typeText(text: string, extra: Modifier[] = []): void {
-    for (const ch of text) {
+    for (const ch of text.replace(/\r\n?/g, '\n')) {
       const keysym = keysymForChar(ch);
       if (keysym !== null) this.tapKey({ keysym, code: '' }, extra);
     }
