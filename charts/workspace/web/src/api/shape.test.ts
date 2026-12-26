@@ -133,3 +133,17 @@ describe('coerceTaskSummary', () => {
       .toBe(true);
   });
 });
+
+describe('auth_required on a task (#1142)', () => {
+  it('keeps a well-formed payload and drops a malformed one', () => {
+    const t = coerceTaskSummary({
+      task_id: 't',
+      auth_required: { provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal', command: 'codex login --device-auth', at: 5, text: 'leak' },
+    });
+    expect(t.auth_required).toEqual({
+      provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal', command: 'codex login --device-auth', at: 5,
+    });
+    expect('auth_required' in coerceTaskSummary({ task_id: 't', auth_required: true })).toBe(false);
+    expect('auth_required' in coerceTaskSummary({ task_id: 't', auth_required: { reason: 'expired' } })).toBe(false);
+  });
+});

@@ -18,6 +18,7 @@ import { navigate } from '../../store/router';
 import { sheetOpen } from '../../store/ui';
 import { Input } from '../../components/primitives/Input';
 import { Pill } from '../../components/primitives/Pill';
+import { ProviderAuthBadge } from '../../components/ProviderAuthCard';
 import { Icon } from '../../components/Icon';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { EmptyState } from '../../components/primitives/EmptyState';
@@ -76,6 +77,7 @@ function StatusPills({ task: t }: { task: TaskSummary }) {
       {t.waiting_reason === 'question' && (
         <Pill tone="warn" mono title="The agent is blocked on a prompt. Open the task to answer it.">question</Pill>
       )}
+      {t.auth_required && <ProviderAuthBadge auth={t.auth_required} />}
     </>
   );
 }

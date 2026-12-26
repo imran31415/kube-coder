@@ -1,3 +1,4 @@
+import { coerceProviderAuth, type ProviderAuth } from '../../util/providerAuth';
 import { Marked, Renderer, type TokenizerAndRendererExtension } from 'marked';
 import DOMPurify from 'dompurify';
 import { escapeHtml } from '../../util/html';
@@ -33,6 +34,8 @@ export interface HvEvent {
   tool_use_id?: string;
   is_error?: boolean;
   auth_required?: boolean;
+  /** Which provider refused the turn and how to fix it (#1142). */
+  auth?: unknown;
   setup_required?: boolean;
   status?: string;
   // choice events: a multiple-choice prompt the agent emitted (backend splits a
@@ -47,7 +50,7 @@ export interface HvEvent {
  *  `file` blocks here. */
 export type Block =
   | { kind: 'prose'; text: string }
-  | { kind: 'activity'; label: string; detail: string; error?: boolean; ok?: boolean; authRequired?: boolean }
+  | { kind: 'activity'; label: string; detail: string; error?: boolean; ok?: boolean; authRequired?: boolean; auth?: ProviderAuth }
   | { kind: 'embed'; port: number; title?: string; height?: number }
   | { kind: 'media'; mediaKind: 'image' | 'video'; path?: string; url?: string; title?: string; height?: number }
   | { kind: 'file'; path: string; title?: string; height?: number }
@@ -202,6 +205,7 @@ export function buildTurns(events: HvEvent[]): Turn[] {
         kind: 'activity',
         label: e.auth_required ? 'Authentication required' : e.setup_required ? 'Agent setup required' : 'Error',
         ...(recovery ? { authRequired: true } : {}),
+        ...(e.auth_required && coerceProviderAuth(e.auth, e.ts) ? { auth: coerceProviderAuth(e.auth, e.ts) } : {}),
         detail: e.text || 'unknown error',
         error: true,
       });

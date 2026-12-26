@@ -19,6 +19,7 @@ import {
   type CreateTaskInput,
 } from '../api/tasks';
 import { pushToast } from './ui';
+import { announceTaskAuth } from './providerAuth';
 import { ApiError } from '../api/client';
 import { rememberLastSession } from './lastSession';
 import { isAliveStatus, isFailedStatus } from '../util/taskStatus';
@@ -89,6 +90,8 @@ export async function refreshTasks(): Promise<void> {
       const list = await listTasks();
       tasks.value = list;
       tasksError.value = null;
+      // One toast per provider, however many Builds it refused (#1142).
+      announceTaskAuth(list);
       tasksLastFetch.value = Date.now();
     } catch (err) {
       tasksError.value = err instanceof Error ? err.message : String(err);

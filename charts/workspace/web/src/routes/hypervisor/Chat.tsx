@@ -1,3 +1,4 @@
+import { ProviderAuthCard } from '../../components/ProviderAuthCard';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { BoardRunCards } from './BoardRunCard';
@@ -110,7 +111,7 @@ const SUGGESTIONS = [
 /** One tool/command run — collapsed by default, expandable to the raw detail.
  *  A resolved call shows a ✓/✗ outcome so tool activity reads distinctly from
  *  plain messages (and from a still-running call). */
-function ActivityChip({ label, detail, error, ok, authRequired }: Omit<ActivityBlock, 'kind'>) {
+function ActivityChip({ label, detail, error, ok, authRequired, auth }: Omit<ActivityBlock, 'kind'>) {
   const [open, setOpen] = useState(false);
   return (
     <div class={`hv-activity ${open ? 'is-open' : ''} ${error ? 'is-error' : ''} ${ok ? 'is-ok' : ''}`}>
@@ -121,7 +122,9 @@ function ActivityChip({ label, detail, error, ok, authRequired }: Omit<ActivityB
         <span class="hv-activity-label">{label}</span>
         <Icon name="chevron-down" size={13} class="hv-activity-caret" />
       </button>
-      {authRequired && (
+      {/* With a provider payload (#1142) the turn shows the sign-in card
+          instead; this sentence is for an older server's bare flag. */}
+      {authRequired && !auth && (
         <div class="hv-activity-detail" role="alert">
           Check this agent's authentication and provider setup in{' '}
           <a href={routeHref('/settings/providers#providers')} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>Provider settings</a>, then retry your message.
@@ -1396,14 +1399,29 @@ export function Chat({
                       live={i === turns.length - 1 && thinking}
                       onChoose={submit}
                     />
-                    {!readOnly && !blocked && t.blocks.some((b) => b.kind === 'activity' && b.authRequired) &&
-                      turns[i - 1]?.role === 'user' && (
-                      <Button variant="secondary" type="button" onClick={() => {
-                        const previous = turns[i - 1];
-                        if (previous?.role === 'user') setDraft(previous.text);
-                        taRef.current?.focus();
-                      }}>Use prompt again</Button>
-                    )}
+                    {(() => {
+                      // Its provider refused the turn (#1142): the sign-in card,
+                      // on the latest turn only, whose Retry re-sends the prompt.
+                      const failed = t.blocks.find((b): b is ActivityBlock => b.kind === 'activity' && !!b.authRequired);
+                      const previous = turns[i - 1];
+                      if (!failed || previous?.role !== 'user') return null;
+                      const canRetry = !readOnly && !blocked;
+                      if (failed.auth && i === turns.length - 1) {
+                        return (
+                          <ProviderAuthCard
+                            auth={failed.auth}
+                            retryLabel="Retry message"
+                            onRetry={canRetry && !working ? () => submit(previous.text) : undefined}
+                          />
+                        );
+                      }
+                      return canRetry && (
+                        <Button variant="secondary" type="button" onClick={() => {
+                          setDraft(previous.text);
+                          taRef.current?.focus();
+                        }}>Use prompt again</Button>
+                      );
+                    })()}
                   </div>
                 </div>
               );

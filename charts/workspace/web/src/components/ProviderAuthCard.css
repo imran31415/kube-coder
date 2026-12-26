@@ -1,0 +1,93 @@
+/* Sign-in card (#1142). Tokens only, so it follows Slate light/dark and the
+   Retro skin without a rule of its own. */
+.pac {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface-2));
+  color: var(--text);
+  font-size: var(--text-md);
+}
+.pac-ok {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 8%, var(--surface-2));
+}
+.pac-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-weight: var(--weight-semibold);
+}
+.pac-head > svg { flex: none; margin-top: 2px; color: var(--warning-text); }
+.pac-ok .pac-head > svg { color: var(--success); }
+.pac-title { line-height: 1.4; }
+.pac-help, .pac-note { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--text-muted); }
+.pac-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.pac-cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  user-select: all;
+}
+.pac-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pac-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.pac-auto { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.pac-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.pac-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pac-dialog { display: flex; flex-direction: column; gap: 12px; padding: 4px; }
+.pac-dialog-title { margin: 0; font-size: var(--text-lg, 15px); }
+
+/* Badge on a task row / board card: one short pill. */
+.pac-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface-2));
+  color: var(--warning-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+.pac-badge-ok {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, var(--surface-2));
+  color: var(--success);
+}
+
+@media (max-width: 640px) {
+  .pac { padding: 10px 12px; }
+  .pac-actions > * { flex: 1 1 auto; }
+}

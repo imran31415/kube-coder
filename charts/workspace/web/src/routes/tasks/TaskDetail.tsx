@@ -23,7 +23,9 @@ import {
   renameTask,
   resumeTask,
   pasteToSession,
+  sendFollowup,
 } from '../../store/tasks';
+import { ProviderAuthCard } from '../../components/ProviderAuthCard';
 import { pushToast } from '../../store/ui';
 import { listSubagents } from '../../api/subagents';
 import { Icon } from '../../components/Icon';
@@ -329,6 +331,17 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
       />
 
       <div class="td-body" role="tabpanel">
+        {t.auth_required && (
+          // Its provider refused it (#1142). Retry nudges the same session;
+          // a finished Build continues as a new one with the same task.
+          <ProviderAuthCard
+            auth={t.auth_required}
+            retryLabel={isLive ? 'Continue build' : 'Retry as a new build'}
+            onRetry={isLive
+              ? () => sendFollowup(t.task_id, 'continue')
+              : t.can_continue && !t.continued_by ? () => cont.run(t.task_id) : undefined}
+          />
+        )}
         {banner && (
           <div class={`td-banner td-banner-${banner.tone}`} role="status">
             <strong>{banner.title}</strong>

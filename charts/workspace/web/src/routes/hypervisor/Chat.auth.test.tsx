@@ -3,6 +3,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { Chat } from './Chat';
 import { events, activeThreadId, activeStatus, selectedAssistant, threads, config, sending, chatError } from '../../store/hypervisor';
 import { claudeReady } from '../../store/claude';
+import { _resetProviderAuth } from '../../store/providerAuth';
 
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({}) })));
@@ -84,5 +85,42 @@ describe('agent identity and authentication guidance', () => {
     expect(screen.queryByText('401 Unauthorized: Missing bearer')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Authentication required' }));
     expect(screen.getByText('401 Unauthorized: Missing bearer')).toBeTruthy();
+  });
+});
+
+describe('provider sign-in card in the chat turn (#1142)', () => {
+  afterEach(() => _resetProviderAuth());
+  const claudeAuth = {
+    provider: 'claude', label: 'Claude', reason: 'expired', fixable_in: 'settings',
+    connect: 'claude', key_var: 'ANTHROPIC_API_KEY', help: 'Connect Claude below.',
+  };
+
+  it('names the provider and opens its sign-in in place', () => {
+    events.value = [
+      { seq: 1, ts: 1, role: 'user', type: 'message', text: 'Ship it' },
+      { seq: 2, ts: 2, role: 'system', type: 'error', auth_required: true, auth: claudeAuth, text: "Claude isn't connected yet" },
+    ];
+    render(<Chat />);
+    expect(screen.getByText('Claude needs you to sign in again (your subscription login expired).')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Use prompt again' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('Retry re-sends the original prompt once signed in, without retyping', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({}) }));
+    vi.stubGlobal('fetch', fetchMock);
+    events.value = [
+      { seq: 1, ts: 1, role: 'user', type: 'message', text: 'Ship it' },
+      { seq: 2, ts: 2, role: 'system', type: 'error', auth_required: true, auth: claudeAuth, text: 'x' },
+    ];
+    render(<Chat />);
+    fireEvent.click(screen.getByRole('button', { name: "I've signed in" }));
+    fireEvent.click(await screen.findByRole('button', { name: /Retry message/ }));
+    await vi.waitFor(() => {
+      const sent = fetchMock.mock.calls.find((c) => String((c as unknown[])[0]).includes('/message'));
+      expect(sent).toBeTruthy();
+      expect(String(((sent as unknown[])[1] as RequestInit).body)).toContain('Ship it');
+    });
   });
 });
