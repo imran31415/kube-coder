@@ -22,6 +22,19 @@ export const RELOAD_GUARD_MS = 60_000;
 
 let reloadPending = false;
 
+/**
+ * A route's code failed to load (lazyRoute's import rejected). Its own class
+ * so RouteErrorBoundary can take exactly these and let every other error
+ * propagate as it did before the boundary existed.
+ */
+export class ChunkLoadError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = 'ChunkLoadError';
+    (this as { cause?: unknown }).cause = cause;
+  }
+}
+
 /** True when the browser says it has no network. */
 export function isOffline(): boolean {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -67,8 +80,9 @@ export function reloadForStaleChunk(): boolean {
 
 /**
  * `lazy()` for a route: when the chunk fails to load, reload the page once
- * and keep the Suspense fallback up meanwhile. If the guard refuses, the
- * error reaches the nearest error boundary instead of leaving a blank route.
+ * and keep the Suspense fallback up meanwhile. If the guard refuses (or the
+ * browser is offline), a ChunkLoadError reaches RouteErrorBoundary instead of
+ * leaving a blank route.
  */
 export function lazyRoute<P = Record<string, never>>(
   load: () => Promise<ComponentType<P>>,
@@ -78,7 +92,7 @@ export function lazyRoute<P = Record<string, never>>(
       (component) => ({ default: component }),
       (err: unknown) => {
         if (reloadForStaleChunk()) return new Promise<never>(() => {});
-        throw err;
+        throw new ChunkLoadError(err);
       },
     ),
   );

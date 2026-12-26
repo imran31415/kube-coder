@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/preact';
+import { Component, type ComponentChildren } from 'preact';
 import { Suspense } from 'preact/compat';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
@@ -126,5 +127,36 @@ describe('stale chunk recovery (#1141)', () => {
     online.mockReturnValue(true);
     window.dispatchEvent(new Event('online'));
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves an ordinary render error alone (it propagates exactly as it did before #1141)', async () => {
+    // A widget inside a route that throws on a bad payload must not blank the
+    // whole route: before the boundary existed that error escaped and the
+    // rest of the page kept working, and it still must.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const caughtAbove: unknown[] = [];
+    class Outer extends Component<{ children?: ComponentChildren }, { failed: boolean }> {
+      state = { failed: false };
+      componentDidCatch(e: unknown) {
+        caughtAbove.push(e);
+        this.setState({ failed: true });
+      }
+      render() {
+        return this.state.failed ? <p>outer caught it</p> : this.props.children;
+      }
+    }
+    const Broken = (): null => {
+      throw new TypeError("Cannot read properties of undefined (reading 'length')");
+    };
+    const C = lazyRoute(async () => Broken);
+    render(
+      <Outer>
+        <Mount C={C} />
+      </Outer>,
+    );
+    expect(await screen.findByText('outer caught it')).toBeInTheDocument();
+    expect(caughtAbove).toHaveLength(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

@@ -34,5 +34,7 @@ describe('Shell with a stale route chunk (#1141)', () => {
     // Until the reload lands, the loading state stays up (not an empty pane).
     expect(container.querySelector('.app-main .route-loading')).not.toBeNull();
     navigate('/tasks', true);
-  });
+    // Renders the whole App (~3 s alone): the default 5 s is too tight on a
+    // loaded runner.
+  }, 20_000);
 });

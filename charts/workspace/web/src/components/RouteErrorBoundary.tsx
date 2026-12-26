@@ -1,7 +1,7 @@
 import { Component, type ComponentChildren } from 'preact';
 import { EmptyState } from './primitives/EmptyState';
 import { Button } from './primitives/Button';
-import { isOffline, reloadForStaleChunk } from '../util/chunkReload';
+import { ChunkLoadError, isOffline, reloadForStaleChunk } from '../util/chunkReload';
 
 interface Props {
   children?: ComponentChildren;
@@ -13,8 +13,12 @@ interface State {
 }
 
 /**
- * Catches a route that fails to load or render, so the page shows why and a
- * way out instead of an empty main pane (#1141). The usual causes:
+ * Catches a route whose code failed to load, so the page shows why and a way
+ * out instead of an empty main pane (#1141). It takes ChunkLoadError only:
+ * any other error (a widget throwing on a bad payload) passes through to
+ * whatever handled it before, because a component that does not set state in
+ * componentDidCatch leaves the error unhandled in Preact. Taking those too
+ * would swap a whole working route for this message. The causes it handles:
  *   - a chunk that is gone after a redeploy, when lazyRoute's one guarded
  *     reload was already spent; a reload picks up the new build;
  *   - a chunk that failed because the browser was offline. lazyRoute does not
@@ -25,10 +29,6 @@ interface State {
  */
 export class RouteErrorBoundary extends Component<Props, State> {
   state: State = { error: null, offline: false };
-
-  static getDerivedStateFromError(error: unknown): Partial<State> {
-    return { error: error ?? new Error('Unknown error'), offline: isOffline() };
-  }
 
   private onOnline = () => {
     if (this.state.error && this.state.offline) reloadForStaleChunk();
@@ -43,8 +43,10 @@ export class RouteErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: unknown): void {
+    if (!(error instanceof ChunkLoadError)) return; // not ours: let it propagate
     // Keep it in the console for whoever opens devtools.
     console.error('[route] failed to load', error);
+    this.setState({ error, offline: isOffline() });
   }
 
   render() {
