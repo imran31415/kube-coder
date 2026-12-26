@@ -113,20 +113,35 @@
 
 .vt-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.vt-row::-webkit-scrollbar {
-  display: none;
 }
 
-.vt-sep {
-  flex: 0 0 1px;
-  align-self: stretch;
-  margin: 4px 2px;
-  background: var(--vt-border);
+/* Phones in portrait: icon-only keyboard button and tighter keys, so the bar
+   is three short rows (actions, modifiers, keys) rather than running off the
+   edge. The groups wrap as units. */
+@media (max-width: 480px) {
+  .vt-bar:not(.is-collapsed) {
+    width: calc(100vw - 16px);
+    box-sizing: border-box;
+  }
+  .vt-wide-only {
+    display: none;
+  }
+  .vt-btn {
+    min-width: 34px;
+    min-height: 38px;
+    padding: 0 7px;
+    font-size: 12px;
+  }
+}
+
+.vt-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 4px;
 }
 
 .vt-seg {

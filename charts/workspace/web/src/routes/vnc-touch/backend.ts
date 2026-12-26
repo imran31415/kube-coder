@@ -70,6 +70,8 @@ export const noVncBackend: VncBackend = {
     // (that would steal it from the soft-keyboard textarea).
     rfb.focusOnClick = false;
     rfb.showDotCursor = false;
+    // Letterbox in black, not noVNC's default grey.
+    rfb.background = '#000';
     rfb.addEventListener('connect', () => events.onConnect());
     rfb.addEventListener('disconnect', (e: CustomEvent<{ clean: boolean }>) =>
       events.onDisconnect(Boolean(e.detail?.clean)),

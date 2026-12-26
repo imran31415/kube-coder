@@ -471,31 +471,15 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
         ) : (
           <>
             <div class="vt-row">
-              {MODIFIERS.map((m) => (
-                <ModButton key={m} mod={m} state={mods[m]} onTap={() => controller.tapModifier(m)} />
-              ))}
-              <span class="vt-sep" aria-hidden="true" />
-              {KEY_BUTTONS.map((k) => (
-                <button
-                  key={k.key}
-                  type="button"
-                  class="vt-btn vt-key"
-                  aria-label={k.aria}
-                  onClick={() => controller.tapNamed(k.key)}
-                >
-                  {k.label}
-                </button>
-              ))}
-            </div>
-            <div class="vt-row">
               <button
                 type="button"
                 class={`vt-btn ${kbdOpen ? 'is-on' : ''}`}
                 aria-pressed={kbdOpen}
                 onClick={toggleKeyboard}
                 title="Show or hide the on-screen keyboard"
+                aria-label="Keyboard"
               >
-                ⌨ Keyboard
+                ⌨<span class="vt-wide-only"> Keyboard</span>
               </button>
               <div class="vt-seg" role="group" aria-label="Touch mode">
                 <button
@@ -533,6 +517,26 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
               >
                 ▾
               </button>
+            </div>
+            <div class="vt-row vt-keys">
+              <span class="vt-group" role="group" aria-label="Modifier keys">
+                {MODIFIERS.map((m) => (
+                  <ModButton key={m} mod={m} state={mods[m]} onTap={() => controller.tapModifier(m)} />
+                ))}
+              </span>
+              <span class="vt-group" role="group" aria-label="Keys">
+                {KEY_BUTTONS.map((k) => (
+                  <button
+                    key={k.key}
+                    type="button"
+                    class="vt-btn vt-key"
+                    aria-label={k.aria}
+                    onClick={() => controller.tapNamed(k.key)}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </span>
             </div>
           </>
         )}

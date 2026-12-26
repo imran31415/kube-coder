@@ -15,6 +15,7 @@ declare module '@novnc/novnc' {
     focusOnClick: boolean;
     showDotCursor: boolean;
     viewOnly: boolean;
+    background: string;
     sendKey(keysym: number, code: string | null, down?: boolean): void;
     clipboardPasteFrom(text: string): void;
     disconnect(): void;

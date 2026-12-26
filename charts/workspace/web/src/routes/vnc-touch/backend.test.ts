@@ -29,7 +29,7 @@ describe('noVNC RFB contract the touch viewer relies on', () => {
     for (const sig of ['sendKey(keysym, code, down)', 'clipboardPasteFrom(text)', 'disconnect()']) {
       expect(rfbSrc).toContain(`\n    ${sig} {`);
     }
-    for (const prop of ['scaleViewport', 'clipViewport', 'resizeSession', 'showDotCursor']) {
+    for (const prop of ['scaleViewport', 'clipViewport', 'resizeSession', 'showDotCursor', 'background']) {
       expect(rfbSrc).toContain(`set ${prop}(`);
     }
     // A plain field, read when the canvas is clicked.
