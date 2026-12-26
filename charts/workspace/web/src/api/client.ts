@@ -174,6 +174,10 @@ function isAuthExpiredError(e: unknown): boolean {
   // redirect with credentials (oauth2-proxy 302 → github.com/login/...).
   // No status code reaches us — only a generic "Failed to fetch".
   if (!(e instanceof TypeError)) return false;
+  // While the browser says it is offline (a laptop just woke, the wifi
+  // dropped), a failed fetch is the network, not the session. Redirecting
+  // then would swap the dashboard for an offline error page (#1141).
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   const msg = (e.message || '').toLowerCase();
   return msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('load failed');
 }

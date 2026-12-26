@@ -93,3 +93,24 @@ describe('checkSession (#1141)', () => {
     expect(f).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('api() while the browser is offline (#1141)', () => {
+  it('a fetch failure while offline is not treated as an expired session', async () => {
+    const { api } = await import('./client');
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    await expect(api('/api/claude/tasks')).rejects.toThrow('Failed to fetch');
+    expect(hrefSet).toEqual([]);
+  });
+
+  it('a fetch failure while online still sends the tab to sign in', async () => {
+    const { api } = await import('./client');
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch');
+    }) as unknown as typeof fetch;
+    await expect(api('/api/claude/tasks')).rejects.toThrow('Session expired');
+    expect(hrefSet).toHaveLength(1);
+  });
+});
