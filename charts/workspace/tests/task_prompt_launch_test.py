@@ -971,6 +971,15 @@ class DeliverPromptTests(unittest.TestCase):
         self.assertEqual(sess.pastes, 1)
         self.assertLess(sess.clock, CTM.PASTE_APPEAR_TIMEOUT)
 
+    def test_at_launch_the_trust_dialog_is_answered_before_the_paste(self):
+        # A Claude launch answers the dialog first (#1130), so the one paste
+        # reaches the composer, still well inside the appear budget.
+        sess = FakeSession(dialog=True)
+        self.assertTrue(self._deliver(sess, dialogs=CTM.DIALOGS_ANSWER))
+        self.assertEqual(sess.pastes, 1)
+        self.assertEqual(sess.submitted, [1])
+        self.assertLess(sess.clock, CTM.PASTE_APPEAR_TIMEOUT)
+
     def test_dialog_then_slow_start_delivers_once(self):
         # Both failures at once: the trust modal is up AND the paste that
         # follows it is late. One answered dialog, one paste, one submit.
