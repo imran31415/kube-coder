@@ -153,6 +153,11 @@ class _RouteBase(unittest.TestCase):
         cls.tmpdir = os.path.realpath(tempfile.mkdtemp(prefix='kc-standing-'))
         cls._saved_home, BM.HOME_ROOT = BM.HOME_ROOT, cls.tmpdir
         cls._saved_cred, BCM.HOME_ROOT = BCM.HOME_ROOT, cls.tmpdir
+        # Saving the Jira fixture resolves acme.atlassian.net: keep that lookup
+        # off the network (#1147).
+        cls._dns = fx.public_dns_patch()
+        cls._dns.start()
+        cls.addClassCleanup(cls._dns.stop)
         cls._auth_save = server.BrowserHandler.check_claude_auth
         server.BrowserHandler.check_claude_auth = lambda self: cls.AUTH_OK
         cls.httpd = http.server.ThreadingHTTPServer(

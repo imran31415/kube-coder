@@ -393,3 +393,62 @@ def isolate_feed(testcase):
     p.start()
     testcase.addCleanup(p.stop)
     return feed_dir
+
+
+# ── Hermetic DNS for a board save (#1147) ──────────────────────────────────
+#
+# `BoardsManager.create_or_update` runs the save-time SSRF pre-check
+# `safe_http.is_safe_url(base_url)`, which RESOLVES the hostname. The fixtures
+# above all point at real vendors (api.github.com, *.atlassian.net,
+# api.linear.app), so a suite that saves one did a real DNS lookup, and when the
+# CI runner's resolver hiccuped the save was refused as "unreachable" and a
+# dozen unrelated tests failed together. Everything after the save is already
+# stubbed, so that lookup was the suite's only network dependency.
+#
+# This patches the resolver UNDER the check, not the check itself: the real
+# `is_safe_url` → `resolve_and_pin` → `public_ip` path still runs and still
+# classifies the address. Literal IPs and `localhost` keep the real resolver,
+# so a board aimed at 127.0.0.1 or 10.0.0.1 is still refused, and a suite's own
+# 127.0.0.1 test server is still reachable.
+#
+# Not for the SSRF suites (safe_http_test, completion_hook_ssrf_test): they
+# pin getaddrinfo to the exact answers each case needs.
+
+# Public (not private/reserved/link-local), so the real classifier accepts it.
+# Never dialled: board suites replace the HTTP layer with FakeHTTP / mocks.
+PUBLIC_TEST_IP = '93.184.216.34'
+
+
+def _is_literal_or_localhost(host):
+    import ipaddress
+    if isinstance(host, bytes):
+        host = host.decode('ascii', 'replace')
+    if host is None or host == 'localhost':
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def public_dns_patch():
+    """A patcher resolving every hostname to `PUBLIC_TEST_IP`.
+
+    Start it in `setUp` (or `setUpClass`) of any suite that saves a board whose
+    `base_url` names a real vendor:
+
+        p = fx.public_dns_patch()
+        p.start()
+        self.addCleanup(p.stop)
+    """
+    import socket
+    real = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if _is_literal_or_localhost(host):
+            return real(host, port, *args, **kwargs)
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '',
+                 (PUBLIC_TEST_IP, port or 0))]
+
+    return _mock.patch.object(socket, 'getaddrinfo', fake_getaddrinfo)

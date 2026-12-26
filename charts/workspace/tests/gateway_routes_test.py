@@ -492,8 +492,12 @@ class GatewaySignatureFailClosedTest(GatewayRouteTestBase):
         super().setUp()
         self._saved_unsigned = os.environ.pop('KC_ALLOW_UNSIGNED_WEBHOOKS', None)
         # A real signature-verifying adapter, not the EchoAdapter.
-        server._GATEWAY_ADAPTER = wa.WhatsAppAdapter(
-            provider=wa.TwilioProvider(auth_token=self.TOKEN, account_sid='AC1'))
+        provider = wa.TwilioProvider(auth_token=self.TOKEN, account_sid='AC1')
+        # A request that passes verification is answered ("not linked") over
+        # Twilio's REST API. Stub that send so the test stays off the network
+        # (#1147): it is about the inbound signature, not delivery.
+        provider._post = mock.Mock(return_value=gw.DeliveryResult(ok=True))
+        server._GATEWAY_ADAPTER = wa.WhatsAppAdapter(provider=provider)
 
     def tearDown(self):
         if self._saved_unsigned is not None:

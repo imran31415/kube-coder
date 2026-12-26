@@ -241,6 +241,10 @@ class MakefileSafetyNetTests(unittest.TestCase):
                 self.assertIn('KC_TRIGGER_RUNS_DIR=', recipe)
                 self.assertIn('KC_CLAUDE_CONFIG_PATH=', recipe)
                 self.assertIn('mktemp -d', recipe)
+                # Offline (#1147): real DNS fails the run, and a run inside a
+                # pod never pushes to the live keeper.
+                self.assertIn('-m tests.dns_guard discover', recipe)
+                self.assertIn('KEEPER_CONTROL_URL=', recipe)
 
 
 if __name__ == '__main__':
