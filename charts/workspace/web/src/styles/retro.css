@@ -355,14 +355,30 @@
   :root[data-skin="retro"] .topbar-actions .btn-icon { width: 44px; }
 }
 
-/* ── Rail: a window of flat items; the current place is selected navy ─── */
+/* ── Rail: an Explorer-style tree in a window ──────────────────────────────
+   Rows are 24px: a 16px pixel icon, 6px of space, a 14px label. The
+   Workspace branch opens and closes on a boxed +/- at the left of its row,
+   and a dotted guide hangs from that box down to its children, each joined
+   to it by a short dotted stub. The current place is selected navy across
+   the whole row; icons keep their colours on it, as in a start menu. */
 :root[data-skin="retro"] .rail {
   background: var(--face);
   box-shadow: var(--bevel-window);
+  padding: 6px 4px;
 }
+:root[data-skin="retro"] .rail-items { gap: 4px; }
+:root[data-skin="retro"] :is(.rail-group, .rail-group-items, .rail-section) { gap: 0; }
 :root[data-skin="retro"] .rail-item,
 :root[data-skin="retro"] .rail-group-label,
 :root[data-skin="retro"] .rail-group-chev { color: var(--ink); border-radius: 0; transition: none; }
+:root[data-skin="retro"] .rail-item {
+  gap: 6px;
+  min-height: 24px;
+  padding: 3px 6px 3px 4px;
+  font-size: var(--text-lg);
+  line-height: 18px;
+}
+:root[data-skin="retro"] .rail-item > svg { flex-shrink: 0; }
 :root[data-skin="retro"] .rail-item:hover,
 :root[data-skin="retro"] .rail-group-label:hover,
 :root[data-skin="retro"] .rail-group-chev:hover {
@@ -378,14 +394,71 @@
   font-weight: var(--weight-normal);
   box-shadow: none;
 }
-:root[data-skin="retro"] .rail-item-active :is(svg, span) { color: var(--hi); }
+:root[data-skin="retro"] .rail-item-active .rail-item-label { color: var(--hi); }
 :root[data-skin="retro"] .rail-item-active:focus-visible { outline-color: var(--hi); }
-:root[data-skin="retro"] .rail-item-active::before { display: none; }
 :root[data-skin="retro"] .rail-group-header-active .rail-group-label,
 :root[data-skin="retro"] .rail-group-header-active .rail-group-chev { color: var(--ink); }
-:root[data-skin="retro"] .rail-workspace-items { border-left: 1px dotted var(--lo); }
-:root[data-skin="retro"] .rail-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); }
-:root[data-skin="retro"][data-density="compact"] .rail-item { padding-top: 4px; padding-bottom: 4px; }
+/* Chat is a leaf at the top level: its icon lines up with Workspace's,
+   past the column the expander box takes. */
+:root[data-skin="retro"] .rail:not(.rail-collapsed) .rail-items > .rail-group:first-child > .rail-item { padding-left: 26px; }
+/* The expander leads the Workspace row, Explorer-style. */
+:root[data-skin="retro"] .rail-group-toggle .rail-group-chev {
+  order: -1;
+  width: 16px;
+  margin: 0;
+  box-shadow: none;
+}
+/* The guide hangs from the box's centre: 4px rail padding + 4px row padding
+   + the box's middle pixel (7) = 15px from the rail's edge. */
+:root[data-skin="retro"] .rail-workspace-items {
+  margin: 0 0 0 11px;
+  padding: 0;
+  gap: 0;
+  border-left: 1px dotted var(--ink);
+  position: relative;
+}
+/* …and reaches up to the box, which ends 8px above the row's bottom edge. */
+:root[data-skin="retro"] .rail-workspace-items::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -8px;
+  height: 8px;
+  border-left: 1px dotted var(--ink);
+  pointer-events: none;
+}
+:root[data-skin="retro"] .rail-workspace-items .rail-item { padding-left: 14px; }
+:root[data-skin="retro"] .rail-item::before { display: none; }
+:root[data-skin="retro"] .rail-workspace-items .rail-item:not(.rail-item-active)::before {
+  content: '';
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 10px;
+  height: 0;
+  border-top: 1px dotted var(--ink);
+  background: none;
+}
+:root[data-skin="retro"] .rail-workspace-items .rail-section-title { margin: 2px 2px 2px 4px; }
+:root[data-skin="retro"] .rail-workspace-items > .rail-divider { margin: 4px 2px 4px 4px; }
+:root[data-skin="retro"] .rail-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); margin: 4px 2px; }
+/* Collapse: a plain raised push button at the foot of the tree. */
+:root[data-skin="retro"] .rail-toggle { color: var(--ink); font-size: var(--text-lg); padding: 4px 8px; gap: 6px; }
+/* Icon-only strip: no tree, just the icons, centred. */
+:root[data-skin="retro"] .rail-collapsed { padding: 6px 4px; }
+:root[data-skin="retro"] .rail-collapsed .rail-item { justify-content: center; padding: 6px 0; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items { margin: 0; border-left: 0; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items::before { display: none; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items .rail-item { padding-left: 0; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items .rail-item::before { display: none; }
+:root[data-skin="retro"] .rail-collapsed .rail-toggle { justify-content: center; padding: 6px 0; }
+:root[data-skin="retro"][data-density="compact"] .rail-item { min-height: 22px; padding-top: 2px; padding-bottom: 2px; }
+/* Touch screens wide enough to show the rail keep a finger-sized row. */
+@media (pointer: coarse) {
+  :root[data-skin="retro"] .rail-item,
+  :root[data-skin="retro"][data-density="compact"] .rail-item { min-height: 40px; }
+}
 
 /* ── Bottom nav: a taskbar; the current place is its pressed-in button ─── */
 :root[data-skin="retro"] .bottomnav {
@@ -820,12 +893,16 @@
   background: var(--navy);
   color: var(--hi);
   font-weight: var(--weight-bold);
+  text-transform: none;
+  letter-spacing: 0;
   border-radius: 0;
   padding-top: 2px;
   padding-bottom: 2px;
 }
 :root[data-skin="retro"] :is(.more-section-title, .apps-section-title, .settings-subsection-title) { padding-left: 6px; padding-right: 6px; }
 :root[data-skin="retro"] .hv-thread-group-head :is(.hv-thread-group-name, svg) { color: var(--hi); }
+/* The rail's and the Workspace sheet's bands carry 14px labels like their rows. */
+:root[data-skin="retro"] :is(.rail-section-title, .more-section-title) { font-size: var(--text-lg); padding: 1px 6px; }
 
 /* A small window mark at the left of title bars: white frame, navy caption
    strip, white body. Drawn from tokens; no icon assets. */

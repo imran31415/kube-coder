@@ -16,7 +16,8 @@ vi.mock('../api/github', async (orig) => ({
   },
 }));
 
-vi.mock('../store/ui', () => ({ pushToast: vi.fn() }));
+// Icon reads the skin from this store; the Slate skin keeps these tests on the stroke icons.
+vi.mock('../store/ui', () => ({ pushToast: vi.fn(), skin: { value: 'default' } }));
 
 import { GithubConnect } from './GithubConnect';
 
