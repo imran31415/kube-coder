@@ -8,7 +8,7 @@
 
 ---
 
-<img width="100%" alt="kube-coder Chat — the agent started a dev server and is showing the live app inline, with the project brief beside it" src="docs/screenshots/readme/chat-app-preview.png" />
+<img width="100%" alt="kube-coder Builds — two agents running, each with live output in the list, and the selected one's Claude Code session open beside it" src="docs/screenshots/readme/hero-builds.png" />
 
 <h1>kube-coder</h1>
 
@@ -137,6 +137,9 @@ A workspace home you drive from one composer, every agent in one queue, and a ch
 
 <img width="100%" alt="Mission Control — every agent across builds, chats and sub-agents in one board" src="docs/screenshots/readme/mission-control.png" />
 <p align="center"><sub><b>Mission Control</b> — every agent across builds, chats and sub-agents in one queue: waiting on you, running, needs review, done — with test and PR evidence on finished cards</sub></p>
+
+<img width="100%" alt="kube-coder Chat — the agent started a dev server and is showing the live app inline, with the project brief beside it" src="docs/screenshots/readme/chat-app-preview.png" />
+<p align="center"><sub><b>Live app in the chat</b> — the agent starts a dev server and shows the running app right in the conversation</sub></p>
 
 <img width="100%" alt="Chat in CTO mode, with the project brief open beside it" src="docs/screenshots/readme/chat-cto-brief.png" />
 <p align="center"><sub><b>One chat surface</b> — Workspace, CTO and Board chats in one list grouped by project, a Mode picker beside Agent and Folder, and the project brief (north star, decisions, live tasks) as a pane of any chat filed into a project</sub></p>
@@ -457,6 +460,8 @@ Each workspace is a tenant boundary, not a folder:
 - **Its own namespace** (`ws-<user>`) with a dedicated ServiceAccount, ResourceQuota and LimitRange — scoped so a workspace can read nothing outside itself.
 - **NetworkPolicy both ways** — ingress only from `ingress-nginx`; egress denied to the cloud metadata endpoint and to other tenants' pods, while normal internet (GitHub, npm, registries, model providers) stays open.
 - **No signing keys in the agent's container** — the GitHub App private key lives in its own sidecar, which hands the `ide` container only an hourly token.
+- **Secrets by name only** — through the Kubernetes API, a workspace can read just two Secrets: its own trigger tokens, and `ws-<user>-secrets`, which [belongs to the user](docs/in-app/your-secrets.md).
+- **No privileged container by default** — image builds run as one-shot Kaniko Jobs. A Docker-in-Docker sidecar is an explicit opt-in (`build.mode: buildkit`).
 - **Agent-readable instruction files are scanned** for hidden-text prompt injection (zero-width and Unicode-tag characters in `CLAUDE.md`, `.cursorrules`, …) — the technique used by the 2026 TrapDoor supply-chain campaign.
 - **Provisioning is opt-in and constrained** — a ValidatingAdmissionPolicy pins the shape of the privileged Job, and chart refs must be immutable.
 

@@ -1,0 +1,28 @@
+/* Shared look for the README diagrams: the dashboard's Retro skin
+   (charts/workspace/web/src/styles/tokens.css, :root[data-skin="retro"]).
+   Each diagram is one window on the desk. */
+:root{
+  --face:#cbc8c0; --face-2:#e6e3dc; --hi:#fff; --hi-2:#e8e6e0; --lo:#85827a; --dk:#2b2a27;
+  --ink:#111; --ink-2:#3b3a36; --edge:#706d66; --field:#fff; --field-2:#f3f1ec;
+  --navy:#1b2a5e; --navy-2:#34509a; --navy-ink:#cdd6f2; --band:#d3dbee;
+  --teal:#006b66; --teal-text:#004f4b; --teal-tint:#d7ebe8;
+  --amber:#f2c230; --amber-tint:#fcecb0; --amber-ink:#6e4a00;
+  --info:#1b4a9e; --danger:#8a1616; --danger-tint:#f3dcd9;
+  --desk:#34446a; --desk-2:#3d4f7a;
+  --bevel-out:inset -1px -1px 0 var(--dk),inset 1px 1px 0 var(--hi),inset -2px -2px 0 var(--lo),inset 2px 2px 0 var(--hi-2);
+  --bevel-in:inset 1px 1px 0 var(--lo),inset -1px -1px 0 var(--hi),inset 2px 2px 0 var(--dk),inset -2px -2px 0 var(--hi-2);
+  --sans:Tahoma,Verdana,'Segoe UI',Geneva,'DejaVu Sans',sans-serif;
+  --mono:'Lucida Console','Courier New','DejaVu Sans Mono','Liberation Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;padding:24px;color:var(--ink);font:14px/1.5 var(--sans);
+     background:conic-gradient(var(--desk-2) 25%,transparent 0 50%,var(--desk-2) 0 75%,transparent 0) 0 0/2px 2px var(--desk)}
+.win{background:var(--face);box-shadow:var(--bevel-out);padding:4px}
+.bar{display:flex;align-items:center;gap:10px;padding:9px 14px;color:#fff;
+     background:linear-gradient(90deg,var(--navy),var(--navy-2))}
+.bar .logo{width:22px;height:22px;background:var(--amber);color:var(--ink);
+           font:700 12px/22px var(--mono);text-align:center;flex:none}
+.bar h1{font-size:20px;font-weight:700}
+.bar .brand{margin-left:auto;font:12px var(--mono);color:var(--navy-ink)}
+.body{padding:16px 18px 18px}
+.sub{font-size:14px;color:var(--ink-2)}

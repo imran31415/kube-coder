@@ -1,7 +1,9 @@
 # README screenshots
 
-Every image in this folder is generated from mock data, so no real workspace,
-user or secret appears in it. Regenerate after a visual change:
+Every image in this folder except `hero-builds.png` is generated from mock data,
+so no real workspace, user or secret appears in it. `hero-builds.png` is a manual
+screenshot of a real workspace: check what is on screen before replacing it.
+Regenerate the rest after a visual change:
 
 ```bash
 # Dashboard (Chat, Mission Control, Home, Builds, Settings) — 1440×900 @2x
