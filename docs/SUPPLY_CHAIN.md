@@ -21,6 +21,27 @@ Tracks issue [#104](https://github.com/imran31415/kube-coder/issues/104).
 | GitHub Actions | `.github/workflows/*` | commit SHA (Renovate `pinGitHubActionDigests`) |
 | SPA / controller deps | `charts/**/package.json`, Python reqs | native npm / pip managers |
 
+### noVNC in the dashboard SPA (touch VNC viewer, #1113)
+
+The dashboard's touch VNC viewer (`charts/workspace/web/src/routes/vnc-touch/`)
+embeds noVNC's RFB client from npm: **`@novnc/novnc` pinned to exactly
+`1.7.0`** in `charts/workspace/web/package.json` (no range), with the tarball
+integrity hash in `yarn.lock`. Renovate bumps it like any other SPA dependency.
+
+- **License: MPL-2.0** (file-level copyleft). We use the files unmodified and
+  only import them, which MPL-2.0 permits in a differently-licensed work; if a
+  noVNC file is ever patched, that file's changes must stay MPL-2.0 and be
+  published with the source. No AGPL code is involved — the touch layer
+  (gestures, cursor, touch bar) is kube-coder's own code, and nothing was taken
+  from TailRemote.
+- **Private API use:** noVNC has no public pointer call, so the viewer calls
+  `RFB._sendMouse`. `src/routes/vnc-touch/backend.test.ts` pins the installed
+  version and that method's shape, so a bump that changes it fails CI; review
+  that test (not only the lockfile) when Renovate proposes a new noVNC.
+- It is code-split into its own lazy chunk; only the `/vnc-touch` page loads it.
+- This is independent of the image's Debian `novnc` package
+  (`/usr/share/novnc`), which still serves the stock desktop viewer.
+
 ## Artifact integrity verification (finding 7)
 
 Beyond version-pinning, every external binary/archive pulled into an image is

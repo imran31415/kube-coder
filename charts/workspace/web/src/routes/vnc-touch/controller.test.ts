@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import type { VncSession } from './backend';
+import { TouchInputController, type FrameRect } from './controller';
+import { XK } from './keysyms';
+import { ModifierLatch } from './modifiers';
+
+type Ev =
+  | { kind: 'ptr'; x: number; y: number; mask: number }
+  | { kind: 'key'; keysym: number; down: boolean };
+
+function fakeSession() {
+  const log: Ev[] = [];
+  const pasted: string[] = [];
+  const s: VncSession = {
+    pointer: (x, y, mask) => log.push({ kind: 'ptr', x, y, mask }),
+    key: (keysym, _code, down) => log.push({ kind: 'key', keysym, down }),
+    pasteClipboard: (t) => pasted.push(t),
+    frame: () => null,
+    disconnect: () => {},
+  };
+  return { s, log, pasted };
+}
+
+const RECT: FrameRect = { left: 10, top: 20, width: 400, height: 200 };
+
+function setup(mode: 'trackpad' | 'direct' = 'trackpad') {
+  const c = new TouchInputController(() => RECT, mode, { trackpadGain: 1 });
+  const f = fakeSession();
+  c.attach(f.s);
+  return { c, ...f };
+}
+
+const keys = (log: Ev[]) =>
+  log.filter((e): e is Extract<Ev, { kind: 'key' }> => e.kind === 'key').map((e) => `${e.down ? '+' : '-'}${e.keysym.toString(16)}`);
+const masks = (log: Ev[]) => log.filter((e) => e.kind === 'ptr').map((e) => (e as { mask: number }).mask);
+
+describe('ModifierLatch', () => {
+  it('cycles off → once → locked → off', () => {
+    const m = new ModifierLatch();
+    expect(m.tap('ctrl')).toBe('once');
+    expect(m.tap('ctrl')).toBe('locked');
+    expect(m.tap('ctrl')).toBe('off');
+  });
+
+  it('one-shot is spent by one consume; locked survives it', () => {
+    const m = new ModifierLatch();
+    m.tap('ctrl'); // once
+    m.tap('alt');
+    m.tap('alt'); // locked
+    expect(m.consume()).toEqual(['ctrl', 'alt']);
+    expect(m.consume()).toEqual(['alt']);
+    expect(m.get('ctrl')).toBe('off');
+    expect(m.get('alt')).toBe('locked');
+  });
+});
+
+describe('TouchInputController — keys and modifiers', () => {
+  it('a one-shot Ctrl wraps exactly the next key, pressed and released in order', () => {
+    const { c, log } = setup();
+    c.tapModifier('ctrl');
+    c.tapModifier('shift');
+    c.typeText('t');
+    expect(keys(log)).toEqual(['+ffe3', '+ffe1', '+74', '-74', '-ffe1', '-ffe3']);
+    log.length = 0;
+    c.typeText('t');
+    expect(keys(log)).toEqual(['+74', '-74']); // spent
+  });
+
+  it('a locked modifier applies to every key until tapped off', () => {
+    const { c, log } = setup();
+    c.tapModifier('alt');
+    c.tapModifier('alt'); // locked
+    c.tapNamed('Tab');
+    c.tapNamed('Tab');
+    expect(keys(log)).toEqual(['+ffe9', '+ff09', '-ff09', '-ffe9', '+ffe9', '+ff09', '-ff09', '-ffe9']);
+    c.tapModifier('alt'); // off
+    log.length = 0;
+    c.tapNamed('Escape');
+    expect(keys(log)).toEqual([`+${XK.Escape.toString(16)}`, `-${XK.Escape.toString(16)}`]);
+  });
+
+  it('a one-shot modifier also applies to the next click (Ctrl+click), held through the click', () => {
+    const { c, log } = setup();
+    c.tapModifier('ctrl');
+    c.pointerDown({ id: 1, x: 100, y: 100, t: 0 });
+    c.pointerUp({ id: 1, x: 100, y: 100, t: 100 });
+    // Ctrl down, button down, button up, Ctrl up.
+    const seq = log.map((e) => (e.kind === 'key' ? `${e.down ? '+' : '-'}key` : `ptr${e.mask}`));
+    expect(seq).toEqual(['+key', 'ptr1', 'ptr0', '-key']);
+    expect(c.modifiers.get('ctrl')).toBe('off');
+  });
+
+  it('physical-keyboard modifiers merge with the latch without doubling', () => {
+    const { c, log } = setup();
+    c.tapModifier('ctrl');
+    c.typeText('c', ['ctrl']);
+    expect(keys(log)).toEqual(['+ffe3', '+63', '-63', '-ffe3']);
+  });
+
+  it('types non-Latin text as Unicode keysyms and newlines as Return', () => {
+    const { c, log } = setup();
+    c.typeText('é€\n');
+    expect(keys(log)).toEqual(['+e9', '-e9', '+10020ac', '-10020ac', '+ff0d', '-ff0d']);
+  });
+});
+
+describe('TouchInputController — pointer', () => {
+  it('starts the trackpad cursor at the centre and moves it by the finger delta', () => {
+    const { c, log } = setup();
+    expect(c.cursorClient()).toEqual({ x: 210, y: 120 });
+    c.pointerDown({ id: 1, x: 300, y: 300, t: 0 });
+    c.pointerMove({ id: 1, x: 340, y: 310, t: 20 });
+    expect(c.cursorClient()).toEqual({ x: 250, y: 130 });
+    const last = log[log.length - 1] as { x: number; y: number; mask: number };
+    expect(last.x).toBeCloseTo(240);
+    expect(last.y).toBeCloseTo(110);
+    expect(last.mask).toBe(0);
+  });
+
+  it('clamps the cursor to the remote screen', () => {
+    const { c, log } = setup();
+    c.pointerDown({ id: 1, x: 0, y: 0, t: 0 });
+    c.pointerMove({ id: 1, x: 5000, y: 5000, t: 20 });
+    const last = log[log.length - 1] as { x: number; y: number };
+    expect(last.x).toBe(399);
+    expect(last.y).toBe(199);
+  });
+
+  it('direct-mode tap clicks at the finger, in frame coordinates', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 1, x: 110, y: 70, t: 0 });
+    c.pointerUp({ id: 1, x: 110, y: 70, t: 50 });
+    expect(log).toEqual([
+      { kind: 'ptr', x: 100, y: 50, mask: 0 },
+      { kind: 'ptr', x: 100, y: 50, mask: 1 },
+      { kind: 'ptr', x: 100, y: 50, mask: 0 },
+    ]);
+  });
+
+  it('two-finger tap sends the right button', () => {
+    const { c, log } = setup();
+    c.pointerDown({ id: 1, x: 100, y: 100, t: 0 });
+    c.pointerDown({ id: 2, x: 140, y: 100, t: 10 });
+    c.pointerUp({ id: 1, x: 100, y: 100, t: 100 });
+    c.pointerUp({ id: 2, x: 140, y: 100, t: 110 });
+    expect(masks(log)).toEqual([4, 0]);
+  });
+
+  it('scroll notches press and release wheel buttons 4/5', () => {
+    const { c, log } = setup();
+    c.scroll(0, 2);
+    c.scroll(0, -1);
+    expect(masks(log)).toEqual([16, 0, 16, 0, 8, 0]);
+  });
+
+  it('hold-and-slide holds button 1 for the whole drag', () => {
+    const { c, log } = setup();
+    c.pointerDown({ id: 1, x: 100, y: 100, t: 0 });
+    c.poll(350);
+    c.pointerMove({ id: 1, x: 150, y: 100, t: 400 });
+    c.pointerMove({ id: 1, x: 200, y: 100, t: 450 });
+    c.pointerUp({ id: 1, x: 200, y: 100, t: 500 });
+    expect(masks(log)).toEqual([1, 1, 1, 0]);
+  });
+
+  it('sends nothing with no session attached', () => {
+    const c = new TouchInputController(() => RECT);
+    expect(() => c.typeText('x')).not.toThrow();
+  });
+});
