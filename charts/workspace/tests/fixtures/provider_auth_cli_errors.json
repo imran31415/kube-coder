@@ -1,0 +1,189 @@
+[
+ {
+  "id": "claude-print-no-login",
+  "runtime": "claude",
+  "source": "error",
+  "captured_with": "claude 2.1.353",
+  "text": "Not logged in · Please run /login\n",
+  "reason": "signed_out"
+ },
+ {
+  "id": "claude-print-bad-oauth",
+  "runtime": "claude",
+  "source": "error",
+  "captured_with": "claude 2.1.353",
+  "text": "Failed to authenticate. API Error: 401 OAuth access token is invalid.\n",
+  "reason": "expired"
+ },
+ {
+  "id": "claude-print-bad-api-key",
+  "runtime": "claude",
+  "source": "error",
+  "captured_with": "claude 2.1.353",
+  "text": "Invalid API key · Fix external API key\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "claude-tui-bad-oauth",
+  "runtime": "claude",
+  "source": "pane",
+  "captured_with": "claude 2.1.353",
+  "text": "▐▛███▛█   Claude Code v2.1.353\n▝▜██████▀  Sonnet 5.5 · Claude subscription\n ▝▝   ▝▝   ~/project\n\n⚠ Remote managed settings failed to load (authentication rejected (401)) · no remote policy applied · /status for details\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the\n▎ ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n\n❯ say hi\n\n∷ Please run /login · API Error: 401 OAuth access token is invalid.\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Once fixed, send a message\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏸ manual mode on · ? for shortcuts                                               ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor\n",
+  "reason": "expired"
+ },
+ {
+  "id": "claude-tui-bad-api-key",
+  "runtime": "claude",
+  "source": "pane",
+  "captured_with": "claude 2.1.353",
+  "text": "▐▛███▛█   Claude Code v2.1.353\n▝▜██████▀  Opus 5.5 · API Usage Billing\n ▝▝   ▝▝   ~/project\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and prompt injection before executing, runs the\n▎ ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n\n❯ say hi\n  ⎿  Invalid API key · Fix external API key\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ Once fixed, send a message\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)                                             ✘ Auto-update failed: no write permission to npm prefix · Run claude doctor\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "codex-exec-no-login",
+  "runtime": "codex",
+  "source": "error",
+  "captured_with": "codex-cli 0.179.0",
+  "text": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"~/project/.codex\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\nReading additional input from stdin. Close stdin to start the turn.\nError: Not logged in. Run `codex login` or set CODEX_API_KEY.\n",
+  "reason": "signed_out"
+ },
+ {
+  "id": "codex-exec-bad-api-key",
+  "runtime": "codex",
+  "source": "error",
+  "captured_with": "codex-cli 0.179.0",
+  "text": "ERROR: Reconnecting... 5/5\nERROR: unexpected status 401 Unauthorized: Incorrect API key provided: sk-REDACTED. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: <ray>-SJC, request id: req_<id>, auth error: 401, auth error code: invalid_api_key\nERROR: unexpected status 401 Unauthorized: Incorrect API key provided: sk-REDACTED. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses, cf-ray: <ray>-SJC, request id: req_<id>, auth error: 401, auth error code: invalid_api_key\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "codex-tui-signed-out",
+  "runtime": "codex",
+  "source": "pane",
+  "captured_with": "codex-cli 0.179.0",
+  "text": "Welcome to Codex, OpenAI's command-line coding agent\n\n  Choose how you want to use Codex.\n\n> 1. Sign in with ChatGPT\n     Usage included with Plus, Pro, Business, and Enterprise plans\n\n  2. Sign in with Device Code\n     Sign in from another device with a one-time code\n\n  3. Sign in another way\n     Use an API key or another provider\n\n  Press enter to continue\n",
+  "reason": "signed_out"
+ },
+ {
+  "id": "agy-print-signed-out",
+  "runtime": "antigravity",
+  "source": "error",
+  "captured_with": "agy 1.6.4",
+  "text": "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=<x>&code_challenge=<x>&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode+openid&state=<x>\n\nWaiting for authentication (timeout 60s)...\nOr, paste the authorization code here and press Enter:\n\nError: authentication interrupted.\nerror: authentication failed or timed out\n",
+  "reason": "signed_out"
+ },
+ {
+  "id": "agy-pane-signed-out",
+  "runtime": "antigravity",
+  "source": "pane",
+  "captured_with": "agy 1.6.4",
+  "text": "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=<x>&code_challenge=<x>&code_challenge_method=S256&prompt=consent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.email+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fuserinfo.profile+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcclog+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fexperimentsandconfigs+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Faicode+openid&state=<x>\n\nWaiting for authentication (timeout 60s)...\nOr, paste the authorization code here and press Enter:\n\nError: authentication interrupted.\nerror: authentication failed or timed out\n",
+  "reason": "signed_out"
+ },
+ {
+  "id": "ante-print-no-key",
+  "runtime": "ante",
+  "source": "error",
+  "captured_with": "ante 0.5.0",
+  "text": "Provider 'anthropic' needs setup. Open /providers to manage access.. Configure a provider:\n- Sign in: `ante auth login antix` (or `anthropic`, `openai`; `--no-browser` prints the URL instead of opening a browser)\n- Offline: re-run with `--offline-model` (or `--offline-model <MODEL>`; `ante offline list` shows the ids)\n- API key: none of the names Ante reads is set — ANTIX_API_KEY, DEEPSEEK_API_KEY, MINIMAX_API_KEY, OPENAI_API_KEY (+8 more; `ante catalog` lists every provider)\n",
+  "reason": "signed_out",
+  "key_var": "ANTHROPIC_API_KEY"
+ },
+ {
+  "id": "ante-print-bad-openrouter-key",
+  "runtime": "ante",
+  "source": "error",
+  "captured_with": "ante 0.5.0",
+  "text": "✗ Failed: authentication error\n  HTTP 401 Unauthorized\n  User not found.\n  Open /providers and choose Manage access to check your account or API key.\n\nTask failed: authentication error\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "ante-tui-bad-openrouter-key",
+  "runtime": "ante",
+  "source": "pane",
+  "captured_with": "ante 0.5.0",
+  "text": "▀  ▄██▄  ▀\n     ▄█▄██████▄█▄\n  ▐█▄████████████▄█▌    Ante v0.4.11\n    ████▌ ████ ▐██      google/gemini-4-neon · openrouter\n     ████████████       /~/project\n      ▀██▀▀▀▀██▀\n\n  * Update installed: v0.5.0 (running v0.4.11)\n    └─ Subagents now run in the background: the model can keep working while they run, wait for a report, or stop one, and so can you. A Bash command's stdout\n       and stderr are now one output. This opens the 0.5 series with a few breaks: see Breaking.\n    └─ ### Breaking\n    └─ The Wire changes below are also breaking for protocol clients.\n    └─ - A background command writes one `output.txt` in place of `stdout.txt` and `stderr.txt`, and Bash results have one `output`. A script or hook that\n       read either stream reads `output`; to keep one stream alone, redirect the other in the command\n    └─ - `--disallowed-tools` is removed: use `--exclude-tools`\n    └─ … 38 more at https://ante.run/changelog\n    └─ Restart Ante to use it\n\n  * Theme changed to: Dark mode\n\n▎ ❯ say hi\n\n  ✗ authentication error\n    └─ HTTP 401 Unauthorized\n    └─ User not found.\n    └─ Open /providers and choose Manage access to check your account or API key.\n\n                                                                                                                        ✓ Update installed · Restart to update\n  Reconnect to OpenRouter?\n  Check the account or API key used for this provider.\n\n  [enter] Manage access  [esc] dismiss\n",
+  "reason": "invalid_key",
+  "key_var": "OPENROUTER_API_KEY"
+ },
+ {
+  "id": "opencode-openrouter-bad-key",
+  "runtime": "opencode-openrouter",
+  "source": "error",
+  "captured_with": "opencode 1.19.6",
+  "text": "timestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=openrouter modelID=google/gemini-3.8-flash session.id=<id> small=true agent=title mode=primary error.error=\"AI_APICallError: User not found.\"\ntimestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=openrouter modelID=anthropic/claude-haiku-4.5 session.id=<id> small=false agent=build mode=primary error.error=\"AI_APICallError: User not found.\"\ntimestamp=<t> level=ERROR run=<run> message=process session.id=<id> messageID=<id> error=\"User not found.\" stack=\"AI_APICallError: User not found.\\n    at <anonymous> (/$bunfs/root/chunk-vnxd54y9.js:12:13847)\\n    at async <anonymous> (/$bunfs/root/chunk-vnxd54y9.js:12:12402)\"\nError: User not found.\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "opencode-openrouter-bad-key-pane",
+  "runtime": "opencode-openrouter",
+  "source": "pane",
+  "captured_with": "opencode 1.19.6",
+  "text": "timestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=openrouter modelID=google/gemini-3.8-flash session.id=<id> small=true agent=title mode=primary error.error=\"AI_APICallError: User not found.\"\ntimestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=openrouter modelID=anthropic/claude-haiku-4.5 session.id=<id> small=false agent=build mode=primary error.error=\"AI_APICallError: User not found.\"\ntimestamp=<t> level=ERROR run=<run> message=process session.id=<id> messageID=<id> error=\"User not found.\" stack=\"AI_APICallError: User not found.\\n    at <anonymous> (/$bunfs/root/chunk-vnxd54y9.js:12:13847)\\n    at async <anonymous> (/$bunfs/root/chunk-vnxd54y9.js:12:12402)\"\nError: User not found.\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "opencode-deepseek-bad-key",
+  "runtime": "opencode-deepseek",
+  "source": "pane",
+  "captured_with": "opencode 1.19.6",
+  "text": "timestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=deepseek modelID=deepseek-v4-pro session.id=<id> small=true agent=title mode=primary error.error=\"AI_APICallError: Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\"\ntimestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=deepseek modelID=deepseek-v4-pro session.id=<id> small=false agent=build mode=primary error.error=\"AI_APICallError: Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\"\ntimestamp=<t> level=ERROR run=<run> message=process session.id=<id> messageID=<id> error=\"Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\" stack=\"AI_APICallError: Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\\n    at <anonymous> (/$bunfs/root/chunk-cfgabxg2.js:6:14263)\\n    at async <anonymous> (/$bunfs/root/chunk-cfgabxg2.js:6:12773)\"\nError: Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "opencode-zen-bad-key",
+  "runtime": "opencode-zen",
+  "source": "pane",
+  "captured_with": "opencode 1.19.6",
+  "text": "timestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=opencode-zen modelID=big-pickle session.id=<id> small=true agent=title mode=primary error.error=\"AI_APICallError: Invalid credential\"\ntimestamp=<t> level=ERROR run=<run> message=\"stream error\" providerID=opencode-zen modelID=big-pickle session.id=<id> small=false agent=build mode=primary error.error=\"AI_APICallError: Invalid credential\"\ntimestamp=<t> level=ERROR run=<run> message=process session.id=<id> messageID=<id> error=\"Invalid credential\" stack=\"AI_APICallError: Invalid credential\\n    at <anonymous> (/$bunfs/root/chunk-cfgabxg2.js:6:14263)\\n    at async <anonymous> (/$bunfs/root/chunk-cfgabxg2.js:6:12773)\"\nError: Invalid credential\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "dsh-bad-key",
+  "runtime": "deepseek-harness",
+  "source": "pane",
+  "captured_with": "dsh 0.3.0-rc.2 via acp_bridge.py",
+  "text": ". session <id>\n{\"type\": \"result\", \"result\": \"error: Internal error: turn failed: Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\"}\nx error  Internal error: turn failed: Authentication Fails, Your api key: ****XXXX is invalid (request_id: <id>)\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "dsh-no-key",
+  "runtime": "deepseek-harness",
+  "source": "pane",
+  "captured_with": "dsh 0.3.0-rc.2 via acp_bridge.py",
+  "text": ". session <id>\n{\"type\": \"result\", \"result\": \"error: Internal error: turn failed: llm-deepseek: no API key for provider route \\\"deepseek-official\\\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment\"}\nx error  Internal error: turn failed: llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment\n",
+  "reason": "signed_out"
+ },
+ {
+  "id": "librefang-tui-bad-openrouter-key",
+  "runtime": "librefang",
+  "source": "pane",
+  "captured_with": "librefang 2026.10.16",
+  "text": "╭ coder ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮\n│   /help for commands • /exit to quit                                                                                                                         │\n│                                                                                                                                                              │\n│   ❯ say hi                                                                                                                                                   │\n│   Error: LLM driver error: Request failed: All providers exhausted (2): openrouter=auth_failed, openrouter=auth_failed — raw: All providers exhausted (2): o │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│                                                                                                                                                              │\n│ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── │\n│  > █                                                                                                                                                         │\n│ [Enter] Send  [Ctrl+M] Models  [↑↓] History  [PgUp/PgDn] Scroll  [Esc] Back                                                                                  │\n╰ default/default — in-process ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯\n",
+  "reason": "invalid_key",
+  "key_var": "OPENROUTER_API_KEY"
+ },
+ {
+  "id": "kc-harness-endpoint-401",
+  "runtime": "kc-harness",
+  "source": "pane",
+  "captured_with": "harness.py emit_final of str(urllib.error.HTTPError)",
+  "text": "= upstream API error: HTTP Error 401: Unauthorized\n",
+  "reason": "invalid_key"
+ },
+ {
+  "id": "claude-expired-oauth-documented",
+  "runtime": "claude",
+  "source": "pane",
+  "captured_with": "documented, not reproducible without a really expired login: the Anthropic 401 body Claude Code prints",
+  "text": "  ⎿  API Error: 401 {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"OAuth token has expired. Please obtain a new token or refresh your existing token.\"}} · Please run /login\n",
+  "reason": "expired"
+ },
+ {
+  "id": "claude-no-credits-documented",
+  "runtime": "claude",
+  "source": "error",
+  "captured_with": "documented: Claude Code result error on an empty API balance",
+  "text": "Credit balance is too low",
+  "reason": "no_credits"
+ }
+]

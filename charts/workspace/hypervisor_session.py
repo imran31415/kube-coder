@@ -81,32 +81,23 @@ import task_status
 import runtimes
 import hypervisor_ports
 
-# Explicit provider failures only. A generic exit, timeout, or failing tool
-# does not establish that this agent needs credentials. Do not probe files:
-# runtimes may authenticate through their own keychains or local providers.
-_AUTH_FAILURE = re.compile(
-    r'\b401\s+(?:unauthorized|unauthenticated)\b'
-    r'|\b(?:authentication|authorization)[ _-]*(?:required|failed|fails|error)\b'
-    r'|\b(?:missing|invalid|incorrect|expired|revoked)[ _-]+(?:an?\s+)?'
-    r'(?:api[ _-]?key|credentials?|(?:access |auth |oauth )?token|bearer)\b'
-    r'|\b(?:api[ _-]?key|credentials?|(?:access |auth |oauth )token)\s+'
-    r'(?:is |are |has |have )?(?:missing|invalid|expired|required|not (?:set|found|configured))\b'
-    r'|\bno (?:api[ _-]?key|credentials?) (?:provided|found|configured)\b'
-    r'|\bProviderAuthError\b'
-    r'|\bmissing authentication header\b'
-    r'|^\s*(?:unauthorized|unauthenticated)[.!]?\s*$'
-    r'|\bnot (?:logged|signed) in\b'
-    r'|\bplease (?:log in|login|sign in|authenticate)\b', re.IGNORECASE)
+# Provider sign-in failures (#1142): one classifier shared with the Build
+# reconciler, the orchestrator and boards. The regexes live in provider_auth.
+import provider_auth
+from provider_auth import is_auth_failure
 
 
-def is_auth_failure(text):
-    return isinstance(text, str) and bool(_AUTH_FAILURE.search(text))
-
-
-def annotate_auth_error(event):
-    if event.get('type') == 'error' and is_auth_failure(event.get('text')):
-        return dict(event, auth_required=True)
-    return event
+def annotate_auth_error(event, runtime=None):
+    """Mark an error event its provider raised for want of a credential, with
+    the masked payload (provider, reason, where to fix it) the sign-in card
+    renders. Never copies the CLI's text: some echo the rejected key."""
+    if event.get('type') != 'error':
+        return event
+    auth = event.get('auth') if isinstance(event.get('auth'), dict) else None
+    auth = auth or provider_auth.classify(runtime, event.get('text'))
+    if auth is None and event.get('auth_required'):
+        auth = provider_auth.payload(runtime or 'claude', provider_auth.SIGNED_OUT)
+    return dict(event, auth_required=True, auth=auth) if auth else event
 
 
 def auth_failure_events(events, returncode, auth_failed):
@@ -802,8 +793,7 @@ class ClaudeAdapter(Adapter):
                 ctx['_turn_usage'] = usage
             if o.get('subtype') not in (None, 'success'):
                 raw = _stringify(o.get('result') or o.get('subtype'))
-                out.append({'role': 'system', 'type': 'error',
-                            'text': _claude_result_error_text(raw)})
+                out.append(_claude_result_error_event(raw))
             return out
         return []
 
@@ -1331,12 +1321,6 @@ def _agy_auth_reason(raw: str) -> str:
     if 'GEMINI_API_KEY' in raw:
         return 'no Gemini API key is set'
     return 'it is not signed in'
-# Errors that mean "no usable credential", beyond the generic _AUTH_FAILURE
-# vocabulary: a key the Gemini API rejects, and agy refusing to start because
-# settings.json asks for an API key the environment does not carry.
-_AGY_AUTH_ERR_RE = re.compile(
-    r'API_KEY_INVALID|API key not valid|GEMINI_API_KEY environment variable is not set'
-    r'|authentication (?:failed|required)|Please sign in', re.IGNORECASE)
 _AGY_MISSING_CONVERSATION_RE = re.compile(r'conversation "[^"]*" not found')
 
 
@@ -1457,8 +1441,9 @@ class AntigravityAdapter(_StructuredCliAdapter):
             ev['text'] = ('Antigravity could not find this chat\'s earlier '
                           'conversation, so it has no memory of it. Send your '
                           'message again to start a new one.')
-        elif _AGY_AUTH_ERR_RE.search(raw) or is_auth_failure(raw):
+        elif (auth := provider_auth.classify('antigravity', raw)):
             ev['auth_required'] = True
+            ev['auth'] = auth
             ev['text'] = _AGY_AUTH_HINT.format(reason=_agy_auth_reason(raw))
             ev['detail'] = raw
         return ev
@@ -1531,7 +1516,7 @@ class AntigravityAdapter(_StructuredCliAdapter):
         # No result event at all: agy died before reporting (bad flag, crash).
         # Surface its raw output, and read an auth failure out of it.
         raw = strip_ansi('\n'.join(ctx.get('_raw', []) or [])).strip()
-        if raw and (_AGY_AUTH_ERR_RE.search(raw) or is_auth_failure(raw)):
+        if raw and provider_auth.classify('antigravity', raw):
             return [self._error_event(ctx, raw)]
         return super().finalize(ctx, rc)
 
@@ -1589,13 +1574,6 @@ def _stringify(v: Any) -> str:
 # reads as a broken app to a first-time user (#494). Detect that narrow case and
 # swap in a plain-language "connect Claude" message; anything else passes through
 # verbatim so real failures aren't swallowed.
-_CLAUDE_AUTH_ERR_RE = re.compile(
-    r'invalid api key|authentication[_ ]error|\bunauthorized\b|\b401\b'
-    r'|oauth token (?:has )?expired|please run [`\'"]?/?login'
-    r'|credit balance is too low|not (?:logged in|authenticated)'
-    r'|no (?:valid )?(?:api key|credentials|auth)',
-    re.IGNORECASE)
-
 CLAUDE_AUTH_NEEDED_MSG = (
     "Claude isn't connected yet, so this build can't run. Connect your Claude "
     "account (Pro/Max sign-in — no key needed) or paste an ANTHROPIC_API_KEY in "
@@ -1604,12 +1582,14 @@ CLAUDE_AUTH_NEEDED_MSG = (
 )
 
 
-def _claude_result_error_text(raw: str) -> str:
-    """Map a Claude result-error string to the friendly connect prompt when it's
-    an auth/credential failure, else return it unchanged (#494)."""
-    if raw and _CLAUDE_AUTH_ERR_RE.search(raw):
-        return CLAUDE_AUTH_NEEDED_MSG
-    return raw
+def _claude_result_error_event(raw: str) -> Dict[str, Any]:
+    """A Claude result error as a chat event: the friendly connect prompt plus
+    the sign-in payload when it is an auth failure, else the raw text (#494)."""
+    auth = provider_auth.classify('claude', raw) if raw else None
+    if auth is None:
+        return {'role': 'system', 'type': 'error', 'text': raw}
+    return {'role': 'system', 'type': 'error', 'text': CLAUDE_AUTH_NEEDED_MSG,
+            'auth_required': True, 'auth': auth}
 
 
 # ───────────────────────────────────────────────────────────────────────────
@@ -2512,6 +2492,7 @@ class HypervisorSession:
     # ── events ─────────────────────────────────────────────────────────────
     def read_events(self, since_seq: int = 0) -> List[Dict[str, Any]]:
         out = []
+        runtime = (self.read_meta() or {}).get('assistant')
         try:
             with open(self.events_path) as f:
                 for line in f:
@@ -2523,7 +2504,7 @@ class HypervisorSession:
                     except json.JSONDecodeError:
                         continue
                     if e.get('seq', 0) > since_seq:
-                        out.append(annotate_auth_error(e))
+                        out.append(annotate_auth_error(e, runtime))
         except OSError:
             pass
         return out

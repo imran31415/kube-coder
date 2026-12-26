@@ -36,6 +36,7 @@ import runtimes
 # runtimes): this process writes the same files as the dashboard server, so it
 # has to obey the same transition table under the same lock.
 import task_status
+import provider_auth
 
 # Isolated worktrees (#701): the same implementation the dashboard server uses,
 # shipped beside this file. Guarded so an older image without it still spawns
@@ -267,6 +268,11 @@ def _reconcile_status(meta: Dict[str, Any], task_dir: str) -> None:
         if exit_code is not None and exit_code != 0:
             to = 'error'
             fields['error'] = f'agent exited with code {exit_code}'
+            # Its provider refused it (#1142): say which and how to fix it,
+            # so the parent can tell the user instead of retrying blind.
+            auth = provider_auth.for_build(meta, provider_auth.output_tail(task_dir), now)
+            if auth:
+                fields['auth_required'] = auth
         elif exit_code is None and boot and task_boot and task_boot != boot:
             # No exit code AND the boot that launched it is gone: the pod
             # restarted and took the tmux session with it, so this agent never
@@ -725,6 +731,10 @@ def _tool_get_agent_status(args: Dict[str, Any]) -> Dict[str, Any]:
         # undelivered | idle. `idle` means no question was detected, not
         # that the agent is done.
         'waiting_reason': meta.get('waiting_reason'),
+        # Set when its provider refused it for want of a sign-in (#1142):
+        # {provider, label, reason, fixable_in, help, ...}. Retrying will
+        # fail the same way until the user signs in.
+        'auth_required': meta.get('auth_required'),
         'prompt': (meta.get('prompt', '') or '')[:200],
     }
     if worktree_conflicts is not None and isinstance(meta.get('worktree'), dict):
@@ -898,6 +908,8 @@ def _tool_wait_for_agents(args: Dict[str, Any]) -> Dict[str, Any]:
         entry = {'task_id': tid, 'status': status}
         if meta.get('waiting_reason'):
             entry['waiting_reason'] = meta['waiting_reason']
+        if meta.get('auth_required'):
+            entry['auth_required'] = meta['auth_required']
         if status not in task_status.LIVE_STATUSES:
             entry['exit_code'] = meta.get('exit_code')
             if status == 'terminated':

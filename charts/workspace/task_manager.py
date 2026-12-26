@@ -50,6 +50,7 @@ import runtimes
 import safe_http
 import task_continue
 import task_status
+import provider_auth
 try:
     import spend_caps as _spend_caps
 except ImportError:
@@ -2071,6 +2072,10 @@ class ClaudeTaskManager:
                 # Waiting Builds only, so every other row is unchanged.
                 if meta.get('waiting_reason'):
                     row['waiting_reason'] = meta['waiting_reason']
+                # A provider refused it (#1142): one field every list, badge
+                # and notification reads. Masked: provider, reason, fix.
+                if meta.get('auth_required'):
+                    row['auth_required'] = meta['auth_required']
                 # Parked Builds only (#928): when, and on which reason.
                 if meta.get('status') == task_status.PARKED:
                     row['parked_at'] = meta.get('parked_at')
@@ -3558,10 +3563,19 @@ class ClaudeTaskManager:
             if to == 'waiting-for-input':
                 m['waiting_for_input'] = True
                 m['waiting_reason'] = cls._waiting_reason(m, screen)
+                # Parked on its provider refusing it (#1142): which provider,
+                # why, where to fix it. Never the screen text itself.
+                auth = provider_auth.for_build(m, screen, at)
+                if auth:
+                    m['auth_required'] = auth
+                else:
+                    m.pop('auth_required', None)
             else:
                 m.pop('waiting_for_input', None)
                 m.pop('last_input_prompt', None)
                 m.pop('waiting_reason', None)
+                if to == task_status.RUNNING:
+                    m.pop('auth_required', None)
             if terminal:
                 m['finished_at'] = at
                 if to in cls._STATUS_TIMESTAMPS:
@@ -5661,6 +5675,10 @@ class ClaudeTaskManager:
                 to_status = 'error'
                 fields['error'] = f'agent exited with code {exit_code}'
                 fields['failure_class'] = 'tool'
+                auth = provider_auth.for_build(
+                    meta, provider_auth.output_tail(task_dir), time.time())
+                if auth:
+                    fields['auth_required'] = auth
             elif exit_code is None and wiped:
                 to_status = 'terminated'
                 fields['termination_reason'] = 'pod_restart'
@@ -5729,7 +5747,10 @@ class ClaudeTaskManager:
         # Screen unchanged since the previous capture.
         if current_status == 'running':
             stable_since = meta.get('last_activity_at') or now
-            if now - stable_since >= IDLE_WAITING_SECONDS:
+            # A screen that stopped on its provider's sign-in error is waiting
+            # now, not after the idle window: the card should show at once.
+            if now - stable_since >= IDLE_WAITING_SECONDS or \
+                    provider_auth.for_build(meta, screen, now):
                 updated, _ = ClaudeTaskManager._transition(
                     task_dir, 'waiting-for-input', screen=screen)
                 ClaudeTaskManager._adopt_meta(meta, updated)
