@@ -801,5 +801,169 @@ class Round2DeliveryTests(unittest.TestCase):
         self.assertEqual(outcome['state'], CTM.UNKNOWN)
 
 
+
+# ── Final review of #1134 ──────────────────────────────────────────────────
+
+class MaybeSentIsNeverRedeliveredTests(unittest.TestCase):
+    """MUST 1: after a dialog interrupted a submit and was answered, a box
+    that cannot be read means the prompt MAY have been sent. Re-pasting it
+    later would run the whole task twice."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.tmp = tmp
+        self.prompt_file = os.path.join(tmp, 'prompt.txt')
+        with open(self.prompt_file, 'w') as f:
+            f.write('run the whole task')
+
+    def _blocked_submit(self, panes):
+        """`panes` are what the screen shows once the dialog is answered."""
+        panes = iter(panes)
+        state = {'answered': False, 'p': None}
+
+        def capture(_s):
+            if not state['answered']:
+                return COMPOSER_READY
+            state['p'] = next(panes, state['p'])
+            return state['p']
+
+        def blocked(*a, **k):
+            state['answered'] = True    # the dialog is answered after this
+            return CTM.SUBMIT_BLOCKED
+
+        with mock.patch.object(CTM, '_wait_for_paste',
+                               return_value=(True, COMPOSER_READY)), \
+             mock.patch.object(CTM, '_submit_and_confirm',
+                               side_effect=blocked), \
+             mock.patch.object(CTM, '_clear_blocking_modal',
+                               return_value=(True, True)), \
+             mock.patch.object(CTM, '_capture_pane', side_effect=capture), \
+             mock.patch.object(server.subprocess, 'run',
+                               return_value=mock.Mock(returncode=0)), \
+             mock.patch.object(server.time, 'sleep'):
+            return CTM._deliver_prompt_outcome(
+                'sess', self.prompt_file, 'buf', dialogs=CTM.DIALOGS_ANSWER)
+
+    def test_one_failed_capture_is_re_read_before_deciding(self):
+        outcome = self._blocked_submit([None, COMPOSER_READY])
+        self.assertEqual(outcome['state'], CTM.DELIVERED)
+
+    def test_a_working_cli_is_proof_it_was_sent(self):
+        busy = 'drawing…\n  esc to interrupt\n'
+        outcome = self._blocked_submit([None, busy])
+        self.assertEqual(outcome['state'], CTM.DELIVERED)
+
+    def test_still_unreadable_is_unknown_and_maybe_sent(self):
+        outcome = self._blocked_submit([None])
+        self.assertEqual(outcome['state'], CTM.UNKNOWN)
+        self.assertIs(outcome.get('maybe_sent'), True)
+
+    def test_launch_reports_maybe_sent_as_none_and_does_not_retry(self):
+        with mock.patch.object(CTM, '_wait_for_pane_ready', return_value=True), \
+             mock.patch.object(CTM, '_capture_pane',
+                               return_value=COMPOSER_READY), \
+             mock.patch.object(CTM, '_deliver_prompt_outcome',
+                               return_value={'state': CTM.UNKNOWN,
+                                             'reason': 'x',
+                                             'maybe_sent': True}) as dp:
+            delivered, _ = CTM._deliver_launch_prompt('sess', '/f', 'buf')
+        self.assertIsNone(delivered)
+        self.assertEqual(dp.call_count, 1)
+
+    def test_launch_record_marks_delivery_unknown(self):
+        fields = CTM._launch_delivery_fields(None, saw_dialog=True)
+        self.assertIsNone(fields['prompt_delivered'])
+        self.assertIs(fields['prompt_delivery_unknown'], True)
+        self.assertNotIn('stalled_at_trust_dialog', fields)
+        self.assertEqual(CTM._launch_delivery_fields(False, True),
+                         {'prompt_delivered': False,
+                          'trust_dialog_answered': True,
+                          'stalled_at_trust_dialog': True})
+        self.assertEqual(CTM._launch_delivery_fields(True, False),
+                         {'prompt_delivered': True})
+
+    def test_the_reaper_never_re_pastes_a_maybe_sent_prompt(self):
+        tasks = os.path.join(self.tmp, 'tasks')
+        os.makedirs(os.path.join(tasks, 't1'))
+        with open(os.path.join(tasks, 't1', 'prompt.txt'), 'w') as f:
+            f.write('run the whole task')
+        for delivered in (None, False):
+            with self.subTest(prompt_delivered=delivered):
+                with open(os.path.join(tasks, 't1', 'task.json'), 'w') as f:
+                    json.dump({'task_id': 't1', 'status': 'waiting-for-input',
+                               'prompt_delivered': delivered,
+                               'prompt_delivery_unknown': True,
+                               'last_activity_at': 0}, f)
+                with mock.patch.object(CTM, 'TASKS_DIR', tasks), \
+                     mock.patch.object(server.subprocess, 'run',
+                                       return_value=mock.Mock(returncode=0)), \
+                     mock.patch.object(CTM, '_redeliver_prompt') as redeliver, \
+                     mock.patch.object(CTM, '_fail_undelivered') as fail:
+                    out = CTM.reap_undelivered(now=10_000)
+                self.assertEqual(out, {'retried': 0, 'errored': 0})
+                redeliver.assert_not_called()
+                fail.assert_not_called()
+
+
+class FinalDetectionTests(unittest.TestCase):
+    def test_a_quoted_input_box_above_a_live_modal_does_not_hide_it(self):
+        # MUST 2: the agent printed the COMPOSER_READY fixture, then the
+        # auto-mode modal came up.
+        pane = ("● The fixture looks like this:\n" + COMPOSER_READY +
+                "\n" + LONG_AUTO_MODE_MODAL)
+        self.assertTrue(CTM._pane_shows_blocking_modal(pane))
+        rule_quote = ("────\n❯ \n────\n  ? for shortcuts\n\n"
+                      + TRUST_REPO_2_1_353)
+        self.assertTrue(CTM._pane_shows_trust_dialog(rule_quote))
+        self.assertEqual(('Down',), CTM._trust_dialog_answer_keys(rule_quote))
+
+    def test_a_box_holding_the_quote_still_hides_it(self):
+        for pane in (QUOTE_INSIDE_THE_BOX, QUOTE_INSIDE_THE_RULE_COMPOSER,
+                     RULE_INSIDE_THE_RULE_COMPOSER,
+                     QUOTE_IN_RULE_COMPOSER_SHORTCUTS_FOOTER):
+            with self.subTest(pane=pane):
+                self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+
+    def test_a_numbered_dialog_with_a_gt_selector_is_answered(self):
+        # MUST 3: the old `>` selector.
+        pane = ("  Do you trust the files in this folder?\n"
+                "  > 1. Yes, I trust this folder\n"
+                "    2. No, exit\n")
+        self.assertTrue(CTM._pane_shows_trust_dialog(pane))
+        self.assertEqual(('Enter',), CTM._trust_dialog_answer_keys(pane))
+        moved = ("  Do you trust the files in this folder?\n"
+                 "    1. Yes, proceed\n"
+                 "  > 2. No, exit\n")
+        self.assertEqual(('Up',), CTM._trust_dialog_answer_keys(moved))
+
+    def test_a_reworded_yes_still_blocks_but_is_never_answered(self):
+        # OPTIONAL 4: never confirm a preselected "No, exit".
+        pane = TRUST_REPO_2_1_353.replace('Yes, I trust this repository',
+                                          'Yes, continue')
+        self.assertTrue(CTM._pane_shows_blocking_modal(pane))
+        self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+        self.assertEqual((), CTM._trust_dialog_answer_keys(pane))
+
+    def test_a_learn_more_line_under_the_options_is_allowed(self):
+        # OPTIONAL 5.
+        pane = TRUST_REPO_2_1_353.replace(
+            ' enter to confirm', ' Learn more: https://example.invalid/trust\n'
+            ' enter to confirm')
+        self.assertTrue(CTM._pane_shows_trust_dialog(pane))
+
+    def test_numbered_prose_in_a_modal_body_does_not_hide_its_heading(self):
+        # OPTIONAL 6.
+        pane = (" Teach auto mode about your environment?\n"
+                " It will:\n"
+                " 1. Detect your tools\n"
+                " 2. Learn your build commands\n"
+                " Then it asks before anything risky.\n"
+                " ❯ Yes, set it up\n"
+                "   Not now\n"
+                " Enter to confirm · Esc to cancel\n")
+        self.assertTrue(CTM._pane_shows_blocking_modal(pane))
+
+
 if __name__ == '__main__':
     unittest.main()
