@@ -381,7 +381,8 @@ function ReviewCard({
   // whether this approval carries `merge_pr`. The server is the one that
   // knows what to do with a PR that was merged or closed behind our back:
   // already merged → it skips the merge, posts "Fixed in" and runs
-  // close-on-merge; closed → it refuses and posts nothing. Dropping
+  // close-on-merge (for a record saved without `repo` or `head_sha` too: it
+  // asks GitHub first); closed → it refuses and posts nothing. Dropping
   // `merge_pr` here on the live state lost both guards.
   const [live, setLive] = useState<Pull | null>(null);
   const [confirm, setConfirm] = useState<'merge' | 'closed' | null>(null);

@@ -257,6 +257,26 @@ describe('Software Factory v1 UI (#1030, #1031, #1032)', () => {
     expect(writes[0].body.pr_head_sha).toBe('abc1234567890');
   });
 
+  it('sends merge_pr for a merged PR on a record saved before repo and head_sha were stored', async () => {
+    // The server reads such a PR's state from GitHub (repo from the URL) and
+    // runs close-on-merge when it is merged; a plain approval never would.
+    vi.mocked(getPull).mockResolvedValue(
+      mkPull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' }),
+    );
+    const old = mkPrRecord();
+    old.pr = { number: 42, url: 'https://github.com/acme/app/pull/42', state: 'open', draft: false, merged: false } as never;
+    const writes = captureWrites([old]);
+
+    render(<ReviewPanel />);
+    await screen.findByText('Merged');
+    // Read live with the repo taken from the URL.
+    expect(getPull).toHaveBeenCalledWith('acme/app', 42, false);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve · PR merged' }));
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0].body.merge_pr).toBe(true);
+    expect(writes[0].body.pr_head_sha).toBe('');
+  });
+
   it('can approve a PR merged on GitHub even with nothing staged', async () => {
     vi.mocked(getPull).mockResolvedValue(
       mkPull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' }),
