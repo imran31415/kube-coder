@@ -1,6 +1,6 @@
 /**
- * The app's skin: the default Slate look, or the opt-in Retro look that
- * mirrors the dashboard's (#1119, charts/workspace/web/src/styles/tokens.css).
+ * The app's skin: the Retro look, which is the default, or the Slate look.
+ * Retro mirrors the dashboard's (#1119, charts/workspace/web/src/styles/tokens.css).
  *
  * Every screen builds its StyleSheet when its module loads, so a skin cannot
  * be swapped under a running app. src/Boot.tsx reads the saved choice and
@@ -12,17 +12,21 @@
 
 export type Skin = 'default' | 'retro';
 
+/** What a device with no saved skin gets. The Slate look keeps the id
+ *  'default' from when it was the default, so devices that saved it stay on it. */
+export const DEFAULT_SKIN: Skin = 'retro';
+
 /** `kc.` prefixed: the desktop core refuses any other key. */
 export const SKIN_KEY = 'kc.skin';
 
 export const SKINS: { id: Skin; label: string }[] = [
-  { id: 'default', label: 'Default' },
   { id: 'retro', label: 'Retro' },
+  { id: 'default', label: 'Slate' },
 ];
 
 /** The saved value as a skin; anything unknown is the default. */
 export function parseSkin(raw: string | null | undefined): Skin {
-  return raw === 'retro' ? 'retro' : 'default';
+  return raw === 'default' || raw === 'retro' ? raw : DEFAULT_SKIN;
 }
 
 /** Read the saved skin. Never throws and never hangs: a storage backend that
@@ -38,7 +42,7 @@ export async function loadSkin(
   try {
     return parseSkin(await Promise.race([getItem(SKIN_KEY), timeout]));
   } catch {
-    return 'default';
+    return DEFAULT_SKIN;
   } finally {
     clearTimeout(timer);
   }

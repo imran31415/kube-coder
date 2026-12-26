@@ -204,7 +204,7 @@ describe('Appearance → Skin (#1119)', () => {
     renderAt('/settings');
     const group = screen.getByRole('group', { name: 'Skin' });
     const retro = within(group).getByRole('button', { name: 'Retro' });
-    expect(within(group).getByRole('button', { name: 'Default' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(group).getByRole('button', { name: 'Slate' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(retro);
     expect(ui.skin.value).toBe('retro');
     expect(document.documentElement.getAttribute('data-skin')).toBe('retro');
@@ -221,7 +221,7 @@ describe('Appearance → Skin (#1119)', () => {
     expect(screen.getByText(/single palette/)).toBeInTheDocument();
   });
 
-  it('leaves the Theme control enabled in the default skin', () => {
+  it('leaves the Theme control enabled in the Slate skin', () => {
     renderAt('/settings');
     const theme = screen.getByRole('group', { name: 'Theme' });
     for (const b of within(theme).getAllByRole('button')) expect(b).not.toBeDisabled();

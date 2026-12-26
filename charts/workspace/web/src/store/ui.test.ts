@@ -203,8 +203,14 @@ describe('skin (#1119)', () => {
     return await import('./ui');
   }
 
-  it('defaults to the default skin', () => {
-    expect(skin.value).toBe('default');
+  it('starts on Retro in a browser with nothing saved', async () => {
+    localStorage.clear();
+    vi.resetModules();
+    expect((await import('./ui')).skin.value).toBe('retro');
+  });
+
+  it('keeps a saved Slate choice', async () => {
+    expect((await freshUi({ theme: 'dark', skin: 'default' })).skin.value).toBe('default');
   });
 
   it('persists the skin in the kube-coder.ui blob next to theme', () => {
@@ -221,13 +227,13 @@ describe('skin (#1119)', () => {
     expect(ui.theme.value).toBe('dark');
   });
 
-  it('falls back to the default skin for an unknown or malformed value', async () => {
+  it('falls back to Retro for a missing, unknown or malformed value', async () => {
     for (const bad of ['neon', 42, null, ['retro'], { name: 'retro' }]) {
       const ui = await freshUi({ theme: 'light', skin: bad });
-      expect(ui.skin.value, `skin ${JSON.stringify(bad)}`).toBe('default');
+      expect(ui.skin.value, `skin ${JSON.stringify(bad)}`).toBe('retro');
     }
-    expect((await freshUi({ theme: 'light' })).skin.value).toBe('default');
-    expect((await freshUi('{not json')).skin.value).toBe('default');
+    expect((await freshUi({ theme: 'light' })).skin.value).toBe('retro');
+    expect((await freshUi('{not json')).skin.value).toBe('retro');
   });
 
   it('applies data-skin="retro" to <html> and removes it again', () => {
@@ -295,5 +301,21 @@ describe('skin (#1119)', () => {
     // No static stylesheet <link> to the font: it would load under Retro too.
     expect(html).not.toMatch(/<link[^>]+fonts\.googleapis\.com/);
     expect(html).toMatch(/skin === 'retro'/);
+  });
+
+  it('index.html boots the same skin ui.ts loads', async () => {
+    const page = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'index.html'), 'utf8');
+    const boot = page.match(/<script>([\s\S]*?)<\/script>/)![1];
+    for (const stored of ['{}', '{"skin":"retro"}', '{"skin":"default"}', '{"skin":"neon"}', 'null', '{not json']) {
+      const ui = await freshUi(stored);
+      const loaded = ui.skin.value;
+      // Importing ui.ts rewrote the blob and set the attribute; start over.
+      localStorage.setItem('kube-coder.ui', stored);
+      document.documentElement.removeAttribute('data-skin');
+      const append = vi.spyOn(document.head, 'appendChild').mockImplementation((n) => n);
+      new Function(boot)();
+      append.mockRestore();
+      expect(document.documentElement.getAttribute('data-skin') ?? 'default', stored).toBe(loaded);
+    }
   });
 });

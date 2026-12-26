@@ -23,7 +23,8 @@ function contrast(a: string, b: string): number {
 describe('the saved skin', () => {
   it('falls back to the default for anything unknown', () => {
     expect(parseSkin('retro')).toBe('retro');
-    for (const raw of [null, undefined, '', 'Retro', 'dark']) expect(parseSkin(raw)).toBe('default');
+    expect(parseSkin('default')).toBe('default'); // a saved Slate choice survives
+    for (const raw of [null, undefined, '', 'Retro', 'dark']) expect(parseSkin(raw)).toBe('retro');
   });
 
   it('uses a key the desktop core accepts', () => {
@@ -32,9 +33,9 @@ describe('the saved skin', () => {
   });
 
   it('starts on the default when storage throws or never answers', async () => {
-    expect(await loadSkin(() => Promise.reject(new Error('no')))).toBe('default');
-    expect(await loadSkin(() => new Promise(() => {}), 5)).toBe('default');
-    expect(await loadSkin(async () => 'retro')).toBe('retro');
+    expect(await loadSkin(() => Promise.reject(new Error('no')))).toBe('retro');
+    expect(await loadSkin(() => new Promise(() => {}), 5)).toBe('retro');
+    expect(await loadSkin(async () => 'default')).toBe('default');
   });
 
   it('reports a write that did not stick', async () => {
@@ -51,7 +52,7 @@ describe('the saved skin', () => {
 });
 
 describe('applySkin', () => {
-  it('leaves the default skin alone, and retro overwrites it in place', async () => {
+  it('leaves the Slate skin alone, and retro overwrites it in place', async () => {
     vi.resetModules();
     const theme = await import('./theme');
     const before = JSON.stringify([theme.colors, theme.gradients, theme.radius]);
