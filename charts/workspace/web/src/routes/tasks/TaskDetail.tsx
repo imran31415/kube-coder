@@ -23,6 +23,7 @@ import {
   renameTask,
   resumeTask,
   pasteToSession,
+  retryAsNewBuild,
   sendFollowup,
 } from '../../store/tasks';
 import { ProviderAuthCard } from '../../components/ProviderAuthCard';
@@ -336,10 +337,13 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
           // a finished Build continues as a new one with the same task.
           <ProviderAuthCard
             auth={t.auth_required}
-            retryLabel={isLive ? 'Continue build' : 'Retry as a new build'}
-            onRetry={isLive
+            // A live Build is nudged in place, unless it sits on a sign-in
+            // menu: typing "continue" there picks an option (Codex's starts a
+            // browser login). Then, or once it ended, it runs again anew.
+            retryLabel={isLive && !t.auth_required.login_screen ? 'Continue build' : 'Retry as a new build'}
+            onRetry={isLive && !t.auth_required.login_screen
               ? () => sendFollowup(t.task_id, 'continue')
-              : t.can_continue && !t.continued_by ? () => cont.run(t.task_id) : undefined}
+              : () => retryAsNewBuild(t)}
           />
         )}
         {banner && (

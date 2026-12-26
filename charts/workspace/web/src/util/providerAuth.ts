@@ -28,6 +28,20 @@ export interface ProviderAuth {
   command?: string;
   /** Unix seconds the failure was seen; a sign-in after this resolves it. */
   at?: number;
+  /** The CLI sits on a sign-in menu or prompt. Typing "continue" there picks
+   *  an option (Codex's first-run menu starts a browser login), so a live
+   *  Build is retried as a new one instead. */
+  login_screen?: boolean;
+}
+
+/** Build statuses a refusal is current in for lists, badges and toasts: the
+ *  Build is still waiting on it. An errored Build keeps its card on its own
+ *  page; completed, killed and parked ones keep nothing (the server drops it). */
+const LIVE = new Set(['running', 'waiting-for-input']);
+
+/** A list row's refusal when the Build is still live, else undefined. */
+export function liveAuth(t: { status?: string; auth_required?: ProviderAuth }): ProviderAuth | undefined {
+  return t.auth_required && LIVE.has(t.status ?? '') ? t.auth_required : undefined;
 }
 
 const REASONS: readonly AuthReason[] = ['signed_out', 'expired', 'invalid_key', 'no_credits'];
@@ -52,6 +66,7 @@ export function coerceProviderAuth(raw: unknown, at?: number): ProviderAuth | un
   if (connect) out.connect = connect;
   if (str(r.key_var)) out.key_var = str(r.key_var);
   if (str(r.command)) out.command = str(r.command);
+  if (r.login_screen === true) out.login_screen = true;
   const when = typeof r.at === 'number' ? r.at : at;
   if (typeof when === 'number') out.at = when;
   return out;

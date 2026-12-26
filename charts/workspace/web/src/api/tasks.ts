@@ -115,6 +115,10 @@ export interface WorktreeBrief {
   path: string | null;
   removed: boolean;
   stat: WorktreeStat | null;
+  /** On the Build detail only: where a retry puts the new Build, as the
+   *  server's continue does (#1142). */
+  slug?: string;
+  source_workdir?: string;
 }
 
 /**

@@ -26,11 +26,13 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   _resetProviderAuth();
-  fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+  fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('subagents')) return json({ subagents: [] });
     if (url.includes('/api/subscriptions')) return json({ subscriptions: { claude: { logged_in: false }, codex: { logged_in: false } }, claude_ready: false });
     if (url.includes('/api/claude/tasks/b-1/message')) return json({ ok: true });
+    if (url.endsWith('/api/claude/tasks') && init?.method === 'POST') return json({ ...waiting, task_id: 'b-2' });
+    if (url.includes('/api/claude/tasks/b-1') && init?.method === 'DELETE') return json({ ok: true });
     if (url.includes('/api/claude/tasks/b-1')) return json(waiting);
     return json({ tasks: [] });
   });
@@ -64,5 +66,48 @@ describe('TaskDetail sign-in card (#1142)', () => {
       expect(sent).toBeTruthy();
       expect(JSON.parse(String(sent![1].body)).prompt).toBe('continue');
     });
+  });
+
+  // Codex's first-run menu: "continue" + Enter picks "Sign in with ChatGPT"
+  // and starts a browser login the pod cannot finish (seen with codex-cli
+  // 0.179.0). On a sign-in screen the card offers a new Build instead.
+  const codexMenu = {
+    ...waiting,
+    assistant: 'codex',
+    workdir: '/home/dev/.worktrees/app/issue-7',
+    worktree: { slug: 'issue-7', branch: 'kc/issue-7', path: '/home/dev/.worktrees/app/issue-7', source_workdir: '/home/dev/app' },
+    auth_required: {
+      provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal',
+      command: 'codex login --device-auth', login_screen: true, at: 100,
+    },
+  } as unknown as TaskDetailType;
+
+  const calls = (method: string, path: RegExp) =>
+    fetchMock.mock.calls.filter(([u, init]) => path.test(String(u)) && (init?.method ?? 'GET') === method);
+
+  it('never types continue into a sign-in menu; retries as a new Build instead', async () => {
+    selectedTask.value = codexMenu;
+    render(<TaskDetail />);
+    fireEvent.click(screen.getByRole('button', { name: "I've signed in" }));
+    expect(screen.queryByRole('button', { name: /Continue build/ })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /Retry as a new build/ }));
+    await waitFor(() => expect(calls('POST', /\/api\/claude\/tasks$/)).toHaveLength(1));
+    // The stuck one is ended first, so the new one can take its worktree.
+    expect(calls('DELETE', /\/api\/claude\/tasks\/b-1$/)).toHaveLength(1);
+    expect(calls('POST', /\/message$/)).toHaveLength(0);
+    const body = JSON.parse(String(calls('POST', /\/api\/claude\/tasks$/)[0][1]!.body));
+    // Same task, assistant and worktree (where the server's own continue
+    // puts it: the source folder, isolated, by slug).
+    expect(body).toEqual({ prompt: 'Fix the login bug', workdir: '/home/dev/app', assistant: 'codex', isolate: true, worktree_slug: 'issue-7' });
+    await waitFor(() => expect(currentPath.value).toBe('/tasks/b-2'));
+  });
+
+  it('a Build that ended on the refusal retries as a new one', async () => {
+    selectedTask.value = { ...waiting, status: 'error', can_continue: false } as unknown as TaskDetailType;
+    render(<TaskDetail />);
+    fireEvent.click(screen.getByRole('button', { name: "I've signed in" }));
+    fireEvent.click(await screen.findByRole('button', { name: /Retry as a new build/ }));
+    await waitFor(() => expect(calls('POST', /\/api\/claude\/tasks$/)).toHaveLength(1));
+    expect(calls('DELETE', /\/api\/claude\/tasks\/b-1$/)).toHaveLength(0);
   });
 });

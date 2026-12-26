@@ -145,6 +145,8 @@ function coerceWorktreeBrief(raw: unknown): WorktreeBrief {
       branch: typeof s.branch === 'string' ? s.branch : '',
       at: num(s.at),
     } : null,
+    ...(typeof w.slug === 'string' && w.slug ? { slug: w.slug } : {}),
+    ...(typeof w.source_workdir === 'string' && w.source_workdir ? { source_workdir: w.source_workdir } : {}),
   };
 }
 

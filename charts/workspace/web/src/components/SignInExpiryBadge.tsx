@@ -68,7 +68,7 @@ export function SignInExpiryBadge() {
           title={<>Claude sign-in {notice.when}</>}
           onClose={() => setOpen(false)}
           onConnected={() => {
-            markSignedIn({ provider: 'claude', connect: 'claude', key_var: 'ANTHROPIC_API_KEY' });
+            markSignedIn({ provider: 'claude', connect: 'claude' }, 'connect');
             setOpen(false);
             void refresh();
           }}

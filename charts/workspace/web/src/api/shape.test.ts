@@ -147,3 +147,19 @@ describe('auth_required on a task (#1142)', () => {
     expect('auth_required' in coerceTaskSummary({ task_id: 't', auth_required: { reason: 'expired' } })).toBe(false);
   });
 });
+
+describe('#1142 review: what a refused Build needs to run again', () => {
+  it("keeps an isolated Build's slug and source folder, and the login-screen flag", () => {
+    const d = coerceTaskDetail({
+      task_id: 't', status: 'waiting-for-input',
+      worktree: { slug: 'issue-7', source_workdir: '/home/dev/app', branch: 'kc/issue-7', path: '/w' },
+      auth_required: { provider: 'codex', label: 'Codex', reason: 'signed_out', fixable_in: 'terminal', login_screen: true },
+    });
+    expect(d.worktree?.slug).toBe('issue-7');
+    expect(d.worktree?.source_workdir).toBe('/home/dev/app');
+    expect(d.auth_required?.login_screen).toBe(true);
+    const plain = coerceTaskDetail({ task_id: 'u', status: 'waiting-for-input',
+      auth_required: { provider: 'claude', label: 'Claude', reason: 'expired', fixable_in: 'settings', login_screen: 'yes' } });
+    expect(plain.auth_required?.login_screen).toBeUndefined();
+  });
+});

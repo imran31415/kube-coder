@@ -1,3 +1,4 @@
+import { liveAuth } from '../../util/providerAuth';
 import { useEffect, useState } from 'preact/hooks';
 import { refreshTasks, tasks } from '../../store/tasks';
 import { ProviderAuthBadge } from '../../components/ProviderAuthCard';
@@ -722,7 +723,8 @@ function SessionLink({ item }: { item: BoardRunItem }) {
     return <span class="board-run-item-waiting">—</span>;
   }
   const path = `/tasks/${encodeURIComponent(item.task_id)}`;
-  const auth = tasks.value.find((t) => t.task_id === item.task_id)?.auth_required;
+  const task = tasks.value.find((t) => t.task_id === item.task_id);
+  const auth = task && liveAuth(task);
   return (
     <>
     {auth && <ProviderAuthBadge auth={auth} />}

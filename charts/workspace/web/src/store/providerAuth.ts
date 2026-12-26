@@ -3,7 +3,7 @@ import { getSubscriptions } from '../api/subscriptions';
 import { listProviderKeys, type ProviderKeysView } from '../api/providerKeys';
 import { pushToast } from './ui';
 import { refreshClaudeReady } from './claude';
-import { authHeadline, type ProviderAuth } from '../util/providerAuth';
+import { authHeadline, liveAuth, type ProviderAuth } from '../util/providerAuth';
 
 /**
  * Which providers have been signed in to, and when (#1142).
@@ -16,6 +16,14 @@ import { authHeadline, type ProviderAuth } from '../util/providerAuth';
  */
 export const signedInAt = signal<Record<string, number>>({});
 
+/** How a sign-in was done, so it resolves only the cards it fixes:
+ *  - 'connect': the provider's in-page sign-in (`connect:<flow>`). A Claude
+ *    subscription does not satisfy Ante, which needs the Anthropic KEY.
+ *  - 'key': a saved key (`key:<VAR>`): every runtime that reads it.
+ *  - 'provider': "I've signed in", or the provider's own status flipped: that
+ *    provider's cards only. */
+export type SignInVia = 'connect' | 'key' | 'provider';
+
 const nowSec = () => Date.now() / 1000;
 /** Newest failure time any card has shown. A sign-in is stamped after it, so
  *  a browser clock behind the pod's cannot leave a card unresolved. */
@@ -25,12 +33,54 @@ function noteSeen(a: ProviderAuth) {
   if (typeof a.at === 'number' && a.at > latestSeen) latestSeen = a.at;
 }
 
-export function markSignedIn(a: Pick<ProviderAuth, 'provider' | 'key_var' | 'connect'>): void {
+/* Sign-in times and toasted failures persist across page loads, so a reload
+ * neither re-asks for a sign-in already done here nor re-toasts a refusal
+ * already announced. Timestamps and provider ids only: no credential. */
+const STORE_KEY = 'kc.providerAuth.v1';
+const toastedAt = new Map<string, number>();
+
+function persist(): void {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({
+      signedInAt: signedInAt.value,
+      toastedAt: Object.fromEntries(toastedAt),
+    }));
+  } catch {
+    // Private mode or full storage: this tab still works, a reload forgets.
+  }
+}
+
+function numbers(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (v && typeof v === 'object') {
+    for (const [k, n] of Object.entries(v as Record<string, unknown>)) if (typeof n === 'number') out[k] = n;
+  }
+  return out;
+}
+
+function load(): void {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}') as Record<string, unknown>;
+    signedInAt.value = numbers(raw.signedInAt);
+    toastedAt.clear();
+    for (const [k, n] of Object.entries(numbers(raw.toastedAt))) toastedAt.set(k, n);
+  } catch {
+    signedInAt.value = {};
+  }
+}
+load();
+
+export function markSignedIn(
+  a: Pick<ProviderAuth, 'provider' | 'key_var' | 'connect'>,
+  via: SignInVia = 'provider',
+): void {
   const at = Math.max(nowSec(), latestSeen + 0.001);
-  const next = { ...signedInAt.value, [a.provider]: at };
-  if (a.key_var) next[`key:${a.key_var}`] = at;
-  if (a.connect) next[`connect:${a.connect}`] = at;
+  const next = { ...signedInAt.value };
+  if (via === 'key' && a.key_var) next[`key:${a.key_var}`] = at;
+  else if (via === 'connect' && a.connect) next[`connect:${a.connect}`] = at;
+  else next[a.provider] = at;
   signedInAt.value = next;
+  persist();
   // The Claude/Antigravity readiness gates elsewhere re-probe too.
   void refreshClaudeReady();
 }
@@ -67,18 +117,20 @@ export function credentialState(
   a: ProviderAuth,
   subs: Subs | null,
   keys: ProviderKeysView | null,
-): { fp: string; good: boolean } | null {
-  if (subs && a.connect === 'claude') return { fp: String(subs.claude_ready), good: !!subs.claude_ready };
+): { fp: string; good: boolean; via: SignInVia } | null {
+  if (subs && a.connect === 'claude') {
+    return { fp: String(subs.claude_ready), good: !!subs.claude_ready, via: 'connect' };
+  }
   if (subs && a.connect === 'antigravity' && typeof subs.antigravity_ready === 'boolean') {
-    return { fp: String(subs.antigravity_ready), good: subs.antigravity_ready };
+    return { fp: String(subs.antigravity_ready), good: subs.antigravity_ready, via: 'connect' };
   }
   if (subs && a.provider === 'codex') {
     const on = !!subs.subscriptions?.codex?.logged_in;
-    return { fp: String(on), good: on };
+    return { fp: String(on), good: on, via: 'provider' };
   }
   if (keys && a.key_var) {
     const k = keys[a.key_var as keyof ProviderKeysView];
-    if (k) return { fp: `${k.set}:${k.hint}`, good: k.set };
+    if (k) return { fp: `${k.set}:${k.hint}`, good: k.set, via: 'key' };
   }
   return null;
 }
@@ -97,7 +149,7 @@ export async function pollOnce(): Promise<void> {
     if (!st) continue;
     const prev = baseline.get(a.provider);
     baseline.set(a.provider, st.fp);
-    if (prev !== undefined && prev !== st.fp && st.good && !isResolved(a)) markSignedIn(a);
+    if (prev !== undefined && prev !== st.fp && st.good && !isResolved(a)) markSignedIn(a, st.via);
   }
 }
 
@@ -132,24 +184,25 @@ export function watchProvider(a: ProviderAuth): () => void {
  * Six Builds hitting one expired login give one toast, not six. A provider is
  * toasted again only for a failure after it was signed in to.
  */
-const toastedAt = new Map<string, number>();
-
 export function announceAuth(a: ProviderAuth, affected = 1): boolean {
   noteSeen(a);
   if (isResolved(a)) return false;
   const prev = toastedAt.get(a.provider);
   if (prev !== undefined && !((signedInAt.value[a.provider] ?? 0) >= prev)) return false;
   toastedAt.set(a.provider, Math.max(a.at ?? 0, nowSec()));
+  persist();
   const tail = affected > 1 ? ` ${affected} Builds are waiting on it.` : ' Open the Build to sign in.';
   pushToast(authHeadline(a) + tail, { kind: 'warn', ttl: 9000 });
   return true;
 }
 
-/** Group a task list's refusals by provider and toast each provider once. */
-export function announceTaskAuth(list: { auth_required?: ProviderAuth }[]): void {
+/** Group a task list's refusals by provider and toast each provider once.
+ *  Live Builds only: a finished one's refusal is history, not a sign-in to
+ *  ask for, and it is not one of the Builds "waiting on it". */
+export function announceTaskAuth(list: { status?: string; auth_required?: ProviderAuth }[]): void {
   const byProvider = new Map<string, { auth: ProviderAuth; n: number }>();
   for (const t of list) {
-    const a = t.auth_required;
+    const a = liveAuth(t);
     if (!a || isResolved(a)) continue;
     const cur = byProvider.get(a.provider);
     if (cur) cur.n += 1;
@@ -158,8 +211,18 @@ export function announceTaskAuth(list: { auth_required?: ProviderAuth }[]): void
   for (const { auth, n } of byProvider.values()) announceAuth(auth, n);
 }
 
+/** Tests only: read the stored state again, as a page load does. */
+export function _reloadProviderAuth(): void {
+  load();
+}
+
 /** Tests only. */
 export function _resetProviderAuth(): void {
+  try {
+    localStorage.removeItem(STORE_KEY);
+  } catch {
+    // no storage in this environment
+  }
   signedInAt.value = {};
   latestSeen = 0;
   watched.clear();

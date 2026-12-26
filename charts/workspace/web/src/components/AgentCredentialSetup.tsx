@@ -11,8 +11,10 @@ export interface AgentCredentialSetupProps {
   /** Tri-state credential presence: true shows the connected confirmation,
    *  false/null shows the two connect options. */
   ready: boolean | null;
-  /** Fired after a successful connect via EITHER path (sign-in or API key). */
-  onConnected?: () => void;
+  /** Fired after a successful connect via EITHER path, saying which: the
+   *  sign-in ('connect') or the API key ('key'). A sign-in card resolves only
+   *  the cards that credential fixes (#1142). */
+  onConnected?: (via: 'connect' | 'key') => void;
   /** Line shown once connected. */
   readyText: string;
   /** Title of the recommended sign-in option. */
@@ -58,7 +60,7 @@ export function AgentCredentialSetup({
       await setProviderKey(keyVar, trimmed);
       setKey('');
       pushToast(`${keyLabel} saved`, { kind: 'success' });
-      onConnected?.();
+      onConnected?.('key');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Save failed', { kind: 'danger' });
     } finally {

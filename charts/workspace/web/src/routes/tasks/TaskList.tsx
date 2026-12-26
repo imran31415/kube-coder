@@ -1,3 +1,4 @@
+import { liveAuth } from '../../util/providerAuth';
 import { useEffect, useRef } from 'preact/hooks';
 import {
   filteredTasks,
@@ -77,7 +78,7 @@ function StatusPills({ task: t }: { task: TaskSummary }) {
       {t.waiting_reason === 'question' && (
         <Pill tone="warn" mono title="The agent is blocked on a prompt. Open the task to answer it.">question</Pill>
       )}
-      {t.auth_required && <ProviderAuthBadge auth={t.auth_required} />}
+      {liveAuth(t) && <ProviderAuthBadge auth={liveAuth(t)!} />}
     </>
   );
 }

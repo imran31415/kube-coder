@@ -19,6 +19,7 @@ import {
   type CreateTaskInput,
 } from '../api/tasks';
 import { pushToast } from './ui';
+import { navigate } from './router';
 import { announceTaskAuth } from './providerAuth';
 import { ApiError } from '../api/client';
 import { rememberLastSession } from './lastSession';
@@ -223,6 +224,35 @@ export async function renameTask(id: string, name: string): Promise<void> {
     if (selectedTaskId.value === id) await loadSelectedTask(id);
   } catch (err) {
     pushToast(err instanceof Error ? err.message : 'Rename failed', { kind: 'danger' });
+  }
+}
+
+/**
+ * Run a refused Build's task again as a new Build (#1142): the same prompt
+ * and assistant, in the same folder, or the same worktree for an isolated one
+ * (placed as the server's own continue places it). A live one is ended first:
+ * it sits on a sign-in menu where typing "continue" would pick an option, and
+ * the new Build takes over its worktree.
+ */
+export async function retryAsNewBuild(t: TaskDetail): Promise<void> {
+  try {
+    if (isAliveStatus(t.status)) await apiKillTask(t.task_id);
+    const input: CreateTaskInput = { prompt: t.original_prompt || t.prompt };
+    const wt = t.worktree;
+    if (wt?.slug && wt.source_workdir) {
+      input.workdir = wt.source_workdir;
+      input.isolate = true;
+      input.worktree_slug = wt.slug;
+    } else if (t.workdir) {
+      input.workdir = t.workdir;
+    }
+    if (t.assistant) input.assistant = t.assistant;
+    const next = await apiCreateTask(input);
+    pushToast('Started it again as a new build', { kind: 'success' });
+    await refreshTasks();
+    navigate(`/tasks/${encodeURIComponent(next.task_id)}`);
+  } catch (err) {
+    pushToast(err instanceof Error ? err.message : "Couldn't start the new build", { kind: 'danger' });
   }
 }
 

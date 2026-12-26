@@ -33,7 +33,7 @@ export function ProviderSignInDialog({
   mode: 'connect' | 'key';
   title?: ComponentChildren;
   onClose: () => void;
-  onConnected: () => void;
+  onConnected: (via: 'connect' | 'key') => void;
 }) {
   return (
     <Modal open onClose={onClose} label={`Sign in to ${auth.label}`} width={520}>

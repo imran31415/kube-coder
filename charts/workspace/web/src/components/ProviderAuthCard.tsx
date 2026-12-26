@@ -76,8 +76,10 @@ export function ProviderAuthCard({ auth, onRetry, retryLabel = 'Retry' }: Provid
     }
   }, [resolved, auto]);
 
-  function connected() {
-    markSignedIn(auth);
+  // Record the credential the dialog actually supplied, so a Claude
+  // subscription does not clear a card that needs the Anthropic key.
+  function connected(via: 'connect' | 'key') {
+    markSignedIn(auth, via);
     setDialog(null);
   }
 
