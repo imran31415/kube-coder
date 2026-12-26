@@ -392,7 +392,7 @@
   border: none;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.6);
-  color: #fff;
+  color: var(--scrim-ink);
   cursor: pointer;
 }
 .mc-chip-remove:hover { background: var(--danger); }
@@ -532,7 +532,7 @@
   flex: 1;
   display: flex;
   min-height: 0;
-  background: #000;
+  background: var(--media-bg);
   position: relative; /* positioning context for the mobile scroll overlay */
 }
 /* Mobile scroll-mode overlay: transparent capture layer over the ttyd iframe
@@ -552,7 +552,7 @@
   padding: 3px 10px;
   border-radius: var(--radius-pill);
   font-size: var(--text-xs);
-  color: #fff;
+  color: var(--scrim-ink);
   background: rgba(0, 0, 0, 0.6);
   pointer-events: none;
   user-select: none;
@@ -571,7 +571,7 @@
   border-radius: var(--radius-pill);
   font-size: var(--text-sm);
   line-height: 1.4;
-  color: #fff;
+  color: var(--scrim-ink);
   background: rgba(0, 0, 0, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
@@ -595,7 +595,7 @@
   cursor: pointer;
   font-size: var(--text-xl);
   line-height: 1;
-  color: #fff;
+  color: var(--scrim-ink);
   background: transparent;
 }
 .term-pane-copy-hint-x:hover {
@@ -646,7 +646,7 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: #000;
+  background: var(--media-bg);
   display: block;
   min-height: 360px;
 }
@@ -1089,7 +1089,7 @@
 .term-pane-device-frame {
   flex: 0 0 auto;
   transform-origin: center center;
-  background: #fff;
+  background: var(--embed-bg);
   overflow: hidden;
   box-shadow: 0 0 0 1px var(--border), 0 10px 30px rgba(0, 0, 0, 0.28);
 }

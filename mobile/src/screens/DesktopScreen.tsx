@@ -37,7 +37,7 @@ import { DesktopEditorSheet } from '../components/DesktopEditorSheet';
 import { getConfig } from '../store/config';
 import { EmptyState, ErrorBanner, Loading, MenuButton, StatusPill } from '../components/ui';
 import type { DesktopItem, DesktopItemDraft, MissionCard, MissionPulse } from '../api/types';
-import { colors, font, gradients, radius, shadow, space } from '../theme';
+import { chrome, colors, font, gradients, radius, round, shadow, space } from '../theme';
 import { relativeTime } from '../util/format';
 import { usePolling } from '../util/usePolling';
 import { openLink } from '../util/openLink';
@@ -633,6 +633,7 @@ const styles = StyleSheet.create({
     paddingBottom: space.sm,
     gap: space.sm,
     ...shadow.card,
+    ...chrome.well,
   },
   composerInput: {
     color: colors.text,
@@ -653,9 +654,10 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.raised,
   },
   composerPillText: { color: colors.textMuted, fontSize: font.size.xs, fontWeight: '600' },
-  composerSend: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  composerSend: { width: 34, height: 34, borderRadius: round(17), alignItems: 'center', justifyContent: 'center', ...chrome.primary },
   composerSendOff: { backgroundColor: colors.bgElevated, borderWidth: 1, borderColor: colors.border },
 
   // Mission Control strip
@@ -699,7 +701,7 @@ const styles = StyleSheet.create({
   dockIcon: {
     width: 46,
     height: 46,
-    borderRadius: 13,
+    borderRadius: round(13),
     backgroundColor: colors.accent + '14',
     alignItems: 'center',
     justifyContent: 'center',

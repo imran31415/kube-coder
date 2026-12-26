@@ -40,7 +40,7 @@ import { handleConnectLink } from './src/store/connect';
 import { connectPrompt } from './src/util/connectPrompt';
 import { initDesktop, onNavigatorReady, saveDesktopNavState } from './src/desktop/desktopApp';
 import { initWindowVisibility } from './src/util/useWindowVisible';
-import { colors, font } from './src/theme';
+import { colors, currentSkin, font } from './src/theme';
 
 // The home screen (Chat) and Onboarding load with the shell; every other
 // screen loads the first time it is opened (#833, src/screenRegistry.ts).
@@ -69,7 +69,7 @@ const ControllerScreen = lazyScreen('Controller');
 
 const navTheme = {
   ...DefaultTheme,
-  dark: true,
+  dark: currentSkin() !== 'retro',
   colors: {
     ...DefaultTheme.colors,
     background: colors.bg,
@@ -274,7 +274,7 @@ export default function App() {
         onReady={() => onNavigatorReady(replayParkedNotificationTap)}
         onStateChange={saveDesktopNavState}
       >
-        <StatusBar style="light" />
+        <StatusBar style={currentSkin() === 'retro' ? 'dark' : 'light'} />
         <Gate />
       </NavigationContainer>
     </SafeAreaProvider>

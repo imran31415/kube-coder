@@ -9,7 +9,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { listSkills } from '../api/client';
 import { EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
 import type { SkillRecord } from '../api/types';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 
 const rowKey = (s: SkillRecord) => `${s.name}:${s.systems.join(',')}`;
 
@@ -166,6 +166,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.border,
+    ...chrome.well,
   },
   search: { flex: 1, color: colors.text, fontSize: font.size.md, padding: 0 },
   list: { paddingBottom: space.xl },

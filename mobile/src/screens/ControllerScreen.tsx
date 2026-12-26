@@ -16,7 +16,7 @@ import {
 import { EmptyState, ErrorBanner, Loading, ScreenHeader } from '../components/ui';
 import { getConfig } from '../store/config';
 import type { ControllerCapacity, ControllerWorkspace } from '../api/types';
-import { colors, font, radius, shadow, space } from '../theme';
+import { chrome, colors, font, radius, shadow, space } from '../theme';
 import { usePolling } from '../util/usePolling';
 import { stateLabel, stopQuestion } from '../util/workspaceStateLabel';
 
@@ -219,6 +219,7 @@ const styles = StyleSheet.create({
     padding: space.lg,
     marginBottom: space.xs,
     ...shadow.card,
+    ...chrome.raised,
   },
   capHead: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   capTitle: { color: colors.text, fontSize: font.size.md, fontWeight: '700', flex: 1 },
@@ -248,6 +249,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     paddingHorizontal: space.lg,
     ...shadow.card,
+    ...chrome.raised,
   },
   cardMain: { flex: 1, minWidth: 0, gap: 4 },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
@@ -281,6 +283,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radius.md,
     borderWidth: 1,
+    ...chrome.raised,
   },
   startBtn: { borderColor: colors.success + '80' },
   stopBtn: { borderColor: colors.danger + '66' },

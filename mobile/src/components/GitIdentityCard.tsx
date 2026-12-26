@@ -8,7 +8,7 @@ import * as Clipboard from 'expo-clipboard';
 import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { getGithubStatus, setGitConfig, generateSshKey, type GithubStatus } from '../api/client';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { Button, Card, Label } from './ui';
 
@@ -196,6 +196,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     color: colors.text,
     fontSize: font.size.md,
+    ...chrome.well,
   },
   inputDisabled: { opacity: 0.6 },
   note: { fontSize: font.size.sm, lineHeight: 19 },

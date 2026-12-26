@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { dashboardUrl, listBoardRequests } from '../api/client';
 import type { BoardHandoffRequest } from '../api/types';
-import { colors } from '../theme';
+import { chrome, colors, round } from '../theme';
 import { usePolling } from '../util/usePolling';
 import { openLink } from '../util/openLink';
 
@@ -81,7 +81,7 @@ export function BoardRequestCards({ threadId, onChange }: { threadId: string; on
 }
 
 const styles = StyleSheet.create({
-  card: { borderColor: colors.border, borderWidth: 1, borderRadius: 12, padding: 14, marginVertical: 8 },
+  card: { borderColor: colors.border, borderWidth: 1, borderRadius: round(12), padding: 14, marginVertical: 8, ...chrome.raised },
   title: { color: colors.text, fontSize: 14, fontWeight: '600' },
   message: { color: colors.textMuted, fontSize: 13, marginVertical: 6 },
   link: { minHeight: 44, justifyContent: 'center' },

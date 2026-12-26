@@ -19,5 +19,5 @@
 .hv-board-adjust label { display: grid; gap: 5px; font-size: var(--text-sm); }
 .hv-board-adjust input { width: 110px; min-height: 38px; padding: 6px; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; }
 .hv-board-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-left: 3px solid #b45309; font-size: var(--text-md); }
-.hv-board-card :focus-visible { outline: 2px solid var(--accent, #568bdf); outline-offset: 3px; }
+.hv-board-card :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 520px) { .hv-board-card { padding: 14px; } .hv-board-actions button { min-height: 44px; } }

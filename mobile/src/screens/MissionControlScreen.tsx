@@ -16,7 +16,7 @@ import { continueTask, getMissionQueue, killTask, sendMessage } from '../api/cli
 import { Card, EmptyState, ErrorBanner, ScreenHeader, StatusPill } from '../components/ui';
 import { CardListSkeleton } from '../components/Skeleton';
 import type { MissionCard, MissionCardState, MissionPulse } from '../api/types';
-import { colors, font, isLiveStatus, radius, shadow, space, statusColor } from '../theme';
+import { chrome, colors, font, isLiveStatus, radius, shadow, space, statusColor } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { relativeTime } from '../util/format';
 import { usePolling } from '../util/usePolling';
@@ -465,6 +465,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface2,
     paddingVertical: 3,
     paddingHorizontal: 8,
+    ...chrome.raised,
   },
   chipText: { fontSize: font.size.xs, fontWeight: '600' },
   prompt: {

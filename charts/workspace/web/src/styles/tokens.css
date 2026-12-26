@@ -135,6 +135,28 @@
   --glow-warn:    0 0 0 3px rgba(245, 158, 11, 0.18), 0 0 8px rgba(245, 158, 11, 0.6);
   --glow-danger:  0 0 0 3px rgba(248, 113, 113, 0.16), 0 0 8px rgba(248, 113, 113, 0.55);
   --shadow-card:  0 10px 30px rgba(0, 0, 0, 0.32);
+
+  /* Skin hooks (#1119). The Retro skin turns these into bevels and a navy
+     title bar; in the default skin they resolve to `none` / the current
+     surface, so shared rules can read them without changing Slate. */
+  --bevel-out:             none;
+  --bevel-in:              none;
+  --bevel-primary:         none;
+  --bevel-primary-pressed: none;
+  --titlebar-bg:           var(--surface-2);
+  --titlebar-ink:          var(--text);
+
+  /* Fixed colours that are deliberately NOT themed — they used to be raw hex
+     in component CSS (#1119 moved them here so a lint can ban raw hex):
+       --scrim-ink  text/icons on a dark translucent scrim over media
+       --embed-bg   the page behind an embedded web app (a page with no
+                    background of its own renders on white in a browser)
+       --media-bg   the letterbox behind terminals, video and VNC
+       --log-bg     the terminal-style log well (light theme overrides it) */
+  --scrim-ink: #ffffff;
+  --embed-bg:  #ffffff;
+  --media-bg:  #000000;
+  --log-bg:    #0c0c0e;
 }
 
 @media (prefers-color-scheme: light) {
@@ -235,6 +257,127 @@
   --glow-warn:    0 0 0 3px rgba(180, 83, 9, 0.14);
   --glow-danger:  0 0 0 3px rgba(185, 28, 28, 0.12);
   --shadow-card:  0 4px 14px rgba(15, 23, 42, 0.07);
+
+  --log-bg: #f4f4f5;
+}
+
+/* ── Retro skin (#1119) ────────────────────────────────────────────────────
+   An original 90s desktop-software look: gray beveled chrome on a blue-gray
+   desk, navy title bars, one teal primary action, system fonts, square
+   corners. Opt-in from Settings → Appearance → Skin; it is a separate axis
+   from theme (see Skin in src/store/ui.ts) and has a single light palette.
+
+   Placement is load-bearing: this block must come AFTER the
+   [data-theme="dark"|"light"] blocks (same specificity, so the later block
+   wins) and the prefers-color-scheme block (lower specificity), so a Retro
+   user whose theme pref is "dark" still gets Retro. tokens.test.ts checks it.
+
+   Every text/surface pair below is ≥4.5:1 (WCAG AA, #392), asserted by
+   contrast.test.ts. Note --accent is the text-safe teal (#004f4b, 5.7:1 on
+   the face) because the SPA uses var(--accent) as a text colour all over;
+   the brighter #006b66 is only used as a fill (primary button), where white
+   on it is 6.4:1. */
+:root[data-skin="retro"] {
+  color-scheme: light;
+
+  /* Palette */
+  --face:       #cbc8c0;
+  --face-2:     #e6e3dc;
+  --hi:         #ffffff;
+  --hi-2:       #e8e6e0;
+  --lo:         #85827a;
+  --dk:         #2b2a27;
+  --ink:        #111111;
+  --ink-2:      #3b3a36;
+  --navy:       #1b2a5e;
+  --navy-ink:   #cdd6f2;
+  --teal:       #006b66;
+  --teal-tint:  #d7ebe8;
+  --teal-text:  #004f4b;
+  --amber:      #f2c230;
+  --amber-tint: #fcecb0;
+  --amber-ink:  #6e4a00;
+  --field:      #ffffff;
+  --field-2:    #f3f1ec;
+  --desk:       #34446a;
+  /* Polish pass: a second desk tone for the dither, a lighter navy for the
+     title-bar gradient's far end, a navy-tinted band for section headers,
+     and a 1px edge that clears 3:1 on both faces (WCAG 1.4.11 non-text). */
+  --desk-2:     #3d4f7a;
+  --navy-2:     #34509a;
+  --band:       #d3dbee;
+  --edge:       #706d66;
+
+  /* The palette mapped onto the existing semantic tokens. */
+  /* --bg is the WINDOW face, not the desk: ~40 component rules paint text
+     straight onto var(--bg), which would fail contrast on the blue desk.
+     retro.css paints var(--desk) behind the windows instead. */
+  /* Layers, back to front: desk → window face (--bg) → raised card
+     (--surface, lighter) → field wells. Cards used to share the window's
+     face, which read as one flat gray sheet. */
+  --bg:          var(--face);
+  --surface:     var(--face-2);
+  --surface-2:   var(--field-2);
+  --surface-3:   var(--field);
+  --border:      var(--edge);
+  --border-2:    var(--dk);
+  --text:        var(--ink);
+  --text-muted:  var(--ink-2);
+  --text-subtle: var(--ink-2);
+
+  --accent:        var(--teal-text);
+  --accent-strong: var(--teal);
+  --accent-soft:   var(--teal-tint);
+  --on-accent:     #ffffff;
+
+  --success: #1d5a27;
+  --warn:    var(--amber-ink);
+  --danger:  #8a1616;
+  --info:    #1b4a9e;
+  /* Status colour a few components read with a hard-coded fallback. */
+  --ok:      #1d5a27;
+
+  /* Square everything (tabs get their 3px top corners in retro.css). */
+  --radius-sm:   0;
+  --radius:      0;
+  --radius-lg:   0;
+  --radius-xl:   0;
+  --radius-pill: 0;
+
+  /* Bevels — box-shadows, no border images. */
+  --bevel-out: inset -1px -1px 0 var(--dk), inset 1px 1px 0 var(--hi), inset -2px -2px 0 var(--lo), inset 2px 2px 0 var(--hi-2);
+  --bevel-in:  inset 1px 1px 0 var(--lo), inset -1px -1px 0 var(--hi), inset 2px 2px 0 var(--dk), inset -2px -2px 0 var(--hi-2);
+  --bevel-primary:         inset -1px -1px 0 #001f1d, inset 1px 1px 0 #7ccfc8, inset -2px -2px 0 #00403d, inset 2px 2px 0 #23908a;
+  --bevel-primary-pressed: inset 1px 1px 0 #001f1d, inset -1px -1px 0 #7ccfc8, inset 2px 2px 0 #00403d, inset -2px -2px 0 #23908a;
+  --titlebar-bg:  var(--navy);
+  --titlebar-ink: #ffffff;
+  /* Title bars fade navy → lighter navy (white text ≥7.6:1 at both ends). */
+  --titlebar-grad: linear-gradient(90deg, var(--navy), var(--navy-2));
+  /* Sunken groove: a 1px lo line over a 1px hi line, as background images so
+     they never fight a bevel box-shadow or change an element's box. */
+  --groove-top:    linear-gradient(var(--lo) 0 1px, var(--hi) 1px 2px, transparent 2px);
+  --groove-bottom: linear-gradient(to top, var(--hi) 0 1px, var(--lo) 1px 2px, transparent 2px);
+  /* 2×2 checker for the desk — 1.19:1, a texture rather than a pattern. */
+  --desk-dither: conic-gradient(var(--desk-2) 25%, transparent 0 50%, var(--desk-2) 0 75%, transparent 0);
+
+  /* Drop shadows become bevels; status glows become flat 1px outlines. */
+  --shadow-1:    var(--bevel-out);
+  --shadow-2:    var(--bevel-out);
+  --shadow-3:    var(--bevel-out);
+  --shadow-card: var(--bevel-out);
+  --glow-success: 0 0 0 1px var(--dk);
+  --glow-warn:    0 0 0 1px var(--dk);
+  --glow-danger:  0 0 0 1px var(--dk);
+
+  --log-bg: var(--field);
+
+  /* System fonts only — nothing is fetched. */
+  --font-sans: Tahoma, Verdana, "Segoe UI", Geneva, "DejaVu Sans", system-ui, sans-serif;
+  --font-mono: "Lucida Console", "Courier New", "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+  /* Compact chrome by default; [data-density] still applies on top. */
+  --topbar-h:    40px;
+  --bottomnav-h: 56px;
 }
 
 @media (prefers-reduced-motion: reduce) {

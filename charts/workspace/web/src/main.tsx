@@ -2,6 +2,8 @@ import { render } from 'preact';
 import './styles/reset.css';
 import './styles/tokens.css';
 import './styles/globals.css';
+// Retro skin (#1119) — every rule is scoped to :root[data-skin="retro"].
+import './styles/retro.css';
 import { App } from './app';
 import { loadServerMode } from './store/server-mode';
 

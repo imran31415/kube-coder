@@ -288,6 +288,8 @@ class PageWatchManager:
         `fetch` is injectable so tests can drive the redirect walk and the SSRF
         refusal without a network.
         """
+        if not CronManager.schedules_enabled():
+            return None, CronManager.SCHEDULES_DISABLED
         PageWatchManager.ensure_dir()
         fetch = fetch or safe_http.fetch
         watch_id = existing_id or data.get('id', '')

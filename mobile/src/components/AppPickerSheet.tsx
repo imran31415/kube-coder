@@ -17,7 +17,7 @@ import {
 import { listApps } from '../api/client';
 import { KeyboardDoneBar } from './KeyboardDoneBar';
 import type { AppEntry } from '../api/types';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 
 export function AppPickerSheet({
   visible,
@@ -123,6 +123,7 @@ const styles = StyleSheet.create({
     padding: space.xl,
     paddingBottom: space.xxl,
     gap: space.sm,
+    ...chrome.raised,
   },
   grabber: {
     alignSelf: 'center',

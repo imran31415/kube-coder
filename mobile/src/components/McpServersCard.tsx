@@ -26,7 +26,7 @@ import {
   type McpServerEntry,
   type McpSyncResults,
 } from '../api/client';
-import { colors, font, radius, space } from '../theme';
+import { chrome, colors, font, radius, space } from '../theme';
 import { confirmAction } from '../util/confirm';
 import { Button, Card, Label } from './ui';
 
@@ -333,6 +333,7 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     color: colors.text,
     fontSize: font.size.md,
+    ...chrome.well,
   },
   multiline: { minHeight: 64, textAlignVertical: 'top' },
   error: { color: colors.danger, fontSize: font.size.sm, marginTop: space.md },

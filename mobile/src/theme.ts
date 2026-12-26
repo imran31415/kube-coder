@@ -6,10 +6,17 @@
  * visibly apart, a single emerald accent, 1px hairline borders, 4–8px radii and
  * soft glows on live status. The desktop app renders this same UI, so these
  * values reach it too. Keep them in step with tokens.css.
+ *
+ * The values below are the default skin. applySkin('retro') overwrites them in
+ * place, once, before any screen module loads (src/Boot.tsx), so call sites
+ * just read `colors.x` and never ask which skin is on.
  */
-import { Platform } from 'react-native';
+import { Platform, type TextStyle, type ViewStyle } from 'react-native';
 
-export const colors = {
+import { retroChrome, retroColors, retroGradients } from './retro';
+import type { Skin } from './skin';
+
+const slateColors = {
   bg: '#12171f', // page background (slate, not pure black, so surfaces sit above it)
   bgElevated: '#1a202b', // surface — cards/panels/headers
   card: '#1a202b', // surface
@@ -39,13 +46,21 @@ export const colors = {
   dangerBorder: 'rgba(248,113,113,0.35)',
   infoSoft: 'rgba(96,165,250,0.10)', // info wash (#60a5fa)
   infoBorder: 'rgba(96,165,250,0.45)',
+  successBorder: 'rgba(16,185,129,0.45)', // success hairline (#10b981)
   // task status colours (the one place chromatic hues appear, as tints)
   running: '#60a5fa',
   waiting: '#f59e0b',
   done: '#10b981',
   error: '#f87171',
   killed: '#97a0b1',
-} as const;
+  // Terminal output. ANSI colours are tuned for a dark well, so Retro keeps
+  // one instead of following bg/text.
+  termBg: '#12171f',
+  termText: '#e8ebf1',
+};
+
+export type ThemeColors = Record<keyof typeof slateColors, string>;
+export const colors: ThemeColors = slateColors;
 
 /**
  * Gradients (consumed by expo-linear-gradient). The theme has no gradient
@@ -53,10 +68,37 @@ export const colors = {
  * existing <LinearGradient> CTA/brand mark renders as a flat accent panel with
  * no call-site changes. `header` is a barely-there surface step.
  */
-export const gradients = {
-  primary: ['#10b981', '#10b981'] as const,
-  header: ['#1a202b', '#12171f'] as const,
-  brand: ['#10b981', '#10b981'] as const,
+export type Gradient = readonly [string, string];
+export type ThemeGradients = Record<'primary' | 'header' | 'brand', Gradient>;
+export const gradients: ThemeGradients = {
+  primary: ['#10b981', '#10b981'],
+  header: ['#1a202b', '#12171f'],
+  brand: ['#10b981', '#10b981'],
+};
+
+/**
+ * Style fragments only a skin fills in. Empty in the default skin, so
+ * spreading one into a style changes nothing there.
+ */
+export interface ThemeChrome {
+  raised: ViewStyle; // cards, buttons, sheets: beveled out
+  well: ViewStyle; // text fields: beveled in, white
+  pressed: ViewStyle; // a held button, the selected row or tab
+  primary: ViewStyle; // the primary action's own bevel
+  titleBar: ViewStyle; // screen headers and the drawer's brand row
+  titleText: TextStyle;
+  titleSubtext: TextStyle;
+  onTitleBar: ViewStyle; // a borderless control or label placed on a title bar
+}
+export const chrome: ThemeChrome = {
+  raised: {},
+  well: {},
+  pressed: {},
+  primary: {},
+  titleBar: {},
+  titleText: {},
+  titleSubtext: {},
+  onTitleBar: {},
 };
 
 export const space = {
@@ -74,7 +116,7 @@ export const radius = {
   lg: 8, // big panels, sections, empty-state icon
   xl: 10, // modals / bottom sheets (the one softer corner)
   pill: 999,
-} as const;
+};
 
 export const font = {
   size: {
@@ -91,7 +133,7 @@ export const font = {
   mono: Platform.select({ ios: 'Menlo', default: 'monospace' }) as string,
 } as const;
 
-export const shadow = {
+export const shadow: { card: ViewStyle; glow: (color: string) => ViewStyle; float: ViewStyle } = {
   // Cards lean on hairline borders, not shadows — this is intentionally faint,
   // reserved for the few elements that genuinely float above the page.
   card: {
@@ -117,7 +159,36 @@ export const shadow = {
     shadowOffset: { width: 0, height: 8 },
     elevation: 12,
   },
-} as const;
+};
+
+let skin: Skin = 'default';
+
+/** The skin this run of the app was started with. */
+export function currentSkin(): Skin {
+  return skin;
+}
+
+/** A one-off corner radius (a round button) that Retro squares off. Dots and
+ *  the walkie orb stay round in both skins, so they use plain numbers. */
+export function round(n: number): number {
+  return skin === 'retro' ? 0 : n;
+}
+
+/**
+ * Put a skin's values into the tokens above. Call once, before any module that
+ * builds a StyleSheet from them loads; going back to the default takes a
+ * reload.
+ */
+export function applySkin(next: Skin): void {
+  skin = next;
+  if (next !== 'retro') return;
+  Object.assign(colors, retroColors);
+  Object.assign(gradients, retroGradients);
+  Object.assign(chrome, retroChrome);
+  Object.assign(radius, { sm: 0, md: 0, lg: 0, xl: 0, pill: 0 });
+  // Bevels stand in for drop shadows, and status dots do not glow.
+  Object.assign(shadow, { card: {}, float: {}, glow: () => ({}) });
+}
 
 /** Statuses that want attention or are in flight — their dots glow (web --glow-*). */
 export function isLiveStatus(status: string): boolean {

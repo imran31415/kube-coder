@@ -878,6 +878,18 @@
     --qs-4: #aeaeb6;
   }
 }
+/* Retro skin (#1119): one navy hue on the gray face. Same validation as
+   above — OKLab L 0.305/0.404/0.502/0.600 (ΔL 0.098), pale end 2.38:1 on the
+   #cbc8c0 face. Counts ride in white on slots 0–2 and in ink on the pale slot 3. */
+:root[data-skin="retro"] .queue-shape {
+  --qs-1: #1b2a5e;
+  --qs-2: #33457c;
+  --qs-3: #4f6196;
+  --qs-4: #6e7fab;
+}
+:root[data-skin="retro"] .qs-seg-label,
+:root[data-skin="retro"] .qs-slot-unmapped .qs-seg-label { color: var(--hi); }
+:root[data-skin="retro"] .qs-slot-3 .qs-seg-label { color: var(--ink); }
 
 .qs-total { display: flex; flex-direction: column; flex: none; }
 .qs-total-n { font-size: var(--text-5xl); line-height: 1; letter-spacing: -0.02em; }

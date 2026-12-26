@@ -95,6 +95,9 @@
 .settings-row-hint { font-size: var(--text-sm); padding-bottom: var(--size-1); }
 .settings-row-control { display: flex; align-items: center; gap: var(--size-2); }
 .settings-row-control-stack { flex-direction: column; align-items: stretch; gap: var(--size-2); }
+/* A control with a hint under it, kept at its own width (Skin, #1119). */
+.settings-row-control-start { flex-direction: column; align-items: flex-start; }
+.seg-item:disabled { opacity: 0.55; cursor: not-allowed; }
 
 @media (max-width: 720px) {
   .settings-row { grid-template-columns: 1fr; }

@@ -1533,7 +1533,7 @@
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: var(--embed-bg);
 }
 
 .hv-media { margin: 2px 0; }
@@ -1598,7 +1598,7 @@
   display: block;
   width: 100%;
   border: 0;
-  background: #fff;
+  background: var(--embed-bg);
 }
 .hv-file-media {
   display: block;
@@ -1766,7 +1766,7 @@
   justify-content: center;
   width: 18px;
   height: 18px;
-  color: #fff;
+  color: var(--scrim-ink);
   background: rgba(0, 0, 0, 0.7);
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: var(--radius-pill);
@@ -1943,16 +1943,18 @@
   font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--text-muted);
-  background: #0c0c0e;
+  background: var(--log-bg);
   border-radius: var(--radius);
   white-space: pre-wrap;
   word-break: break-word;
 }
-:root[data-theme="light"] .hv-ap-log { background: #f4f4f5; color: var(--text); }
+:root[data-theme="light"] .hv-ap-log { color: var(--text); }
 
 /* ── Activity: category-aware tool rows (Claude-Code-style working log) ───── */
 .hv-ap { --hv-ap-agent: #a78bfa; --hv-ap-app: #60a5fa; }
 :root[data-theme="light"] .hv-ap { --hv-ap-agent: #7c3aed; --hv-ap-app: #2563eb; }
+/* Retro (#1119): the series are text on the gray face — darker to stay ≥4.5:1. */
+:root[data-skin="retro"] .hv-ap { --hv-ap-agent: #5b21b6; --hv-ap-app: #1e40af; }
 
 /* The category icon pill that leads a tool row, tinted per category. */
 .hv-ap-cat {
@@ -2064,11 +2066,33 @@
 .hv-thread-agent { font-family: var(--font-mono); }
 
 /* ── Status dots: glowing ── */
-.hv-dot-running { background: var(--success); box-shadow: var(--glow-success); animation: hv-pulse 2.4s ease-in-out infinite; }
 .hv-dot-waiting-for-input { box-shadow: var(--glow-warn); }
 .hv-dot-error { box-shadow: var(--glow-danger); }
-@keyframes hv-pulse { 50% { box-shadow: 0 0 0 4px transparent, 0 0 3px color-mix(in srgb, var(--success) 50%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .hv-dot-running { animation: none; } }
+/* A chat with a live turn blinks (#1124): a slightly larger green dot whose
+   opacity + scale swing hard enough to catch the eye across a list of chats,
+   in light theme too (where the old 2.4s glow pulse all but vanished). Every
+   other status stays still. The list row and the open chat's header dot share
+   this class, so the two always agree. */
+.hv-dot-running {
+  width: 9px;
+  height: 9px;
+  margin: -1px; /* same 7px layout box as the other dots: no row shift */
+  background: var(--success);
+  box-shadow: var(--glow-success);
+  animation: hv-blink 1.1s ease-in-out infinite;
+}
+@keyframes hv-blink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.2; transform: scale(0.7); }
+}
+/* Reduced motion: no blink, but a solid ring keeps the running dot distinct
+   from an idle grey one at a glance. */
+@media (prefers-reduced-motion: reduce) {
+  .hv-dot-running {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--success);
+  }
+}
 
 /* ── Chat header ── */
 .hv-topbar { background: color-mix(in srgb, var(--surface) 92%, transparent); }

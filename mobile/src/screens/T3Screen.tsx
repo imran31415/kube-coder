@@ -12,7 +12,7 @@ import { getWorkspaceMode, t3BrowserUrl, t3EmbedSource } from '../api/client';
 import { AppEmbed, type AppEmbedHandle } from '../components/AppEmbed';
 import { Button, EmptyState, Loading, ScreenHeader } from '../components/ui';
 import { demoT3Html } from '../mock/demoApp';
-import { colors, space } from '../theme';
+import { chrome, colors, space } from '../theme';
 import { openLink } from '../util/openLink';
 
 type ProbeState =
@@ -115,7 +115,7 @@ export default function T3Screen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   headerBtns: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  headerBtn: { minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
+  headerBtn: { minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center', ...chrome.onTitleBar },
   stateWrap: {
     flex: 1,
     alignItems: 'center',

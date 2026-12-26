@@ -288,7 +288,7 @@ function ArchivedOutput({ output, showNotice = true }: { output: string; showNot
                     <Text
                       key={j}
                       style={{
-                        color: seg.color ?? colors.text,
+                        color: seg.color ?? colors.termText,
                         fontWeight: seg.bold ? '700' : '400',
                         opacity: seg.dim ? 0.6 : 1,
                       }}
@@ -305,8 +305,8 @@ function ArchivedOutput({ output, showNotice = true }: { output: string; showNot
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: colors.bg },
-  web: { flex: 1, backgroundColor: colors.bg },
+  wrap: { flex: 1, backgroundColor: colors.termBg },
+  web: { flex: 1, backgroundColor: colors.termBg },
   center: {
     flex: 1,
     backgroundColor: colors.bg,
@@ -370,5 +370,5 @@ const styles = StyleSheet.create({
   },
   term: { flex: 1 },
   termContent: { padding: space.lg },
-  termText: { color: colors.text, fontFamily: font.mono, fontSize: font.size.sm, lineHeight: 19 },
+  termText: { color: colors.termText, fontFamily: font.mono, fontSize: font.size.sm, lineHeight: 19 },
 });

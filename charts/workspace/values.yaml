@@ -46,7 +46,7 @@ user:
 # browser.enabled and t3.enabled can stay at their defaults.
 image:
   repository: registry.digitalocean.com/resourceloop/coder
-  tag: devlaptop-v1.106.0
+  tag: devlaptop-v1.107.0
   pullPolicy: Always
   pullSecretName: regcred
 
@@ -781,6 +781,29 @@ build:
   kanikoImage: gcr.io/kaniko-project/executor:v1.24.0@sha256:4e7a52dd1f14872430652bb3b027405b8dfd17c4538751c620ac005741ef9698
   pushSecretName: regcred
   defaultDestinationRepo: registry.digitalocean.com/resourceloop/coder
+
+# Kubernetes API access the workspace ServiceAccount gets in its own namespace
+# (templates/serviceaccount.yaml). The Secret and pod-read rules are always on;
+# the batch rules below follow the features that need them (#1115).
+#
+# WHY THESE ARE WORTH TURNING OFF: creating a Job or a CronJob is creating a
+# pod. Whoever holds either grant — the user, or any agent-run code in their
+# shell — can start a pod with any image and any pod spec in this namespace,
+# including privileged or hostPath ones, unless admission control refuses it.
+# On a shared cluster, label each workspace namespace with Pod Security
+# Admission (SECURITY.md, "Workspace Jobs and CronJobs") and drop any grant
+# this workspace doesn't use.
+rbac:
+  # Jobs (create/get/list/watch/delete) for the `docker-build` Kaniko wrapper,
+  # which runs each image build as a one-shot Job. false also stops mounting
+  # `docker-build` into the workspace. This is the only build path in
+  # build.mode=kaniko; with build.mode=buildkit, `docker build` works without it.
+  kanikoBuilds: true
+  # CronJobs for scheduled triggers and page watches, plus Job `create` for a
+  # trigger's "Run now". false withholds both, and the dashboard refuses new
+  # schedules and page watches with that reason (webhooks still work). Existing
+  # CronJobs are not deleted — remove them before turning this off.
+  scheduledTriggers: true
 
 # SSH server configuration. When enabled, an `ssh-server` sidecar runs in
 # the workspace pod (root, port 22, shares the home PVC). Access via

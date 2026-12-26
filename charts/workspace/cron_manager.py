@@ -182,6 +182,8 @@ class CronManager:
         Never raises. A boot step that cannot reach kubectl must not stop the
         server from starting.
         """
+        if not CronManager.schedules_enabled():
+            return 0
         want = CronManager.internal_url()
         want_secret = trigger_token_secret.secret_name(CronManager.detect_user())
         ns = CronManager.detect_namespace()
@@ -257,8 +259,27 @@ class CronManager:
                 view.pop(k)
         return view
 
+    #: Shown when the chart withheld the CronJob grant (#1115).
+    SCHEDULES_DISABLED = ('scheduled triggers are turned off for this workspace '
+                          '(rbac.scheduledTriggers=false in its Helm values), so it '
+                          'has no permission to create CronJobs or Jobs for them')
+
+    @staticmethod
+    def schedules_enabled():
+        """False when the chart rendered rbac.scheduledTriggers=false (#1115).
+
+        The workspace ServiceAccount then holds no cronjobs grant, so every
+        kubectl call below would come back Forbidden. Refusing up front gives a
+        clear reason instead, and keeps a trigger from being saved with no timer
+        behind it. Unset means on: the chart default, and the only state a
+        workspace on an older chart can be in.
+        """
+        return os.environ.get('KC_SCHEDULED_TRIGGERS', '1') != '0'
+
     @staticmethod
     def create_or_update(data, existing_id=None):
+        if not CronManager.schedules_enabled():
+            return None, CronManager.SCHEDULES_DISABLED
         CronManager.ensure_dir()
         cron_id = existing_id or data.get('id', '')
         if not CronManager.valid_id(cron_id):
@@ -459,6 +480,8 @@ class CronManager:
         the schedule had just fired."""
         if not CronManager.valid_id(cron_id):
             return False, 'invalid id'
+        if not CronManager.schedules_enabled():
+            return False, CronManager.SCHEDULES_DISABLED
         name = CronManager.k8s_object_name(cron_id)
         ns = CronManager.detect_namespace()
         # Suffix with timestamp so repeated 'run now' clicks don't collide

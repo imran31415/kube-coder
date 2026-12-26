@@ -1,5 +1,5 @@
-import { render, screen, within, fireEvent } from '@testing-library/preact';
-import { describe, expect, it, beforeEach } from 'vitest';
+import { render, screen, within, fireEvent, act } from '@testing-library/preact';
+import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { CommandPalette } from './CommandPalette';
 import { paletteOpen } from '../store/ui';
 import { currentPath } from '../store/router';
@@ -73,5 +73,68 @@ describe('CommandPalette', () => {
     expect(input.getAttribute('aria-activedescendant')).toBe('palette-opt-1');
     expect(document.getElementById('palette-opt-1')?.getAttribute('aria-selected')).toBe('true');
     expect(document.getElementById('palette-opt-0')?.getAttribute('aria-selected')).toBe('false');
+  });
+});
+
+describe('CommandPalette skin actions (#1119)', () => {
+  // A typed query makes the palette load the docs manifest; keep that off
+  // the network (a fetch that never settles is enough here).
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const search = (q: string) =>
+    fireEvent.input(screen.getByPlaceholderText('Search tasks, memories, triggers, actions…'), { target: { value: q } });
+
+  it('offers "Toggle retro skin", which flips the skin both ways', async () => {
+    const ui = await import('../store/ui');
+    ui.skin.value = 'default';
+    paletteOpen.value = true;
+    render(<CommandPalette />);
+    search('retro');
+    screen.getByText('Toggle retro skin').click();
+    expect(ui.skin.value).toBe('retro');
+    expect(document.documentElement.getAttribute('data-skin')).toBe('retro');
+    ui.skin.value = 'default';
+  });
+
+  it('withholds "Toggle theme" while Retro is on and offers it otherwise', async () => {
+    const ui = await import('../store/ui');
+    ui.skin.value = 'retro';
+    paletteOpen.value = true;
+    const { unmount } = render(<CommandPalette />);
+    search('toggle');
+    expect(screen.queryByText('Toggle theme')).toBeNull();
+    expect(screen.getByText('Toggle retro skin')).toBeInTheDocument();
+    unmount();
+    ui.skin.value = 'default';
+    paletteOpen.value = true;
+    render(<CommandPalette />);
+    search('toggle');
+    expect(screen.getByText('Toggle theme')).toBeInTheDocument();
+  });
+});
+
+describe('CommandPalette follows a live skin change (#1119)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('drops "Toggle theme" when Retro is switched on while the palette is mounted', async () => {
+    const ui = await import('../store/ui');
+    ui.skin.value = 'default';
+    paletteOpen.value = true;
+    render(<CommandPalette />);
+    fireEvent.input(screen.getByPlaceholderText('Search tasks, memories, triggers, actions…'), { target: { value: 'toggle' } });
+    expect(screen.getByText('Toggle theme')).toBeInTheDocument();
+    await act(() => { ui.skin.value = 'retro'; });
+    expect(screen.queryByText('Toggle theme')).toBeNull();
+    ui.skin.value = 'default';
   });
 });

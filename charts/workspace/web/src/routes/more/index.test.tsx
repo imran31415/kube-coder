@@ -49,3 +49,20 @@ describe('MoreSheet categories (#267)', () => {
     expect(sheetOpen.value).toBeNull();
   });
 });
+
+describe('MoreSheet under the Retro skin (#1119)', () => {
+  it('swaps the light/dark switch for a way back to the default skin', async () => {
+    const ui = await import('../../store/ui');
+    ui.skin.value = 'retro';
+    try {
+      render(<MoreSheet />);
+      expect(screen.queryByText('Switch to light')).toBeNull();
+      expect(screen.queryByText('Switch to dark')).toBeNull();
+      screen.getByText('Switch to default skin').click();
+      expect(ui.skin.value).toBe('default');
+      expect(sheetOpen.value).toBeNull();
+    } finally {
+      ui.skin.value = 'default';
+    }
+  });
+});
