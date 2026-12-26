@@ -32,6 +32,7 @@
   .ct .dot{width:9px;height:9px;flex:none;border:1px solid var(--dk)}
   .ct .nm{font:12.5px var(--mono)}
   .ct .ds{margin-left:auto;font-size:12px;color:var(--ink-2)}
+  .ct.job{margin:0 9px 9px}
   .ct.main{background:var(--teal-tint);border-color:var(--teal)}
   .ct.main .nm{font-weight:700;color:var(--teal-text)}
   .pvc,.np{margin-top:8px;padding:7px 10px;font-size:12px;line-height:1.45}
@@ -81,32 +82,32 @@
       <div class="nslabel">namespace: ws-alice</div>
       <div class="nsnote">Alice's workspace · own RBAC ServiceAccount, quota, LimitRange</div>
       <div class="pod">
-        <div class="podlabel">Pod ws-alice <span>4 containers</span></div>
+        <div class="podlabel">Pod ws-alice <span>3 containers</span></div>
         <div class="ctns">
           <div class="ct main"><span class="dot" style="background:var(--teal)"></span><span class="nm">ide</span><span class="ds">agent · VS Code · terminal · API</span></div>
-          <div class="ct"><span class="dot" style="background:var(--info)"></span><span class="nm">dind</span><span class="ds">docker builds</span></div>
           <div class="ct"><span class="dot" style="background:var(--info)"></span><span class="nm">ssh-server</span><span class="ds">git + ssh</span></div>
           <div class="ct"><span class="dot" style="background:var(--navy)"></span><span class="nm">github-app-token</span><span class="ds">holds signing key</span></div>
         </div>
         <div class="pvc">💾 <b>PVC /home/dev</b> — repos, tmux sessions, memory DB survive restarts</div>
         <div class="np"><b>NetworkPolicy</b> — ingress: only from ingress-nginx · egress: metadata endpoint + other tenants denied</div>
       </div>
+      <div class="ct job"><span class="dot" style="background:var(--info)"></span><span class="nm">Job docker-build</span><span class="ds">one Kaniko pod per image build</span></div>
     </div>
 
     <div class="ns">
       <div class="nslabel">namespace: ws-bob</div>
       <div class="nsnote">Bob's workspace · identical shape, zero shared state</div>
       <div class="pod">
-        <div class="podlabel">Pod ws-bob <span>4 containers</span></div>
+        <div class="podlabel">Pod ws-bob <span>3 containers</span></div>
         <div class="ctns">
           <div class="ct main"><span class="dot" style="background:var(--teal)"></span><span class="nm">ide</span><span class="ds">agent · VS Code · terminal · API</span></div>
-          <div class="ct"><span class="dot" style="background:var(--info)"></span><span class="nm">dind</span><span class="ds">docker builds</span></div>
           <div class="ct"><span class="dot" style="background:var(--info)"></span><span class="nm">ssh-server</span><span class="ds">git + ssh</span></div>
           <div class="ct"><span class="dot" style="background:var(--navy)"></span><span class="nm">github-app-token</span><span class="ds">holds signing key</span></div>
         </div>
         <div class="pvc">💾 <b>PVC /home/dev</b> — Bob's disk. Alice cannot reach it.</div>
         <div class="np"><b>NetworkPolicy</b> — cross-workspace traffic denied in both directions</div>
       </div>
+      <div class="ct job"><span class="dot" style="background:var(--info)"></span><span class="nm">Job docker-build</span><span class="ds">one Kaniko pod per image build</span></div>
     </div>
 
     <div class="ns ctrl">
