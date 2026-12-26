@@ -7,7 +7,7 @@
  * soft glows on live status. The desktop app renders this same UI, so these
  * values reach it too. Keep them in step with tokens.css.
  *
- * The values below are the default skin. applySkin('retro') overwrites them in
+ * The values below are the Slate skin. applySkin('retro') overwrites them in
  * place, once, before any screen module loads (src/Boot.tsx), so call sites
  * just read `colors.x` and never ask which skin is on.
  */
@@ -77,7 +77,7 @@ export const gradients: ThemeGradients = {
 };
 
 /**
- * Style fragments only a skin fills in. Empty in the default skin, so
+ * Style fragments only a skin fills in. Empty in the Slate skin, so
  * spreading one into a style changes nothing there.
  */
 export interface ThemeChrome {

@@ -42,7 +42,7 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1000
 context.setDefaultTimeout(15000);
 await context.addInitScript(() => {
   localStorage.setItem('kc.onboardingDone', 'true');
-  localStorage.setItem('kube-coder.ui', JSON.stringify({ theme: 'light', density: 'comfortable', railCollapsed: false }));
+  localStorage.setItem('kube-coder.ui', JSON.stringify({ skin: 'default', theme: 'light', density: 'comfortable', railCollapsed: false }));
 });
 const page = await context.newPage();
 const pageErrors = [];

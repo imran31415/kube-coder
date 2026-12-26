@@ -11,6 +11,13 @@ export type Density = 'comfortable' | 'compact';
  */
 export type Skin = 'default' | 'retro';
 
+/**
+ * What a browser with no saved skin gets. The Slate look keeps the id
+ * 'default' from when it was the default: that is the value already saved in
+ * browsers whose owner should stay on it.
+ */
+export const DEFAULT_SKIN: Skin = 'retro';
+
 interface PersistedPrefs {
   theme: Theme;
   density: Density;
@@ -25,7 +32,7 @@ function loadPrefs(): PersistedPrefs {
   const fallback: PersistedPrefs = {
     theme: 'system',
     density: 'comfortable',
-    skin: 'default',
+    skin: DEFAULT_SKIN,
     // Default-expanded rail so the dashboard opens with readable text labels
     // (Desktop, Build, Memory, …) next to each icon — new users shouldn't
     // have to hover for tooltips or discover the toggle to learn what the
@@ -44,8 +51,8 @@ function loadPrefs(): PersistedPrefs {
       theme: parsed.theme === 'dark' || parsed.theme === 'light' ? parsed.theme : 'system',
       density: parsed.density === 'compact' ? 'compact' : 'comfortable',
       // Anything but a known skin (a typo, a skin from a newer build that was
-      // rolled back) falls back to the default look rather than a blank one.
-      skin: parsed.skin === 'retro' ? 'retro' : 'default',
+      // rolled back) gets the default look rather than a blank one.
+      skin: parsed.skin === 'default' || parsed.skin === 'retro' ? parsed.skin : DEFAULT_SKIN,
       railCollapsed: parsed.railCollapsed === true,
       masterCollapsed: parsed.masterCollapsed === true,
     };
@@ -219,14 +226,14 @@ if (typeof localStorage !== 'undefined') {
 /** Browser-chrome colour while the Retro skin is on: the desk behind the windows. */
 export const RETRO_THEME_COLOR = '#34446a';
 
-/** The Geist stylesheet only the default skin uses (Retro sticks to system fonts). */
+/** The Geist stylesheet only the Slate skin uses (Retro sticks to system fonts). */
 export const WEB_FONT_HREF =
   'https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap';
 
 /**
  * Point every `<meta name="theme-color">` at the skin's colour. index.html
  * ships the Slate values (one per colour scheme); Retro overrides both and the
- * default skin gets the originals back, which are kept in `data-default`.
+ * Slate skin gets the originals back, which are kept in `data-default`.
  */
 function applyThemeColor(skinValue: Skin) {
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
@@ -236,8 +243,8 @@ function applyThemeColor(skinValue: Skin) {
 }
 
 /**
- * Load the Geist web font for the default skin only. Retro never fetches it:
- * the stylesheet is added the first time the default skin is shown, so a
+ * Load the Geist web font for the Slate skin only. Retro never fetches it:
+ * the stylesheet is added the first time the Slate skin is shown, so a
  * browser that boots straight into Retro makes no font request at all.
  */
 function applyWebFont(skinValue: Skin) {

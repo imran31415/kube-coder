@@ -10,15 +10,15 @@
     <link rel="icon" type="image/svg+xml" href="/next/favicon.svg" />
     <!-- Skin boot (#1119), before first paint. Retro: mark <html data-skin> so
          the first frame is already Retro, and fetch no web font (it uses system
-         fonts). Default: load Geist + Geist Mono, render-blocking as the static
+         fonts). Slate (saved as 'default'): load Geist + Geist Mono, render-blocking as the static
          <link> it replaces was. src/store/ui.ts keeps both in sync afterwards
          (and owns WEB_FONT_HREF, which must match the URL below). -->
     <script>
       (function () {
-        var skin = 'default';
+        var skin = 'retro';
         try {
-          if (JSON.parse(localStorage.getItem('kube-coder.ui') || '{}').skin === 'retro') skin = 'retro';
-        } catch (e) { /* unreadable prefs: default skin */ }
+          if (JSON.parse(localStorage.getItem('kube-coder.ui') || '{}').skin === 'default') skin = 'default';
+        } catch (e) { /* unreadable prefs: Retro */ }
         if (skin === 'retro') {
           document.documentElement.setAttribute('data-skin', 'retro');
           return;

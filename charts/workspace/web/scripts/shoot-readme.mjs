@@ -351,13 +351,17 @@ export async function mockAll(page) {
 
 // ── Shots ──────────────────────────────────────────────────────────────────
 const VP = { width: 1440, height: 900 };
+// Retro (the default skin) unless a shot names another. Slate is saved as
+// 'default'; only it has light and dark.
 const SHOTS = [
   { name: 'chat-app-preview', path: '/hypervisor/c_live', theme: 'dark', wait: '.hv-embed' },
   { name: 'chat-tools', path: '/hypervisor/c_ops', theme: 'dark', wait: '.route-hypervisor' },
   { name: 'chat-cto-brief', path: '/hypervisor/c_cto', theme: 'dark', wait: '.cto-brief' },
   { name: 'mission-control', path: '/mission', theme: 'dark', wait: '.route-mission' },
   { name: 'desktop-home', path: '/desktop', theme: 'dark', wait: 'main' },
-  { name: 'desktop-home-light', path: '/desktop', theme: 'light', wait: 'main' },
+  { name: 'settings-appearance', path: '/settings', theme: 'dark', wait: '[aria-label="Skin"]' },
+  { name: 'desktop-home-slate-dark', path: '/desktop', skin: 'default', theme: 'dark', wait: 'main' },
+  { name: 'desktop-home-slate-light', path: '/desktop', skin: 'default', theme: 'light', wait: 'main' },
   { name: 'builds', path: '/tasks/t_checkout', theme: 'dark', wait: '.tl-row-preview' },
   { name: 'mission-control-mobile', path: '/mission', theme: 'dark', wait: '.route-mission', viewport: { width: 390, height: 844 } },
   { name: 'chat-mobile', path: '/hypervisor/c_ops', theme: 'dark', wait: '.route-hypervisor', viewport: { width: 390, height: 844 } },
@@ -372,8 +376,8 @@ try {
     const ctx = await browser.newContext({ viewport: s.viewport || VP, deviceScaleFactor: 2, colorScheme: s.theme });
     const page = await ctx.newPage();
     await mockAll(page);
+    await page.addInitScript((prefs) => localStorage.setItem('kube-coder.ui', JSON.stringify(prefs)), { skin: s.skin || 'retro', theme: s.theme });
     await page.goto(`${BASE}${s.path}`, { waitUntil: 'load' });
-    await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), s.theme);
     await page.waitForSelector(s.wait, { timeout: 15000 }).catch(() => console.warn(`  (no ${s.wait} on ${s.name})`));
     await page.waitForTimeout(1200);
     await page.screenshot({ path: `${out}/${s.name}.png` });
