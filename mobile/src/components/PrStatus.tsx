@@ -21,7 +21,9 @@ import { openLink } from '../util/openLink';
 import {
   isSettled,
   LABEL_TONE,
+  pollDelayMs,
   pullErrorFrom,
+  safeUrl,
   splitChecks,
   UNSUPPORTED,
   type PullTone,
@@ -68,6 +70,9 @@ function Strip({ repo, number, url, onPull }: Props) {
   const [showQuiet, setShowQuiet] = useState(false);
   const alive = useRef(true);
   const settled = useRef(false);
+  // Failed or stale reads in a row, and when the next poll may ask again.
+  const failures = useRef(0);
+  const waitUntil = useRef(0);
   const onPullRef = useRef(onPull);
   onPullRef.current = onPull;
 
@@ -82,10 +87,19 @@ function Strip({ repo, number, url, onPull }: Props) {
     async (fresh = false) => {
       // A merged, closed or deleted pull request is read once and left alone.
       if (settled.current && !fresh) return;
+      // After a failure, polls wait out a growing backoff; Retry does not
+      // (the server throttles it).
+      if (!fresh && Date.now() < waitUntil.current) return;
+      const backOff = (failed: boolean) => {
+        failures.current = failed ? failures.current + 1 : 0;
+        waitUntil.current = Date.now() + pollDelayMs(failures.current);
+      };
       try {
         const next = await getPull(repo, number, fresh);
         if (!alive.current) return;
         settled.current = isSettled(next, null);
+        // An old answer means GitHub is refusing or down: ask less often.
+        backOff(next.stale);
         setPull(next);
         setError(null);
         onPullRef.current?.(next);
@@ -93,6 +107,7 @@ function Strip({ repo, number, url, onPull }: Props) {
         if (!alive.current) return;
         const failure = pullErrorFrom(e);
         settled.current = isSettled(null, failure);
+        backOff(true);
         setError(failure);
       }
     },
@@ -101,7 +116,7 @@ function Strip({ repo, number, url, onPull }: Props) {
   usePolling(load, POLL_MS);
 
   const retry = () => void load(true);
-  const link = pull?.url || url;
+  const link = safeUrl(pull?.url) ?? safeUrl(url) ?? undefined;
   const out = link ? (
     <Pressable
       accessibilityRole="link"
@@ -130,7 +145,7 @@ function Strip({ repo, number, url, onPull }: Props) {
           </View>
           {out}
         </View>
-        {!!error && error.code !== UNSUPPORTED && <ErrorLine error={error} onRetry={retry} />}
+        {!!error && error.code !== UNSUPPORTED && <ErrorLine error={error} link={link} onRetry={retry} />}
       </View>
     );
   }
@@ -165,9 +180,17 @@ function Strip({ repo, number, url, onPull }: Props) {
       </View>
 
       {!!pull.note && <Text style={styles.muted}>{pull.note}</Text>}
+      {pull.label === 'checks_unknown' && (
+        <Text style={styles.muted}>Not every check could be read.</Text>
+      )}
 
       {!!pull.error && (
-        <ErrorLine error={pull.error} onRetry={retry} prefix={pull.stale ? 'Not updated.' : undefined} />
+        <ErrorLine
+          error={pull.error}
+          link={link}
+          onRetry={retry}
+          prefix={pull.stale ? 'Not updated.' : undefined}
+        />
       )}
 
       {open && (
@@ -205,7 +228,17 @@ function CheckRow({ check }: { check: PullCheck }) {
 }
 
 /** One short line and, at most, one thing to press. */
-function ErrorLine({ error, onRetry, prefix }: { error: PullError; onRetry: () => void; prefix?: string }) {
+function ErrorLine({
+  error,
+  link,
+  onRetry,
+  prefix,
+}: {
+  error: PullError;
+  link?: string;
+  onRetry: () => void;
+  prefix?: string;
+}) {
   return (
     <View style={styles.errorRow} accessibilityLiveRegion="polite">
       <Text style={[styles.muted, styles.errorText]}>
@@ -215,6 +248,15 @@ function ErrorLine({ error, onRetry, prefix }: { error: PullError; onRetry: () =
       {error.action === 'retry' && (
         <Pressable accessibilityRole="button" hitSlop={12} onPress={onRetry}>
           <Text style={styles.action}>Retry</Text>
+        </Pressable>
+      )}
+      {error.action === 'open' && !!link && (
+        <Pressable
+          accessibilityRole="link"
+          hitSlop={12}
+          onPress={() => void openLink(link).catch(() => {})}
+        >
+          <Text style={styles.action}>Open on GitHub</Text>
         </Pressable>
       )}
     </View>

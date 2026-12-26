@@ -92,7 +92,7 @@ import type {
 } from '../api/types';
 import { openLink } from '../util/openLink';
 import { confirmAction } from '../util/confirm';
-import { mergeQuestion, repoFromPullUrl } from '../util/pullStatus';
+import { approvalPlan, repoFromPullUrl, safeUrl } from '../util/pullStatus';
 import { PrStatus } from '../components/PrStatus';
 import type { Pull } from '../api/pullTypes';
 
@@ -1055,22 +1055,20 @@ function ReviewCard({
   onViewChanges: (taskId: string) => void;
 }) {
   const evidence = Object.entries(item.evidence ?? {});
-  // The live read, once it arrives. Until then the stored record decides, so
-  // a slow or failed read never takes the Merge button away.
+  // The live read informs the reviewer; whether approval carries merge_pr
+  // follows the stored record, so the server can handle a PR merged or
+  // closed on GitHub (see approvalPlan).
   const [live, setLive] = useState<Pull | null>(null);
-  const stillOpen = live ? live.state === 'open' : !item.pr?.merged;
-  const hasOpenPr = Boolean(item.pr?.url && stillOpen);
   const prRepo = item.pr?.url ? item.pr.repo || repoFromPullUrl(item.pr.url) : '';
-  const canApprove = item.pending_actions.length > 0 || hasOpenPr;
+  const plan = approvalPlan(item.pr, item.pending_actions.length, live);
+  const canApprove = plan.canApprove;
   const approve = () => {
-    if (!hasOpenPr) return onDecide(item, 'approve');
-    const merge = () => onDecide(item, 'approve', { mergePr: true });
-    // A pull request that is not ready merges only after the reviewer has
-    // read why it is not.
-    const question = mergeQuestion(live);
-    if (question) confirmAction({ title: 'Merge anyway?', message: question, confirmLabel: 'Merge', onConfirm: merge });
-    else merge();
+    const go = () => onDecide(item, 'approve', plan.mergePr ? { mergePr: true } : undefined);
+    // Asks first when the PR is not ready, or was closed without merging.
+    if (plan.question) confirmAction({ ...plan.question, onConfirm: go });
+    else go();
   };
+  const prHref = safeUrl(item.pr?.url);
   return (
     <Card
       // The item id VERBATIM — it is what a "board:<board>:<item>" ref carries,
@@ -1141,13 +1139,19 @@ function ReviewCard({
           {!!item.pr.merge_error && (
             <Text style={[styles.wtStat, { color: colors.danger }]}>{item.pr.merge_error}</Text>
           )}
+          {item.open && !!plan.closedNote && (
+            <Text style={[styles.wtStat, { color: colors.warning }]} accessibilityRole="text">
+              {plan.closedNote}
+            </Text>
+          )}
         </View>
       ) : item.pr?.url ? (
         <Pressable
           style={styles.wtRow}
           accessibilityRole="link"
           accessibilityLabel={`Open PR ${item.pr.number ?? ''}`.trim()}
-          onPress={() => void openLink(item.pr!.url)}
+          disabled={!prHref}
+          onPress={() => prHref && void openLink(prHref)}
         >
           <View style={{ flex: 1 }}>
             <Text style={styles.wtBranch} numberOfLines={1}>
@@ -1221,7 +1225,13 @@ function ReviewCard({
                       canApprove ? styles.btnPrimary : styles.btnDisabled]}
               disabled={!canApprove}
               accessibilityRole="button"
-              accessibilityLabel={hasOpenPr ? 'Approve and merge PR' : 'Approve'}
+              accessibilityLabel={
+                !plan.mergePr
+                  ? 'Approve'
+                  : live?.state === 'merged'
+                    ? 'Approve, PR already merged'
+                    : 'Approve and merge PR'
+              }
               accessibilityState={{ disabled: !canApprove }}
               onPress={approve}
             >
@@ -1230,13 +1240,7 @@ function ReviewCard({
                   canApprove ? styles.btnPrimaryText : styles.btnText
                 }
               >
-                {hasOpenPr
-                  ? item.pending_actions.length > 0
-                    ? 'Approve & Merge'
-                    : 'Merge PR'
-                  : item.pending_actions.length <= 1
-                    ? 'Approve'
-                    : `Approve ${item.pending_actions.length}`}
+                {plan.label}
               </Text>
             </Pressable>
             <Pressable

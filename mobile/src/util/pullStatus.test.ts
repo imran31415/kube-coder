@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Pull, PullCheck } from '../api/pullTypes';
 import {
+  approvalPlan,
   isSettled,
   LABEL_TONE,
   mergeQuestion,
+  pollDelayMs,
+  safeUrl,
   pullErrorFrom,
   repoFromPullUrl,
   splitChecks,
@@ -113,5 +116,104 @@ describe('LABEL_TONE', () => {
     expect(LABEL_TONE.checks_failing).toBe('danger');
     expect(LABEL_TONE.conflicts).toBe('danger');
     expect(LABEL_TONE.draft).toBe('muted');
+  });
+});
+
+describe('safeUrl', () => {
+  it('lets only absolute http(s) addresses be opened', () => {
+    for (const good of ['https://github.com/acme/app/pull/42', 'http://ci.example.test/1', 'HTTPS://x.test/a']) {
+      expect(safeUrl(good)).toBe(good);
+    }
+    for (const bad of [
+      'javascript:alert(1)', ' javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html,x',
+      'intent://scan/#Intent;scheme=zxing;end', 'tel:123', 'file:///etc/passwd', '//evil.test/x',
+      '/relative', 'https://', 'https:', '', null, undefined,
+    ]) {
+      expect(safeUrl(bad as string | null | undefined)).toBeNull();
+    }
+  });
+});
+
+describe('checks_unknown', () => {
+  const unknown = pull({
+    label: 'checks_unknown', label_text: 'Checks unknown', summary: '',
+    checks: { total: 0, items: [], truncated: false },
+    error: { code: 'checks_denied', message: 'GitHub did not allow reading checks.', action: 'open' },
+  });
+
+  it('is never merged without asking', () => {
+    expect(mergeQuestion(unknown)).toBe('Checks unknown');
+    expect(approvalPlan({ url: 'https://github.com/acme/app/pull/42', merged: false, number: 42 }, 1, unknown).question)
+      .toEqual({ title: 'Merge anyway?', message: 'Checks unknown', confirmLabel: 'Merge' });
+  });
+
+  it('is coloured as something to look at', () => {
+    expect(LABEL_TONE.checks_unknown).toBe('warning');
+  });
+});
+
+describe('permission_denied', () => {
+  const denied = pullErrorFrom(apiError('GitHub did not allow reading this pull request.', 502, 'permission_denied'));
+
+  it('offers to open the pull request on GitHub', () => {
+    expect(denied.action).toBe('open');
+    expect(pullErrorFrom(apiError('GitHub did not allow reading checks.', 502, 'checks_denied')).action).toBe('open');
+  });
+
+  it('is not final: a repository GitHub will not show may come back', () => {
+    expect(isSettled(null, denied)).toBe(false);
+  });
+});
+
+describe('pollDelayMs', () => {
+  it('asks at the normal pace until something goes wrong', () => {
+    expect(pollDelayMs(0)).toBe(0);
+  });
+
+  it('waits longer after each failure in a row, up to a cap', () => {
+    const waits = [1, 2, 3, 4, 5, 6, 10, 50].map(pollDelayMs);
+    expect(waits[0]).toBeGreaterThan(0);
+    for (let i = 1; i < waits.length; i++) expect(waits[i]).toBeGreaterThanOrEqual(waits[i - 1]);
+    expect(waits[waits.length - 1]).toBeLessThanOrEqual(5 * 60_000);
+    expect(waits[waits.length - 1]).toBeGreaterThan(waits[0]);
+  });
+});
+
+describe('approvalPlan', () => {
+  const stored = { url: 'https://github.com/acme/app/pull/42', merged: false, number: 42 };
+
+  it('merges an open PR, asking only when it is not ready', () => {
+    const ready = approvalPlan(stored, 1, pull());
+    expect(ready).toMatchObject({ mergePr: true, canApprove: true, label: 'Approve & Merge', question: null, closedNote: '' });
+    expect(approvalPlan(stored, 0, pull()).label).toBe('Merge PR');
+    expect(approvalPlan(stored, 1, null)).toMatchObject({ mergePr: true, question: null });
+    expect(approvalPlan(stored, 1, pull({ label: 'checks_failing', label_text: 'Checks failing', summary: '1 failed' })).question)
+      .toEqual({ title: 'Merge anyway?', message: 'Checks failing. 1 failed', confirmLabel: 'Merge' });
+  });
+
+  it('keeps merge_pr when GitHub says merged, so the server can close the item', () => {
+    const merged = pull({ state: 'merged', label: 'merged', label_text: 'Merged', summary: '' });
+    expect(approvalPlan(stored, 1, merged)).toMatchObject({
+      mergePr: true, canApprove: true, label: 'Approve · PR merged', question: null,
+    });
+    // Nothing staged: still approvable, or close-on-merge never runs.
+    expect(approvalPlan(stored, 0, merged)).toMatchObject({ mergePr: true, canApprove: true });
+  });
+
+  it('says a PR closed without merging, and asks before posting staged comments', () => {
+    const closed = pull({ state: 'closed', label: 'closed', label_text: 'Closed', summary: '' });
+    const plan = approvalPlan(stored, 1, closed);
+    expect(plan.mergePr).toBe(false);
+    expect(plan.label).toBe('Approve');
+    expect(plan.closedNote).toContain('PR #42 was closed without merging');
+    expect(plan.question?.title).toBe('Approve without a merged PR?');
+    expect(plan.question?.confirmLabel).toBe('Approve anyway');
+    // Nothing staged and nothing to merge: nothing to approve.
+    expect(approvalPlan(stored, 0, closed).canApprove).toBe(false);
+  });
+
+  it('with no open PR on record, approves the staged actions as before', () => {
+    expect(approvalPlan(null, 2, null)).toMatchObject({ mergePr: false, canApprove: true, label: 'Approve 2', question: null });
+    expect(approvalPlan({ ...stored, merged: true }, 0, null)).toMatchObject({ mergePr: false, canApprove: false });
   });
 });

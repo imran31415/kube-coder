@@ -11,7 +11,10 @@ export type PullLabel =
   | 'review_needed'
   | 'blocked'
   | 'ready'
-  | 'no_checks';
+  | 'no_checks'
+  /** Not every check could be read (refused, or more than one page). Never
+   *  merged without asking: a check nobody saw may have failed. */
+  | 'checks_unknown';
 
 export type CheckState = 'passed' | 'failed' | 'running' | 'skipped';
 
@@ -19,7 +22,8 @@ export interface PullCheck {
   id: string;
   name: string;
   state: CheckState;
-  url: string;
+  /** Null unless it is an http(s) address; still pass it through safeUrl. */
+  url: string | null;
 }
 
 /** A failure in one short line. `action` names the one thing that helps. */
