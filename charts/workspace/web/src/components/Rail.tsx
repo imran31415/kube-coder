@@ -19,26 +19,10 @@ import {
   toggleRailGroup,
   expandRailGroup,
 } from '../store/ui';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
+import { ROUTE_ICONS } from './routeIcons';
 import './Rail.css';
 
-const ICONS: Record<string, IconName> = {
-  '/tasks': 'tasks',
-  '/desktop': 'desktop',
-  '/mission': 'mission',
-  '/board': 'board',
-  '/factory': 'board',
-  '/feed': 'feed',
-  '/hypervisor': 'hypervisor',
-  '/walkie': 'walkie',
-  '/memory': 'memory',
-  '/skills': 'skills',
-  '/apps': 'apps',
-  '/triggers': 'triggers',
-  '/files': 'files',
-  '/docs': 'docs',
-  '/settings': 'settings',
-};
 
 function RailItem({
   path,
@@ -60,7 +44,7 @@ function RailItem({
       aria-current={isActive ? 'page' : undefined}
       title={railCollapsed.value ? label : undefined}
     >
-      <Icon name={ICONS[path] ?? 'inbox'} size={16} />
+      <Icon name={ROUTE_ICONS[path] ?? 'inbox'} size={16} />
       <span class="rail-item-label">{label}</span>
     </button>
   );
@@ -132,7 +116,7 @@ function WorkspaceGroup({
           <span class="rail-item-label">{title}</span>
           {!collapsed && (
             <span class="rail-group-chev" aria-hidden="true">
-              <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
+              <Icon name={expanded ? 'disclosure-open' : 'disclosure-closed'} size={12} />
             </span>
           )}
         </button>
@@ -201,7 +185,7 @@ export function Rail() {
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            <Icon name={collapsed ? 'chevron-right' : 'chevron-left'} size={14} />
+            <Icon name={collapsed ? 'sidebar-expand' : 'sidebar-collapse'} size={14} />
             {!collapsed && <span class="rail-toggle-label">Collapse</span>}
           </button>
         </div>

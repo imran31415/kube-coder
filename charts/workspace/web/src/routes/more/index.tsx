@@ -1,6 +1,7 @@
 import { navigate, visibleNavGroups, navLabel, WORKSPACE_TAIL } from '../../store/router';
 import { sheetOpen, theme, skin } from '../../store/ui';
 import { Icon, type IconName } from '../../components/Icon';
+import { ROUTE_ICONS } from '../../components/routeIcons';
 import { Button } from '../../components/primitives/Button';
 import { visibleSystemApps } from '../../config/systemApps';
 import { serverMode } from '../../store/server-mode';
@@ -18,22 +19,6 @@ interface MoreSection {
   entries: MoreEntry[];
 }
 
-const ROUTE_ICONS: Record<string, IconName> = {
-  '/mission': 'mission',
-  '/board': 'board',
-  '/factory': 'board',
-  '/hypervisor': 'hypervisor',
-  '/tasks': 'tasks',
-  '/walkie': 'walkie',
-  '/triggers': 'triggers',
-  '/desktop': 'desktop',
-  '/apps': 'apps',
-  '/files': 'files',
-  '/memory': 'memory',
-  '/skills': 'skills',
-  '/docs': 'docs',
-  '/settings': 'settings',
-};
 
 const ROUTE_HINTS: Record<string, string> = {
   '/mission': 'Every agent — builds, chats, sub-agents — on one board',
