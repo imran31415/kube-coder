@@ -31,10 +31,30 @@ screenshots. CI runs it in the Dashboard SPA job.
 `/vnc-touch` (`src/routes/vnc-touch/`) is a full-screen page, rendered outside
 the app shell, that wraps noVNC's RFB client (`@novnc/novnc`, pinned) in a
 touch layer: a trackpad cursor, press-and-hold drag, and a floating bar with
-modifiers, keys, the soft keyboard and clipboard. `vncUrl()` sends
+modifiers, keys and the soft keyboard. `vncUrl()` sends
 coarse-pointer devices there and desktops to stock `/vnc-direct/vnc.html`; the
 choice can be forced and is remembered (`src/config/vncViewer.ts`). It connects
 over the same `/websockify` path as stock noVNC.
+
+Clipboard, both ways, through the bar:
+
+- **Paste** sends this device's clipboard to the remote clipboard (or opens a
+  box to paste into when the browser won't share it). The RFB clipboard is
+  Latin-1, so text with characters above U+00FF (smart quotes, dashes, €,
+  emoji) is offered as **Type it** instead, which types each character as a
+  Unicode keysym.
+- **Copy** puts the remote desktop's latest text onto this device's clipboard,
+  or shows it to copy by hand where the browser refuses. The pod's x11vnc runs
+  without `-noprimary`, so "latest" means the last thing copied (Ctrl+C) *or*
+  selected (highlighting): select by touch and tap Copy, no Ctrl+C needed.
+  The button lights up when new remote text arrives, and the confirmation
+  quotes what was taken. There is deliberately no toast per remote
+  selection, since a drag-select would send one on every change. Text comes back through the
+  same Latin-1 clipboard, so characters outside it may not survive the trip.
+
+`vite.config.ts` sets `optimizeDeps.esbuildOptions.target: 'es2022'`, because
+noVNC uses top-level await and Vite's default pre-bundle target can't compile it
+(without that setting `yarn dev` exits on start).
 
 `yarn dev` / `yarn preview` proxy `/websockify` to `ws://localhost:6081`. Set
 `KC_VNC_WS_TARGET` to point it at another websockify, e.g. one on the agent

@@ -40,3 +40,22 @@ describe('printableKeyModifiers — which modifiers to send with a typed charact
     expect(printableKeyModifiers(k({ key: 'é', code: 'Digit2' }))).toEqual([]);
   });
 });
+
+describe('printableKeyModifiers — round 2 (#1133): shortcuts that need Shift or a non-US layout', () => {
+  it('keeps Ctrl on Shift+punctuation shortcuts (Ctrl++ zoom, Ctrl+Shift+`, Ctrl+Shift+1)', () => {
+    expect(printableKeyModifiers(k({ key: '+', code: 'Equal', ctrlKey: true, shiftKey: true }))).toEqual(['ctrl']);
+    expect(printableKeyModifiers(k({ key: '~', code: 'Backquote', ctrlKey: true, shiftKey: true }))).toEqual(['ctrl']);
+    expect(printableKeyModifiers(k({ key: '!', code: 'Digit1', ctrlKey: true, shiftKey: true }))).toEqual(['ctrl']);
+    expect(printableKeyModifiers(k({ key: '!', code: 'Digit1', altKey: true, shiftKey: true }))).toEqual(['alt']);
+  });
+
+  it('keeps Ctrl on a non-US layout, where Ctrl alone never composes (AZERTY Ctrl+1 = &)', () => {
+    expect(printableKeyModifiers(k({ key: '&', code: 'Digit1', ctrlKey: true }))).toEqual(['ctrl']);
+    expect(printableKeyModifiers(k({ key: '-', code: 'Digit6', ctrlKey: true }))).toEqual(['ctrl']);
+  });
+
+  it('a shifted character without Shift held is still composed (Windows AltGr+7 = { has no Shift)', () => {
+    expect(printableKeyModifiers(k({ key: '{', code: 'Digit7', ctrlKey: true, altKey: true }))).toEqual([]);
+    expect(printableKeyModifiers(k({ key: '{', code: 'BracketLeft', ctrlKey: true, altKey: true }))).toEqual([]);
+  });
+});

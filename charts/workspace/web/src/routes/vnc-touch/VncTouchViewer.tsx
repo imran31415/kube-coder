@@ -56,13 +56,40 @@ export function fitsRemoteClipboard(text: string): boolean {
   return true;
 }
 
-/** Common-prefix diff of two strings: how many chars were deleted from the
- *  end of `before`, and what was inserted after them. */
-export function diffText(before: string, after: string): { deleted: number; inserted: string } {
+/** “text” for a confirmation: whitespace folded, long text cut, with the
+ *  length when cut. */
+export function clipPreview(text: string): string {
+  const chars = [...text.replace(/\s+/g, ' ').trim()];
+  const n = [...text].length;
+  return chars.length <= 40 ? `“${chars.join('')}”` : `“${chars.slice(0, 32).join('')}…” (${n} chars)`;
+}
+
+/**
+ * What to send for a change of the hidden input from `before` to `after`:
+ * Backspaces, then text to type. The first `sentinel` characters of `before`
+ * are padding that was never sent (it gives Backspace on an empty field
+ * something to delete).
+ *
+ * The remote caret always sits at the end of what was sent, so an edit at
+ * position k is replayed as Backspaces back to k and then the new tail —
+ * retyping any unchanged text after the edit (a suggestion tapped on an
+ * earlier word). An edit that falls inside the padding (the caret got there,
+ * e.g. an iOS spacebar-drag) touches no sent text: it acts at the remote
+ * caret, with a deleted padding character standing for one Backspace.
+ */
+export function diffText(before: string, after: string, sentinel = 0): { deleted: number; inserted: string } {
   let p = 0;
   const n = Math.min(before.length, after.length);
   while (p < n && before[p] === after[p]) p++;
-  return { deleted: before.length - p, inserted: after.slice(p) };
+  if (p >= sentinel) return { deleted: before.length - p, inserted: after.slice(p) };
+  // The edit starts in the padding: find where it ends with a common suffix.
+  let q = 0;
+  while (q < n - p && before[before.length - 1 - q] === after[after.length - 1 - q]) q++;
+  const editEnd = before.length - q;
+  const paddingDeleted = Math.min(sentinel, editEnd) - p;
+  if (editEnd <= sentinel) return { deleted: paddingDeleted, inserted: after.slice(p, after.length - q) };
+  // It reaches sent text too: delete all of that and type the rest again.
+  return { deleted: paddingDeleted + before.length - sentinel, inserted: after.slice(p) };
 }
 
 export interface VncTouchViewerProps {
@@ -85,6 +112,12 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
   const [kbdOpen, setKbdOpen] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
+  /** Latest text from the remote: our x11vnc runs without -noprimary, so
+   *  this is whatever was last copied (CLIPBOARD) OR selected (PRIMARY). */
+  const [remoteClip, setRemoteClip] = useState<string | null>(null);
+  /** Remote text arrived since the last Copy (shown on the button). */
+  const [clipFresh, setClipFresh] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const vp = useVisualViewport(true);
 
@@ -141,6 +174,13 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
           if (cancelled) return;
           setStatus('connected');
           setTick((n) => n + 1);
+        },
+        onClipboard: (text) => {
+          if (cancelled || !text) return;
+          // No toast: x11vnc also sends every PRIMARY selection, so this
+          // fires on each highlight or drag. The Copy button marks it instead.
+          setRemoteClip(text);
+          setClipFresh(true);
         },
         onDisconnect: () => {
           if (cancelled) return;
@@ -269,6 +309,7 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
         ctrlKey: e.ctrlKey,
         altKey: e.altKey,
         metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
         altGraph: typeof e.getModifierState === 'function' && e.getModifierState('AltGraph'),
       }));
       e.preventDefault();
@@ -301,14 +342,36 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
   const onKbdInput = () => {
     const ta = kbdRef.current;
     if (!ta) return;
-    const { deleted, inserted } = diffText(kbdValue.current, ta.value);
+    const { deleted, inserted } = diffText(kbdValue.current, ta.value, SENTINEL.length);
     kbdValue.current = ta.value;
     for (let i = 0; i < deleted; i++) controller.tapNamed('Backspace');
     if (inserted) controller.typeText(inserted);
-    if (!composing.current && (ta.value.length < SENTINEL.length || ta.value.length > 64 || inserted.includes('\n'))) {
+    // Restore the padding whenever an edit ate into it, so the next diff
+    // knows exactly which characters were sent.
+    if (!composing.current && (!ta.value.startsWith(SENTINEL) || ta.value.length > 64 || inserted.includes('\n'))) {
       resetKbd();
     }
   };
+
+  // Keep the hidden input's caret at the end, where the remote caret is: an
+  // iOS spacebar-drag or a tap can move it, and an edit made there would no
+  // longer line up with what the remote has. Not during composition, which
+  // owns the selection.
+  useEffect(() => {
+    const ta = kbdRef.current;
+    if (!ta) return;
+    const pin = () => {
+      if (composing.current || document.activeElement !== ta) return;
+      const n = ta.value.length;
+      if (ta.selectionStart !== n || ta.selectionEnd !== n) ta.setSelectionRange(n, n);
+    };
+    document.addEventListener('selectionchange', pin);
+    ta.addEventListener('beforeinput', pin);
+    return () => {
+      document.removeEventListener('selectionchange', pin);
+      ta.removeEventListener('beforeinput', pin);
+    };
+  }, []);
 
   const toggleKeyboard = () => {
     const ta = kbdRef.current;
@@ -354,9 +417,34 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
       // No permission / no API (plain http, older WebViews): ask instead.
     }
     setPasteText('');
+    setCopyOpen(false);
     setPasteOpen(true);
   };
   const pasteFits = fitsRemoteClipboard(pasteText);
+
+  /** Remote clipboard → this device. writeText runs inside the tap (Safari
+   *  requires the user gesture); where it is refused, show the text to copy
+   *  by hand. */
+  const onCopy = () => {
+    const text = remoteClip;
+    if (!text) return;
+    const done = () => {
+      setClipFresh(false);
+      flash(`Copied ${clipPreview(text)} to this device`);
+    };
+    const fallback = () => {
+      setClipFresh(false);
+      setPasteOpen(false);
+      setCopyOpen(true);
+    };
+    try {
+      const write = navigator.clipboard?.writeText(text);
+      if (!write) fallback();
+      else write.then(done, fallback);
+    } catch {
+      fallback();
+    }
+  };
 
   /* ---------- bar ---------- */
 
@@ -479,6 +567,25 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
         </div>
       )}
 
+      {copyOpen && remoteClip !== null && (
+        <div class="vt-sheet" role="dialog" aria-label="Remote clipboard">
+          <textarea
+            class="vt-sheet-text"
+            aria-label="Remote clipboard text"
+            value={remoteClip}
+            readOnly
+            autoFocus
+            onFocus={(e) => (e.target as HTMLTextAreaElement).select()}
+          />
+          <p class="vt-sheet-warn" role="note">
+            This browser won’t let the page write to your clipboard. Select the text above and copy it.
+          </p>
+          <div class="vt-sheet-actions">
+            <button type="button" class="vt-btn vt-btn-primary" onClick={() => setCopyOpen(false)}>Done</button>
+          </div>
+        </div>
+      )}
+
       <div
         class={`vt-bar ${toolbar.collapsed ? 'is-collapsed' : ''}`}
         style={{ bottom: `calc(${bottomInset}px + env(safe-area-inset-bottom, 0px) + 10px)` }}
@@ -532,6 +639,18 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
               </div>
               <button type="button" class="vt-btn" onClick={() => void onPaste()} title="Send your clipboard to the remote clipboard">
                 Paste
+              </button>
+              <button
+                type="button"
+                class={`vt-btn ${clipFresh ? 'has-new' : ''}`}
+                onClick={onCopy}
+                disabled={!remoteClip}
+                aria-label={`Copy from remote (latest copy or selection)${clipFresh ? ', new text' : ''}`}
+                title={remoteClip
+                  ? 'Copy the latest text copied or selected on the remote desktop to this device'
+                  : 'Copy or select text on the remote desktop first'}
+              >
+                Copy
               </button>
               <button type="button" class="vt-btn" onClick={openClassic} title="Open the classic noVNC viewer">
                 Classic
