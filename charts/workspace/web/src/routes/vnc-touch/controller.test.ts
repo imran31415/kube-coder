@@ -305,3 +305,57 @@ describe('TouchInputController — review fixes, round 2 (#1133)', () => {
     expect(keys(log).filter((k) => k.startsWith('+'))).toEqual(['+61', '+ff0d', '+62', '+ff0d', '+63', '+ff0d', '+64']);
   });
 });
+
+describe('TouchInputController — final review (#1135): two-finger gestures across the letterbox', () => {
+  // RECT spans x 10..410, y 20..220; y = 400 is the letterbox below it.
+  const ptrs = (log: Ev[]) => log.filter((e) => e.kind === 'ptr') as { x: number; y: number; mask: number }[];
+
+  it('Direct: one finger on the screen + one on the letterbox is a two-finger tap (right click), not a left click', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 1, x: 210, y: 120, t: 0 });
+    c.pointerDown({ id: 2, x: 210, y: 400, t: 30 });
+    c.pointerUp({ id: 2, x: 210, y: 400, t: 90 });
+    c.pointerUp({ id: 1, x: 210, y: 120, t: 100 });
+    expect(masks(log)).not.toContain(BUTTON_LEFT);
+    expect(masks(log).slice(-2)).toEqual([4, 0]);
+    // The centroid (210, 260) is off the screen: click at the finger on it, not the clamped edge.
+    expect(ptrs(log).at(-1)).toMatchObject({ x: 200, y: 100 });
+  });
+
+  it('Direct: the same holds when the letterbox finger lands first, within a two-finger tap', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 2, x: 210, y: 400, t: 0 });
+    c.pointerDown({ id: 1, x: 210, y: 120, t: 40 });
+    c.pointerUp({ id: 1, x: 210, y: 120, t: 100 });
+    c.pointerUp({ id: 2, x: 210, y: 400, t: 110 });
+    expect(masks(log)).not.toContain(BUTTON_LEFT);
+    expect(masks(log).slice(-2)).toEqual([4, 0]);
+  });
+
+  it('Direct: a thumb resting on the letterbox does not turn a later tap into a right click', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 2, x: 210, y: 400, t: 0 });
+    c.pointerDown({ id: 1, x: 210, y: 120, t: 1000 });
+    c.pointerUp({ id: 1, x: 210, y: 120, t: 1060 });
+    expect(masks(log).slice(-2)).toEqual([1, 0]);
+    expect(masks(log)).not.toContain(4);
+  });
+
+  it('Direct: resting then dragging with one finger on each scrolls; it never starts a press-and-hold drag', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 1, x: 210, y: 150, t: 0 });
+    c.pointerDown({ id: 2, x: 210, y: 400, t: 30 });
+    c.poll(400); // still resting past the hold threshold
+    for (let i = 1; i <= 4; i++) {
+      c.pointerMove({ id: 1, x: 210, y: 150 - i * 15, t: 400 + i * 20 });
+      c.pointerMove({ id: 2, x: 210, y: 400 - i * 15, t: 400 + i * 20 });
+    }
+    c.pointerUp({ id: 1, x: 210, y: 90, t: 520 });
+    c.pointerUp({ id: 2, x: 210, y: 340, t: 530 });
+    expect(c.gestures.dragging).toBe(false);
+    expect(masks(log)).not.toContain(BUTTON_LEFT);
+    expect(masks(log).filter((m) => m === 16).length).toBeGreaterThan(0); // wheel down
+  });
+});
+
+const BUTTON_LEFT = 1;

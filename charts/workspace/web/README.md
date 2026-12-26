@@ -43,9 +43,13 @@ Clipboard, both ways, through the bar:
   Latin-1, so text with characters above U+00FF (smart quotes, dashes, €,
   emoji) is offered as **Type it** instead, which types each character as a
   Unicode keysym.
-- **Copy** puts the text the remote desktop last copied onto this device's
-  clipboard, or shows it to copy by hand where the browser refuses. It is
-  enabled once the remote has copied something. Text comes back through the
+- **Copy** puts the remote desktop's latest text onto this device's clipboard,
+  or shows it to copy by hand where the browser refuses. The pod's x11vnc runs
+  without `-noprimary`, so "latest" means the last thing copied (Ctrl+C) *or*
+  selected (highlighting): select by touch and tap Copy, no Ctrl+C needed.
+  The button lights up when new remote text arrives, and the confirmation
+  quotes what was taken. There is deliberately no toast per remote
+  selection, since a drag-select would send one on every change. Text comes back through the
   same Latin-1 clipboard, so characters outside it may not survive the trip.
 
 `vite.config.ts` sets `optimizeDeps.esbuildOptions.target: 'es2022'`, because
