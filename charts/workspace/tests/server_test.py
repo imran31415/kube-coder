@@ -1268,6 +1268,14 @@ class SubscriptionStatusManagerTests(unittest.TestCase):
         self._write_claude({'accessToken': 't', 'subscriptionType': 'pro', 'expiresAt': past})
         self.assertTrue(server.SubscriptionStatusManager._claude_status()['expired'])
 
+    def test_claude_refreshable_is_a_flag_not_the_token(self):
+        self._write_claude({'accessToken': 't', 'refreshToken': 'SECRET-refresh', 'expiresAt': 0})
+        st = server.SubscriptionStatusManager._claude_status()
+        self.assertIs(st['refreshable'], True)
+        self.assertNotIn('SECRET-refresh', json.dumps(st))
+        self._write_claude({'accessToken': 't', 'expiresAt': 0})
+        self.assertIs(server.SubscriptionStatusManager._claude_status()['refreshable'], False)
+
     def test_claude_overridden_by_env_key(self):
         self._write_claude({'accessToken': 't', 'subscriptionType': 'max', 'expiresAt': 0})
         with mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'sk-ant-x'}):
