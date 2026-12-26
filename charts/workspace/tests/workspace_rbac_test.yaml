@@ -41,10 +41,10 @@ tests:
       rbac.kanikoBuilds: false
       rbac.scheduledTriggers: false
     asserts:
-      # Secret create + the name-scoped trigger-token rule (#1122) + pods.
+      # Secret create + the two name-scoped Secret rules (#1122) + pods.
       - lengthEqual:
           path: rules
-          count: 3
+          count: 4
       - notContains:
           path: rules
           content:
@@ -71,6 +71,13 @@ tests:
             resources: ["secrets"]
             resourceNames: ["ws-alice-trigger-tokens"]
             verbs: ["get", "patch"]
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["secrets"]
+            resourceNames: ["ws-alice-secrets"]
+            verbs: ["get", "update", "patch", "delete"]
       - contains:
           path: rules
           content:
