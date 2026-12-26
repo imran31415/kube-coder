@@ -7,7 +7,7 @@ export interface ClaudeCredentialSetupProps {
   ready: boolean | null;
   /** Fired after a successful connect via EITHER path (OAuth or API key) so the
    *  parent can re-probe readiness (refreshClaudeReady) and advance. */
-  onConnected?: () => void;
+  onConnected?: (via: 'connect' | 'key') => void;
 }
 
 /**
@@ -24,7 +24,7 @@ export function ClaudeCredentialSetup({ ready, onConnected }: ClaudeCredentialSe
       onConnected={onConnected}
       readyText="Claude is connected. You're ready to build."
       signInTitle="Sign in with your Claude account"
-      signIn={<ClaudeConnect onConnected={() => onConnected?.()} />}
+      signIn={<ClaudeConnect onConnected={() => onConnected?.('connect')} />}
       keyVar="ANTHROPIC_API_KEY"
       keyLabel="Anthropic API key"
       keyHint={<>Already have an <code>ANTHROPIC_API_KEY</code>? Paste it — billed to your Anthropic API account.</>}

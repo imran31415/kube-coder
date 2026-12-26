@@ -5,6 +5,7 @@ import type { PrivilegedOp, TraceSummary } from './mission';
 import { coerceMemoryTrace } from './memory';
 import { prefersTouchVnc, VNC_TOUCH_PATH } from '../config/vncViewer';
 import { routeHref } from '../store/router';
+import type { ProviderAuth } from '../util/providerAuth';
 
 /**
  * `terminated` (#792) is NOT a flavour of completed: the pod restarted and
@@ -66,6 +67,9 @@ export interface TaskSummary {
   stalled_at_trust_dialog?: boolean;
   /** Present only while `status` is `waiting-for-input`. */
   waiting_reason?: WaitingReason;
+  /** Its provider refused it for want of a sign-in (#1142): which provider,
+   *  why, where it is fixed. Masked: never the CLI's text. */
+  auth_required?: ProviderAuth;
   /** Present only for a Build launched in an isolated worktree (#701). */
   worktree?: WorktreeBrief;
   /** Present only while `status` is `parked` (#928): when the idle-session
@@ -111,6 +115,10 @@ export interface WorktreeBrief {
   path: string | null;
   removed: boolean;
   stat: WorktreeStat | null;
+  /** On the Build detail only: where a retry puts the new Build, as the
+   *  server's continue does (#1142). */
+  slug?: string;
+  source_workdir?: string;
 }
 
 /**
@@ -129,8 +137,10 @@ export function idleSeconds(t: TaskSummary): number | null {
  * True when a person should look at this waiting task. An unknown reason counts
  * (older server, or not reconciled yet): only a positive `idle` steps down.
  */
-export function needsUser(t: Pick<TaskSummary, 'status' | 'waiting_reason'>): boolean {
-  return t.status === 'waiting-for-input' && t.waiting_reason !== 'idle';
+export function needsUser(t: Pick<TaskSummary, 'status' | 'waiting_reason' | 'auth_required'>): boolean {
+  // A Build its provider refused (#1142) reads idle on screen, but it needs
+  // the user to sign in before it can do anything.
+  return t.status === 'waiting-for-input' && (t.waiting_reason !== 'idle' || !!t.auth_required);
 }
 
 /**

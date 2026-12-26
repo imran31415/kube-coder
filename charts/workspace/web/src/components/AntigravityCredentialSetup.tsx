@@ -11,7 +11,7 @@ export function AntigravityCredentialSetup({
   onConnected,
 }: {
   ready: boolean | null;
-  onConnected?: () => void;
+  onConnected?: (via: 'connect' | 'key') => void;
 }) {
   return (
     <AgentCredentialSetup
@@ -19,7 +19,7 @@ export function AntigravityCredentialSetup({
       onConnected={onConnected}
       readyText="Antigravity is connected. You're ready to build."
       signInTitle="Sign in with your Google account"
-      signIn={<AntigravityConnect onConnected={() => onConnected?.()} />}
+      signIn={<AntigravityConnect onConnected={() => onConnected?.('connect')} />}
       keyVar="GEMINI_API_KEY"
       keyLabel="Gemini API key"
       keyHint={<>Have a <code>GEMINI_API_KEY</code>? Paste it and Antigravity uses the Gemini API instead.</>}

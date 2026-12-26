@@ -19,6 +19,7 @@
 
 import type { MemoryRecord, MemoryReview } from './memory';
 import type { TaskSummary, WaitingReason, TaskDetail, WorktreeBrief } from './tasks';
+import { coerceProviderAuth } from '../util/providerAuth';
 
 /** Generic helpers — call when the server may omit array/string fields. */
 export function safeArray<T>(v: T[] | null | undefined): T[] {
@@ -113,6 +114,8 @@ export function coerceTaskSummary(raw: unknown): TaskSummary {
     // Absent unless waiting; an unknown value is dropped, so it reads as
     // "needs you" rather than as idle.
     ...(isWaitingReason(r.waiting_reason) ? { waiting_reason: r.waiting_reason } : {}),
+    // Only a Build its provider refused carries it (#1142).
+    ...(coerceProviderAuth(r.auth_required) ? { auth_required: coerceProviderAuth(r.auth_required) } : {}),
     // Only parked Builds carry these (#928).
     ...(typeof r.parked_at === 'number' ? { parked_at: r.parked_at } : {}),
     ...(isWaitingReason(r.parked_reason) ? { parked_reason: r.parked_reason } : {}),
@@ -142,6 +145,8 @@ function coerceWorktreeBrief(raw: unknown): WorktreeBrief {
       branch: typeof s.branch === 'string' ? s.branch : '',
       at: num(s.at),
     } : null,
+    ...(typeof w.slug === 'string' && w.slug ? { slug: w.slug } : {}),
+    ...(typeof w.source_workdir === 'string' && w.source_workdir ? { source_workdir: w.source_workdir } : {}),
   };
 }
 

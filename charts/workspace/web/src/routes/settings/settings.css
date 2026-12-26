@@ -722,3 +722,10 @@
   gap: var(--size-2);
   margin-top: var(--size-3);
 }
+
+/* The row a sign-in card linked to (#1142): ?provider=<VAR or runtime>. */
+.settings-row-linked {
+  outline: 2px solid color-mix(in srgb, var(--warn) 70%, transparent);
+  outline-offset: 4px;
+  border-radius: var(--radius);
+}

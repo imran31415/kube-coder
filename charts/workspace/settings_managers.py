@@ -530,6 +530,10 @@ class SubscriptionStatusManager:
             'plan': oauth.get('subscriptionType') or '',
             'expires_at': expires_at,
             'expired': bool(expires_at is not None and expires_at < time.time() * 1000),
+            # Whether Claude Code can renew the access token by itself (#1142).
+            # An expired token it can refresh is routine; one it cannot means
+            # the user has to sign in again. A boolean, never the token.
+            'refreshable': bool(oauth.get('refreshToken')),
             'overridden_by_key': overridden,
         }
 

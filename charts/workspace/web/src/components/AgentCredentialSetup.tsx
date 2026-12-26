@@ -11,19 +11,24 @@ export interface AgentCredentialSetupProps {
   /** Tri-state credential presence: true shows the connected confirmation,
    *  false/null shows the two connect options. */
   ready: boolean | null;
-  /** Fired after a successful connect via EITHER path (sign-in or API key). */
-  onConnected?: () => void;
+  /** Fired after a successful connect via EITHER path, saying which: the
+   *  sign-in ('connect') or the API key ('key'). A sign-in card resolves only
+   *  the cards that credential fixes (#1142). */
+  onConnected?: (via: 'connect' | 'key') => void;
   /** Line shown once connected. */
   readyText: string;
   /** Title of the recommended sign-in option. */
-  signInTitle: string;
-  /** The sign-in flow itself (e.g. <ClaudeConnect>). */
-  signIn: ComponentChildren;
+  signInTitle?: string;
+  /** The sign-in flow itself (e.g. <ClaudeConnect>). Absent for a provider
+   *  that only takes a key: then the key field is all there is (#1142). */
+  signIn?: ComponentChildren;
   keyVar: ProviderVar;
   /** e.g. "Anthropic API key" — the input's accessible name and toast subject. */
   keyLabel: string;
   keyHint: ComponentChildren;
   keyPlaceholder: string;
+  /** Put the cursor in the key field (a sign-in card opened for the key). */
+  autoFocusKey?: boolean;
 }
 
 /**
@@ -42,6 +47,7 @@ export function AgentCredentialSetup({
   keyLabel,
   keyHint,
   keyPlaceholder,
+  autoFocusKey,
 }: AgentCredentialSetupProps) {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,7 +60,7 @@ export function AgentCredentialSetup({
       await setProviderKey(keyVar, trimmed);
       setKey('');
       pushToast(`${keyLabel} saved`, { kind: 'success' });
-      onConnected?.();
+      onConnected?.('key');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Save failed', { kind: 'danger' });
     } finally {
@@ -74,21 +80,25 @@ export function AgentCredentialSetup({
 
   return (
     <div class="ccs">
-      <div class="ccs-option ccs-option-primary">
-        <div class="ccs-option-head">
-          <span class="ccs-option-title">{signInTitle}</span>
-          <span class="ccs-badge">Recommended</span>
-        </div>
-        {signIn}
-      </div>
+      {signIn && (
+        <>
+          <div class="ccs-option ccs-option-primary">
+            <div class="ccs-option-head">
+              <span class="ccs-option-title">{signInTitle}</span>
+              <span class="ccs-badge">Recommended</span>
+            </div>
+            {signIn}
+          </div>
 
-      <div class="ccs-or" aria-hidden>
-        <span>or</span>
-      </div>
+          <div class="ccs-or" aria-hidden>
+            <span>or</span>
+          </div>
+        </>
+      )}
 
       <div class="ccs-option">
         <div class="ccs-option-head">
-          <span class="ccs-option-title">Paste an API key</span>
+          <span class="ccs-option-title">{signIn ? 'Paste an API key' : keyLabel}</span>
         </div>
         <p class="ccs-hint muted">{keyHint}</p>
         <div class="ccs-key-row">
@@ -99,6 +109,7 @@ export function AgentCredentialSetup({
             value={key}
             placeholder={keyPlaceholder}
             disabled={busy}
+            autoFocus={autoFocusKey}
             onInput={(e) => setKey((e.target as HTMLInputElement).value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void saveKey(); }}
           />

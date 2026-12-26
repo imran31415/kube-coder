@@ -1,4 +1,6 @@
 /** Task detail: the live ttyd session (or archived output) + follow-up composer. */
+import { ProviderAuthCard } from '../components/ProviderAuthCard';
+import { coerceProviderAuth, retryPlan } from '../util/providerAuth';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import { useHeaderHeight } from '@react-navigation/elements';
@@ -27,6 +29,7 @@ import { captureCameraImage, deferAfterAlert, pickLibraryImages } from '../util/
 import {
   ApiError,
   continueTask,
+  createTask,
   getTask,
   getTaskOutput,
   killTask,
@@ -489,6 +492,31 @@ export default function TaskDetailScreen() {
               </Pressable>
             ) : null}
           </View>
+
+          {/* Its provider refused it (#1142): the sign-in card. Retry nudges
+              the same session, or continues a finished Build as a new one. */}
+          {coerceProviderAuth(task.auth_required) ? (
+            <View style={{ paddingHorizontal: space.md }}>
+              <ProviderAuthCard
+                auth={coerceProviderAuth(task.auth_required)!}
+                retryLabel={retryPlan(task).kind === 'continue' ? 'Continue build' : 'Retry as a new build'}
+                onRetry={async () => {
+                  // A live Build is nudged in place, unless its CLI sits on a
+                  // sign-in menu (typing "continue" there picks an option);
+                  // then, or once it ended, the task runs again anew.
+                  const plan = retryPlan(task);
+                  if (plan.kind === 'continue') {
+                    await sendMessage(id, 'continue');
+                    await load();
+                    return;
+                  }
+                  if (plan.end) await killTask(id);
+                  const next = await createTask(plan.input);
+                  nav.replace('TaskDetail', { id: next.id });
+                }}
+              />
+            </View>
+          ) : null}
 
           {/* The real workspace terminal (ttyd/xterm.js) — the same session the
               web dashboard renders — with an archived-output fallback for

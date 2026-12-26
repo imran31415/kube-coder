@@ -7,6 +7,7 @@ import { ReadOnlyPill } from './MutatorOnly';
 import { SystemAppsMenu } from './SystemAppsMenu';
 import { WaitingBadge } from './WaitingBadge';
 import { StreamStatus } from './StreamStatus';
+import { SignInExpiryBadge } from './SignInExpiryBadge';
 import { navigate, HOME_PATH } from '../store/router';
 import { drawerOpen, sheetOpen } from '../store/ui';
 import './Topbar.css';
@@ -49,6 +50,7 @@ export function Topbar() {
       <div class="topbar-actions">
         <StreamStatus />
         <WaitingBadge />
+        <SignInExpiryBadge />
         <ReadOnlyPill />
         <MetricsBar />
         <SystemAppsMenu />

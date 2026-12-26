@@ -113,7 +113,18 @@ function formatExpiry(ms: number | null | undefined): string {
   }
 }
 
+/** `?provider=OPENROUTER_API_KEY` (or a runtime id such as `codex`): the row a
+ *  sign-in card sent the user to (#1142). */
+function linkedProvider(): string {
+  try {
+    return new URLSearchParams(window.location.search).get('provider') ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export function ProviderKeysSection() {
+  const [linked] = useState(linkedProvider);
   const [authHelp, setAuthHelp] = useState<HypervisorConfig['authHelp']>();
   const [view, setView] = useState<ProviderKeysView | null>(null);
   const [subs, setSubs] = useState<SubscriptionsView | null>(null);
@@ -138,6 +149,12 @@ export function ProviderKeysSection() {
     }
   }
   useEffect(() => { void refresh(); void refreshSubs(); }, []);
+  // Bring the linked row into view once it has rendered.
+  useEffect(() => {
+    if (!linked) return;
+    const el = document.getElementById(`provider-row-${linked}`);
+    el?.scrollIntoView?.({ block: 'center' });
+  }, [linked, view, authHelp]);
   useEffect(() => {
     let live = true;
     void getHypervisorConfig().then((cfg) => { if (live) setAuthHelp(cfg.authHelp); }).catch(() => {});
@@ -199,7 +216,7 @@ export function ProviderKeysSection() {
         {' '}<a href={terminalUrl()} target="_blank" rel="noopener noreferrer">Open workspace terminal</a>
       </p>
       {Object.entries(authHelp ?? {}).map(([id, help]) => (
-        <details key={id} class="settings-row-hint">
+        <details key={id} id={`provider-row-${id}`} class={`settings-row-hint${linked === id ? ' settings-row-linked' : ''}`} open={linked === id || undefined}>
           <summary>{help.label} authentication</summary>
           <p>{help.instructions}</p>
         </details>
@@ -287,7 +304,7 @@ export function ProviderKeysSection() {
       {PROVIDERS.map((prov) => {
         const status = view?.[prov.var];
         return (
-          <div class="settings-row" key={prov.var}>
+          <div class={`settings-row${linked === prov.var ? ' settings-row-linked' : ''}`} key={prov.var} id={`provider-row-${prov.var}`}>
             <div class="settings-row-label">
               {prov.label}
               {' '}
@@ -303,6 +320,7 @@ export function ProviderKeysSection() {
                 aria-label={`${prov.label} API key`}
                 value={drafts[prov.var] ?? ''}
                 placeholder={status?.set ? 'Replace key…' : 'Paste key…'}
+                autoFocus={linked === prov.var}
                 onInput={(e) => setDrafts((d) => ({ ...d, [prov.var]: (e.target as HTMLInputElement).value }))}
               />
               <Button

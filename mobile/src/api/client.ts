@@ -495,6 +495,8 @@ export async function createTask(input: {
   assistant?: string;
   /** Run in an isolated git worktree on its own branch and port (#701). */
   isolate?: boolean;
+  /** With isolate: continue in this worktree instead of a fresh one. */
+  worktree_slug?: string;
 }): Promise<TaskSummary> {
   if (getConfig().mock) {
     await delay(150);
@@ -1682,6 +1684,26 @@ export async function pollAntigravityConnect(): Promise<AgentConnectPoll> {
 
 export async function cancelAntigravityConnect(): Promise<void> {
   await request('/api/subscriptions/antigravity/login/cancel', { method: 'POST' });
+}
+
+/** The same paste-code sign-in for either agent that has one (#1142): the
+ *  sign-in card opens it in place for Claude as well as Antigravity. */
+export type ConnectProvider = 'claude' | 'antigravity';
+
+export async function startAgentConnect(p: ConnectProvider): Promise<{ url: string; in_progress: boolean }> {
+  return request(`/api/subscriptions/${p}/login/start`, { method: 'POST' });
+}
+
+export async function submitAgentConnectCode(p: ConnectProvider, code: string): Promise<void> {
+  await request(`/api/subscriptions/${p}/login/code`, { method: 'POST', body: { code } });
+}
+
+export async function pollAgentConnect(p: ConnectProvider): Promise<AgentConnectPoll> {
+  return request<AgentConnectPoll>(`/api/subscriptions/${p}/login/poll`, { method: 'POST' });
+}
+
+export async function cancelAgentConnect(p: ConnectProvider): Promise<void> {
+  await request(`/api/subscriptions/${p}/login/cancel`, { method: 'POST' });
 }
 
 // ---- Default agent ---------------------------------------------------------

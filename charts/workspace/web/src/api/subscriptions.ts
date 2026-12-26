@@ -16,6 +16,9 @@ export interface SubscriptionStatus {
   /** Epoch millis the OAuth token expires; null when unknown. Claude only. */
   expires_at?: number | null;
   expired?: boolean;
+  /** Claude: the CLI can renew the access token by itself, so an expired
+   *  one is routine. False means only a new sign-in fixes it (#1142). */
+  refreshable?: boolean;
   /** True when a pasted key (ANTHROPIC_API_KEY / GEMINI_API_KEY) overrides the
    *  sign-in. */
   overridden_by_key?: boolean;
