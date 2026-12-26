@@ -650,5 +650,156 @@ class TrustPathScopeTests(unittest.TestCase):
         for p in ('/', '/home/dev', '/home/ubuntu'):
             self.assertIn(p, CTM.TRUST_NEVER_WIDEN_TO)
 
+
+# ── Review of PR #1131, round 2 ────────────────────────────────────────────
+
+# Finding 1: a trust dialog quoted high up, and a LIVE permission prompt
+# (which replaces the input box) below it.
+QUOTE_ABOVE_A_PERMISSION_PROMPT = (
+    "● From issue #1130:\n"
+    "   Trust this repository?\n"
+    "   ❯ No, exit\n"
+    "     Yes, I trust this repository\n"
+    "\n"
+    "● Bash(git push -u origin HEAD)\n"
+    "\n"
+    " Do you want to proceed?\n"
+    " ❯ 1. Yes\n"
+    "   2. No, and tell Claude what to do differently (esc)\n"
+)
+
+# Finding 4: the prompt in the 2.1.353 input box contains a rule of ─.
+RULE_INSIDE_THE_RULE_COMPOSER = (
+    "────\n"
+    "❯ compare these:\n"
+    "────\n"
+    "  Trust this repository?\n"
+    "  ❯ No, exit\n"
+    "    Yes, I trust this repository\n"
+    "────\n"
+    "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+)
+
+# The same quote in the input box with the default-mode footer.
+QUOTE_IN_RULE_COMPOSER_SHORTCUTS_FOOTER = (
+    "────────────────────────────────────────────────\n"
+    "❯ compare:\n"
+    "  ❯ No, exit\n"
+    "    Yes, I trust this repository\n"
+    "────────────────────────────────────────────────\n"
+    "  ? for shortcuts\n"
+)
+
+# Finding 5: a setup modal whose body and options run well past ten lines
+# below its heading.
+LONG_AUTO_MODE_MODAL = (
+    " Teach auto mode about your environment?\n"
+    + "".join(f" Auto mode can learn about tool number {i} in your setup.\n"
+              for i in range(12))
+    + " ❯ 1. Yes, set it up\n"
+    "   2. Not now\n"
+    "   3. Don't show again\n"
+    " Enter to confirm · Esc to cancel\n"
+)
+
+
+class Round2DetectionTests(unittest.TestCase):
+    def test_a_quote_above_a_live_permission_prompt_is_not_live(self):
+        pane = QUOTE_ABOVE_A_PERMISSION_PROMPT
+        self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+        self.assertFalse(CTM._pane_shows_blocking_modal(pane))
+        self.assertEqual((), CTM._trust_dialog_answer_keys(pane))
+
+    def test_no_downs_are_sent_into_a_permission_prompt(self):
+        with mock.patch.object(CTM, '_capture_pane',
+                               return_value=QUOTE_ABOVE_A_PERMISSION_PROMPT), \
+             mock.patch.object(server.subprocess, 'run') as run, \
+             mock.patch.object(server.time, 'sleep'):
+            self.assertEqual(CTM._clear_trust_dialog('sess'), (False, True))
+        run.assert_not_called()
+
+    def test_permission_prompt_is_not_flagged_as_a_trust_stall(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with open(os.path.join(tmp, 'meta.json'), 'w') as f:
+            json.dump({'task_id': 't'}, f)
+        meta = {}
+        CTM._note_trust_stall(meta, tmp, QUOTE_ABOVE_A_PERMISSION_PROMPT)
+        self.assertNotIn('stalled_at_trust_dialog', meta)
+
+    def test_a_rule_inside_the_prompt_does_not_expose_it(self):
+        for pane in (RULE_INSIDE_THE_RULE_COMPOSER,
+                     QUOTE_IN_RULE_COMPOSER_SHORTCUTS_FOOTER):
+            with self.subTest(pane=pane):
+                self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+                self.assertFalse(CTM._pane_shows_blocking_modal(pane))
+                self.assertEqual((), CTM._trust_dialog_answer_keys(pane))
+
+    def test_a_long_setup_modal_is_still_a_modal(self):
+        self.assertTrue(CTM._pane_shows_blocking_modal(LONG_AUTO_MODE_MODAL))
+        self.assertFalse(CTM._pane_shows_trust_dialog(LONG_AUTO_MODE_MODAL))
+
+    def test_a_permission_prompt_alone_is_not_a_blocking_modal(self):
+        # A follow-up "1" answers it; refusing it as "covered" breaks approvals.
+        pane = (" Do you want to proceed?\n ❯ 1. Yes\n"
+                "   2. No, and tell Claude what to do differently (esc)\n")
+        self.assertFalse(CTM._pane_shows_blocking_modal(pane))
+
+    def test_yes_proceed_alone_is_not_the_trust_dialog(self):
+        # 'Yes, proceed' is only the legacy trust answer next to 'No, exit';
+        # in any other menu, answering it with Enter would approve something.
+        pane = (" Do you want to run this?\n ❯ 1. Yes, proceed\n"
+                "   2. No, cancel\n")
+        self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+        self.assertEqual((), CTM._trust_dialog_answer_keys(pane))
+
+
+class Round2DeliveryTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.prompt_file = os.path.join(tmp, 'prompt.txt')
+        with open(self.prompt_file, 'w') as f:
+            f.write('do the next step')
+
+    def test_a_modal_that_appears_on_the_second_look_is_not_re_pasted(self):
+        # Finding 2: the first wait sees an empty box, the second (after the
+        # paste END marker) sees a modal. That is "covered", not "dropped".
+        waits = iter([(False, COMPOSER_READY), (False, API_KEY_DIALOG)])
+        with mock.patch.object(CTM, '_wait_for_paste',
+                               side_effect=lambda *a, **k: next(
+                                   waits, (False, API_KEY_DIALOG))), \
+             mock.patch.object(CTM, '_capture_pane',
+                               return_value=API_KEY_DIALOG), \
+             mock.patch.object(server.subprocess, 'run',
+                               return_value=mock.Mock(returncode=0)) as run, \
+             mock.patch.object(server.time, 'sleep'):
+            outcome = CTM._deliver_prompt_outcome(
+                'sess', self.prompt_file, 'buf', appear_timeout=5)
+        pastes = [c for c in run.call_args_list
+                  if 'paste-buffer' in c.args[0]]
+        self.assertEqual(len(pastes), 1)
+        self.assertNotEqual(outcome['state'], CTM.DELIVERED)
+        self.assertIn('dialog', outcome['reason'])
+
+    def test_an_unreadable_box_after_a_blocked_submit_is_unknown(self):
+        # Finding 3: after the dialog is answered the box cannot be read, so
+        # the delivery is unknown, not delivered.
+        unreadable = 'drawing…\n'
+        with mock.patch.object(CTM, '_wait_for_paste',
+                               return_value=(True, unreadable)), \
+             mock.patch.object(CTM, '_submit_and_confirm',
+                               return_value=CTM.SUBMIT_BLOCKED), \
+             mock.patch.object(CTM, '_clear_blocking_modal',
+                               return_value=(True, True)), \
+             mock.patch.object(CTM, '_capture_pane', return_value=unreadable), \
+             mock.patch.object(server.subprocess, 'run',
+                               return_value=mock.Mock(returncode=0)), \
+             mock.patch.object(server.time, 'sleep'):
+            outcome = CTM._deliver_prompt_outcome(
+                'sess', self.prompt_file, 'buf', dialogs=CTM.DIALOGS_ANSWER)
+        self.assertEqual(outcome['state'], CTM.UNKNOWN)
+
+
 if __name__ == '__main__':
     unittest.main()
