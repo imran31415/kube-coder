@@ -1,5 +1,5 @@
 import type { ComponentType } from 'preact';
-import { lazy, Suspense } from 'preact/compat';
+import { Suspense } from 'preact/compat';
 import { useEffect } from 'preact/hooks';
 import { currentPath, matchRoute, navigate, HOME_PATH } from '../store/router';
 import { paletteOpen, sheetOpen } from '../store/ui';
@@ -16,28 +16,32 @@ import { Onboarding } from '../components/Onboarding';
 import { MoreSheet } from './more/index';
 import { waitingTasks } from '../components/WaitingBadge';
 import { handleFileLinkClick } from '../util/fileLinks';
+import { lazyRoute } from '../util/chunkReload';
+import { RouteErrorBoundary } from '../components/RouteErrorBoundary';
 import './Shell.css';
 
 // Routes are code-split: each becomes its own chunk fetched on first visit, so
 // route-only heavy deps (D3 in Memory, marked/DOMPurify in Docs) stay out of
 // the initial bundle. `MoreSheet` stays eager — it's tiny and lives inside the
-// always-mounted BottomSheet. See issue #101.
-const TasksRoute = lazy<ComponentType>(() => import('./tasks/index').then((m) => ({ default: m.TasksRoute })));
-const DesktopRoute = lazy<ComponentType>(() => import('./desktop/index').then((m) => ({ default: m.DesktopRoute })));
-const MissionRoute = lazy<ComponentType>(() => import('./mission/index').then((m) => ({ default: m.MissionRoute })));
-const CtoRoute = lazy<ComponentType>(() => import('./cto/index').then((m) => ({ default: m.CtoRoute })));
-const BoardRoute = lazy<ComponentType>(() => import('./board/index').then((m) => ({ default: m.BoardRoute })));
-const FeedRoute = lazy<ComponentType>(() => import('./feed/index').then((m) => ({ default: m.FeedRoute })));
-const HypervisorRoute = lazy<ComponentType>(() => import('./hypervisor/index').then((m) => ({ default: m.HypervisorRoute })));
-const WalkieRoute = lazy<ComponentType>(() => import('./walkie/index').then((m) => ({ default: m.WalkieRoute })));
-const MemoryRoute = lazy<ComponentType>(() => import('./memory/index').then((m) => ({ default: m.MemoryRoute })));
-const TriggersRoute = lazy<ComponentType>(() => import('./triggers/index').then((m) => ({ default: m.TriggersRoute })));
-const FilesRoute = lazy<ComponentType>(() => import('./files/index').then((m) => ({ default: m.FilesRoute })));
-const SettingsRoute = lazy<ComponentType>(() => import('./settings/index').then((m) => ({ default: m.SettingsRoute })));
-const DocsRoute = lazy<ComponentType>(() => import('./docs/index').then((m) => ({ default: m.DocsRoute })));
-const AppsRoute = lazy<ComponentType>(() => import('./apps/index').then((m) => ({ default: m.AppsRoute })));
-const SkillsRoute = lazy<ComponentType>(() => import('./skills/index').then((m) => ({ default: m.SkillsRoute })));
-const SecurityRoute = lazy<ComponentType>(() => import('./security/index').then((m) => ({ default: m.SecurityRoute })));
+// always-mounted BottomSheet. See issue #101. lazyRoute reloads the page once
+// when a chunk is gone after a redeploy, instead of leaving the route blank
+// (#1141).
+const TasksRoute = lazyRoute(() => import('./tasks/index').then((m) => m.TasksRoute));
+const DesktopRoute = lazyRoute(() => import('./desktop/index').then((m) => m.DesktopRoute));
+const MissionRoute = lazyRoute(() => import('./mission/index').then((m) => m.MissionRoute));
+const CtoRoute = lazyRoute(() => import('./cto/index').then((m) => m.CtoRoute));
+const BoardRoute = lazyRoute(() => import('./board/index').then((m) => m.BoardRoute));
+const FeedRoute = lazyRoute(() => import('./feed/index').then((m) => m.FeedRoute));
+const HypervisorRoute = lazyRoute(() => import('./hypervisor/index').then((m) => m.HypervisorRoute));
+const WalkieRoute = lazyRoute(() => import('./walkie/index').then((m) => m.WalkieRoute));
+const MemoryRoute = lazyRoute(() => import('./memory/index').then((m) => m.MemoryRoute));
+const TriggersRoute = lazyRoute(() => import('./triggers/index').then((m) => m.TriggersRoute));
+const FilesRoute = lazyRoute(() => import('./files/index').then((m) => m.FilesRoute));
+const SettingsRoute = lazyRoute(() => import('./settings/index').then((m) => m.SettingsRoute));
+const DocsRoute = lazyRoute(() => import('./docs/index').then((m) => m.DocsRoute));
+const AppsRoute = lazyRoute(() => import('./apps/index').then((m) => m.AppsRoute));
+const SkillsRoute = lazyRoute(() => import('./skills/index').then((m) => m.SkillsRoute));
+const SecurityRoute = lazyRoute(() => import('./security/index').then((m) => m.SecurityRoute));
 
 const ROUTE_COMPONENTS: Record<string, ComponentType> = {
   '/tasks': TasksRoute,
@@ -110,9 +114,11 @@ export function Shell() {
         <div class="app-body">
           <Rail />
           <main class="app-main" tabIndex={-1}>
-            <Suspense fallback={<div class="route-loading" aria-busy="true" aria-label="Loading…" />}>
-              <RouteComponent />
-            </Suspense>
+            <RouteErrorBoundary key={route.path}>
+              <Suspense fallback={<div class="route-loading" aria-busy="true" aria-label="Loading…" />}>
+                <RouteComponent />
+              </Suspense>
+            </RouteErrorBoundary>
           </main>
         </div>
         <BottomNav />
