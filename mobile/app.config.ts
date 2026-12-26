@@ -94,7 +94,7 @@ export function buildConfig(): ExpoConfig {
   return {
     name: 'kube-coder',
     slug: 'kube-coder-mobile',
-    version: '1.5',
+    version: '1.6',
     orientation: 'portrait',
     icon: './assets/icon.png',
     scheme: 'kubecoder',
