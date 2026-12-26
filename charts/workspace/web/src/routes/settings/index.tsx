@@ -28,8 +28,8 @@ const THEMES: { id: Theme; label: string }[] = [
 ];
 
 const SKINS: { id: Skin; label: string }[] = [
-  { id: 'default', label: 'Default' },
   { id: 'retro', label: 'Retro' },
+  { id: 'default', label: 'Slate' },
 ];
 
 const DENSITIES: { id: Density; label: string; hint: string }[] = [

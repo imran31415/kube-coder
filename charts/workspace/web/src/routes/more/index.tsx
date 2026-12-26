@@ -65,11 +65,11 @@ export function MoreSheet() {
     hint: app.hint,
   }));
   // While the Retro skin is on there is no light/dark to switch (#1119), so
-  // the theme flip gives way to a way back to the default skin.
+  // the theme flip gives way to a switch to the Slate skin.
   const quickActions: MoreEntry[] = skin.value === 'retro'
     ? [
         {
-          label: 'Switch to default skin',
+          label: 'Switch to Slate skin',
           icon: 'settings',
           onSelect: () => {
             skin.value = 'default';

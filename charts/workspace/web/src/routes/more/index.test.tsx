@@ -2,12 +2,13 @@ import { render, screen } from '@testing-library/preact';
 import { describe, expect, it, beforeEach } from 'vitest';
 import { MoreSheet } from './index';
 import { currentPath, navigate } from '../../store/router';
-import { sheetOpen, theme } from '../../store/ui';
+import { sheetOpen, skin, theme } from '../../store/ui';
 import { serverMode } from '../../store/server-mode';
 
 beforeEach(() => {
   sheetOpen.value = 'more';
   theme.value = 'system';
+  skin.value = 'default';
   serverMode.value = { readOnly: false, authed: true, authMode: 'basic', demoShowAll: false };
   navigate('/desktop', true);
 });
@@ -51,14 +52,14 @@ describe('MoreSheet categories (#267)', () => {
 });
 
 describe('MoreSheet under the Retro skin (#1119)', () => {
-  it('swaps the light/dark switch for a way back to the default skin', async () => {
+  it('swaps the light/dark switch for a switch to the Slate skin', async () => {
     const ui = await import('../../store/ui');
     ui.skin.value = 'retro';
     try {
       render(<MoreSheet />);
       expect(screen.queryByText('Switch to light')).toBeNull();
       expect(screen.queryByText('Switch to dark')).toBeNull();
-      screen.getByText('Switch to default skin').click();
+      screen.getByText('Switch to Slate skin').click();
       expect(ui.skin.value).toBe('default');
       expect(sheetOpen.value).toBeNull();
     } finally {

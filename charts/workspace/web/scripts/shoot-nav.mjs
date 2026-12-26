@@ -92,7 +92,7 @@ try {
     theme: 'dark',
     path: '/memory',
     storage: {
-      'kube-coder.ui': JSON.stringify({ theme: 'system', density: 'comfortable', railCollapsed: true, masterCollapsed: false }),
+      'kube-coder.ui': JSON.stringify({ skin: 'default', theme: 'system', density: 'comfortable', railCollapsed: true, masterCollapsed: false }),
     },
   });
   await shoot({ name: 'bottomnav-home-mobile-dark', viewport: mobile, theme: 'dark', path: '/' });

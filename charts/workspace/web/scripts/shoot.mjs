@@ -45,6 +45,16 @@ const viewports = [
 ];
 
 const browser = await chromium.launch({ executablePath: CHROMIUM, headless: true });
+// Retro is the default skin and has no light/dark, which these shots compare,
+// so they use Slate unless SKIN=retro. shoot-skins.mjs shoots both.
+const newContext = browser.newContext.bind(browser);
+browser.newContext = async (opts) => {
+  const ctx = await newContext(opts);
+  await ctx.addInitScript((skin) => {
+    if (!localStorage.getItem('kube-coder.ui')) localStorage.setItem('kube-coder.ui', JSON.stringify({ skin }));
+  }, process.env.SKIN === 'retro' ? 'retro' : 'default');
+  return ctx;
+};
 
 try {
   // Phase 1 shell screenshots
