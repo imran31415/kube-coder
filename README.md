@@ -141,6 +141,23 @@ A workspace home you drive from one composer, every agent in one queue, and a ch
 <img width="100%" alt="Chat in CTO mode, with the project brief open beside it" src="docs/screenshots/readme/chat-cto-brief.png" />
 <p align="center"><sub><b>One chat surface</b> — Workspace, CTO and Board chats in one list grouped by project, a Mode picker beside Agent and Folder, and the project brief (north star, decisions, live tasks) as a pane of any chat filed into a project</sub></p>
 
+### Pick your look
+
+The dashboard and the mobile app open in **Retro**, a 90s desktop look. Prefer something modern? Switch to **Slate**, which has light and dark themes on the web, in **Settings → Appearance**. The choice is saved per browser or device.
+
+<img width="100%" alt="Settings → Appearance, with the Skin control set to Retro and Slate beside it" src="docs/screenshots/readme/settings-appearance.png" />
+
+<table>
+  <tr>
+    <td width="50%"><img width="100%" alt="Desktop home in the Slate skin, dark theme" src="docs/screenshots/readme/desktop-home-slate-dark.png" /></td>
+    <td width="50%"><img width="100%" alt="Desktop home in the Slate skin, light theme" src="docs/screenshots/readme/desktop-home-slate-light.png" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Slate</b>, dark</sub></td>
+    <td align="center"><sub><b>Slate</b>, light</sub></td>
+  </tr>
+</table>
+
 ### More surfaces
 
 <table>
@@ -267,8 +284,6 @@ Every workspace exposes the same set of surfaces, all behind a single GitHub OAu
 
 ### The dashboard
 
-<img width="100%" alt="Desktop home (light theme) with the centered composer and Mission Control strip" src="docs/screenshots/readme/desktop-home-light.png" />
-
 The dashboard at `/` is a single Preact app:
 
 - **Desktop** — your workspace home: a centered ask-anything / start-a-build composer, a Mission Control strip of recent agents, and a dock of pinned shortcuts.
@@ -279,7 +294,7 @@ The dashboard at `/` is a single Preact app:
 - **Apps** — pin a running port (e.g. `:3000`) to preview your app inside the dashboard.
 - **Skills** — browse and sync `SKILL.md` files across every harness in the pod.
 - **Files** — read the PVC, upload files, make directories.
-- **Settings** — appearance, GitHub identity, subscription logins, browser/VNC controls, and real-time metrics with alerts.
+- **Settings** — appearance (Retro or Slate skin), GitHub identity, subscription logins, browser/VNC controls, and real-time metrics with alerts.
 
 A persistent top bar shows live CPU/mem/disk and one-click VS Code + New-terminal buttons. **It's fully responsive** — below 720px the rail collapses to a bottom nav, the detail pane becomes a swipeable sheet, and the layout re-flows for touch.
 
@@ -347,7 +362,7 @@ Pair the [**Ante**](https://ante.run/) CLI — pre-installed in every workspace 
 
 ## Mobile app (iOS & Android)
 
-<img width="100%" alt="kube-coder mobile app — Home, Chat and a live Build session" src="docs/screenshots/readme/mobile-app.png" />
+<img width="100%" alt="kube-coder mobile app in the Retro skin — Home, Chat, a live Build session, and the skin picker in Settings" src="docs/screenshots/readme/mobile-app.png" />
 
 Beyond the responsive web dashboard, kube-coder ships a native **Expo / React Native app** ([`mobile/`](mobile/)) to drive your workspace from your phone: list / create / message / kill agent sessions, tail their **color terminal output** with a control-key bar (Shift-Tab, Esc, arrows, Ctrl-C, Paste), chat with the **Hypervisor**, attach photos to a follow-up, search memory, and watch live metrics — all over the workspace's Bearer-token API. It points at **any** kube-coder host: a cloud workspace, or a local minikube one via `make mobile-forward`.
 
