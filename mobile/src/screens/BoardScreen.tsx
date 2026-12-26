@@ -91,6 +91,10 @@ import type {
   BoardSummary,
 } from '../api/types';
 import { openLink } from '../util/openLink';
+import { confirmAction } from '../util/confirm';
+import { approvalPlan, repoFromPullUrl, safeUrl } from '../util/pullStatus';
+import { PrStatus } from '../components/PrStatus';
+import type { Pull } from '../api/pullTypes';
 
 const DISPOSITION_LABEL: Record<string, string> = {
   needs_review: 'Needs review',
@@ -1051,8 +1055,20 @@ function ReviewCard({
   onViewChanges: (taskId: string) => void;
 }) {
   const evidence = Object.entries(item.evidence ?? {});
-  const hasOpenPr = Boolean(item.pr?.url && !item.pr?.merged);
-  const canApprove = item.pending_actions.length > 0 || hasOpenPr;
+  // The live read informs the reviewer; whether approval carries merge_pr
+  // follows the stored record, so the server can handle a PR merged or
+  // closed on GitHub (see approvalPlan).
+  const [live, setLive] = useState<Pull | null>(null);
+  const prRepo = item.pr?.url ? item.pr.repo || repoFromPullUrl(item.pr.url) : '';
+  const plan = approvalPlan(item.pr, item.pending_actions.length, live);
+  const canApprove = plan.canApprove;
+  const approve = () => {
+    const go = () => onDecide(item, 'approve', plan.mergePr ? { mergePr: true } : undefined);
+    // Asks first when the PR is not ready, or was closed without merging.
+    if (plan.question) confirmAction({ ...plan.question, onConfirm: go });
+    else go();
+  };
+  const prHref = safeUrl(item.pr?.url);
   return (
     <Card
       // The item id VERBATIM — it is what a "board:<board>:<item>" ref carries,
@@ -1115,12 +1131,27 @@ function ReviewCard({
         </View>
       ) : null}
 
-      {item.pr?.url ? (
+      {item.pr?.url && prRepo && item.pr.number != null ? (
+        // Live checks, review and merge state, so the decision does not need
+        // a trip to GitHub.
+        <View style={styles.prLive}>
+          <PrStatus repo={prRepo} number={item.pr.number} url={item.pr.url} onPull={setLive} />
+          {!!item.pr.merge_error && (
+            <Text style={[styles.wtStat, { color: colors.danger }]}>{item.pr.merge_error}</Text>
+          )}
+          {item.open && !!plan.closedNote && (
+            <Text style={[styles.wtStat, { color: colors.warning }]} accessibilityRole="text">
+              {plan.closedNote}
+            </Text>
+          )}
+        </View>
+      ) : item.pr?.url ? (
         <Pressable
           style={styles.wtRow}
           accessibilityRole="link"
           accessibilityLabel={`Open PR ${item.pr.number ?? ''}`.trim()}
-          onPress={() => void openLink(item.pr!.url)}
+          disabled={!prHref}
+          onPress={() => prHref && void openLink(prHref)}
         >
           <View style={{ flex: 1 }}>
             <Text style={styles.wtBranch} numberOfLines={1}>
@@ -1194,22 +1225,22 @@ function ReviewCard({
                       canApprove ? styles.btnPrimary : styles.btnDisabled]}
               disabled={!canApprove}
               accessibilityRole="button"
-              accessibilityLabel={hasOpenPr ? 'Approve and merge PR' : 'Approve'}
+              accessibilityLabel={
+                !plan.mergePr
+                  ? 'Approve'
+                  : live?.state === 'merged'
+                    ? 'Approve, PR already merged'
+                    : 'Approve and merge PR'
+              }
               accessibilityState={{ disabled: !canApprove }}
-              onPress={() => onDecide(item, 'approve', hasOpenPr ? { mergePr: true } : undefined)}
+              onPress={approve}
             >
               <Text
                 style={
                   canApprove ? styles.btnPrimaryText : styles.btnText
                 }
               >
-                {hasOpenPr
-                  ? item.pending_actions.length > 0
-                    ? 'Approve & Merge'
-                    : 'Merge PR'
-                  : item.pending_actions.length <= 1
-                    ? 'Approve'
-                    : `Approve ${item.pending_actions.length}`}
+                {plan.label}
               </Text>
             </Pressable>
             <Pressable
@@ -1418,6 +1449,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     backgroundColor: colors.bgElevated,
   },
+  prLive: { gap: space.xs, marginTop: space.sm },
   wtBranch: { color: colors.text, fontFamily: font.mono, fontSize: font.size.sm },
   wtStat: { color: colors.textMuted, fontSize: font.size.sm, marginTop: 2 },
   link: { color: colors.accent, fontSize: font.size.md },

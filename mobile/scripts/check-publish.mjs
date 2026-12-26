@@ -24,13 +24,19 @@ try {
   assert.equal(await title.inputValue(), 'Edited on a phone');
   await page.screenshot({ path: 'artifacts/publish/native-review.png' });
   await action.click();
-  await page.getByRole('button', { name: 'Open PR #42 · open', exact: true }).waitFor();
+  // The PR shows as a live strip: label, number and check counts in one line.
+  const strip = page.getByRole('button', { name: 'Ready, PR 42, 3 passed', exact: true });
+  await strip.waitFor();
+  assert.ok((await strip.boundingBox()).height >= 44);
+  await page.getByRole('link', { name: 'Open pull request 42 on GitHub', exact: true }).waitFor();
+  await strip.click();
+  await page.getByLabel('unit tests, passed', { exact: true }).waitFor();
   const viewPR = page.getByRole('button', { name: 'View PR', exact: true });
   await viewPR.waitFor();
   assert.equal(await viewPR.isEnabled(), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: 'artifacts/publish/native-published.png' });
-  console.log('PASS: Expo phone layout, review, edit, save, publish result, 44-point target and no overflow.');
+  console.log('PASS: Expo phone layout, review, edit, save, publish result, live PR strip, 44-point target and no overflow.');
 } catch (error) {
   if (page) {
     await page.screenshot({ path: 'artifacts/publish/native-failure.png' });

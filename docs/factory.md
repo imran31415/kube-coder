@@ -44,7 +44,7 @@ For any repository-backed run (`workdir` set), kube-coder runs the project's con
 For isolated repository runs (`workdir` + `isolate: true`), setting `deliver` to `"pr"` or `"pr_draft"` wires the existing durable publisher ([`build_publish.py`](../charts/workspace/build_publish.py)):
 
 - After verification passes, `Publisher.publish_factory_pr` pushes `kc/<slug>` and opens/updates a GitHub PR linked to the source issue (`Refs #<key>`).
-- The Review card (desktop web + iOS/Android mobile) renders verification check status, a direct **Open PR ↗** link, diff link, and **Approve & Merge PR**.
+- The Review card (desktop web + iOS/Android mobile) renders verification check status, the pull request's live status (one label, GitHub's check counts and **Open on GitHub ↗**), diff link, and **Approve & Merge PR**. When the pull request is not ready, Merge asks first and says why.
 - Until the run has checked an item and opened its PR, the card shows **Running checks** or **Opening PR** instead of the buttons, and the server refuses approve, reject and send-back (`409 still_checking`) from every client, WhatsApp included. The "needs your review" notification is sent only once that is done. Items that get no checks or PR (`blocked`, `needs_rescoping`, boards without a repository) can be decided as soon as the agent reports.
 - **Four safety guards on merge:**
   1. `content_hash` echo (card matches disk)
