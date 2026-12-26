@@ -56,6 +56,14 @@ export function fitsRemoteClipboard(text: string): boolean {
   return true;
 }
 
+/** “text” for a confirmation: whitespace folded, long text cut, with the
+ *  length when cut. */
+export function clipPreview(text: string): string {
+  const chars = [...text.replace(/\s+/g, ' ').trim()];
+  const n = [...text].length;
+  return chars.length <= 40 ? `“${chars.join('')}”` : `“${chars.slice(0, 32).join('')}…” (${n} chars)`;
+}
+
 /**
  * What to send for a change of the hidden input from `before` to `after`:
  * Backspaces, then text to type. The first `sentinel` characters of `before`
@@ -104,8 +112,11 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
   const [kbdOpen, setKbdOpen] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
-  /** Latest text the remote desktop put on its clipboard. */
+  /** Latest text from the remote: our x11vnc runs without -noprimary, so
+   *  this is whatever was last copied (CLIPBOARD) OR selected (PRIMARY). */
   const [remoteClip, setRemoteClip] = useState<string | null>(null);
+  /** Remote text arrived since the last Copy (shown on the button). */
+  const [clipFresh, setClipFresh] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const vp = useVisualViewport(true);
@@ -166,8 +177,10 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
         },
         onClipboard: (text) => {
           if (cancelled || !text) return;
+          // No toast: x11vnc also sends every PRIMARY selection, so this
+          // fires on each highlight or drag. The Copy button marks it instead.
           setRemoteClip(text);
-          flash(`Remote copied ${[...text].length} chars — tap Copy to take them`);
+          setClipFresh(true);
         },
         onDisconnect: () => {
           if (cancelled) return;
@@ -415,8 +428,12 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
   const onCopy = () => {
     const text = remoteClip;
     if (!text) return;
-    const done = () => flash(`Copied ${[...text].length} chars to this device`);
+    const done = () => {
+      setClipFresh(false);
+      flash(`Copied ${clipPreview(text)} to this device`);
+    };
     const fallback = () => {
+      setClipFresh(false);
       setPasteOpen(false);
       setCopyOpen(true);
     };
@@ -625,10 +642,13 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
               </button>
               <button
                 type="button"
-                class="vt-btn"
+                class={`vt-btn ${clipFresh ? 'has-new' : ''}`}
                 onClick={onCopy}
                 disabled={!remoteClip}
-                title={remoteClip ? 'Copy the remote clipboard to this device' : 'Copy something on the remote desktop first'}
+                aria-label={`Copy from remote (latest copy or selection)${clipFresh ? ', new text' : ''}`}
+                title={remoteClip
+                  ? 'Copy the latest text copied or selected on the remote desktop to this device'
+                  : 'Copy or select text on the remote desktop first'}
               >
                 Copy
               </button>

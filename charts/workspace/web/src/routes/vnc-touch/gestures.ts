@@ -100,6 +100,10 @@ function centroid(pts: Map<number, Pt>): Pt {
 
 export class GestureMachine {
   mode: GestureMode;
+  /** Direct mode: is this client point on the remote screen? Lets a
+   *  two-finger tap whose centroid falls on the letterbox click at a finger
+   *  that is on the screen instead. Unset: everywhere counts as on-screen. */
+  onScreen?: (p: Pt) => boolean;
   private opts: GestureOptions;
   private state: State = { kind: 'idle' };
 
@@ -115,6 +119,11 @@ export class GestureMachine {
   /** True while a one-finger hold-and-slide drag holds the left button. */
   get dragging(): boolean {
     return this.state.kind === 'one' && this.state.dragging;
+  }
+
+  /** No contact is being tracked: the next touch would start a gesture. */
+  get idle(): boolean {
+    return this.state.kind === 'idle';
   }
 
   /** True when pointer `id` is part of the gesture in progress (not a
@@ -252,7 +261,10 @@ export class GestureMachine {
       if (!s.pts.has(p.id)) return [];
       const out: GestureAction[] = [];
       if (!s.scrolling && p.t - s.startT <= this.opts.twoTapMs) {
-        out.push(...this.click('right', s.startCentroid));
+        let at = s.startCentroid;
+        const on = this.onScreen;
+        if (this.mode === 'direct' && on && !on(at)) at = [...s.pts.values()].find((pt) => on(pt)) ?? at;
+        out.push(...this.click('right', at));
       }
       const rest = new Set(s.pts.keys());
       rest.delete(p.id);

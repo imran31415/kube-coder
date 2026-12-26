@@ -224,6 +224,8 @@
   background: var(--vt-surface);
   border-color: var(--vt-border);
 }
+/* Copy: remote text arrived since the last Copy. */
+.vt-btn.has-new,
 .vt-fab.has-mods {
   border-color: var(--vt-accent-strong);
   color: var(--vt-accent-strong);

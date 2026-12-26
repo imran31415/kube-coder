@@ -293,7 +293,7 @@ describe('VncTouchViewer — review fixes, round 2 (#1133)', () => {
 
   it('copies text out of the remote clipboard with the Copy button', async () => {
     const { f } = await mount();
-    const copy = screen.getByRole('button', { name: 'Copy' });
+    const copy = screen.getByRole('button', { name: /^Copy from remote/ });
     expect(copy).toBeDisabled();
     const written: string[] = [];
     Object.defineProperty(navigator, 'clipboard', {
@@ -301,11 +301,11 @@ describe('VncTouchViewer — review fixes, round 2 (#1133)', () => {
       value: { writeText: (t: string) => { written.push(t); return Promise.resolve(); } },
     });
     act(() => f.events().onClipboard!('ls -la /home/dev'));
-    expect(await screen.findByText(/Remote copied 16 chars/)).toBeInTheDocument();
     expect(copy).not.toBeDisabled();
     fireEvent.click(copy);
     await waitFor(() => expect(written).toEqual(['ls -la /home/dev']));
-    expect(await screen.findByText(/Copied 16 chars/)).toBeInTheDocument();
+    // The confirmation shows what was taken, so a stray selection is obvious.
+    expect(await screen.findByText(/Copied “ls -la \/home\/dev” to this device/)).toBeInTheDocument();
   });
 
   it('Copy falls back to a selectable sheet when the browser refuses clipboard writes', async () => {
@@ -315,7 +315,7 @@ describe('VncTouchViewer — review fixes, round 2 (#1133)', () => {
       value: { writeText: () => Promise.reject(new Error('not allowed')) },
     });
     act(() => f.events().onClipboard!('remote text'));
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Copy from remote/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Remote clipboard' });
     const ta = sheet.querySelector('textarea')!;
     expect(ta.value).toBe('remote text');
@@ -364,5 +364,38 @@ describe('diffText — sentinel-aware (#1133 round 2)', () => {
     // A suggestion tapped on "teh" while "foo" follows: deleting just "eh" on the
     // remote would remove the end of "foo" instead.
     expect(diffText('    teh foo', '    the foo', 4)).toEqual({ deleted: 6, inserted: 'he foo' });
+  });
+});
+
+describe('VncTouchViewer — final review (#1135): remote selections vs copies', () => {
+  it('x11vnc also sends PRIMARY selections: no toast per selection; Copy holds the latest copy or selection and says so', async () => {
+    const { f } = await mount();
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (t: string) => { written.push(t); return Promise.resolve(); } },
+    });
+    act(() => f.events().onClipboard!('copied with Ctrl+C'));
+    act(() => f.events().onClipboard!('then highlighted'));
+    // No notice for either: a selection or drag on the remote is not news.
+    expect(screen.queryByRole('status')).toBeNull();
+    const copy = screen.getByRole('button', { name: /^Copy from remote/ });
+    expect(copy.getAttribute('title')).toMatch(/latest .*cop(y|ied).* or selected/i);
+    expect(copy.className).toMatch(/has-new/);
+    fireEvent.click(copy);
+    await waitFor(() => expect(written).toEqual(['then highlighted']));
+    await waitFor(() => expect(copy.className).not.toMatch(/has-new/));
+  });
+
+  it('a long remote text is previewed, not dumped, in the Copy confirmation', async () => {
+    const { f } = await mount();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.resolve() },
+    });
+    act(() => f.events().onClipboard!('x'.repeat(200)));
+    fireEvent.click(screen.getByRole('button', { name: /^Copy from remote/ }));
+    const note = await screen.findByText(/^Copied “x+…” \(200 chars\) to this device$/);
+    expect(note.textContent!.length).toBeLessThan(80);
   });
 });
