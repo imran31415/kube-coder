@@ -3940,40 +3940,28 @@ class ClaudeTaskManager:
             return False
         return '> ' in pane or '❯' in pane
 
-    # Claude Code's folder-trust dialog as it RENDERS, lowercased (#800):
+    # Claude Code's folder-trust dialog, across CLI generations (#800, #810,
+    # #1130):
     #
     #     Quick safety check: Is this a project you created or one you trust?
-    #     ❯ 1. Yes, I trust this folder
+    #     ❯ 1. Yes, I trust this folder                       (numbered, old)
     #       2. No, exit
     #
-    # Matched on the prose, not the box drawing or the option numbering, and on
-    # several independent needles — the question and the affirmative option are
-    # worded differently across CLI versions ("Do you trust the files in this
-    # folder?" in older ones), so a wording change to one line still leaves the
-    # others. Every needle is specific enough that no ordinary agent output
-    # trips it.
-    #
-    # Claude Code 2.1.353 renamed it again (#1130), and for a git worktree it
-    # asks about the REPOSITORY ROOT:
-    #
-    #     Trust this repository?
+    #     Trust this repository?                              (2.1.353)
     #     /home/dev/kube-coder
     #     Opened from /home/dev/.worktrees/kube-coder/issue-1113
     #     Files here can run code without asking. Learn more
     #     ❯ No, exit
     #       Yes, I trust this repository
+    #     enter to confirm · esc to cancel
     #
-    # So the needles are backed by a shape rule that survives the next rename:
-    # a live select (see _pane_shows_trust_select) offering "No, exit" next to
-    # "Yes, I trust …".
-    TRUST_DIALOG_MARKERS = (
-        'a project you created or one you trust',
-        'yes, i trust this folder',
-        'do you trust the files in this folder',
-        'trust this repository',
-        'yes, i trust this repository',
-        'files here can run code without asking',
-    )
+    # The question is reworded every few releases, so it is not what we match.
+    # ONE rule decides whether a dialog is live (see _live_menu, #1131 review):
+    # the LAST options block on screen is the trust dialog's ("No, exit" /
+    # "Yes, I trust …", or "Yes, proceed" next to "No, exit"), nothing but its
+    # own key hints sit below it, and Claude's input box is not drawn (a modal
+    # replaces it). A dialog quoted in the transcript or typed into the input
+    # box fails that rule, whatever it says.
 
     #: Other first-run modals that cover the composer: the API-key question
     #: (#375) and the auto-mode setup nudge (#762, both wordings). The config
@@ -3985,92 +3973,30 @@ class ClaudeTaskManager:
         'auto mode about your environment',
     )
 
-    #: How far above the screen's last line a live dialog's last option or
-    #: needle may sit. A modal is drawn at the foot of the screen; a quote of
-    #: one scrolls up with the transcript.
-    MODAL_FOOT_LINES = 10
+    #: What a live dialog may draw below its last option: its own key hints
+    #: ("enter to confirm · esc to cancel"; older boxed dialogs sat on the
+    #: "? for shortcuts" row). Nothing else, and at most DIALOG_FOOTER_LINES.
+    DIALOG_FOOTERS = ('enter to confirm', 'esc to cancel', 'to navigate',
+                      'for shortcuts')
+    DIALOG_FOOTER_LINES = 3
+
+    #: How far above its options block a blocking modal's heading may sit,
+    #: body text in between (#1131 review: a long setup modal was missed).
+    MODAL_HEADING_REACH = 20
 
     @staticmethod
-    def _is_rule_line(raw):
-        """A horizontal rule: what Claude Code 2.1.353 draws around its box."""
-        s = raw.strip()
-        return len(s) >= 3 and set(s) <= set('─━╌╍═')
-
-    @staticmethod
-    def _is_composer_prompt(norm):
-        """A normalized line that opens an input box: a `>`/`❯` that is no
-        menu option (a trust option, or a numbered `❯ 1.` choice)."""
-        return (norm[:1] in ('>', '❯')
-                and ClaudeTaskManager._trust_option(norm.lower()) is None
-                and not re.match(r'^[>❯]\s*\d+\.', norm))
-
-    @staticmethod
-    def _screen_foot(pane):
-        """The raw lines BELOW the live input box; the whole screen if none.
-
-        A modal REPLACES the input box, so nothing above the box (the
-        transcript) or inside it (the prompt being typed) is a dialog,
-        whatever it says — reading either as one typed Down, `1` and Enter
-        into working sessions that were only quoting it (#1131 review). The
-        box is a `╭…╰` box whose first line opens with `>`/`❯` (older CLIs),
-        or a `>`/`❯` line right under a horizontal rule, down to the next
-        rule (2.1.353). The last one on screen is the live one.
-        """
-        cls = ClaudeTaskManager
-        raw = strip_ansi(pane).splitlines()
-        end, prev, i = -1, '', 0
-        while i < len(raw):
-            s = raw[i].strip()
-            norm = _normalize_prompt_line(raw[i])
-            if s.startswith('╭'):
-                j = next((k for k in range(i + 1, len(raw))
-                          if raw[k].strip().startswith('╰')), None)
-                first = next((n for n in (_normalize_prompt_line(raw[k])
-                                          for k in range(i + 1, j or i))
-                              if n), '')
-                if j is not None and cls._is_composer_prompt(first):
-                    end, i, prev = j, j + 1, raw[j]
-                    continue
-            elif cls._is_composer_prompt(norm) and cls._is_rule_line(prev):
-                j = next((k for k in range(i + 1, len(raw))
-                          if cls._is_rule_line(raw[k])), i)
-                end, i, prev = j, j + 1, raw[j]
-                continue
-            if s:
-                prev = raw[i]
-            i += 1
-        return raw[end + 1:]
-
-    @staticmethod
-    def _foot_lines(pane):
-        """`_screen_foot`, normalized and lowercased, blank lines dropped."""
-        if not pane:
-            return []
-        lines = (_normalize_prompt_line(l).lower()
-                 for l in ClaudeTaskManager._screen_foot(pane))
-        return [l for l in lines if l]
-
-    @staticmethod
-    def _foot_shows(lines, needles, options=False):
-        """True when a needle (or, with `options`, a trust option) is in the
-        foot and the last such line is near the bottom (MODAL_FOOT_LINES)."""
-        cls = ClaudeTaskManager
-        hits = [i for i, l in enumerate(lines)
-                if any(n in l for n in needles)
-                or (options and cls._trust_option(l))]
-        if not hits or not any(any(n in l for n in needles) for l in lines):
-            return False
-        return len(lines) - 1 - hits[-1] <= cls.MODAL_FOOT_LINES
+    def _option_text(line):
+        """An option line without its `❯` selector and `1.` numbering."""
+        return re.sub(r'^\d+\.\s*', '', line.lstrip('❯>').strip())
 
     @staticmethod
     def _trust_option(line):
         """'yes' / 'no' / None: which trust-dialog option `line` renders.
 
-        `line` is normalized and lowercased. The selector and the old
-        `1.`/`2.` numbering are dropped before matching, so every layout
-        reads alike.
+        `line` is normalized and lowercased; every layout reads alike once the
+        selector and numbering are dropped (_option_text).
         """
-        s = re.sub(r'^\d+\.\s*', '', line.lstrip('❯>').strip())
+        s = ClaudeTaskManager._option_text(line)
         if s.startswith('no, exit'):
             return 'no'
         if s.startswith('yes, i trust') or any(
@@ -4080,45 +4006,133 @@ class ClaudeTaskManager:
         return None
 
     @staticmethod
-    def _pane_shows_trust_select(lines):
-        """The rename-proof rule: a live "No, exit" / "Yes, I trust …" select.
+    def _is_option_line(line):
+        """A menu option, live or quoted: a trust option, a numbered choice
+        (`1. Yes`), or any `❯`-selected line."""
+        return bool(ClaudeTaskManager._trust_option(line)
+                    or re.match(r'^(❯\s*)?\d+\.\s', line)
+                    or line.startswith('❯'))
 
-        Both options, the `❯` selector on one of them, and at most a short
-        footer ("enter to confirm · esc to cancel") below them.
+    @staticmethod
+    def _input_box_on_screen(raw_lines):
+        """True when Claude's input box is drawn — and so no modal is up.
+
+        The box is a `╭…╰` box whose first line opens with `>`/`❯` (older
+        CLIs), or a `>`/`❯` line right under a horizontal rule (2.1.353). A
+        menu option is never the box's first line.
         """
-        opts = [(i, ClaudeTaskManager._trust_option(l))
-                for i, l in enumerate(lines)]
-        opts = [(i, k) for i, k in opts if k]
-        if {k for _, k in opts} != {'yes', 'no'}:
-            return False
-        if not any(lines[i].startswith('❯') for i, _ in opts):
-            return False
-        return len(lines) - 1 - opts[-1][0] <= 3
+        def opens_box(raw):
+            norm = _normalize_prompt_line(raw)
+            return (norm[:1] in ('>', '❯')
+                    and not ClaudeTaskManager._trust_option(norm.lower())
+                    and not re.match(r'^[>❯]\s*\d+\.', norm))
+
+        prev = ''
+        for i, raw in enumerate(raw_lines):
+            s = raw.strip()
+            if s.startswith('╭'):
+                first = next((r for r in raw_lines[i + 1:]
+                              if _normalize_prompt_line(r)), '')
+                if not first.strip().startswith('╰') and opens_box(first):
+                    return True
+            rule = len(prev) >= 3 and set(prev) <= set('─━╌╍═')
+            if rule and opens_box(raw):
+                return True
+            if s:
+                prev = s
+        return False
+
+    @staticmethod
+    def _live_menu(pane):
+        """The LAST options block on screen, when it is live, else None.
+
+        Live: Claude's input box is not drawn, and below the block's last
+        option there is nothing but the dialog's own key hints
+        (DIALOG_FOOTERS). Returns `(lines, start, end)`: the screen's
+        non-blank normalized lowercased lines and the block's bounds in them.
+        This is the whole of dialog detection (#1131 review): a quote higher
+        up, a prompt below it, or an input box anywhere means "not live".
+        """
+        cls = ClaudeTaskManager
+        if not pane:
+            return None
+        raw = strip_ansi(pane).splitlines()
+        if cls._input_box_on_screen(raw):
+            return None
+        lines = [l for l in (_normalize_prompt_line(r).lower() for r in raw)
+                 if l]
+        opts = [i for i, l in enumerate(lines) if cls._is_option_line(l)]
+        if not opts:
+            return None
+        end = opts[-1]
+        tail = lines[end + 1:]
+        if len(tail) > cls.DIALOG_FOOTER_LINES or not all(
+                any(f in l for f in cls.DIALOG_FOOTERS) for l in tail):
+            return None
+        start = end
+        while start > 0 and cls._is_option_line(lines[start - 1]):
+            start -= 1
+        return lines, start, end
+
+    @staticmethod
+    def _live_trust_block(pane):
+        """The live trust dialog's option lines, or None (see _live_menu).
+
+        Every option in the block is a trust option, one says "Yes, I trust …"
+        (or "Yes, proceed" next to "No, exit" — alone, that is some other
+        menu's Yes), and a `❯` selector or `1.` numbering marks it a menu.
+        """
+        cls = ClaudeTaskManager
+        menu = cls._live_menu(pane)
+        if not menu:
+            return None
+        lines, start, end = menu
+        block = lines[start:end + 1]
+        kinds = [cls._trust_option(l) for l in block]
+        if None in kinds or 'yes' not in kinds:
+            return None
+        trusting = any(cls._option_text(l).startswith('yes, i trust')
+                       for l in block)
+        if not trusting and 'no' not in kinds:
+            return None
+        if not any(l.startswith('❯') or re.match(r'^\d+\.', l)
+                   for l in block):
+            return None
+        return block
 
     @staticmethod
     def _pane_shows_trust_dialog(pane):
         """True when the pane is parked on Claude's folder-trust dialog.
 
         This is the robust half of the #800 fix: it reads the SCREEN, so it is
-        immune to whatever a concurrent CLI did to the shared config. Only the
-        foot of the screen is read (_screen_foot), where a modal is drawn.
+        immune to whatever a concurrent CLI did to the shared config.
         """
-        cls = ClaudeTaskManager
-        lines = cls._foot_lines(pane)
-        return (cls._foot_shows(lines, cls.TRUST_DIALOG_MARKERS, options=True)
-                or cls._pane_shows_trust_select(lines))
+        return ClaudeTaskManager._live_trust_block(pane) is not None
 
     @staticmethod
     def _pane_shows_blocking_modal(pane):
         """True when ANY first-run modal has the keyboard (#1130).
 
-        The trust dialog, or one of BLOCKING_MODAL_MARKERS at the foot of the
-        screen. While one is up a paste goes to the modal, not the composer,
-        so nothing on screen can confirm a delivery.
+        The trust dialog, or a live menu (_live_menu) whose heading, at most
+        MODAL_HEADING_REACH lines above it with no other option in between,
+        is one of BLOCKING_MODAL_MARKERS. While one is up a paste goes to the
+        modal, not the composer, so nothing on screen can confirm a delivery.
+        A permission prompt is NOT one: a follow-up "1" is how it is answered.
         """
         cls = ClaudeTaskManager
-        return cls._pane_shows_trust_dialog(pane) or cls._foot_shows(
-            cls._foot_lines(pane), cls.BLOCKING_MODAL_MARKERS)
+        if cls._pane_shows_trust_dialog(pane):
+            return True
+        menu = cls._live_menu(pane)
+        if not menu:
+            return False
+        lines, start, _ = menu
+        for h in range(start - 1, max(-1, start - 1 - cls.MODAL_HEADING_REACH),
+                       -1):
+            if cls._is_option_line(lines[h]):
+                return False
+            if any(m in lines[h] for m in cls.BLOCKING_MODAL_MARKERS):
+                return True
+        return False
 
     #: Answer attempts before we declare the dialog un-clearable (#800).
     #: Four, not three: on a dialog whose selector starts on "No, exit"
@@ -4148,27 +4162,19 @@ class ClaudeTaskManager:
             the affirmative line (the next attempt re-reads and confirms)
           * no selector, affirmative option numbered 1  ->  ('1', 'Enter'),
             the historical answer, still correct there
-          * no affirmative option line at all           ->  () — send
-            nothing: `1` + Enter into an input box SUBMITS it (#1131 review)
-
-        Only option lines (see _trust_option) in the foot of the screen
-        (_screen_foot) are considered, so neither a `❯` composer prompt nor a
-        dialog quoted in the transcript or the input box can steer it.
+          * no LIVE trust dialog (_live_trust_block)    ->  () — send
+            nothing: `1` + Enter into an input box SUBMITS it, and arrows
+            steer whatever menu IS live (#1131 review)
         """
-        yes_i = sel_i = None
-        yes_line = ''
-        for i, raw in enumerate(ClaudeTaskManager._screen_foot(pane or '')):
-            line = _normalize_prompt_line(raw).lower()
-            kind = ClaudeTaskManager._trust_option(line)
-            if kind == 'yes' and yes_i is None:
-                yes_i, yes_line = i, line
-            if kind and sel_i is None and line.startswith('❯'):
-                sel_i = i
-        if yes_i is None:
+        block = ClaudeTaskManager._live_trust_block(pane)
+        if not block:
             return ()
+        kinds = [ClaudeTaskManager._trust_option(l) for l in block]
+        yes_i = kinds.index('yes')
+        sel_i = next((i for i, l in enumerate(block) if l.startswith('❯')),
+                     None)
         if sel_i is None:
-            numbered_1 = re.match(r'^[>❯]?\s*1\.', yes_line)
-            return ('1', 'Enter') if numbered_1 else ()
+            return ('1', 'Enter') if re.match(r'^1\.', block[yes_i]) else ()
         if sel_i == yes_i:
             return ('Enter',)
         return ('Down',) if yes_i > sel_i else ('Up',)
@@ -4719,6 +4725,9 @@ class ClaudeTaskManager:
                 landed, pasted = cls._wait_for_paste(
                     session_name, needle, before,
                     timeout=cls.PASTE_END_SETTLE, modals=modals)
+                # The second look can be the one that finds a modal; reading
+                # that as a dropped paste would paste into it (#1131 review).
+                covered = modals and cls._pane_shows_blocking_modal(pasted)
             cls._delete_buffer(buf_name)
             if not landed:
                 if covered:
@@ -4758,10 +4767,19 @@ class ClaudeTaskManager:
                     legacy_log('workspace', f'[ClaudeTaskManager] {session_name}: '
                           f'{reason}; delivery unknown', file=sys.stderr)
                     return {'state': cls.UNKNOWN, 'reason': reason}
-                if cls._paste_copies(cls._capture_pane(session_name),
-                                     needle) > 0:
+                copies = cls._paste_copies(cls._capture_pane(session_name),
+                                           needle)
+                if copies > 0:
                     reason = 'a dialog took the Enter; pasting again'
                     continue
+                if copies < 0:
+                    # Unreadable box: neither sent nor unsent is known, and
+                    # UNKNOWN lets the reaper redeliver (#1131 review).
+                    reason = ('a dialog covered the input box during the '
+                              'submit; the box cannot be read')
+                    legacy_log('workspace', f'[ClaudeTaskManager] {session_name}: '
+                          f'{reason}', file=sys.stderr)
+                    return {'state': cls.UNKNOWN, 'reason': reason}
                 return {'state': cls.DELIVERED,
                         'reason': 'submitted (a dialog then opened and was '
                                   'answered)'}
