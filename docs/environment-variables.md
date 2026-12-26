@@ -294,3 +294,7 @@ Default values are defined in code. To override, set the environment variable to
 ### Build publishing (#710)
 
 `KC_PUBLISH_DIR` overrides the durable publishing state directory (default: `publishing/` beneath the task store). Keep it on the workspace PVC. Tests must point it at disposable storage.
+
+### Pull request status
+
+`KC_PULL_STATUS_TTL` is how many seconds a pull request's status is kept before GitHub is asked again (default: `15`). `KC_PULL_FRESH_MIN` is the least number of seconds between two reads of one pull request that skip that cache (`?fresh=1`, the Retry button; default: `10`).
