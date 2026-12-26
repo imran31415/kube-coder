@@ -423,6 +423,7 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
         <div class="vt-sheet" role="dialog" aria-label="Send text to the remote desktop">
           <textarea
             class="vt-sheet-text"
+            aria-label="Text to send"
             value={pasteText}
             placeholder="Paste or type text here"
             onInput={(e) => setPasteText((e.target as HTMLTextAreaElement).value)}

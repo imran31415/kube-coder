@@ -42,6 +42,10 @@ const ALLOWLIST: Record<string, { count: number; why: string }> = {
   'routes/hypervisor/brief.css': { count: 1, why: 'var(--ok, …) fallback (the token is only defined by Retro)' },
   'components/SystemAppsMenu.css': { count: 1, why: 'var(--ok, …) fallback (the token is only defined by Retro)' },
   'routes/tasks/detail.css': { count: 1, why: 'the dark letterbox behind the VNC iframe (embedded content, not themed chrome)' },
+  'routes/vnc-touch/vncTouch.css': {
+    count: 11,
+    why: 'the touch VNC viewer (#1113) is always dark: it frames a remote desktop and the mobile app is dark-only, so its palette is fixed in one --vt-* block rather than following the theme',
+  },
 };
 
 function cssFiles(dir: string): string[] {
