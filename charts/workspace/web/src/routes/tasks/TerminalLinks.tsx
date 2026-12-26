@@ -1,6 +1,8 @@
 import { useState } from 'preact/hooks';
 import { Icon } from '../../components/Icon';
 import { shortenUrl } from './terminalUrls';
+import { writeClipboard } from '../../util/clipboard';
+import { pushToast } from '../../store/ui';
 
 /**
  * Auto-detected links from a session's output, rendered as a compact badge
@@ -23,11 +25,11 @@ export function TerminalLinks({
 
   async function copyUrl(u: string) {
     try {
-      await navigator.clipboard.writeText(u);
+      await writeClipboard(u);
       setCopiedUrl(u);
       setTimeout(() => setCopiedUrl((cur) => (cur === u ? null : cur)), 1500);
     } catch {
-      /* clipboard unavailable */
+      pushToast(`Couldn't copy the URL — ${u}`, { kind: 'warn' });
     }
   }
 

@@ -73,6 +73,7 @@ import {
   stopSpeaking,
   type SpeechRecognitionLike,
 } from './voice';
+import { writeClipboard } from '../../util/clipboard';
 
 /** A user-attached file being uploaded to the workspace so the agent can read
  *  it — same mechanism as the Build tab: upload, then the file's absolute path
@@ -746,12 +747,12 @@ export function Chat({
   async function copyMessage(key: string, text: string) {
     if (!text) return;
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text);
       setCopiedKey(key);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = window.setTimeout(() => setCopiedKey(null), 1500);
     } catch {
-      /* clipboard unavailable */
+      pushToast("Couldn't copy — select the text and copy it by hand", { kind: 'warn' });
     }
   }
 
@@ -765,7 +766,7 @@ export function Chat({
     const code = btn.parentElement?.querySelector('pre')?.textContent ?? '';
     void (async () => {
       try {
-        await navigator.clipboard.writeText(code.replace(/\n$/, ''));
+        await writeClipboard(code.replace(/\n$/, ''));
         btn.textContent = 'Copied';
         btn.classList.add('is-copied');
         setTimeout(() => {
@@ -773,7 +774,7 @@ export function Chat({
           btn.classList.remove('is-copied');
         }, 1500);
       } catch {
-        /* clipboard unavailable */
+        pushToast("Couldn't copy — select the text and copy it by hand", { kind: 'warn' });
       }
     })();
   }

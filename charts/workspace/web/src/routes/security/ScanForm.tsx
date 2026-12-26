@@ -24,6 +24,7 @@ import {
 } from '../../store/scans';
 import { AppPicker, AppSearching } from './AppPicker';
 import { ScanOptions, type ScanOptionsValue } from './ScanOptions';
+import { writeClipboard } from '../../util/clipboard';
 
 /**
  * Start a scan: one card (#726, simplified in #1008).
@@ -222,7 +223,7 @@ function HostRefusedNote({
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
-      await navigator.clipboard.writeText(refusal.fix);
+      await writeClipboard(refusal.fix);
       setCopied(true);
     } catch {
       /* no clipboard (an insecure origin): the line is on screen to select */

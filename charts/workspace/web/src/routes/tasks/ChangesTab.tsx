@@ -19,6 +19,7 @@ import { navigate } from '../../store/router';
 import { pushToast } from '../../store/ui';
 import { diffStatLabel, sha7 } from '../../util/worktree';
 import './changes.css';
+import { writeClipboard } from '../../util/clipboard';
 
 /** How often the tab refreshes while the Build is still working. */
 const LIVE_POLL_MS = 10_000;
@@ -92,7 +93,7 @@ export function ChangesTab({ taskId, live }: { taskId: string; live: boolean }) 
   async function copyPush() {
     if (!view?.push_command) return;
     try {
-      await navigator.clipboard.writeText(view.push_command);
+      await writeClipboard(view.push_command);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {

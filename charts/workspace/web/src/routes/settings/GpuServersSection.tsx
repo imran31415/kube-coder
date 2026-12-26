@@ -15,6 +15,7 @@ import { Pill } from '../../components/primitives/Pill';
 import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { pushToast } from '../../store/ui';
+import { writeClipboard } from '../../util/clipboard';
 
 function formatVramGb(mb: number): string {
   return `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB`;
@@ -184,7 +185,7 @@ export function GpuServersSection() {
   async function copyCommand(alias: string) {
     const cmd = `ssh ${alias} nvidia-smi`;
     try {
-      await navigator.clipboard.writeText(cmd);
+      await writeClipboard(cmd);
       pushToast(`Copied "${cmd}"`, { kind: 'success' });
     } catch {
       pushToast(cmd, { kind: 'info' });
