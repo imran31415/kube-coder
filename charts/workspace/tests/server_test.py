@@ -1022,8 +1022,13 @@ class WebhookManagerTests(unittest.TestCase):
         for bad in ('file:///etc/passwd', 'gopher://x', 'ftp://x', 'javascript:alert(1)', 'http://'):
             self.assertFalse(server.ClaudeTaskManager._is_safe_response_url(bad),
                              f'should reject {bad!r}')
-        self.assertTrue(server.ClaudeTaskManager._is_safe_response_url('https://example.com/hook'))
-        self.assertTrue(server.ClaudeTaskManager._is_safe_response_url('http://example.com'))
+        # The accepted cases resolve example.com: answer with a public address
+        # instead of asking the network, so a DNS hiccup can't fail this (#1147).
+        public = [(server.socket.AF_INET, server.socket.SOCK_STREAM, 6, '',
+                   ('93.184.216.34', 0))]
+        with mock.patch.object(server.socket, 'getaddrinfo', return_value=public):
+            self.assertTrue(server.ClaudeTaskManager._is_safe_response_url('https://example.com/hook'))
+            self.assertTrue(server.ClaudeTaskManager._is_safe_response_url('http://example.com'))
 
     def test_update_preserves_hmac_secret_if_not_provided(self):
         cfg1, _ = server.WebhookManager.create_or_update({
@@ -1961,9 +1966,17 @@ class SSRFGuardTests(unittest.TestCase):
         """Hosts that don't resolve are REJECTED (fail closed). The old
         behavior returned True and deferred the decision to urlopen, but the
         name could resolve to an internal target at delivery time — so the
-        security decision must be made here, at check time."""
-        self.assertFalse(server.ClaudeTaskManager._is_safe_response_url(
-            'http://does-not-exist.invalid/hook'))
+        security decision must be made here, at check time.
+
+        The resolver is made to fail the way a real NXDOMAIN does rather than
+        asked over the network (#1147); the check under test is the real one."""
+        nxdomain = server.socket.gaierror(server.socket.EAI_NONAME,
+                                          'Name or service not known')
+        with mock.patch.object(server.socket, 'getaddrinfo',
+                               side_effect=nxdomain) as gai:
+            self.assertFalse(server.ClaudeTaskManager._is_safe_response_url(
+                'http://does-not-exist.invalid/hook'))
+        gai.assert_called()
 
     def test_allow_internal_hooks_opts_back_in(self):
         orig = task_manager.ALLOW_INTERNAL_HOOKS

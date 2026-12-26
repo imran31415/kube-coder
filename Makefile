@@ -612,6 +612,9 @@ memory-db-copy: ## Copy the live memory DB to a throwaway path (DEST=<path> opti
 # $KC_CLAUDE_CONFIG_PATH / $KC_MEMORY_DB at a throwaway directory for the run.
 # $KC_MEMORY_DB matters most: a run in a workspace otherwise opens the live
 # memory database and applies any new migration to it (#599, #955).
+# Both test targets run offline (#1147): tests/dns_guard.py refuses any real DNS
+# lookup and fails the run naming the test that tried, and KEEPER_CONTROL_URL is
+# cleared so a run inside a workspace pod never pushes to the live keeper.
 python-tests: ## Run server.py unit + integration tests
 	tmp=$$(mktemp -d) && cd charts/workspace && \
 	  KC_FEED_DIR=$$tmp/feed KC_PUSH_DIR=$$tmp/push \
@@ -621,7 +624,8 @@ python-tests: ## Run server.py unit + integration tests
 	  KC_PUBLISH_DIR=$$tmp/publish \
 	  KC_CLAUDE_CONFIG_PATH=$$tmp/claude.json \
 	  KC_MEMORY_DB=$$tmp/memory.db \
-	  python3 -m unittest discover -s tests -p '*_test.py' -v; \
+	  KEEPER_CONTROL_URL= \
+	  python3 -m tests.dns_guard discover -s tests -p '*_test.py' -v; \
 	  rc=$$?; rm -rf "$$tmp"; exit $$rc
 
 python-coverage: ## Run Python tests with coverage report
@@ -633,7 +637,8 @@ python-coverage: ## Run Python tests with coverage report
 	  KC_PUBLISH_DIR=$$tmp/publish \
 	  KC_CLAUDE_CONFIG_PATH=$$tmp/claude.json \
 	  KC_MEMORY_DB=$$tmp/memory.db \
-	  coverage run -m unittest discover -s tests -p '*_test.py' -v && coverage report && coverage html; \
+	  KEEPER_CONTROL_URL= \
+	  coverage run -m tests.dns_guard discover -s tests -p '*_test.py' -v && coverage report && coverage html; \
 	  rc=$$?; rm -rf "$$tmp"; exit $$rc
 
 dashboard-web-coverage: dashboard-web-install ## Run SPA tests with coverage report

@@ -191,6 +191,11 @@ class CloseOnMergeBehaviorTests(unittest.TestCase):
         self._tok = fx.workspace_token_patch()
         self._tok.start()
         self.addCleanup(self._tok.stop)
+        # Saving a board resolves its base_url (api.github.com, a Jira host):
+        # keep that lookup off the network (#1147).
+        dns = fx.public_dns_patch()
+        dns.start()
+        self.addCleanup(dns.stop)
         BCM.set('GH_TOK', 'tok-123', fmt='token')
 
     def tearDown(self):
