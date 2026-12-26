@@ -67,12 +67,11 @@ describe('Retro skin contrast (#1119)', () => {
   const PAIRS: [string, string][] = [
     ['--ink', '--face'],
     ['--ink-2', '--face'],
-    ['--teal-text', '--face'],
+    ['--navy', '--face'],
     ['#ffffff', '--navy'],
-    ['#ffffff', '--teal'],
-    ['--amber-ink', '--amber-tint'],
-    ['--navy-ink', '--navy'],
-    ['--ink', '--amber'],
+    ['#ffffff', '--desk'],
+    // Secondary text on a navy title bar or band is the face grey.
+    ['--face', '--navy'],
 
     ['--text', '--bg'],
     ['--text', '--surface'],
@@ -95,20 +94,20 @@ describe('Retro skin contrast (#1119)', () => {
     ['--danger', '--surface'],
     ['--info', '--surface'],
     ['--ok', '--surface'],
-    ['--warn', '--amber-tint'],
+    ['--danger', '--bg'],
+    ['--warn', '--bg'],
 
-    // Polish pass: title-bar gradient end, section bands, selected rows,
-    // amber count chips, and navy accents on the lighter card face.
-    ['#ffffff', '--navy-2'],
-    ['--navy-ink', '--navy-2'],
-    ['--navy', '--band'],
-    ['--ink', '--band'],
-    ['--ink-2', '--band'],
-    ['--ink', '--teal-tint'],
-    ['--ink-2', '--teal-tint'],
-    ['--ink', '--amber-tint'],
+    // Authentic pass: navy title bars, bands and selections carry white
+    // text; the light face (hover, pressed taskbar button) and white wells
+    // carry ink, muted ink and navy; the warn pill is warn on a white well.
+    ['--titlebar-ink', '--navy'],
+    ['--ink', '--face-2'],
+    ['--ink-2', '--face-2'],
     ['--navy', '--face-2'],
-    ['--teal-text', '--face-2'],
+    ['--ink', '--field'],
+    ['--ink-2', '--field'],
+    ['--navy', '--field'],
+    ['--warn', '--field'],
   ];
 
   it.each(PAIRS)('%s on %s is at least 4.5:1', (fg, bg) => {
@@ -125,6 +124,9 @@ describe('Retro skin non-text contrast (#1119)', () => {
     ['--border', '--face-2'],
     ['--border', '--field'],
     ['--border-2', '--face'],
+    // The dark bevel line and the default button's frame.
+    ['--dk', '--face'],
+    ['--dk', '--face-2'],
   ];
   it.each(EDGES)('%s against %s is at least 3:1', (edge, bg) => {
     const ratio = contrast(edge, bg);
