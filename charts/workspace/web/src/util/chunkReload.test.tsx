@@ -84,6 +84,9 @@ describe('stale chunk recovery (#1141)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("This page didn't load");
     expect(screen.getByRole('button', { name: 'Reload' })).toBeInTheDocument();
     expect(reload).not.toHaveBeenCalled();
+    // Not an offline failure: coming online is no reason to reload.
+    window.dispatchEvent(new Event('online'));
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it('a route that loads renders normally', async () => {
@@ -96,6 +99,32 @@ describe('stale chunk recovery (#1141)', () => {
   it('vite:preloadError starts the guarded reload', () => {
     installStaleChunkHandler();
     window.dispatchEvent(new Event('vite:preloadError'));
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload while the browser is offline, and leaves no guard behind', () => {
+    const spy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      expect(reloadForStaleChunk()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem(RELOAD_GUARD_KEY)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+    // Back online, the next failure may reload: the offline one spent nothing.
+    expect(reloadForStaleChunk()).toBe(true);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a route that fails while offline shows the error, then retries by itself once back online', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const C = lazyRoute(staleChunk);
+    render(<Mount C={C} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('offline');
+    expect(reload).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
     expect(reload).toHaveBeenCalledTimes(1);
   });
 });

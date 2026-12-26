@@ -22,6 +22,11 @@ export const RELOAD_GUARD_MS = 60_000;
 
 let reloadPending = false;
 
+/** True when the browser says it has no network. */
+export function isOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 function doReload(): void {
   window.location.reload();
 }
@@ -42,6 +47,11 @@ export function _setReloadForTest(fn: (() => void) | null): void {
 export function reloadForStaleChunk(): boolean {
   if (reloadPending) return true;
   if (typeof window === 'undefined') return false;
+  // Offline (a laptop just woke, the wifi dropped), the chunk failed because
+  // of the network, not a redeploy. A reload now would swap the dashboard for
+  // the browser's offline error page. Leave it to RouteErrorBoundary, which
+  // retries on `online`, and do not spend the loop guard.
+  if (isOffline()) return false;
   try {
     const last = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
     if (last && Date.now() - last < RELOAD_GUARD_MS) return false;
