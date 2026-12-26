@@ -52,6 +52,8 @@ sys.path.insert(0, HERE)
 import server  # noqa: E402
 
 ANNOTATION = 'kube-coder.dev/internal-url'
+TOKEN_ANNOTATION = 'kube-coder.dev/token-secret'
+SHARED_SECRET = 'ws-alice-trigger-tokens'
 KEEPER_URL = 'http://keeper-alice-api.ws-alice.svc.cluster.local'
 WORKSPACE_URL = 'http://ws-alice.ws-alice.svc.cluster.local:6080'
 
@@ -59,16 +61,21 @@ WORKSPACE_URL = 'http://ws-alice.ws-alice.svc.cluster.local:6080'
 class _Kubectl:
     """Stands in for subprocess.run and records every kubectl invocation.
 
-    `annotations` maps a CronJob name to the annotation value a `kubectl get`
-    should report; a name that is absent answers like a missing object, which
-    the reconciler has to treat differently from an empty annotation.
+    `annotations` maps a CronJob name to the internal-url annotation value a
+    `kubectl get` should report; a name that is absent answers like a missing
+    object, which the reconciler has to treat differently from an empty
+    annotation. Every CronJob reads its token from the shared Secret unless
+    its name is in `legacy`: written before that Secret, with no token-secret
+    annotation and its own per-trigger Secret.
     """
 
-    def __init__(self, annotations=None, missing=()):
+    def __init__(self, annotations=None, missing=(), legacy=()):
         self.annotations = annotations or {}
         self.missing = set(missing)
+        self.legacy = set(legacy)
         self.gets = []
         self.applies = []
+        self.patches = []
 
     def __call__(self, argv, **kw):
         class R:
@@ -83,10 +90,16 @@ class _Kubectl:
                 r.returncode = 1
                 r.stderr = 'Error from server (NotFound)'
                 return r
-            r.stdout = self.annotations.get(name, '')
+            if TOKEN_ANNOTATION in argv[-1]:
+                r.stdout = '' if name in self.legacy else SHARED_SECRET
+            else:
+                r.stdout = self.annotations.get(name, '')
             return r
         if argv[:2] == ['kubectl', 'apply']:
             self.applies.append(kw.get('input', ''))
+            return r
+        if argv[:3] == ['kubectl', 'patch', 'secret']:
+            self.patches.append((argv, json.loads(kw.get('input', ''))))
             return r
         raise AssertionError(f'unexpected command: {argv}')
 
@@ -171,14 +184,29 @@ class AnnotationTests(_Base):
         self.assertNotIn(WORKSPACE_URL, manifest)
 
     def test_the_annotation_does_not_carry_the_fire_token(self):
-        """The manifest needs the token in its Secret, and nowhere else: an
-        annotation is world-readable to anyone with get on the CronJob."""
+        """The token belongs in the Secret, and nowhere else: an annotation
+        is world-readable to anyone with get on the CronJob."""
         kube = _Kubectl()
         with mock.patch.object(server.subprocess, 'run', kube):
             server.CronManager._apply_k8s(self.write_cron())
         manifest = kube.applies[0]
         annotations = manifest.split('annotations:')[1].split('labels:')[0]
         self.assertNotIn('fire-nightly', annotations)
+        self.assertNotIn('fire-nightly', manifest)
+
+    def test_the_manifest_records_and_reads_the_shared_token_secret(self):
+        kube = _Kubectl()
+        with mock.patch.object(server.subprocess, 'run', kube):
+            server.CronManager._apply_k8s(self.write_cron())
+            server.PageWatchManager._apply_k8s(self.write_watch())
+        for manifest, key in zip(kube.applies, ('cron-alice-nightly', 'pw-alice-docs')):
+            self.assertIn(f'{TOKEN_ANNOTATION}: {SHARED_SECRET}', manifest)
+            self.assertIn(f'name: {SHARED_SECRET}\n                  key: {key}', manifest)
+            self.assertNotIn('kind: Secret', manifest)
+        self.assertEqual([p for _, p in kube.patches], [
+            {'data': {'cron-alice-nightly': 'ZmlyZS1uaWdodGx5'}},  # b64 'fire-nightly'
+            {'data': {'pw-alice-docs': 'ZmlyZS1kb2Nz'}},           # b64 'fire-docs'
+        ])
 
 
 class ReconcileTests(_Base):
@@ -202,6 +230,30 @@ class ReconcileTests(_Base):
         kube2 = _Kubectl(annotations={'cron-alice-nightly': KEEPER_URL})
         self.assertEqual(self.reconcile(kube2), 0)
         self.assertEqual(kube2.applies, [])
+
+    def test_a_cronjob_on_its_own_per_trigger_secret_moves_to_the_shared_one(self):
+        """The other migration: every CronJob written before the shared token
+        Secret. Its address is current, but it reads its token from a Secret
+        the workspace can no longer get or patch, so rotating that token would
+        fail. Re-applied once, it reads the shared Secret, and the operator can
+        delete the old per-trigger Secrets."""
+        self.write_cron()
+        self.write_watch()
+        kube = _Kubectl(annotations={'cron-alice-nightly': KEEPER_URL,
+                                     'pw-alice-docs': KEEPER_URL},
+                        legacy={'cron-alice-nightly', 'pw-alice-docs'})
+        self.assertEqual(self.reconcile(kube), 2)
+        for manifest in kube.applies:
+            self.assertIn(f'{TOKEN_ANNOTATION}: {SHARED_SECRET}', manifest)
+        # The token was stored before the CronJob that needs it, and under the
+        # same token: migrating must not change what the receiver accepts.
+        self.assertEqual({k for _, p in kube.patches for k in p['data']},
+                         {'cron-alice-nightly', 'pw-alice-docs'})
+
+        kube2 = _Kubectl(annotations={'cron-alice-nightly': KEEPER_URL,
+                                      'pw-alice-docs': KEEPER_URL})
+        self.assertEqual(self.reconcile(kube2), 0)
+        self.assertEqual((kube2.applies, kube2.patches), ([], []))
 
     def test_a_stale_address_is_replaced(self):
         self.write_cron()

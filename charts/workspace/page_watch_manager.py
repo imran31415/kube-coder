@@ -1,5 +1,4 @@
 """PageWatchManager: scheduled web page change monitor, moved out of server.py."""
-import base64
 import hmac
 import json
 import os
@@ -11,6 +10,7 @@ import urllib.parse
 
 import page_watch
 import safe_http
+import trigger_token_secret
 from cron_manager import CronManager
 
 
@@ -36,7 +36,7 @@ class PageWatchManager:
     """Page-watch triggers: a cron whose fire is conditional on content (#681).
 
     Sits beside CronManager and borrows its whole mechanism — a real
-    Kubernetes CronJob as the timer, a per-trigger bearer in a companion
+    Kubernetes CronJob as the timer, a per-trigger bearer in the shared token
     Secret, native suspend/resume — because a page-watch IS a cron with a gate
     in front of it. The only new idea is that the scheduled call lands on a
     *checker* rather than on a firer: the checker fetches, extracts, hashes,
@@ -44,7 +44,8 @@ class PageWatchManager:
 
     TWO PIECES OF STATE, same as a cron:
       * Local config JSON at /home/dev/.claude-triggers/page-watches/<id>.json
-      * A Kubernetes CronJob `pw-<user>-<id>` + Secret of the same name.
+      * A Kubernetes CronJob `pw-<user>-<id>`, with its bearer under the key
+        `pw-<user>-<id>` in the shared token Secret (trigger_token_secret.py).
 
     SECURITY NOTES, because this feature has a sharper threat model than the
     other two trigger kinds:
@@ -433,11 +434,11 @@ class PageWatchManager:
             return False
         name = PageWatchManager.k8s_object_name(watch_id)
         ns = CronManager.detect_namespace()
-        for kind in ('cronjob', 'secret'):
-            subprocess.run(
-                ['kubectl', 'delete', kind, name, '-n', ns, '--ignore-not-found'],
-                capture_output=True, text=True, timeout=30,
-            )
+        subprocess.run(
+            ['kubectl', 'delete', 'cronjob', name, '-n', ns, '--ignore-not-found'],
+            capture_output=True, text=True, timeout=30,
+        )
+        trigger_token_secret.drop(CronManager.detect_user(), ns, name)
         TriggerRunsManager.delete('page-watch', watch_id)  # see WebhookManager.delete
         try:
             os.remove(PageWatchManager._config_path(watch_id))
@@ -476,7 +477,7 @@ class PageWatchManager:
 
     @staticmethod
     def _apply_k8s(cfg):
-        """kubectl apply -f - for the Secret + CronJob.
+        """Store the token, then kubectl apply -f - the CronJob.
 
         Identical in shape to CronManager._apply_k8s, with one deliberate
         difference: the only piece of user input interpolated into this
@@ -488,23 +489,10 @@ class PageWatchManager:
         name = PageWatchManager.k8s_object_name(cfg['id'])
         ns = CronManager.detect_namespace()
         user = CronManager.detect_user()
-        token_b64 = base64.b64encode(
-            cfg['fire_token'].encode('utf-8')).decode('ascii')
+        token_secret = trigger_token_secret.secret_name(user)
+        trigger_token_secret.put(user, ns, name, cfg['fire_token'])
         internal_url = CronManager.internal_url()
         manifest = f"""
-apiVersion: v1
-kind: Secret
-metadata:
-  name: {name}
-  namespace: {ns}
-  labels:
-    app: kube-coder-page-watch
-    workspace-user: {user}
-    page-watch-id: {cfg['id']}
-type: Opaque
-data:
-  token: {token_b64}
----
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -512,6 +500,7 @@ metadata:
   namespace: {ns}
   annotations:
     {CronManager.INTERNAL_URL_ANNOTATION}: {internal_url}
+    {CronManager.TOKEN_SECRET_ANNOTATION}: {token_secret}
   labels:
     app: kube-coder-page-watch
     workspace-user: {user}
@@ -540,8 +529,8 @@ spec:
             - name: TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {name}
-                  key: token
+                  name: {token_secret}
+                  key: {name}
 """
         r = subprocess.run(
             ['kubectl', 'apply', '-f', '-'],

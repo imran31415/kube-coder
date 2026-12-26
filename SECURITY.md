@@ -37,7 +37,30 @@ workspaces. The security boundaries we care about:
   upload accepts binary bodies. All three are explicit attack surfaces.
 - **Secret exposure** — the operator's GitHub App private key, OAuth2
   client secret, registry pull secret, and SSH authorized_keys all live
-  in Kubernetes Secrets accessible from the workspace.
+  in Kubernetes Secrets in the workspace's namespace. The pod gets them
+  through the kubelet (`secretKeyRef` and Secret volumes), never through
+  the Kubernetes API.
+  - The workspace ServiceAccount, which the `ide` container runs as, can
+    `get` and `patch` exactly one Secret: `ws-<user>-trigger-tokens`,
+    which holds the scheduled triggers' fire tokens. It can also `create`
+    Secrets, because Kubernetes cannot scope a create by name; a create
+    cannot read, change or delete an existing Secret. It cannot read the
+    GitHub App key or any other operator-provisioned Secret through the
+    API, whatever name the operator gave it (`github.app.existingSecretName`
+    included), and the chart refuses to render if an operator Secret is
+    given the trigger-token name. Treat any change that widens the Secret
+    rule in `templates/serviceaccount.yaml` as a regression of #558.
+  - That covers the API read path only. Creating a Job or CronJob creates
+    a pod, and a pod can mount any Secret in its namespace. Gating those
+    grants on the features that need them is #1115; a workspace that must
+    not reach its operator Secrets at all needs them off, or admission
+    control that limits which Secrets a pod may mount.
+  - Workspaces from before this change kept each trigger's token in its own
+    Secret, labelled `app=kube-coder-cron` or `app=kube-coder-page-watch`.
+    The first boot of the new image moves every trigger onto the shared
+    Secret, and the workspace can no longer delete the old ones. Once that
+    boot has finished, an operator can remove them with
+    `kubectl -n ws-<user> delete secret -l 'app in (kube-coder-cron,kube-coder-page-watch)'`.
   - The GitHub App private key is mounted **only** on the
     `github-app-token` sidecar, never on the `ide` container where the
     agent runs (issue #558). Everything in `ide` — including every
