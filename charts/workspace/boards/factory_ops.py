@@ -7,6 +7,7 @@ strictly within budget while keeping `BoardRunsManager` and
 keep working seamlessly.
 """
 
+import re
 import subprocess
 import sys
 import time
@@ -464,6 +465,32 @@ def attach_pr(srv, board_id, item_id, pr_info, *, row=None, run_id='',
     return updated
 
 
+_PULL_URL = re.compile(r'^https://github\.com/([^/]+/[^/]+)/pull/(\d+)(?:[/?#]|$)')
+
+
+def _merged_on_github(srv, pr_rec):
+    """`pr_rec` completed and marked merged when GitHub says the PR was merged
+    there, else None. Only for a record that cannot be merged through the
+    head-SHA guard: one saved before `repo` (or `head_sha`) was stored beside
+    the PR. Its repo and number come from the PR URL, as the clients do."""
+    m = _PULL_URL.match(str(pr_rec.get('url') or ''))
+    repo = pr_rec.get('repo') or (m.group(1) if m else '')
+    number = pr_rec.get('number')
+    number = number if number is not None else (int(m.group(2)) if m else None)
+    if not repo or number is None:
+        return None
+    try:
+        status = srv.build_publisher().github.pr_status(repo, number)
+    except Exception as e:  # GitHub down: refuse as before, nothing written
+        print(f'[factory] PR state check for {repo}#{number} failed: {e}',
+              file=sys.stderr)
+        return None
+    if not status.get('merged'):
+        return None
+    return {**pr_rec, 'repo': repo, 'number': number, 'merged': True,
+            'state': 'merged'}
+
+
 def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
                    proposal_digest=None, merge_pr=False, pr_head_sha=None,
                    merge_method='squash'):
@@ -503,11 +530,22 @@ def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
         return None, b_review.ReviewError('item_gone', detail)
     fresh_hash = b_engine.content_hash(item)
 
+    # A PR merged on GitHub directly is approved with merge_pr so that
+    # close-on-merge runs. A record without a repo or head SHA cannot pass the
+    # merge guards below, so GitHub is asked first: if it says merged, there
+    # is nothing left to guard, and the approval proceeds as already merged.
+    stored_pr = record.get('pr') if isinstance(record.get('pr'), dict) else {}
+    merged_pr = (_merged_on_github(srv, stored_pr)
+                 if merge_pr and stored_pr.get('url') and not stored_pr.get('merged')
+                 and not (stored_pr.get('repo') and stored_pr.get('head_sha'))
+                 else None)
+
     outcome = {}
 
     def claim(rec):
-        expected_sha = str(pr_head_sha or '') if merge_pr else None
-        if merge_pr:
+        expected_sha = (str(pr_head_sha or '')
+                        if merge_pr and merged_pr is None else None)
+        if merge_pr and merged_pr is None:
             pr_rec = rec.get('pr') or {}
             if not pr_rec.get('repo') or pr_rec.get('number') is None:
                 outcome['error'] = b_review.ReviewError(
@@ -536,7 +574,9 @@ def approve_staged(srv, cfg, item_id, *, content_hash, approval_id, actor='',
                               if a.get('state') == 'pending']
         if merge_pr:
             pr_rec = rec.get('pr') or {}
-            if not pr_rec.get('merged'):
+            if merged_pr is not None:
+                outcome['pr_already_merged'] = dict(merged_pr)
+            elif not pr_rec.get('merged'):
                 outcome['pr'] = dict(pr_rec)
             else:
                 outcome['pr_already_merged'] = dict(pr_rec)
