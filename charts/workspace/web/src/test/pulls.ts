@@ -1,0 +1,44 @@
+import type { Pull, PullCheck } from '../api/pulls';
+
+/** A check as the server sends it. */
+export function mkCheck(name: string, state: PullCheck['state'] = 'passed'): PullCheck {
+  return { id: name, name, state, url: `https://github.com/acme/app/runs/${name}` };
+}
+
+/** An open pull request that is ready to merge, with two passed checks. */
+export function mkPull(over: Partial<Pull> = {}): Pull {
+  const items = over.checks?.items ?? [mkCheck('lint'), mkCheck('build')];
+  const count = (state: PullCheck['state']) => items.filter((c) => c.state === state).length;
+  return {
+    repo: 'acme/app',
+    number: 42,
+    title: 'Fix auth timeout',
+    url: 'https://github.com/acme/app/pull/42',
+    author: 'someone',
+    branch: 'kc/fix',
+    base: 'main',
+    head_sha: 'abc1234567890',
+    updated_at: '2026-12-22T12:00:00Z',
+    state: 'open',
+    draft: false,
+    label: 'ready',
+    label_text: 'Ready',
+    summary: `${items.length} passed`,
+    note: '',
+    review: 'none',
+    merge: { can_merge: true, reason: 'ready', text: '' },
+    stale: false,
+    error: null,
+    ...over,
+    checks: {
+      passed: count('passed'),
+      failed: count('failed'),
+      running: count('running'),
+      skipped: count('skipped'),
+      total: items.length,
+      truncated: false,
+      ...over.checks,
+      items,
+    },
+  };
+}

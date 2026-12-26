@@ -30,6 +30,10 @@ class FakeGitHub:
     def git_env(self):
         return {}
 
+    def graphql(self, query, variables):
+        # There is no GitHub here to read a pull request's checks from.
+        raise pg.PublishError('github_unavailable', 'Offline')
+
     def find(self, d):
         if self.pr is None:
             return None

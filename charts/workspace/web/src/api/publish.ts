@@ -41,7 +41,7 @@ export interface PublishStatus {
     error?: { code: string; message: string };
     checks?: PublishChecks;
   };
-  pr: null | { number: number; url: string; state: string; draft: boolean; head_sha: string };
+  pr: null | { number: number; url: string; state: string; draft: boolean; head_sha: string; repo?: string };
 }
 const path = (id: string) => `/api/claude/tasks/${encodeURIComponent(id)}/publish`;
 export const getPublish = (id: string) => apiGet<PublishStatus>(path(id));

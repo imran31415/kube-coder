@@ -1,0 +1,286 @@
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import {
+  getPull,
+  pullErrorFrom,
+  safeHref,
+  type CheckState,
+  type Pull,
+  type PullCheck,
+  type PullError,
+  type PullLabel,
+} from '../api/pulls';
+import { usePoll } from '../hooks/usePoll';
+import { routeHref } from '../store/router';
+import { Icon } from './Icon';
+import { Pill } from './primitives/Pill';
+import './primitives/Skeleton.css';
+import './PrStatus.css';
+
+/**
+ * A pull request's live state in one line: a label, the check counts, and a
+ * link out. Clicking the line opens the checks.
+ *
+ * Built so nobody has to open GitHub to learn whether the checks passed. It
+ * shows one thing at a time on purpose: the label answers "is this fine?",
+ * and the note below it only appears when something is in the way.
+ *
+ * Never blank: a placeholder while the first read is in flight, the last good
+ * read (marked "not updated") when GitHub stops answering, and one short
+ * line with one button when there is nothing to show at all.
+ */
+
+const POLL_MS = 15_000;
+
+type Tone = 'neutral' | 'success' | 'warn' | 'danger' | 'accent';
+
+const TONE: Record<PullLabel, Tone> = {
+  ready: 'success',
+  checks_failing: 'danger',
+  conflicts: 'danger',
+  running: 'warn',
+  review_needed: 'warn',
+  blocked: 'warn',
+  merged: 'accent',
+  closed: 'neutral',
+  draft: 'neutral',
+  no_checks: 'neutral',
+  checks_unknown: 'warn',
+};
+
+const MARK: Record<CheckState, string> = {
+  passed: '✓',
+  failed: '✕',
+  running: '●',
+  skipped: '○',
+};
+
+const SETTINGS_GITHUB = '/settings/account#github';
+
+export interface PrStatusProps {
+  /** `owner/name`. */
+  repo: string;
+  number: number;
+  /** Known before the first read, so the link out works while loading. */
+  url?: string;
+  /** Called with every successful read, for a parent that gates on it. */
+  onPull?: (pull: Pull) => void;
+}
+
+/** Keyed on the pull request, so switching to another one starts clean
+ *  rather than showing the previous one's checks for a poll interval. */
+export function PrStatus(props: PrStatusProps) {
+  return <Strip key={`${props.repo}#${props.number}`} {...props} />;
+}
+
+function Strip({ repo, number, url, onPull }: PrStatusProps) {
+  const [pull, setPull] = useState<Pull | null>(null);
+  const [error, setError] = useState<PullError | null>(null);
+  const [open, setOpen] = useState(false);
+  const [showQuiet, setShowQuiet] = useState(false);
+  const alive = useRef(true);
+  const onPullRef = useRef(onPull);
+  onPullRef.current = onPull;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const load = useCallback(
+    async (fresh = false) => {
+      let next: Pull;
+      try {
+        next = await getPull(repo, number, fresh);
+      } catch (e) {
+        if (alive.current) setError(pullErrorFrom(e));
+        throw e; // lets usePoll back off instead of hammering a broken read
+      }
+      if (!alive.current) return;
+      setPull(next);
+      setError(null);
+      onPullRef.current?.(next);
+      // An old answer means GitHub is refusing or down: ask less often until
+      // it recovers (the server backs off too).
+      if (next.stale) throw new Error('pull request read is stale');
+    },
+    [repo, number],
+  );
+
+  // A finished pull request cannot change, and a deleted one will not come
+  // back, so both are read once and left alone. Every other failure
+  // (permission_denied included: GitHub answers a repository it will not
+  // show as if it did not exist) keeps being asked, with usePoll's backoff.
+  const settled = pull ? pull.state !== 'open' : error?.code === 'not_found';
+  usePoll(() => load(), POLL_MS, { enabled: !settled });
+
+  const retry = () => void load(true).catch(() => {});
+  const link = safeHref(pull?.url) ?? safeHref(url) ?? undefined;
+
+  if (!pull) {
+    return (
+      <div class="pr-status" data-testid="pr-status">
+        <div class="pr-status-row">
+          <span class="pr-status-number">PR #{number}</span>
+          {!error && (
+            <span
+              class="kc-skel-bar pr-status-skel"
+              role="status"
+              aria-busy="true"
+              aria-label="Loading pull request"
+            />
+          )}
+          {link && <OutLink href={link} />}
+        </div>
+        {error && <ErrorLine error={error} link={link} onRetry={retry} />}
+      </div>
+    );
+  }
+
+  const items = pull.checks.items;
+  const loud = items.filter((c) => c.state === 'failed' || c.state === 'running');
+  const quiet = items.filter((c) => c.state !== 'failed' && c.state !== 'running');
+  // With nothing failing or running there is nothing to fold away.
+  const quietShown = showQuiet || loud.length === 0;
+
+  return (
+    <div class="pr-status" data-testid="pr-status">
+      <div class="pr-status-row">
+        <button
+          type="button"
+          class="pr-status-head"
+          aria-expanded={items.length ? open : undefined}
+          disabled={!items.length}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Pill tone={TONE[pull.label]}>{pull.label_text}</Pill>
+          <span class="pr-status-number">PR #{pull.number}</span>
+          {pull.summary && <span class="pr-status-summary">{pull.summary}</span>}
+          {items.length > 0 && (
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
+          )}
+        </button>
+        {link && <OutLink href={link} />}
+      </div>
+
+      {pull.note && <p class="pr-status-note">{pull.note}</p>}
+      {pull.label === 'checks_unknown' && (
+        <p class="pr-status-note">Not every check could be read.</p>
+      )}
+
+      {pull.error && (
+        <ErrorLine
+          error={pull.error}
+          link={link}
+          onRetry={retry}
+          prefix={pull.stale ? 'Not updated.' : undefined}
+        />
+      )}
+
+      {open && (
+        <ul class="pr-status-checks">
+          {loud.map((c) => (
+            <CheckRow key={c.name + c.id} check={c} />
+          ))}
+          {quietShown &&
+            quiet.map((c) => <CheckRow key={c.name + c.id} check={c} />)}
+          {!quietShown && quiet.length > 0 && (
+            <li>
+              <button
+                type="button"
+                class="pr-status-more"
+                onClick={() => setShowQuiet(true)}
+              >
+                Show {quiet.length} more
+              </button>
+            </li>
+          )}
+          {pull.checks.truncated && (
+            <li class="pr-status-hint">
+              Showing the first {items.length} of {pull.checks.total} checks.
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function CheckRow({ check }: { check: PullCheck }) {
+  const href = safeHref(check.url);
+  return (
+    <li class={`pr-check pr-check-${check.state}`}>
+      <span class="pr-check-mark" role="img" aria-label={check.state}>
+        {MARK[check.state]}
+      </span>
+      {href ? (
+        <a
+          class="pr-check-name"
+          href={href}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          {check.name}
+        </a>
+      ) : (
+        <span class="pr-check-name">{check.name}</span>
+      )}
+    </li>
+  );
+}
+
+function OutLink({ href }: { href: string }) {
+  return (
+    <a
+      class="pr-status-link"
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+    >
+      Open on GitHub ↗
+    </a>
+  );
+}
+
+/** One short line and, at most, one thing to press. */
+function ErrorLine({
+  error,
+  link,
+  onRetry,
+  prefix,
+}: {
+  error: PullError;
+  link?: string;
+  onRetry: () => void;
+  prefix?: string;
+}) {
+  return (
+    <p class="pr-status-error" role="status">
+      <span>
+        {prefix ? `${prefix} ` : ''}
+        {error.message}
+      </span>
+      {error.action === 'retry' && (
+        <button type="button" class="pr-status-action" onClick={onRetry}>
+          Retry
+        </button>
+      )}
+      {error.action === 'connect' && (
+        <a class="pr-status-action" href={routeHref(SETTINGS_GITHUB)}>
+          Connect GitHub
+        </a>
+      )}
+      {error.action === 'open' && link && (
+        <a
+          class="pr-status-action"
+          href={link}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          Open on GitHub
+        </a>
+      )}
+    </p>
+  );
+}

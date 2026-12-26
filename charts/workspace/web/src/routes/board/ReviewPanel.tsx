@@ -13,7 +13,9 @@ import {
   decisionPending,
   type DecisionKind,
 } from '../../store/boards';
-import { PromptDialog } from '../../components/ConfirmDialog';
+import { ConfirmDialog, PromptDialog } from '../../components/ConfirmDialog';
+import { PrStatus } from '../../components/PrStatus';
+import { repoFromPullUrl, safeHref, type Pull } from '../../api/pulls';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { dispositionLabel, evidenceValueLabel } from '../../api/boards';
 import type {
@@ -318,31 +320,46 @@ function ReviewVerificationRow({ v }: { v: VerificationSummary }) {
   );
 }
 
-function ReviewPrRow({ pr }: { pr: BoardPrInfo }) {
+/**
+ * The linked pull request, read live (state, checks, review) so the reviewer
+ * can decide without opening GitHub. `onPull` hands each read to the card,
+ * which uses it to gate the Merge button.
+ */
+function ReviewPrRow({
+  pr,
+  onPull,
+}: {
+  pr: BoardPrInfo;
+  onPull: (pull: Pull) => void;
+}) {
   if (!pr.url) return null;
+  const repo = pr.repo || repoFromPullUrl(pr.url);
+  const href = safeHref(pr.url);
   return (
-    <div class="board-review-pr" data-testid="review-pr">
-      <span class="board-review-pr-badge mono">
-        PR {pr.number != null ? `#${pr.number}` : ''}
-        {pr.merged ? ' · merged' : pr.draft ? ' · draft' : ' · open'}
-      </span>
-      {pr.head_sha && (
-        <span class="board-review-pr-sha mono">{pr.head_sha.slice(0, 8)}</span>
+    <div class="board-review-pr-live" data-testid="review-pr">
+      {repo && pr.number != null ? (
+        <PrStatus repo={repo} number={pr.number} url={pr.url} onPull={onPull} />
+      ) : href ? (
+        <a
+          class="board-review-link"
+          href={href}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          Open PR ↗
+        </a>
+      ) : (
+        <span class="board-review-link">PR {pr.number != null ? `#${pr.number}` : ''}</span>
       )}
       {pr.merge_error && (
         <span class="board-review-partial">{pr.merge_error}</span>
       )}
-      <a
-        class="board-review-link"
-        href={pr.url}
-        target="_blank"
-        rel="noreferrer noopener"
-      >
-        Open PR ↗
-      </a>
     </div>
   );
 }
+
+/** Labels a reviewer can merge on without being asked twice. */
+const MERGE_WITHOUT_ASKING = new Set(['ready', 'no_checks']);
 
 function ReviewCard({
   record,
@@ -360,8 +377,25 @@ function ReviewCard({
   onSendBack: () => void;
 }) {
   const pending = record.pending_actions ?? [];
+  // The live read only informs the reviewer; the stored record decides
+  // whether this approval carries `merge_pr`. The server is the one that
+  // knows what to do with a PR that was merged or closed behind our back:
+  // already merged → it skips the merge, posts "Fixed in" and runs
+  // close-on-merge (for a record saved without `repo` or `head_sha` too: it
+  // asks GitHub first); closed → it refuses and posts nothing. Dropping
+  // `merge_pr` here on the live state lost both guards.
+  const [live, setLive] = useState<Pull | null>(null);
+  const [confirm, setConfirm] = useState<'merge' | 'closed' | null>(null);
   const hasOpenPr = Boolean(record.pr?.url && !record.pr?.merged);
-  const canApprove = pending.length > 0 || hasOpenPr;
+  const liveMerged = live?.state === 'merged';
+  // Closed without merging: there is nothing to merge, and a staged
+  // "Fixed in #N" would no longer be true, so it is said and asked about.
+  const liveClosed = live?.state === 'closed';
+  const showMerge = hasOpenPr && !liveClosed;
+  const merge = () =>
+    void approveStaged(boardId, record, undefined, { mergePr: true });
+  const approve = () => void approveStaged(boardId, record);
+  const canApprove = pending.length > 0 || showMerge;
   // The KIND of decision in flight, not merely that one is. Approving a
   // customer-visible comment is a real call to the vendor and can take
   // seconds; a card that only greyed itself out gave no way to tell that wait
@@ -412,7 +446,7 @@ function ReviewCard({
       {record.verification && record.verification.state !== 'none' && (
         <ReviewVerificationRow v={record.verification} />
       )}
-      {record.pr?.url && <ReviewPrRow pr={record.pr} />}
+      {record.pr?.url && <ReviewPrRow pr={record.pr} onPull={setLive} />}
 
       {pending.length > 0 && (
         <ul class="board-review-actions">
@@ -513,21 +547,34 @@ function ReviewCard({
         </p>
       )}
 
+      {record.open && liveClosed && (
+        <p class="board-review-partial" role="status" data-testid="review-pr-closed">
+          PR #{live?.number ?? record.pr?.number} was closed without merging. Reopen it
+          on GitHub to merge it, or approve the staged actions without it.
+        </p>
+      )}
+
       {record.open && !record.delivery && (
         <MutatorOnly>
           <footer class="board-review-card-foot">
-            {hasOpenPr ? (
+            {showMerge ? (
               <button
                 type="button"
                 class="btn btn-primary btn-sm"
                 disabled={isBusy}
-                onClick={() => void approveStaged(boardId, record, undefined, { mergePr: true })}
+                onClick={() =>
+                  live?.state === 'open' && !MERGE_WITHOUT_ASKING.has(live.label)
+                    ? setConfirm('merge')
+                    : merge()
+                }
               >
                 {inFlight === 'approve' ? (
                   <>
                     <span class="board-spinner" aria-hidden="true" />
                     {PENDING_LABEL.approve}
                   </>
+                ) : liveMerged ? (
+                  'Approve · PR merged'
                 ) : pending.length > 0 ? (
                   'Approve & Merge PR'
                 ) : (
@@ -535,12 +582,14 @@ function ReviewCard({
                 )}
               </button>
             ) : null}
-            {(!hasOpenPr || pending.length > 0) && (
+            {(!showMerge || pending.length > 0) && (
               <button
                 type="button"
-                class={hasOpenPr ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
+                class={showMerge ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
                 disabled={isBusy || !canApprove}
-                onClick={() => void approveStaged(boardId, record)}
+                onClick={() =>
+                  liveClosed && pending.length > 0 ? setConfirm('closed') : approve()
+                }
               >
                 {inFlight === 'approve' ? (
                   <>
@@ -573,6 +622,29 @@ function ReviewCard({
           </footer>
         </MutatorOnly>
       )}
+
+      <ConfirmDialog
+        open={confirm === 'merge'}
+        title="Merge anyway?"
+        body={live ? [live.label_text, live.note || live.summary].filter(Boolean).join('. ') : ''}
+        confirmLabel="Merge"
+        onConfirm={() => {
+          setConfirm(null);
+          merge();
+        }}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'closed'}
+        title="Approve without a merged PR?"
+        body={`PR #${live?.number ?? record.pr?.number ?? ''} was closed without merging. The staged actions will still run, including any comment that says it fixed this.`}
+        confirmLabel="Approve anyway"
+        onConfirm={() => {
+          setConfirm(null);
+          approve();
+        }}
+        onCancel={() => setConfirm(null)}
+      />
     </article>
   );
 }

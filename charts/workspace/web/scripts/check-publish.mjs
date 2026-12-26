@@ -41,7 +41,10 @@ try {
   await action.click();
   // Reopening immediately simulates loss of UI lifetime; the server owns work.
   await page.reload();
-  await page.getByRole('link', { name: 'Open PR #9 · open', exact: true }).waitFor({ timeout: 20000 });
+  // The PR shows as a live strip. This fixture has no GitHub to read, so the
+  // strip says so in one line and still links out.
+  await page.getByRole('link', { name: 'Open on GitHub ↗', exact: true }).waitFor({ timeout: 20000 });
+  await page.getByText('Could not reach GitHub.', { exact: true }).waitFor();
   let result = await (await fetch(backend + '/fixture/assertions')).json();
   assert.equal(result.status.operation.stage, 'published');
   assert.equal(result.remote_sha, result.head_sha);
