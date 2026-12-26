@@ -3,6 +3,8 @@ import { coerceTaskSummary, coerceTaskDetail, safeArray } from './shape';
 import type { ActivityEntry, ActivityCounts } from './hypervisor';
 import type { PrivilegedOp, TraceSummary } from './mission';
 import { coerceMemoryTrace } from './memory';
+import { prefersTouchVnc, VNC_TOUCH_PATH } from '../config/vncViewer';
+import { routeHref } from '../store/router';
 
 /**
  * `terminated` (#792) is NOT a flavour of completed: the pod restarted and
@@ -511,10 +513,28 @@ export const terminalUrl = () => `${authPrefix()}/terminal/?t=${Date.now()}`;
 export const vncWsPath = (prefix = authPrefix()) =>
   `${prefix.replace(/^\/+/, '')}${prefix ? '/' : ''}websockify`;
 
-/** Absolute URL for the embedded noVNC viewer. */
-export const vncUrl = () =>
+/** Absolute URL for the stock noVNC viewer (the desktop default). */
+export const classicVncUrl = () =>
   `${authPrefix()}/vnc-direct/vnc.html?path=${encodeURIComponent(vncWsPath())}` +
   `&autoconnect=true&resize=scale&view_clip=true&t=${Date.now()}`;
+
+/**
+ * URL of the dashboard's touch VNC viewer (#1113). It is an SPA route, so it
+ * keeps whatever prefix this page was served under; it opens its WebSocket on
+ * the same `vncWsPath()` stock noVNC uses, behind the same auth.
+ */
+export const touchVncUrl = () => `${routeHref(VNC_TOUCH_PATH)}?t=${Date.now()}`;
+
+/**
+ * URL for the VNC viewer this browser should get: the touch viewer on a
+ * coarse-pointer device (phone, tablet, the mobile app's WebView) or when
+ * chosen, stock noVNC otherwise. See config/vncViewer.ts.
+ */
+export const vncUrl = () => vncUrlFor(prefersTouchVnc() ? 'touch' : 'classic');
+
+/** URL for a specific viewer, regardless of the stored preference. */
+export const vncUrlFor = (kind: 'touch' | 'classic') =>
+  (kind === 'touch' ? touchVncUrl() : classicVncUrl());
 
 /** URL that opens code-server at `folder`, via the deployment's auth prefix
  *  (empty under basic auth, /oauth behind the oauth2 ingress). */

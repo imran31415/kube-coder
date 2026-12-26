@@ -30,6 +30,12 @@ export default defineConfig({
       '/health': 'http://localhost:6080',
       '/metrics': 'http://localhost:6080',
       '/oauth': 'http://localhost:6080',
+      // websockify, for the touch VNC viewer (#1113). KC_VNC_WS_TARGET points
+      // it at another websockify (e.g. one on the agent display) for testing.
+      '/websockify': {
+        target: process.env.KC_VNC_WS_TARGET || 'ws://localhost:6081',
+        ws: true,
+      },
     },
   },
 });

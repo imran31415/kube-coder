@@ -472,6 +472,11 @@
     "@jridgewell/resolve-uri" "^3.1.0"
     "@jridgewell/sourcemap-codec" "^1.4.14"
 
+"@novnc/novnc@1.7.0":
+  version "1.7.0"
+  resolved "https://registry.yarnpkg.com/@novnc/novnc/-/novnc-1.7.0.tgz#7f832cf07c66475a81a25708b8e5299a5c4efec5"
+  integrity sha512-ucEJOx4T2avIRCleodk7YobZj5O2Ga2AeLfQ69A/yjG9HHba2+PDgwSkN3FttrmG+70ZGx21sElNFouK13RzyA==
+
 "@preact/preset-vite@2.10.6":
   version "2.10.6"
   resolved "https://registry.yarnpkg.com/@preact/preset-vite/-/preset-vite-2.10.6.tgz#92e5184f3ee3396c3e3a33eb3881b71c3b56604b"

@@ -26,6 +26,20 @@ fixture API data; `--live http://localhost:6080` (with `$KC_API_TOKEN`) reads a
 real workspace instead and blocks every non-GET request. `--shots <dir>` saves
 screenshots. CI runs it in the Dashboard SPA job.
 
+## Touch VNC viewer
+
+`/vnc-touch` (`src/routes/vnc-touch/`) is a full-screen page, rendered outside
+the app shell, that wraps noVNC's RFB client (`@novnc/novnc`, pinned) in a
+touch layer: a trackpad cursor, press-and-hold drag, and a floating bar with
+modifiers, keys, the soft keyboard and clipboard. `vncUrl()` sends
+coarse-pointer devices there and desktops to stock `/vnc-direct/vnc.html`; the
+choice can be forced and is remembered (`src/config/vncViewer.ts`). It connects
+over the same `/websockify` path as stock noVNC.
+
+`yarn dev` / `yarn preview` proxy `/websockify` to `ws://localhost:6081`. Set
+`KC_VNC_WS_TARGET` to point it at another websockify, e.g. one on the agent
+display `:98`, so testing input never touches the user's `:99` screen.
+
 ## Production
 
 `yarn build` produces `dist/`. The image's Dockerfile copies it to
