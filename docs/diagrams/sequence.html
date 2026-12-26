@@ -2,78 +2,52 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>kube-coder — where the work happens</title>
+<link rel="stylesheet" href="retro.css">
 <style>
-  :root{
-    --bg:#0a0b0d; --panel:#111318; --line:#242830; --ink:#e8eaed;
-    --dim:#8b93a1; --faint:#5a616e;
-    --accent:#4ade80; --blue:#60a5fa; --violet:#a78bfa; --amber:#fbbf24; --red:#f87171;
-    --mono:'SF Mono',ui-monospace,'JetBrains Mono',Menlo,monospace;
-  }
-  *{box-sizing:border-box;margin:0;padding:0}
-  body{background:var(--bg);color:var(--ink);
-       font:14px/1.5 -apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;
-       width:1440px;padding:40px 44px 32px}
-  h1{font-size:23px;font-weight:650;letter-spacing:-.02em}
-  h1 .kc{color:var(--accent)}
-  .sub{color:var(--dim);font-size:13.5px;margin-top:5px}
-  .head{margin-bottom:24px}
-
-  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:0 14px;align-items:center;
-        position:relative}
-  .lifelines{position:absolute;inset:74px 0 96px 0;pointer-events:none;z-index:0}
-  .lifelines i{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed #22262e}
+  .sub{margin-bottom:16px}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:0 14px;align-items:center;position:relative}
+  .lifelines{position:absolute;inset:60px 0 0;pointer-events:none;z-index:0}
+  .lifelines i{position:absolute;top:0;bottom:0;border-left:1px dashed var(--lo)}
   .grid > *:not(.lifelines){position:relative;z-index:1}
 
-  .actor{border:1px solid var(--line);border-radius:10px;background:var(--panel);
-         padding:10px 12px;text-align:center;margin-bottom:6px}
-  .actor .t{font-size:12.5px;font-weight:650}
-  .actor .s{font-size:10.5px;color:var(--faint);margin-top:2px;font-family:var(--mono)}
-  .actor.you{border-color:#2b3a4d;background:#0e141c}
-  .actor.you .t{color:var(--blue)}
-  .actor.pod{border-color:#1f4d33;background:#0f1c14}
-  .actor.pod .t{color:var(--accent)}
-  .actor.ext{border-color:#3d3218;background:#161208}
-  .actor.ext .t{color:var(--amber)}
+  .actor{background:var(--face-2);box-shadow:var(--bevel-out);padding:0 2px 9px;text-align:center;margin-bottom:6px}
+  .actor .t{margin:0 0 7px;padding:5px 8px;font-size:13px;font-weight:700;color:#fff;background:var(--edge);
+            border-top:2px solid var(--face-2)}
+  .actor .s{font:12px var(--mono);color:var(--ink-2)}
+  .actor.you .t{background:var(--info)}
+  .actor.pod .t{background:var(--teal)}
+  .actor.ext .t{background:var(--amber);color:var(--ink)}
 
-  .lanewrap{grid-column:1/-1;position:relative;height:0}
-  .step{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);gap:0 14px;
-        align-items:center;position:relative;padding:7px 0}
-  .step:nth-child(even of .step){background:rgba(255,255,255,.012)}
+  .phase{grid-column:1/-1;margin:9px 0 4px;padding:4px 10px;background:var(--band);color:var(--navy);
+         border-bottom:1px solid var(--lo);box-shadow:0 1px 0 var(--hi);
+         font:700 12px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+  .step{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,1fr);gap:0 14px;align-items:center;padding:6px 0}
 
-  .msg{border-radius:7px;padding:8px 12px;font-size:12px;position:relative;
-       border:1px solid #2a303a;background:#14171d;display:flex;align-items:center;gap:9px}
-  .msg .n{font-family:var(--mono);font-size:10px;color:var(--faint);flex:none;
-          border:1px solid #2a303a;border-radius:4px;padding:1px 5px}
-  .msg .arrow{position:absolute;right:-11px;top:50%;transform:translateY(-50%);
-              color:#4b5563;font-size:16px;line-height:1}
-  .msg.back .arrow{right:auto;left:-11px}
-  .msg b{font-weight:600}
+  /* A bar's colour says who acts: blue is you, teal the pod, amber traffic
+     leaving it, red what is refused. */
+  .msg{--c:var(--edge);position:relative;display:flex;align-items:center;gap:10px;padding:9px 14px 9px 16px;
+       font-size:13px;background:var(--field);border:1px solid var(--dk);box-shadow:inset 5px 0 0 var(--c)}
+  .msg .n{flex:none;min-width:22px;padding:1px 5px;text-align:center;font:700 11px/1.4 var(--mono);
+          background:var(--face-2);border:1px solid var(--edge)}
+  .msg b{color:var(--c)}
+  .msg .note{margin-left:auto;font:12px var(--mono);color:var(--ink-2)}
+  .msg .arrow{position:absolute;right:-13px;top:50%;transform:translateY(-50%);font-size:17px;line-height:1;color:var(--dk)}
+  .msg.back .arrow{right:auto;left:-13px}
+  .msg.go{--c:var(--info)}
+  .msg.work{--c:var(--teal-text);background:var(--teal-tint)}
+  .msg.out{--c:var(--amber-ink);background:var(--amber-tint);box-shadow:inset 5px 0 0 var(--amber)}
+  .msg.deny{--c:var(--danger);background:var(--danger-tint)}
 
-  .msg.go{border-color:#2f4a63;background:#0f1a24}
-  .msg.go b{color:var(--blue)}
-  .msg.work{border-color:#1f4d33;background:#0f1c14}
-  .msg.work b{color:var(--accent)}
-  .msg.deny{border-color:#4a2126;background:#1d1214;color:#f0b8bd}
-  .msg.deny b{color:#ff9aa2}
-  .msg.out{border-color:#3d3218;background:#161208;color:#e6d5a8}
-  .msg.out b{color:var(--amber)}
-  .msg .note{color:var(--faint);font-size:11px;margin-left:auto;font-family:var(--mono)}
-
-  .rule{grid-column:1/-1;height:1px;background:var(--line);margin:9px 0;opacity:.55}
-  .phase{grid-column:1/-1;font-family:var(--mono);font-size:10px;letter-spacing:.1em;
-         text-transform:uppercase;color:var(--faint);margin:11px 0 4px}
-
-  .foot{margin-top:20px;display:flex;gap:14px}
-  .card{flex:1;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:12px 14px}
-  .card .t{font-size:12.5px;font-weight:650;color:var(--accent);margin-bottom:4px}
-  .card .s{font-size:11.5px;color:var(--dim);line-height:1.5}
-  .brand{font-family:var(--mono);font-size:11px;color:var(--faint);text-align:right;margin-top:12px}
+  .foot{margin-top:18px;display:flex;gap:14px}
+  .card{flex:1;background:var(--face-2);box-shadow:var(--bevel-out);padding:12px 15px 13px}
+  .card .t{font-size:13.5px;font-weight:700;color:var(--navy);margin-bottom:3px}
+  .card .s{font-size:12.5px;color:var(--ink-2)}
 </style>
 
-<div class="head">
-  <h1><span class="kc">kube-coder</span> — where the work actually happens</h1>
+<div class="win">
+<div class="bar"><span class="logo">kc</span><h1>kube-coder — where the work actually happens</h1><span class="brand">github.com/imran31415/kube-coder</span></div>
+<div class="body">
   <div class="sub">Your laptop is a thin client. The agent runs on a remote pod inside your cluster — code, secrets and builds never touch your machine.</div>
-</div>
 
 <div class="grid">
   <div class="lifelines">
@@ -86,7 +60,7 @@
   <div class="actor pod"><div class="t">PVC /home/dev</div><div class="s">your disk</div></div>
   <div class="actor ext"><div class="t">Outside world</div><div class="s">github · npm · model API</div></div>
 
-  <div class="phase">— you ask for something —</div>
+  <div class="phase">You ask for something</div>
 
   <div class="step">
     <div class="msg go" style="grid-column:1/3"><span class="n">1</span><span>“<b>Add OAuth to the login page</b>” — typed in chat, or from the phone app</span><span class="arrow">▶</span></div>
@@ -95,7 +69,7 @@
     <div class="msg go" style="grid-column:2/4"><span class="n">2</span><span>Identity checked — <b>pinned to one GitHub login</b></span><span class="note">X-Auth-Request-User</span><span class="arrow">▶</span></div>
   </div>
 
-  <div class="phase">— the agent works, remotely —</div>
+  <div class="phase">The agent works, remotely</div>
 
   <div class="step">
     <div class="msg work" style="grid-column:3/4"><span class="n">3</span><span><b>Agent starts in tmux</b></span></div>
@@ -113,7 +87,7 @@
     <div class="msg deny" style="grid-column:3/6"><span class="n">7</span><span><b>Blocked:</b> cloud metadata endpoint · other tenants' pods · cross-workspace traffic</span><span class="note">NetworkPolicy</span></div>
   </div>
 
-  <div class="phase">— you watch, or you don't —</div>
+  <div class="phase">You watch, or you don't</div>
 
   <div class="step">
     <div class="msg go back" style="grid-column:1/4"><span class="n">8</span><span class="arrow">◀</span><span>Output streams back live over <b>SSE</b> — diffs, test results, a preview URL</span></div>
@@ -140,5 +114,5 @@
     <div class="s">The agent gets real power <i>inside its pod</i> — and a namespace, RBAC ServiceAccount and NetworkPolicy it cannot argue with.</div>
   </div>
 </div>
-<div class="brand">github.com/imran31415/kube-coder</div>
+</div></div>
 </html>
