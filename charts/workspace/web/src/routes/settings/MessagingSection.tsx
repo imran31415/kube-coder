@@ -21,6 +21,7 @@ import { Icon } from '../../components/Icon';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { pushToast } from '../../store/ui';
 import { navigate, routeHref } from '../../store/router';
+import { writeClipboard } from '../../util/clipboard';
 
 function fmtCountdown(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -30,7 +31,7 @@ function fmtCountdown(sec: number): string {
 
 async function copy(text: string, label: string) {
   try {
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     pushToast(`${label} copied`, { kind: 'success' });
   } catch {
     pushToast(`Couldn't copy ${label.toLowerCase()} — select it and copy manually`, { kind: 'warn' });

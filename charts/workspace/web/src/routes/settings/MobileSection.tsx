@@ -4,6 +4,7 @@ import { Button } from '../../components/primitives/Button';
 import { Input } from '../../components/primitives/Input';
 import { Icon } from '../../components/Icon';
 import { pushToast } from '../../store/ui';
+import { writeClipboard } from '../../util/clipboard';
 
 /**
  * Self-serve mobile onboarding: shows the workspace host + Bearer API token so a
@@ -59,7 +60,7 @@ export function MobileSection() {
 
   async function copy(text: string, label: string) {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text);
       pushToast(`${label} copied`, { kind: 'success' });
     } catch {
       pushToast(`Couldn't copy ${label.toLowerCase()} — select it and copy manually`, { kind: 'warn' });

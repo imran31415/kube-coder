@@ -1,4 +1,5 @@
 import { pushToast } from '../../store/ui';
+import { writeClipboard } from '../../util/clipboard';
 
 /**
  * Copy text and say so: "Path copied", "Script copied".
@@ -8,8 +9,7 @@ import { pushToast } from '../../store/ui';
  */
 export async function copyText(text: string, what: string): Promise<void> {
   try {
-    if (!navigator.clipboard) throw new Error('no clipboard');
-    await navigator.clipboard.writeText(text);
+    await writeClipboard(text);
     pushToast(`${what} copied`, { kind: 'success' });
   } catch {
     pushToast(`Could not copy. Select the ${what.toLowerCase()} and copy it by hand.`, {

@@ -14,6 +14,7 @@ vi.mock('../../api/github', async (orig) => ({
 }));
 
 import { GitSection } from './GitSection';
+import { toasts } from '../../store/ui';
 
 describe('GitSection auth mode', () => {
   beforeEach(() => {
@@ -45,5 +46,68 @@ describe('GitSection auth mode', () => {
     fireEvent.click(appBtn);
     // Disabled → no switch attempted.
     expect(modeCalls).toEqual([]);
+  });
+});
+
+describe('GitSection SSH key copy', () => {
+  const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest dev@workspace';
+
+  beforeEach(() => {
+    toasts.value = [];
+    status = () =>
+      Promise.resolve({ auth_mode: 'app', app_available: true, ssh: { configured: true, public_key: KEY } });
+  });
+
+  function setClipboard(value: unknown) {
+    Object.defineProperty(navigator, 'clipboard', { value, configurable: true });
+  }
+
+  function stubExecCommand(result: boolean) {
+    const copied: string[] = [];
+    const exec = vi.fn((cmd: string) => {
+      if (cmd === 'copy') copied.push((document.activeElement as HTMLTextAreaElement)?.value ?? '');
+      return result;
+    });
+    Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
+    return copied;
+  }
+
+  it('copies the key with the Clipboard API', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    setClipboard({ writeText });
+    render(<GitSection />);
+    fireEvent.click(await screen.findByText('Copy'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(KEY));
+    await waitFor(() => expect(toasts.value.map((t) => t.message)).toEqual(['SSH public key copied']));
+  });
+
+  it('falls back to a selection copy when the Clipboard API is unavailable (plain http)', async () => {
+    setClipboard(undefined);
+    const copied = stubExecCommand(true);
+    render(<GitSection />);
+    fireEvent.click(await screen.findByText('Copy'));
+    await waitFor(() => expect(copied).toEqual([KEY]));
+    await waitFor(() => expect(toasts.value.map((t) => t.message)).toEqual(['SSH public key copied']));
+  });
+
+  it('falls back when the Clipboard API refuses the write', async () => {
+    setClipboard({ writeText: vi.fn().mockRejectedValue(new Error('NotAllowedError')) });
+    const copied = stubExecCommand(true);
+    render(<GitSection />);
+    fireEvent.click(await screen.findByText('Copy'));
+    await waitFor(() => expect(copied).toEqual([KEY]));
+    await waitFor(() => expect(toasts.value.map((t) => t.message)).toEqual(['SSH public key copied']));
+  });
+
+  it('says so instead of claiming success when every copy path fails', async () => {
+    setClipboard(undefined);
+    stubExecCommand(false);
+    render(<GitSection />);
+    fireEvent.click(await screen.findByText('Copy'));
+    await waitFor(() =>
+      expect(toasts.value.map((t) => t.message)).toEqual([
+        "Couldn't copy the SSH public key — select it and copy it by hand",
+      ]),
+    );
   });
 });

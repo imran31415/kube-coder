@@ -39,6 +39,7 @@ import { MutatorOnly } from '../../components/MutatorOnly';
 import type { TaskStatus } from '../../api/tasks';
 import { isAliveStatus, isParkedStatus } from '../../util/taskStatus';
 import { Button } from '../../components/primitives/Button';
+import { writeClipboard } from '../../util/clipboard';
 
 // STATUS_TONE / STATUS_PILL_LABEL / STATUS_HELP previously drove the
 // task header's status pill. The header was retired when the bars were
@@ -251,11 +252,11 @@ export function TaskDetail({ onClose }: { onClose?: () => void }) {
     // parsed (see planning doc, frontend obs. #2).
     const url = `${window.location.origin}/tasks/${encodeURIComponent(t.task_id)}`;
     try {
-      await navigator.clipboard.writeText(url);
+      await writeClipboard(url);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* clipboard unavailable */
+      pushToast(`Couldn't copy the link — ${url}`, { kind: 'warn' });
     }
   }
 

@@ -13,6 +13,7 @@ import { Pill } from '../../components/primitives/Pill';
 import { Icon } from '../../components/Icon';
 import { GithubConnect } from '../../components/GithubConnect';
 import { pushToast } from '../../store/ui';
+import { writeClipboard } from '../../util/clipboard';
 
 const MODES: { id: GitAuthMode; label: string }[] = [
   { id: 'app', label: 'App (managed)' },
@@ -180,9 +181,13 @@ export function GitSection() {
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => {
-              navigator.clipboard?.writeText(status.ssh?.public_key ?? '');
-              pushToast('Copied', { kind: 'info' });
+            onClick={async () => {
+              try {
+                await writeClipboard(status.ssh?.public_key ?? '');
+                pushToast('SSH public key copied', { kind: 'success' });
+              } catch {
+                pushToast("Couldn't copy the SSH public key — select it and copy it by hand", { kind: 'warn' });
+              }
             }}
           >
             Copy

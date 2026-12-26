@@ -8,6 +8,7 @@ import { Button } from './primitives/Button';
 import { Icon } from './Icon';
 import { pushToast } from '../store/ui';
 import './GithubConnect.css';
+import { writeClipboard } from '../util/clipboard';
 
 type Phase = 'idle' | 'starting' | 'awaiting' | 'done' | 'error';
 
@@ -138,9 +139,13 @@ export function GithubConnect({ connected, user, onConnected, compact }: GithubC
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => {
-              navigator.clipboard?.writeText(code);
-              pushToast('Code copied', { kind: 'info' });
+            onClick={async () => {
+              try {
+                await writeClipboard(code);
+                pushToast('Code copied', { kind: 'success' });
+              } catch {
+                pushToast("Couldn't copy the code — select it and copy it by hand", { kind: 'warn' });
+              }
             }}
           >
             Copy
