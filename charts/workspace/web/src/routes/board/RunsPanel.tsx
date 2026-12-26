@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
+import { refreshTasks, tasks } from '../../store/tasks';
+import { ProviderAuthBadge } from '../../components/ProviderAuthCard';
 import {
   hasLiveRun,
   boardHandoffEnabled,
@@ -54,6 +56,9 @@ import { shouldWarnSharedTree } from '../../util/worktree';
  */
 export function RunsPanel() {
   const boardId = selectedBoardId.value;
+  // Each run item is a Build: load the task list once so a Build its
+  // provider refused shows the sign-in badge on its row (#1142).
+  useEffect(() => { void refreshTasks(); }, []);
   // Every choice on this form lives in the store, per board (#643). Leaving
   // the Runs tab unmounts this panel, and watching a run means bouncing to
   // Review and back — with the values in useState, each trip quietly reset
@@ -717,7 +722,10 @@ function SessionLink({ item }: { item: BoardRunItem }) {
     return <span class="board-run-item-waiting">—</span>;
   }
   const path = `/tasks/${encodeURIComponent(item.task_id)}`;
+  const auth = tasks.value.find((t) => t.task_id === item.task_id)?.auth_required;
   return (
+    <>
+    {auth && <ProviderAuthBadge auth={auth} />}
     <a
       class="board-run-session-link"
       href={routeHref(path)}
@@ -732,5 +740,6 @@ function SessionLink({ item }: { item: BoardRunItem }) {
     >
       View session
     </a>
+    </>
   );
 }
