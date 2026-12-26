@@ -56,10 +56,10 @@ class DnsGuardTests(unittest.TestCase):
         self.assertEqual(socket.gethostbyname('127.0.0.1'), '127.0.0.1')
 
     def test_a_refused_lookup_is_reported_with_the_test_that_made_it(self):
-        try:
+        # Code under test that catches the error (as a fail-closed check does)
+        # must not hide the lookup: it is recorded either way.
+        with self.assertRaises(socket.gaierror):
             socket.getaddrinfo('api.twilio.com', 443)
-        except socket.gaierror:
-            pass  # swallowed, as a fail-closed check would: still reported
         new = dns_guard.hits()[self.mark:]
         self.assertEqual([h[0] for h in new], ['api.twilio.com'])
         self.assertIn('dns_guard_test.py', new[0][2])
