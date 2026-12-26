@@ -3966,29 +3966,43 @@ class ClaudeTaskManager:
         'auto mode about your environment',
     )
 
-    #: Footers only a LIVE composer draws. Dialog text with one of these
-    #: BELOW it is transcript (an agent quoting the dialog), not a modal.
+    #: Footers only a LIVE composer draws (see _below_live_composer).
     LIVE_COMPOSER_FOOTERS = ('for shortcuts', 'esc to interrupt')
 
     @staticmethod
     def _modal_lines(pane):
-        """The pane's lowercased lines down to the last one that matters.
-
-        None when a live composer footer follows the last non-blank line that
-        is not a footer itself — i.e. whatever dialog text is on screen sits
-        in the transcript above a working composer, which no modal does.
-        """
+        """The pane's non-blank lines, normalized and lowercased, or None."""
         if not pane:
             return None
         lines = [_normalize_prompt_line(l).lower()
                  for l in strip_ansi(pane).splitlines()]
-        lines = [l for l in lines if l]
-        if not lines:
-            return None
-        if any(f in lines[-1] for f in
-               ClaudeTaskManager.LIVE_COMPOSER_FOOTERS):
-            return None
-        return lines
+        return [l for l in lines if l] or None
+
+    @staticmethod
+    def _below_live_composer(lines, needles):
+        """True when the last line holding a needle (or a trust option) is
+        TRANSCRIPT: a composer prompt line (`>`/`❯` that is no menu option)
+        and then a live composer footer follow it. That is an agent quoting
+        the dialog above its working composer, which no modal looks like —
+        and answering it would type Down/Enter into a busy session (#1130).
+        """
+        cls = ClaudeTaskManager
+        last = max((i for i, l in enumerate(lines)
+                    if cls._trust_option(l) or any(n in l for n in needles)),
+                   default=None)
+        if last is None:
+            return False
+        prompt = None
+        for i in range(last + 1, len(lines)):
+            l = lines[i]
+            if prompt is None and l[:1] in ('>', '❯') \
+                    and not cls._trust_option(l) \
+                    and not re.match(r'^[>❯]\s*\d+\.', l):
+                prompt = i
+            elif prompt is not None and any(
+                    f in l for f in cls.LIVE_COMPOSER_FOOTERS):
+                return True
+        return False
 
     @staticmethod
     def _trust_option(line):
@@ -4031,13 +4045,15 @@ class ClaudeTaskManager:
         This is the robust half of the #800 fix: it reads the SCREEN, so it is
         immune to whatever a concurrent CLI did to the shared config.
         """
-        lines = ClaudeTaskManager._modal_lines(pane)
-        if lines is None:
+        cls = ClaudeTaskManager
+        lines = cls._modal_lines(pane)
+        if lines is None or cls._below_live_composer(
+                lines, cls.TRUST_DIALOG_MARKERS):
             return False
         low = '\n'.join(lines)
-        if any(m in low for m in ClaudeTaskManager.TRUST_DIALOG_MARKERS):
+        if any(m in low for m in cls.TRUST_DIALOG_MARKERS):
             return True
-        return ClaudeTaskManager._pane_shows_trust_select(lines)
+        return cls._pane_shows_trust_select(lines)
 
     @staticmethod
     def _pane_shows_blocking_modal(pane):
@@ -4049,11 +4065,13 @@ class ClaudeTaskManager:
         """
         if ClaudeTaskManager._pane_shows_trust_dialog(pane):
             return True
-        lines = ClaudeTaskManager._modal_lines(pane)
-        if lines is None:
+        cls = ClaudeTaskManager
+        lines = cls._modal_lines(pane)
+        if lines is None or cls._below_live_composer(
+                lines, cls.BLOCKING_MODAL_MARKERS):
             return False
         low = '\n'.join(lines)
-        return any(m in low for m in ClaudeTaskManager.BLOCKING_MODAL_MARKERS)
+        return any(m in low for m in cls.BLOCKING_MODAL_MARKERS)
 
     #: Answer attempts before we declare the dialog un-clearable (#800).
     #: Four, not three: on a dialog whose selector starts on "No, exit"

@@ -368,6 +368,20 @@ class DeliveryThroughTheDialogTests(unittest.TestCase):
         self.assertGreaterEqual(fake.swallowed, 1)
         self.assertEqual(fake.sent, [self.PROMPT])   # once, not stacked
 
+    def test_a_modal_it_cannot_answer_stops_delivery_without_a_paste(self):
+        # The API-key question is pre-answered in the config, never guessed
+        # at on screen: report it, don't type into it.
+        with mock.patch.object(CTM, '_capture_pane',
+                               return_value=API_KEY_DIALOG), \
+             mock.patch.object(server.subprocess, 'run',
+                               return_value=mock.Mock(returncode=0)) as run, \
+             mock.patch.object(server.time, 'sleep'):
+            outcome = CTM._deliver_prompt_outcome(
+                'sess', self.prompt_file, 'buf', appear_timeout=5)
+        self.assertNotEqual(outcome['state'], CTM.DELIVERED)
+        self.assertIn('dialog', outcome['reason'])
+        run.assert_not_called()
+
     def test_wait_for_paste_never_lands_on_a_modal(self):
         # No fingerprint (tiny prompt) used to fall back to "the screen
         # changed", which the dialog satisfies.
