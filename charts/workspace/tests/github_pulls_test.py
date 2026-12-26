@@ -13,6 +13,7 @@ Run with:
 
 import os
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -709,6 +710,93 @@ class RetryAfterTransportTests(unittest.TestCase):
                          ('rate_limited', None))
         e = self.refuse(429, {'Retry-After': 'Wed, 21 Oct 2015 07:28:00 GMT'})
         self.assertIsNone(getattr(e, 'retry_after', None))
+
+
+class SlowGitHubTests(unittest.TestCase):
+    """Time spent waiting on GitHub must not be counted against the backoff
+    or the TTL. A read that hangs for the 30 s timeout used to come back with
+    its 30 s backoff window already over, so every caller queued behind it
+    made its own 30 s request in turn."""
+
+    FETCH_SECONDS = 30
+
+    def setUp(self):
+        self.now = 1000.0
+        self.calls = 0
+        self.fail = None
+        self.clock_lock = threading.Lock()
+
+        def fetch(github, repo, number):
+            self.calls += 1
+            with self.clock_lock:
+                self.now += self.FETCH_SECONDS      # GitHub took this long
+            if self.fail:
+                raise self.fail
+            return {'repo': repo, 'number': number, 'label': 'ready',
+                    'stale': False, 'error': None}
+
+        self.reader = gp.PullReader(github=object(), fetch=fetch,
+                                    clock=lambda: self.now)
+        patcher = mock.patch.object(gp, 'event')
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_backoff_starts_when_the_failure_arrives(self):
+        self.reader.get('o/r', 7)
+        self.now += 60
+        self.fail = PublishError('github_unavailable', 'x', 503)
+        self.assertIs(self.reader.get('o/r', 7)['stale'], True)
+        self.assertEqual(self.calls, 2)
+        # A caller that was queued behind the slow read runs the moment it
+        # returns: GitHub must not be asked again.
+        self.assertIs(self.reader.get('o/r', 7)['stale'], True)
+        self.assertEqual(self.calls, 2)
+        # The full first window (30 s) counts from the failure.
+        self.now += gp.PullReader.BACKOFF['github_unavailable'] - 1
+        self.reader.get('o/r', 7)
+        self.assertEqual(self.calls, 2)
+
+    def test_the_ttl_starts_when_the_answer_arrives(self):
+        self.FETCH_SECONDS = 20                     # slower than the 15 s TTL
+        self.reader.get('o/r', 7)
+        self.assertEqual(self.calls, 1)
+        self.reader.get('o/r', 7)                   # queued behind it
+        self.assertEqual(self.calls, 1)
+
+    def test_callers_queued_behind_a_hanging_read_share_its_answer(self):
+        self.reader.get('o/r', 7)
+        self.now += 60
+        self.fail = PublishError('github_unavailable', 'x', 503)
+        release = threading.Event()
+        started = threading.Event()
+        real_fetch = self.reader._fetch
+
+        def hanging_fetch(github, repo, number):
+            started.set()
+            release.wait(5)
+            return real_fetch(github, repo, number)
+
+        self.reader._fetch = hanging_fetch
+        answers = []
+
+        def poll():
+            try:
+                answers.append(self.reader.get('o/r', 7))
+            except PublishError as e:  # pragma: no cover - would be a bug
+                answers.append(e)
+
+        first = threading.Thread(target=poll)
+        first.start()
+        self.assertTrue(started.wait(5))
+        queued = [threading.Thread(target=poll) for _ in range(4)]
+        for t in queued:
+            t.start()
+        release.set()
+        for t in [first, *queued]:
+            t.join(5)
+        self.assertEqual(len(answers), 5)
+        self.assertTrue(all(a['stale'] for a in answers))
+        self.assertEqual(self.calls, 2)   # the good read and ONE hung read
 
 
 if __name__ == '__main__':
