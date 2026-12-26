@@ -40,6 +40,9 @@ export class TouchInputController {
   private mask = 0;
   /** Modifiers held down for the click in progress, released on its up. */
   private clickMods: Modifier[] = [];
+  /** Physical-keyboard modifiers held during the current touch (iPad with a
+   *  keyboard), applied to the click a gesture produces. */
+  private touchMods: Modifier[] = [];
   private gain: number;
   private session: VncSession | null = null;
   private rect: () => FrameRect | null;
@@ -75,23 +78,49 @@ export class TouchInputController {
 
   /* ---------- touch input ---------- */
 
-  pointerDown(p: PointerSample): void {
+  /** `mods`: physical-keyboard modifiers held with the touch. */
+  pointerDown(p: PointerSample, mods: Modifier[] = []): void {
+    this.touchMods = mods;
     this.apply(this.gestures.down(p));
   }
-  pointerMove(p: PointerSample): void {
+  pointerMove(p: PointerSample, mods: Modifier[] = this.touchMods): void {
+    this.touchMods = mods;
     this.apply(this.gestures.move(p));
   }
-  pointerUp(p: PointerSample): void {
+  pointerUp(p: PointerSample, mods: Modifier[] = this.touchMods): void {
+    this.touchMods = mods;
     this.apply(this.gestures.up(p));
   }
   pointerCancel(p: PointerSample): void {
     this.apply(this.gestures.cancel(p));
+    // A cancelled contact must not leave anything pressed on the remote.
+    this.releaseAll();
   }
   poll(t: number): void {
     this.apply(this.gestures.poll(t));
   }
+
+  /**
+   * Drop all in-flight input: the gesture, any held button and the modifiers
+   * held for a click. Used on disconnect, cancel and mode changes, so nothing
+   * stays pressed — on the remote, or in this object across a reconnect.
+   */
   reset(): void {
     this.apply(this.gestures.reset());
+    this.releaseAll();
+  }
+
+  private releaseAll(): void {
+    if (this.mask !== 0) {
+      this.mask = 0;
+      this.sendPointer();
+    }
+    if (this.clickMods.length) {
+      this.pressMods(this.clickMods, false);
+      this.clickMods = [];
+    }
+    this.touchMods = [];
+    this.onChange();
   }
 
   apply(actions: GestureAction[]): void {
@@ -135,23 +164,51 @@ export class TouchInputController {
     this.sendPointer();
   }
 
-  buttonDown(button: MouseButton): void {
-    if (this.mask === 0) {
-      this.clickMods = this.modifiers.consume();
-      this.pressMods(this.clickMods, true);
-    }
-    this.mask |= BUTTON_BIT[button];
-    this.sendPointer();
+  /** `extra`: physical-keyboard modifiers to hold for this click. */
+  buttonDown(button: MouseButton, extra: Modifier[] = this.touchMods): void {
+    this.setMask(this.mask | BUTTON_BIT[button], extra);
   }
 
   buttonUp(button: MouseButton): void {
-    this.mask &= ~BUTTON_BIT[button];
+    this.setMask(this.mask & ~BUTTON_BIT[button]);
+  }
+
+  /**
+   * A mouse (fine pointer) event: move there and make the button state match
+   * `PointerEvent.buttons`. Rebuilding the mask from `buttons` on every event
+   * — rather than tracking down/up pairs — means a release that happened over
+   * the toolbar, or a chorded press reported as a move, can never leave a
+   * button stuck down on the remote.
+   */
+  mouse(x: number, y: number, domButtons: number, mods: Modifier[] = []): void {
+    const r = this.rect();
+    if (r && r.width && r.height) {
+      this.fx = clamp01((x - r.left) / r.width);
+      this.fy = clamp01((y - r.top) / r.height);
+    }
+    // DOM: 1 left, 2 right, 4 middle. RFB: 1 left, 2 middle, 4 right.
+    const mask = (domButtons & 1 ? BUTTON_MASK.left : 0)
+      | (domButtons & 2 ? BUTTON_MASK.right : 0)
+      | (domButtons & 4 ? BUTTON_MASK.middle : 0);
+    if (mask === this.mask) this.sendPointer();
+    else this.setMask(mask, mods);
+  }
+
+  /** Change the held buttons, pressing the click's modifiers on the first
+   *  button down and releasing them after the last button up. */
+  private setMask(mask: number, extra: Modifier[] = []): void {
+    const was = this.mask;
+    if (was === 0 && mask !== 0) {
+      this.clickMods = [...new Set([...this.modifiers.consume(), ...extra])];
+      this.pressMods(this.clickMods, true);
+    }
+    this.mask = mask;
     this.sendPointer();
-    if (this.mask === 0 && this.clickMods.length) {
+    if (was !== 0 && mask === 0 && this.clickMods.length) {
       this.pressMods(this.clickMods, false);
       this.clickMods = [];
-      this.onChange();
     }
+    if ((was === 0) !== (mask === 0)) this.onChange();
   }
 
   /** Wheel notches; dy > 0 scrolls down, dx > 0 right. */

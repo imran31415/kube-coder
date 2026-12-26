@@ -530,7 +530,11 @@ export const touchVncUrl = () => `${routeHref(VNC_TOUCH_PATH)}?t=${Date.now()}`;
  * coarse-pointer device (phone, tablet, the mobile app's WebView) or when
  * chosen, stock noVNC otherwise. See config/vncViewer.ts.
  */
-export const vncUrl = () => (prefersTouchVnc() ? touchVncUrl() : classicVncUrl());
+export const vncUrl = () => vncUrlFor(prefersTouchVnc() ? 'touch' : 'classic');
+
+/** URL for a specific viewer, regardless of the stored preference. */
+export const vncUrlFor = (kind: 'touch' | 'classic') =>
+  (kind === 'touch' ? touchVncUrl() : classicVncUrl());
 
 /** URL that opens code-server at `folder`, via the deployment's auth prefix
  *  (empty under basic auth, /oauth behind the oauth2 ingress). */

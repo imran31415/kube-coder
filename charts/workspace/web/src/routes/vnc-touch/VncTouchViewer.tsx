@@ -15,7 +15,8 @@ import { setVncViewerPref } from '../../config/vncViewer';
 import { useVisualViewport } from '../../hooks/useVisualViewport';
 import { noVncBackend, type VncBackend, type VncSession } from './backend';
 import { TouchInputController, type FrameRect } from './controller';
-import type { GestureMode, MouseButton } from './gestures';
+import type { GestureMode } from './gestures';
+import { heldModifiers, printableKeyModifiers } from './keyboard';
 import { MODIFIERS, type Modifier, type ModifierState } from './modifiers';
 import { loadToolbarState, saveToolbarState, type ToolbarState } from './toolbarState';
 import './vncTouch.css';
@@ -45,23 +46,14 @@ const KEY_BUTTONS: { key: string; label: string; aria: string }[] = [
 
 type Status = 'connecting' | 'connected' | 'disconnected';
 
-/** Mouse button from `PointerEvent.button`. */
-function mouseButton(b: number): MouseButton | null {
-  if (b === 0) return 'left';
-  if (b === 1) return 'middle';
-  if (b === 2) return 'right';
-  return null;
-}
-
-/** Modifiers held on a physical keyboard, other than Shift (which is
- *  already folded into a printable `key`). */
-function eventMods(e: KeyboardEvent, withShift: boolean): Modifier[] {
-  const m: Modifier[] = [];
-  if (e.ctrlKey) m.push('ctrl');
-  if (e.altKey) m.push('alt');
-  if (e.metaKey) m.push('super');
-  if (withShift && e.shiftKey) m.push('shift');
-  return m;
+/**
+ * True when every character fits the RFB clipboard. x11vnc has no extended
+ * (UTF-8) clipboard, so noVNC sends Latin-1 and turns anything above U+00FF
+ * into '?': iOS smart quotes, dashes, € and emoji would all arrive broken.
+ */
+export function fitsRemoteClipboard(text: string): boolean {
+  for (const ch of text) if ((ch.codePointAt(0) ?? 0) > 0xff) return false;
+  return true;
 }
 
 /** Common-prefix diff of two strings: how many chars were deleted from the
@@ -152,6 +144,8 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
         },
         onDisconnect: () => {
           if (cancelled) return;
+          // Forget held buttons and click modifiers, so none of them carry
+          // over into the next connection.
           controller.reset();
           setStatus('disconnected');
         },
@@ -170,6 +164,7 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
       });
     return () => {
       cancelled = true;
+      controller.reset();
       controller.attach(null);
       sessionRef.current = null;
       session?.disconnect();
@@ -195,18 +190,18 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
 
   const onPointerDown = (e: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (e.pointerType === 'mouse') {
-      const b = mouseButton(e.button);
-      controller.moveToClient(e.clientX, e.clientY);
-      if (b) controller.buttonDown(b);
-      return;
-    }
+    // Capture mouse pointers too: a press that ends over the floating bar
+    // must still deliver its release here.
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Synthetic pointers can't be captured; harmless.
     }
-    controller.pointerDown(sample(e));
+    if (e.pointerType === 'mouse') {
+      controller.mouse(e.clientX, e.clientY, e.buttons, heldModifiers(e));
+      return;
+    }
+    controller.pointerDown(sample(e), heldModifiers(e));
     clearHold();
     holdTimer.current = window.setTimeout(() => {
       holdTimer.current = null;
@@ -216,25 +211,29 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
 
   const onPointerMove = (e: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse') {
-      controller.moveToClient(e.clientX, e.clientY);
+      // `buttons` is authoritative: chorded presses and releases arrive as
+      // pointermove, and a release outside the screen shows up here as 0.
+      controller.mouse(e.clientX, e.clientY, e.buttons, heldModifiers(e));
       return;
     }
-    controller.pointerMove(sample(e));
+    controller.pointerMove(sample(e), heldModifiers(e));
   };
 
   const onPointerUp = (e: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse') {
-      const b = mouseButton(e.button);
-      controller.moveToClient(e.clientX, e.clientY);
-      if (b) controller.buttonUp(b);
+      controller.mouse(e.clientX, e.clientY, e.buttons, heldModifiers(e));
       return;
     }
     clearHold();
-    controller.pointerUp(sample(e));
+    controller.pointerUp(sample(e), heldModifiers(e));
   };
 
   const onPointerCancel = (e: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     clearHold();
+    if (e.pointerType === 'mouse') {
+      controller.reset();
+      return;
+    }
     controller.pointerCancel(sample(e));
   };
 
@@ -257,12 +256,21 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229 || e.key === 'Unidentified' || e.key === 'Process') return;
     if (e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta') return;
-    if (controller.tapNamed(e.key, eventMods(e, true))) {
+    if (controller.tapNamed(e.key, heldModifiers(e))) {
       e.preventDefault();
       return;
     }
     if ([...e.key].length === 1) {
-      controller.typeText(e.key, eventMods(e, false));
+      // Shift is already folded into `key`; Ctrl/Alt are dropped when they
+      // only composed the character (AltGr, macOS Option).
+      controller.typeText(e.key, printableKeyModifiers({
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        metaKey: e.metaKey,
+        altGraph: typeof e.getModifierState === 'function' && e.getModifierState('AltGraph'),
+      }));
       e.preventDefault();
     }
   }, [controller]);
@@ -320,8 +328,19 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
   const sendClipboard = (text: string) => {
     const s = sessionRef.current;
     if (!s || !text) return;
+    if (!fitsRemoteClipboard(text)) {
+      // Would arrive with '?' in place of ’ “ — € …: offer typing instead.
+      setPasteText(text);
+      setPasteOpen(true);
+      return;
+    }
     s.pasteClipboard(text);
     flash(`Sent ${[...text].length} chars to the remote clipboard`);
+  };
+
+  const typeIt = (text: string) => {
+    controller.typeText(text);
+    flash(`Typed ${[...text].length} chars`);
   };
 
   const onPaste = async () => {
@@ -337,6 +356,7 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
     setPasteText('');
     setPasteOpen(true);
   };
+  const pasteFits = fitsRemoteClipboard(pasteText);
 
   /* ---------- bar ---------- */
 
@@ -429,24 +449,32 @@ export function VncTouchViewer({ wsUrl, backend = noVncBackend }: VncTouchViewer
             onInput={(e) => setPasteText((e.target as HTMLTextAreaElement).value)}
             autoFocus
           />
+          {!pasteFits && (
+            <p class="vt-sheet-warn" role="note">
+              The remote clipboard can’t carry some of these characters (curly quotes, dashes, €, emoji)
+              and would turn them into “?”. Type it instead: it sends each character as a keystroke.
+            </p>
+          )}
           <div class="vt-sheet-actions">
             <button type="button" class="vt-btn" onClick={() => setPasteOpen(false)}>Cancel</button>
             <button
               type="button"
-              class="vt-btn"
+              class={`vt-btn ${pasteFits ? '' : 'vt-btn-primary'}`}
               disabled={!pasteText}
-              onClick={() => { controller.typeText(pasteText); setPasteOpen(false); }}
+              onClick={() => { typeIt(pasteText); setPasteOpen(false); }}
             >
               Type it
             </button>
-            <button
-              type="button"
-              class="vt-btn vt-btn-primary"
-              disabled={!pasteText}
-              onClick={() => { sendClipboard(pasteText); setPasteOpen(false); }}
-            >
-              Send to clipboard
-            </button>
+            {pasteFits && (
+              <button
+                type="button"
+                class="vt-btn vt-btn-primary"
+                disabled={!pasteText}
+                onClick={() => { sendClipboard(pasteText); setPasteOpen(false); }}
+              >
+                Send to clipboard
+              </button>
+            )}
           </div>
         </div>
       )}

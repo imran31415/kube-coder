@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { classicVncUrl, touchVncUrl, vncUrl } from '../api/tasks';
-import { getVncViewerPref, prefersTouchVnc, setVncViewerPref, VNC_VIEWER_PREF_KEY } from './vncViewer';
+import { getVncViewerPref, prefersTouchVnc, setVncViewerPref, vncKindFromPath, VNC_VIEWER_PREF_KEY } from './vncViewer';
 
 function stubPointer(coarse: boolean) {
   vi.stubGlobal('matchMedia', (q: string) => ({
@@ -62,5 +62,16 @@ describe('VNC viewer choice (#1113)', () => {
 
   it('the touch URL is an SPA route under the page prefix', () => {
     expect(touchVncUrl()).toMatch(/^\/vnc-touch\?t=\d+$/);
+  });
+});
+
+describe('vncKindFromPath', () => {
+  it('tells the two viewers apart under any prefix and ignores other pages', () => {
+    expect(vncKindFromPath('/vnc-touch')).toBe('touch');
+    expect(vncKindFromPath('/oauth/vnc-touch')).toBe('touch');
+    expect(vncKindFromPath('/next/vnc-touch')).toBe('touch');
+    expect(vncKindFromPath('/oauth/vnc-direct/vnc.html')).toBe('classic');
+    expect(vncKindFromPath('blank')).toBeNull();
+    expect(vncKindFromPath('')).toBeNull();
   });
 });

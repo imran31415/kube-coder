@@ -9,6 +9,7 @@
  */
 
 export type VncViewerPref = 'auto' | 'touch' | 'classic';
+export type VncKind = 'touch' | 'classic';
 
 export const VNC_VIEWER_PREF_KEY = 'kc.vncViewer';
 
@@ -48,4 +49,11 @@ export function prefersTouchVnc(pref: VncViewerPref = getVncViewerPref()): boole
   if (pref === 'touch') return true;
   if (pref === 'classic') return false;
   return isCoarsePointer();
+}
+
+/** Which viewer a loaded page path is, or null (about:blank, unknown). */
+export function vncKindFromPath(pathname: string): VncKind | null {
+  if (pathname.endsWith(VNC_TOUCH_PATH) || pathname.endsWith(`${VNC_TOUCH_PATH}/`)) return 'touch';
+  if (pathname.includes('/vnc-direct/')) return 'classic';
+  return null;
 }

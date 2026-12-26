@@ -292,6 +292,12 @@
   font-size: var(--text-2xl);
   resize: vertical;
 }
+.vt-sheet-warn {
+  margin: 0;
+  color: var(--vt-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
 .vt-sheet-actions {
   display: flex;
   justify-content: flex-end;

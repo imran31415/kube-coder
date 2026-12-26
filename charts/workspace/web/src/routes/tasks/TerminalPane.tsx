@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { prefersTouchVnc, setVncViewerPref } from '../../config/vncViewer';
-import { prepareTerminal, terminalUrl, vncUrl, openLocalhostPort, getTaskOutput, scrollTerminal } from '../../api/tasks';
+import { prefersTouchVnc, setVncViewerPref, vncKindFromPath, type VncKind } from '../../config/vncViewer';
+import { prepareTerminal, terminalUrl, vncUrlFor, openLocalhostPort, getTaskOutput, scrollTerminal } from '../../api/tasks';
 import { proxyUrl } from '../../api/apps';
 import { isErrorResponse } from '../../api/client';
 import { Button } from '../../components/primitives/Button';
@@ -90,6 +90,17 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
   const [err, setErr] = useState<string>('');
   const [termSrc, setTermSrc] = useState<string>('');
   const [vncSrc, setVncSrc] = useState<string>('');
+  // Which VNC viewer the Browser pane shows (#1113): auto-picked by pointer
+  // type at mount, then tracked from what the iframe actually loaded, so the
+  // viewer's own Classic button and an unwritable localStorage can't make
+  // the Touch toggle disagree with the screen.
+  const [vncKind, setVncKindState] = useState<VncKind>(() => (prefersTouchVnc() ? 'touch' : 'classic'));
+  const vncKindRef = useRef<VncKind>(vncKind);
+  const setVncKind = (k: VncKind) => {
+    vncKindRef.current = k;
+    setVncKindState(k);
+  };
+  const currentVncUrl = () => vncUrlFor(vncKindRef.current);
 
   // Mirror our local phase into the per-task session signal so
   // TaskDetail's status dot in the unified bar can reflect it without
@@ -320,7 +331,7 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
         // already on disk. ttyd's entry script reads + consumes it
         // before any concurrent connection can race us.
         setTermSrc(terminalUrl());
-        if (withVnc) setVncSrc(vncUrl());
+        if (withVnc) setVncSrc(currentVncUrl());
         setPhase('ready');
       })
       .catch((e: unknown) => {
@@ -338,7 +349,7 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
     prepareTerminal(taskId)
       .then(() => {
         setTermSrc(terminalUrl());
-        if (withVnc) setVncSrc(vncUrl());
+        if (withVnc) setVncSrc(currentVncUrl());
         setPhase('ready');
       })
       .catch((e: unknown) => {
@@ -365,17 +376,29 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
    */
   function refreshVnc() {
     setVncSrc('about:blank');
-    requestAnimationFrame(() => setVncSrc(vncUrl()));
+    requestAnimationFrame(() => setVncSrc(currentVncUrl()));
   }
 
-  // Which VNC viewer the Browser pane shows (#1113): auto-picked by pointer
-  // type, switchable here and remembered per browser.
-  const [touchVnc, setTouchVnc] = useState<boolean>(() => prefersTouchVnc());
+  const touchVnc = vncKind === 'touch';
   function toggleTouchVnc() {
-    const next = !touchVnc;
-    setVncViewerPref(next ? 'touch' : 'classic');
-    setTouchVnc(next);
+    const next: VncKind = vncKindRef.current === 'touch' ? 'classic' : 'touch';
+    // Best effort: remembered for next time if storage works. The iframe is
+    // pointed at the chosen viewer directly either way.
+    setVncViewerPref(next);
+    setVncKind(next);
     refreshVnc();
+  }
+
+  /** Read which viewer the (same-origin) iframe ended up on after a load. */
+  function onVncLoad() {
+    let path = '';
+    try {
+      path = vncRef.current?.contentWindow?.location.pathname ?? '';
+    } catch {
+      return; // cross-origin: can't tell, keep what we have
+    }
+    const kind = vncKindFromPath(path);
+    if (kind && kind !== vncKindRef.current) setVncKind(kind);
   }
 
   /**
@@ -855,6 +878,7 @@ export function TerminalPane({ taskId, withVnc = false, defaultPort = null }: Te
               ref={vncRef}
               class="term-pane-iframe term-pane-iframe-vnc"
               src={vncSrc}
+              onLoad={onVncLoad}
               title="Workspace browser (VNC)"
               allow="clipboard-read; clipboard-write"
             />

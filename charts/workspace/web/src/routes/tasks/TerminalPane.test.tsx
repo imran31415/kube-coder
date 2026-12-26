@@ -7,6 +7,8 @@ vi.mock('../../api/tasks', () => ({
   prepareTerminal: vi.fn(() => Promise.resolve()),
   terminalUrl: () => '/oauth/terminal/?t=1',
   vncUrl: () => '/oauth/vnc-direct/vnc.html?t=1',
+  vncUrlFor: (kind: 'touch' | 'classic') =>
+    kind === 'touch' ? '/vnc-touch?t=1' : '/oauth/vnc-direct/vnc.html?t=1',
   openLocalhostPort: vi.fn(() => Promise.resolve({ ok: true })),
   getTaskOutput: vi.fn(() => Promise.resolve({ output: '' })),
 }));
@@ -69,6 +71,53 @@ describe('TerminalPane preview source toggle', () => {
       expect(screen.getByTitle('Workspace browser (VNC)')).toBeInTheDocument();
     });
     expect(screen.queryByTitle('App preview')).toBeNull();
+  });
+});
+
+describe('TerminalPane Touch viewer toggle (#1113 review)', () => {
+  async function openBrowserPane() {
+    render(<TerminalPane taskId="t1" withVnc />);
+    await screen.findByTitle('App preview');
+    fireEvent.click(screen.getByRole('button', { name: 'Browser' }));
+    return (await screen.findByTitle('Workspace browser (VNC)')) as HTMLIFrameElement;
+  }
+  const vncSrc = () => (screen.getByTitle('Workspace browser (VNC)') as HTMLIFrameElement).getAttribute('src');
+  const toggle = () => screen.getByRole('button', { name: 'Touch controls' });
+
+  it('follows the viewer the iframe actually shows (Classic tapped inside the touch viewer)', async () => {
+    localStorage.setItem('kc.vncViewer', 'touch');
+    const frame = await openBrowserPane();
+    await waitFor(() => expect(vncSrc()).toContain('/vnc-touch'));
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+    // The viewer's own Classic button navigated the iframe to stock noVNC.
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      value: { location: { pathname: '/oauth/vnc-direct/vnc.html' } },
+    });
+    fireEvent.load(frame);
+    await waitFor(() => expect(toggle()).toHaveAttribute('aria-pressed', 'false'));
+    // One tap brings the touch viewer back.
+    fireEvent.click(toggle());
+    await waitFor(() => expect(vncSrc()).toContain('/vnc-touch'));
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('switches the iframe even when the choice cannot be stored', async () => {
+    await openBrowserPane();
+    await waitFor(() => expect(vncSrc()).toContain('/vnc-direct/'));
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    try {
+      fireEvent.click(toggle());
+      await waitFor(() => expect(vncSrc()).toContain('/vnc-touch'));
+      expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(toggle());
+      await waitFor(() => expect(vncSrc()).toContain('/vnc-direct/'));
+      expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

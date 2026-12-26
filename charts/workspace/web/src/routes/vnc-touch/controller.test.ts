@@ -168,3 +168,61 @@ describe('TouchInputController — pointer', () => {
     expect(() => c.typeText('x')).not.toThrow();
   });
 });
+
+describe('TouchInputController — review fixes (#1133)', () => {
+  it('rebuilds the mouse button mask from PointerEvent.buttons, so a release it never saw cannot leave a button held', () => {
+    const { c, log } = setup();
+    c.mouse(110, 70, 1); // left pressed on the screen
+    c.mouse(120, 70, 0); // …released elsewhere: the next move reports no buttons
+    c.mouse(130, 70, 0);
+    expect(masks(log)).toEqual([1, 0, 0]);
+  });
+
+  it('maps chorded DOM buttons (1=left, 2=right, 4=middle) to RFB bits (1=left, 2=middle, 4=right)', () => {
+    const { c, log } = setup();
+    c.mouse(110, 70, 1);
+    c.mouse(110, 70, 1 | 2); // right added while left is held
+    c.mouse(110, 70, 2);
+    c.mouse(110, 70, 4); // middle only
+    c.mouse(110, 70, 0);
+    expect(masks(log)).toEqual([1, 5, 4, 2, 0]);
+  });
+
+  it('reset() zeroes a held button and releases modifiers held for the click', () => {
+    const { c, log } = setup();
+    c.tapModifier('ctrl');
+    c.mouse(110, 70, 1);
+    c.reset();
+    expect(keys(log)).toEqual(['+ffe3', '-ffe3']);
+    expect(masks(log)).toEqual([1, 0]);
+    log.length = 0;
+    // Later hovering carries no button.
+    c.pointerDown({ id: 1, x: 100, y: 100, t: 0 });
+    c.pointerMove({ id: 1, x: 160, y: 100, t: 20 });
+    expect(masks(log).every((m) => m === 0)).toBe(true);
+  });
+
+  it('presses physical-keyboard modifiers around a mouse click (Shift-click, Ctrl-click)', () => {
+    const { c, log } = setup();
+    c.mouse(110, 70, 1, ['shift']);
+    c.mouse(110, 70, 0, ['shift']);
+    const seq = log.map((e) => (e.kind === 'key' ? `${e.down ? '+' : '-'}${e.keysym.toString(16)}` : `ptr${e.mask}`));
+    expect(seq).toEqual(['+ffe1', 'ptr1', 'ptr0', '-ffe1']);
+  });
+
+  it('merges physical modifiers with the latch for a click without pressing one twice', () => {
+    const { c, log } = setup();
+    c.tapModifier('ctrl');
+    c.mouse(110, 70, 1, ['ctrl', 'alt']);
+    c.mouse(110, 70, 0);
+    expect(keys(log)).toEqual(['+ffe3', '+ffe9', '-ffe9', '-ffe3']);
+  });
+
+  it('applies physical modifiers held during a touch tap (iPad with a keyboard)', () => {
+    const { c, log } = setup();
+    c.pointerDown({ id: 1, x: 100, y: 100, t: 0 }, ['ctrl']);
+    c.pointerUp({ id: 1, x: 100, y: 100, t: 80 }, ['ctrl']);
+    const seq = log.map((e) => (e.kind === 'key' ? `${e.down ? '+' : '-'}key` : `ptr${e.mask}`));
+    expect(seq).toEqual(['+key', 'ptr1', 'ptr0', '-key']);
+  });
+});

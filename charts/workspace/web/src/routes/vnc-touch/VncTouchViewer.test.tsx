@@ -179,3 +179,84 @@ describe('helpers', () => {
     expect(diffText('    teh', '    the ')).toEqual({ deleted: 2, inserted: 'he ' });
   });
 });
+
+const mouse = (type: string, x: number, y: number, buttons: number, extra: Record<string, unknown> = {}) =>
+  fireEvent(
+    screen.getByTestId('vt-touch'),
+    Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+      pointerId: 99, pointerType: 'mouse', clientX: x, clientY: y, button: 0, buttons,
+      shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...extra,
+    }),
+  );
+
+describe('VncTouchViewer — review fixes (#1133)', () => {
+  it('a mouse release that happened off the screen does not leave the button held', async () => {
+    const { f } = await mount();
+    mouse('pointerdown', 50, 50, 1);
+    // The release landed on the floating bar; the next move reports no buttons.
+    mouse('pointermove', 60, 50, 0);
+    mouse('pointermove', 70, 50, 0);
+    expect(f.pointer.map((p) => p.mask)).toEqual([1, 0, 0]);
+  });
+
+  it('a held mouse button is dropped on disconnect and does not survive Reconnect', async () => {
+    const { f } = await mount();
+    mouse('pointerdown', 50, 50, 1);
+    act(() => f.events().onDisconnect(false));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect' }));
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    f.pointer.length = 0;
+    // Trackpad hover after reconnecting: no button bits.
+    touch('pointerdown', 1, 100, 100);
+    touch('pointermove', 1, 160, 100);
+    touch('pointerup', 1, 160, 100);
+    expect(f.pointer.length).toBeGreaterThan(0);
+    expect(f.pointer.every((p) => p.mask === 0)).toBe(true);
+  });
+
+  it('Shift-click with a physical keyboard holds Shift around the click', async () => {
+    const { f } = await mount();
+    mouse('pointerdown', 50, 50, 1, { shiftKey: true });
+    mouse('pointerup', 50, 50, 0, { shiftKey: true });
+    expect(f.keys).toEqual(['+ffe1', '-ffe1']);
+    expect(f.pointer.map((p) => p.mask)).toEqual([1, 0]);
+  });
+
+  it('AltGr / Option characters are typed alone, without Ctrl/Alt', async () => {
+    const { f } = await mount();
+    const kbd = screen.getByLabelText('Keyboard input for the remote desktop');
+    fireEvent.keyDown(kbd, { key: '€', code: 'KeyE', ctrlKey: true, altKey: true }); // AltGr+E
+    fireEvent.keyDown(kbd, { key: '@', code: 'KeyL', altKey: true }); // Mac Option+L
+    fireEvent.keyDown(kbd, { key: 'c', code: 'KeyC', ctrlKey: true }); // real Ctrl+C
+    expect(f.keys).toEqual(['+10020ac', '-10020ac', '+40', '-40', '+ffe3', '+63', '-63', '-ffe3']);
+  });
+
+  it('Paste with characters the remote clipboard cannot carry warns and offers Type it instead of mangling them', async () => {
+    const { f } = await mount();
+    const text = 'don’t “quote” — €5';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: () => Promise.resolve(text) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Send text to the remote desktop' });
+    expect(f.pasted).toEqual([]);
+    expect(sheet.textContent).toMatch(/can.t carry/i);
+    expect(screen.queryByRole('button', { name: 'Send to clipboard' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Type it' }));
+    // ’ “ ” — € go as Unicode keysyms, never '?' (0x3f).
+    for (const ks of ['+1002019', '+100201c', '+100201d', '+1002014', '+10020ac']) expect(f.keys).toContain(ks);
+    expect(f.keys).not.toContain('+3f');
+    expect(f.pasted).toEqual([]);
+  });
+
+  it('Latin-1 text still goes straight to the remote clipboard', async () => {
+    const { f } = await mount();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: () => Promise.resolve('café façade') },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    await waitFor(() => expect(f.pasted).toEqual(['café façade']));
+  });
+});
