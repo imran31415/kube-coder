@@ -13,10 +13,10 @@ vi.mock('./files/index', () => ({
   },
 }));
 
-let reload: ReturnType<typeof vi.fn>;
+let reload: ReturnType<typeof vi.fn<() => void>>;
 beforeEach(() => {
   sessionStorage.clear();
-  reload = vi.fn();
+  reload = vi.fn<() => void>();
   _setReloadForTest(reload);
 });
 afterEach(() => {

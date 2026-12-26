@@ -14,10 +14,10 @@ import { RouteErrorBoundary } from '../components/RouteErrorBoundary';
 const staleChunk = () =>
   Promise.reject(new TypeError('Failed to fetch dynamically imported module: /next/assets/index-OLD.js'));
 
-let reload: ReturnType<typeof vi.fn>;
+let reload: ReturnType<typeof vi.fn<() => void>>;
 beforeEach(() => {
   sessionStorage.clear();
-  reload = vi.fn();
+  reload = vi.fn<() => void>();
   _setReloadForTest(reload);
 });
 afterEach(() => {
