@@ -1368,8 +1368,9 @@ Scheduled triggers backed by a Kubernetes `CronJob` named
 `cron-<user>-<id>`. Each cron has a `fire_token`, stored under the key
 `cron-<user>-<id>` in the workspace's one trigger-token Secret
 (`ws-<user>-trigger-tokens`, shared with page watches) and mounted from there
-into the cron-fire pod; the receiver checks it constant-time. That Secret is
-the only one the workspace's ServiceAccount can read (see SECURITY.md).
+into the cron-fire pod; the receiver checks it constant-time. That Secret
+and the user's own `ws-<user>-secrets` are the only ones the workspace's
+ServiceAccount can read (see SECURITY.md).
 
 ### Create
 

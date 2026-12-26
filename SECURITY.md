@@ -41,14 +41,18 @@ workspaces. The security boundaries we care about:
   through the kubelet (`secretKeyRef` and Secret volumes), never through
   the Kubernetes API.
   - The workspace ServiceAccount, which the `ide` container runs as, can
-    `get` and `patch` exactly one Secret: `ws-<user>-trigger-tokens`,
-    which holds the scheduled triggers' fire tokens. It can also `create`
+    reach exactly two Secrets by name. It can `get` and `patch`
+    `ws-<user>-trigger-tokens`, which holds the scheduled triggers' fire
+    tokens, and it can `get`, `update`, `patch` and `delete`
+    `ws-<user>-secrets`, which belongs to the user (see
+    `docs/in-app/your-secrets.md`). Never put an operator credential in
+    either: the agent can read both. It can also `create`
     Secrets, because Kubernetes cannot scope a create by name; a create
     cannot read, change or delete an existing Secret. It cannot read the
     GitHub App key or any other operator-provisioned Secret through the
     API, whatever name the operator gave it (`github.app.existingSecretName`
     included), and the chart refuses to render if an operator Secret is
-    given the trigger-token name. Treat any change that widens the Secret
+    given either name. Treat any change that widens the Secret
     rule in `templates/serviceaccount.yaml` as a regression of #558.
   - That covers the API read path only. Creating a Job or CronJob creates
     a pod, and a pod can mount any Secret in its namespace. Gating those
