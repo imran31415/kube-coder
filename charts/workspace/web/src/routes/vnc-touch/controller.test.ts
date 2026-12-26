@@ -226,3 +226,82 @@ describe('TouchInputController — review fixes (#1133)', () => {
     expect(seq).toEqual(['+key', 'ptr1', 'ptr0', '-key']);
   });
 });
+
+describe('TouchInputController — review fixes, round 2 (#1133)', () => {
+  // RECT spans x 10..410, y 20..220; (200, 400) is in the letterbox below it.
+  it('Direct mode ignores a tap on the letterbox instead of clicking the nearest screen edge', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 1, x: 200, y: 400, t: 0 });
+    c.pointerUp({ id: 1, x: 200, y: 400, t: 60 });
+    expect(log).toEqual([]);
+    // A tap on the screen itself still clicks there.
+    c.pointerDown({ id: 2, x: 210, y: 120, t: 200 });
+    c.pointerUp({ id: 2, x: 210, y: 120, t: 260 });
+    expect(masks(log)).toEqual([0, 1, 0]);
+  });
+
+  it('Direct mode ignores a press-and-hold on the letterbox too', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 1, x: 200, y: 400, t: 0 });
+    c.poll(400);
+    c.pointerMove({ id: 1, x: 200, y: 150, t: 450 });
+    c.pointerUp({ id: 1, x: 200, y: 150, t: 500 });
+    expect(log).toEqual([]);
+  });
+
+  it('a Direct-mode drag that starts on the screen may still slide off it (clamped to the edge)', () => {
+    const { c, log } = setup('direct');
+    c.pointerDown({ id: 1, x: 200, y: 200, t: 0 });
+    c.poll(400); // hold: button down
+    c.pointerMove({ id: 1, x: 200, y: 400, t: 450 });
+    c.pointerUp({ id: 1, x: 200, y: 400, t: 500 });
+    const ptrs = log.filter((e) => e.kind === 'ptr') as { y: number; mask: number }[];
+    expect(ptrs.map((p) => p.mask)).toEqual([0, 1, 1, 0]);
+    expect(ptrs[2].y).toBe(199); // bottom row, not past it
+  });
+
+  it('Trackpad mode still clicks at the cursor when the tap lands on the letterbox', () => {
+    const { c, log } = setup('trackpad');
+    c.pointerDown({ id: 1, x: 200, y: 400, t: 0 });
+    c.pointerUp({ id: 1, x: 200, y: 400, t: 60 });
+    expect(masks(log)).toEqual([1, 0]);
+  });
+
+  it('mouse: a press on the letterbox is ignored until released; hover there sends nothing', () => {
+    const { c, log } = setup();
+    c.mouse(200, 400, 0); // hover below the screen
+    c.mouse(200, 400, 1); // press there
+    c.mouse(200, 150, 1); // drag onto the screen with it still held
+    c.mouse(200, 150, 0); // release
+    expect(masks(log)).toEqual([0, 0]); // only the on-screen moves, no button
+    // A press on the screen dragged off it keeps the button, clamped, until release.
+    log.length = 0;
+    c.mouse(200, 150, 1);
+    c.mouse(200, 400, 1);
+    c.mouse(200, 400, 0);
+    expect(masks(log)).toEqual([1, 1, 0]);
+  });
+
+  it('a pointercancel from a finger outside the gesture does not drop a hold-and-slide drag', () => {
+    const { c, log } = setup();
+    c.pointerDown({ id: 1, x: 100, y: 100, t: 0 });
+    c.poll(400); // left button held
+    c.pointerDown({ id: 2, x: 300, y: 100, t: 420 }); // ignored during a drag
+    c.pointerCancel({ id: 2, x: 300, y: 100, t: 430 });
+    expect(masks(log)).toEqual([1]);
+    expect(c.gestures.dragging).toBe(true);
+    c.pointerMove({ id: 1, x: 150, y: 100, t: 450 });
+    expect(masks(log).at(-1)).toBe(1);
+    // Cancelling the finger that owns the drag does release it.
+    c.pointerCancel({ id: 1, x: 150, y: 100, t: 460 });
+    expect(masks(log).at(-1)).toBe(0);
+  });
+
+  it('typeText presses Return once per line break, whatever the line endings (CRLF, CR, LF)', () => {
+    const { c, log } = setup();
+    c.typeText('a\r\nb\rc\nd');
+    const returns = keys(log).filter((k) => k === `+${XK.Return.toString(16)}`);
+    expect(returns).toHaveLength(3);
+    expect(keys(log).filter((k) => k.startsWith('+'))).toEqual(['+61', '+ff0d', '+62', '+ff0d', '+63', '+ff0d', '+64']);
+  });
+});

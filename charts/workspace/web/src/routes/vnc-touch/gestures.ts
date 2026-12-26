@@ -117,6 +117,15 @@ export class GestureMachine {
     return this.state.kind === 'one' && this.state.dragging;
   }
 
+  /** True when pointer `id` is part of the gesture in progress (not a
+   *  finger that is being ignored, or one left over from an ended gesture). */
+  owns(id: number): boolean {
+    const s = this.state;
+    if (s.kind === 'one') return s.id === id;
+    if (s.kind === 'two') return s.pts.has(id);
+    return false;
+  }
+
   /** Abandon whatever is in flight, releasing a held button. */
   reset(): GestureAction[] {
     const out: GestureAction[] = [];

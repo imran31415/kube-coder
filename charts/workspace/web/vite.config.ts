@@ -22,6 +22,13 @@ export default defineConfig({
       },
     },
   },
+  // Dep pre-bundling (`yarn dev` only) must target what the build targets:
+  // @novnc/novnc 1.7.0 uses top-level await (core/util/browser.js), which
+  // esbuild refuses for Vite's es2020/safari14 default, and the failed
+  // pre-bundle takes the whole dev server down (#1113).
+  optimizeDeps: {
+    esbuildOptions: { target: 'es2022' },
+  },
   server: {
     port: 5173,
     strictPort: true,

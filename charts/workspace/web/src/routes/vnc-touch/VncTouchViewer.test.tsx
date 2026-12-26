@@ -260,3 +260,109 @@ describe('VncTouchViewer — review fixes (#1133)', () => {
     await waitFor(() => expect(f.pasted).toEqual(['café façade']));
   });
 });
+
+describe('VncTouchViewer — review fixes, round 2 (#1133)', () => {
+  const kbdOf = () => screen.getByLabelText('Keyboard input for the remote desktop') as HTMLTextAreaElement;
+
+  it('an edit away from the end of the hidden input sends only what changed, never sentinel spaces', async () => {
+    const { f } = await mount();
+    const kbd = kbdOf();
+    fireEvent.click(screen.getByRole('button', { name: /Keyboard/ }));
+    kbd.value += 'ab';
+    fireEvent.input(kbd);
+    f.keys.length = 0;
+    // The caret got into the sentinel (iOS spacebar-drag) and 'x' was typed there.
+    kbd.value = '  x  ab';
+    fireEvent.input(kbd);
+    expect(f.keys).toEqual(['+78', '-78']);
+  });
+
+  it("pins the hidden input's caret to the end when it moves (selectionchange / beforeinput)", async () => {
+    await mount();
+    const kbd = kbdOf();
+    fireEvent.click(screen.getByRole('button', { name: /Keyboard/ }));
+    kbd.value += 'ab';
+    fireEvent.input(kbd);
+    kbd.setSelectionRange(2, 2);
+    fireEvent(document, new Event('selectionchange'));
+    expect([kbd.selectionStart, kbd.selectionEnd]).toEqual([kbd.value.length, kbd.value.length]);
+    kbd.setSelectionRange(1, 3);
+    fireEvent(kbd, new Event('beforeinput', { bubbles: true, cancelable: true }));
+    expect([kbd.selectionStart, kbd.selectionEnd]).toEqual([kbd.value.length, kbd.value.length]);
+  });
+
+  it('copies text out of the remote clipboard with the Copy button', async () => {
+    const { f } = await mount();
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    expect(copy).toBeDisabled();
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (t: string) => { written.push(t); return Promise.resolve(); } },
+    });
+    act(() => f.events().onClipboard!('ls -la /home/dev'));
+    expect(await screen.findByText(/Remote copied 16 chars/)).toBeInTheDocument();
+    expect(copy).not.toBeDisabled();
+    fireEvent.click(copy);
+    await waitFor(() => expect(written).toEqual(['ls -la /home/dev']));
+    expect(await screen.findByText(/Copied 16 chars/)).toBeInTheDocument();
+  });
+
+  it('Copy falls back to a selectable sheet when the browser refuses clipboard writes', async () => {
+    const { f } = await mount();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error('not allowed')) },
+    });
+    act(() => f.events().onClipboard!('remote text'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Remote clipboard' });
+    const ta = sheet.querySelector('textarea')!;
+    expect(ta.value).toBe('remote text');
+    expect(ta.readOnly).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog', { name: 'Remote clipboard' })).toBeNull();
+  });
+
+  it('Direct mode: a tap on the letterbox below the screen clicks nothing', async () => {
+    const { f } = await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Direct' }));
+    // The fake frame is 400x300 at the origin; y=500 is the black bar below it.
+    touch('pointerdown', 1, 200, 500);
+    touch('pointerup', 1, 200, 500);
+    mouse('pointerdown', 200, 500, 1);
+    mouse('pointerup', 200, 500, 0);
+    expect(f.pointer.filter((p) => p.mask !== 0)).toEqual([]);
+  });
+
+  it('Type it presses Enter once per CRLF line break', async () => {
+    const { f } = await mount();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: () => Promise.reject(new Error('denied')) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Send text to the remote desktop' });
+    fireEvent.input(sheet.querySelector('textarea')!, { target: { value: 'one\r\ntwo\r\n' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Type it' }));
+    expect(f.keys.filter((k) => k === '+ff0d')).toHaveLength(2);
+  });
+});
+
+describe('diffText — sentinel-aware (#1133 round 2)', () => {
+  it('an edit inside the sentinel acts at the remote caret: no backspaces, no spaces sent', () => {
+    expect(diffText('    ab', '  x  ab', 4)).toEqual({ deleted: 0, inserted: 'x' });
+  });
+  it('deleting a sentinel space is a Backspace (Android Backspace on an empty field)', () => {
+    expect(diffText('    ', '   ', 4)).toEqual({ deleted: 1, inserted: '' });
+  });
+  it('end edits are unchanged', () => {
+    expect(diffText('    ', '    ab', 4)).toEqual({ deleted: 0, inserted: 'ab' });
+    expect(diffText('    ab', '    a', 4)).toEqual({ deleted: 1, inserted: '' });
+  });
+  it('replacing an earlier word retypes the tail, because the remote caret is at the end', () => {
+    // A suggestion tapped on "teh" while "foo" follows: deleting just "eh" on the
+    // remote would remove the end of "foo" instead.
+    expect(diffText('    teh foo', '    the foo', 4)).toEqual({ deleted: 6, inserted: 'he foo' });
+  });
+});
