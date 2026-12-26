@@ -1,12 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button } from './primitives/Button';
 import { Icon } from './Icon';
-import { Modal } from './Modal';
-import { ClaudeCredentialSetup } from './ClaudeCredentialSetup';
-import { AntigravityCredentialSetup } from './AntigravityCredentialSetup';
-import { AgentCredentialSetup } from './AgentCredentialSetup';
+import { useSignInDialog } from './useSignInDialog';
 import { terminalUrl } from '../api/tasks';
-import type { ProviderVar } from '../api/providerKeys';
 import { routeHref } from '../store/router';
 import { pushToast } from '../store/ui';
 import { isResolved, markSignedIn, signedInAt, watchProvider } from '../store/providerAuth';
@@ -27,13 +23,6 @@ export interface ProviderAuthCardProps {
   /** e.g. "Retry message", "Continue build". */
   retryLabel?: string;
 }
-
-/** The key field's name: the API's vendor where it differs from the agent. */
-const KEY_LABELS: Record<string, string> = {
-  ANTHROPIC_API_KEY: 'Anthropic API key',
-  GEMINI_API_KEY: 'Gemini API key',
-};
-const keyLabel = (a: ProviderAuth) => KEY_LABELS[a.key_var ?? ''] ?? `${a.label} API key`;
 
 async function copy(text: string) {
   try {
@@ -61,6 +50,7 @@ async function copy(text: string) {
 export function ProviderAuthCard({ auth, onRetry, retryLabel = 'Retry' }: ProviderAuthCardProps) {
   const resolved = isResolved(auth, signedInAt.value);
   const [dialog, setDialog] = useState<null | 'connect' | 'key'>(null);
+  const Dialog = useSignInDialog(!!dialog);
   const [auto, setAuto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -167,28 +157,8 @@ export function ProviderAuthCard({ auth, onRetry, retryLabel = 'Retry' }: Provid
         </a>
       </div>
 
-      {dialog && (
-        <Modal open onClose={() => setDialog(null)} label={`Sign in to ${auth.label}`} width={520}>
-          <div class="pac-dialog">
-            <h2 class="pac-dialog-title">{dialog === 'key' ? keyLabel(auth) : `Sign in to ${auth.label}`}</h2>
-            {dialog === 'connect' && auth.connect === 'claude' ? (
-              <ClaudeCredentialSetup ready={false} onConnected={connected} />
-            ) : dialog === 'connect' && auth.connect === 'antigravity' ? (
-              <AntigravityCredentialSetup ready={false} onConnected={connected} />
-            ) : (
-              <AgentCredentialSetup
-                ready={false}
-                onConnected={connected}
-                readyText={`${auth.label} is connected.`}
-                keyVar={auth.key_var as ProviderVar}
-                keyLabel={keyLabel(auth)}
-                keyHint={<>Saved as <code>{auth.key_var}</code> for every agent that uses it. Never shown again.</>}
-                keyPlaceholder="Paste key…"
-                autoFocusKey
-              />
-            )}
-          </div>
-        </Modal>
+      {dialog && Dialog && (
+        <Dialog auth={auth} mode={dialog} onClose={() => setDialog(null)} onConnected={connected} />
       )}
     </div>
   );

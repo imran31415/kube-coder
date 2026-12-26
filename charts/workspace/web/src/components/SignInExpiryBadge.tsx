@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { getSubscriptions, type SubscriptionsView } from '../api/subscriptions';
 import { Icon } from './Icon';
-import { Modal } from './Modal';
-import { ClaudeCredentialSetup } from './ClaudeCredentialSetup';
+import { useSignInDialog } from './useSignInDialog';
 import { markSignedIn } from '../store/providerAuth';
 import './ProviderAuthCard.css';
 
@@ -35,6 +34,7 @@ export function expiryNotice(subs: SubscriptionsView | null | undefined, nowMs =
 export function SignInExpiryBadge() {
   const [notice, setNotice] = useState<ExpiryNotice | null>(null);
   const [open, setOpen] = useState(false);
+  const Dialog = useSignInDialog(open);
 
   async function refresh() {
     try {
@@ -61,20 +61,18 @@ export function SignInExpiryBadge() {
       >
         <Icon name="unlink" size={11} /> Claude sign-in {notice.when}
       </button>
-      {open && (
-        <Modal open onClose={() => setOpen(false)} label="Reconnect Claude" width={520}>
-          <div class="pac-dialog">
-            <h2 class="pac-dialog-title">Claude sign-in {notice.when}</h2>
-            <ClaudeCredentialSetup
-              ready={false}
-              onConnected={() => {
-                markSignedIn({ provider: 'claude', connect: 'claude', key_var: 'ANTHROPIC_API_KEY' });
-                setOpen(false);
-                void refresh();
-              }}
-            />
-          </div>
-        </Modal>
+      {open && Dialog && (
+        <Dialog
+          auth={{ label: 'Claude', connect: 'claude' }}
+          mode="connect"
+          title={<>Claude sign-in {notice.when}</>}
+          onClose={() => setOpen(false)}
+          onConnected={() => {
+            markSignedIn({ provider: 'claude', connect: 'claude', key_var: 'ANTHROPIC_API_KEY' });
+            setOpen(false);
+            void refresh();
+          }}
+        />
       )}
     </>
   );

@@ -47,27 +47,29 @@ afterEach(() => {
 });
 
 describe('ProviderAuthCard (#1142)', () => {
-  it('names the provider and why, with its sign-in one tap away', () => {
+  it('names the provider and why, with its sign-in one tap away', async () => {
     render(<ProviderAuthCard auth={claude} />);
     expect(screen.getByText('Claude needs you to sign in again (your subscription login expired).')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude' }));
-    // In place: the Claude connect flow opens in a dialog on this page.
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    // In place: the Claude connect flow opens in a dialog on this page (its
+    // module loads on first open, so wait for it).
+    expect(await screen.findByRole('dialog')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Connect Claude account/ })).toBeTruthy();
   });
 
-  it('offers an API key instead, with its field focused', () => {
+  it('offers an API key instead, with its field focused', async () => {
     render(<ProviderAuthCard auth={claude} />);
     fireEvent.click(screen.getByRole('button', { name: 'Use an API key instead' }));
-    expect(document.activeElement).toBe(screen.getByLabelText('Anthropic API key'));
+    const field = await screen.findByLabelText('Anthropic API key');
+    await waitFor(() => expect(document.activeElement).toBe(field));
   });
 
   it('lands a key provider on its key field, and a saved key resolves the card', async () => {
     const onRetry = vi.fn();
     render(<ProviderAuthCard auth={openrouter} onRetry={onRetry} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add OpenRouter API key' }));
-    const field = screen.getByLabelText('OpenRouter API key') as HTMLInputElement;
-    expect(document.activeElement).toBe(field);
+    const field = (await screen.findByLabelText('OpenRouter API key')) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(field));
     fireEvent.input(field, { target: { value: 'sk-or-new' } });
     fireEvent.click(screen.getByRole('button', { name: /Save key/ }));
     await screen.findByText('OpenRouter is signed in.');

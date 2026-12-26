@@ -95,7 +95,7 @@ describe('provider sign-in card in the chat turn (#1142)', () => {
     connect: 'claude', key_var: 'ANTHROPIC_API_KEY', help: 'Connect Claude below.',
   };
 
-  it('names the provider and opens its sign-in in place', () => {
+  it('names the provider and opens its sign-in in place', async () => {
     events.value = [
       { seq: 1, ts: 1, role: 'user', type: 'message', text: 'Ship it' },
       { seq: 2, ts: 2, role: 'system', type: 'error', auth_required: true, auth: claudeAuth, text: "Claude isn't connected yet" },
@@ -104,7 +104,7 @@ describe('provider sign-in card in the chat turn (#1142)', () => {
     expect(screen.getByText('Claude needs you to sign in again (your subscription login expired).')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Use prompt again' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude' }));
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
   it('Retry re-sends the original prompt once signed in, without retyping', async () => {
