@@ -963,12 +963,19 @@ class DeliverPromptTests(unittest.TestCase):
         self.assertEqual(sess.enters, 0)
         self.assertEqual(sess.visible, 1)
 
-    def test_trust_dialog_is_answered_rather_than_waited_out(self):
+    def test_trust_dialog_is_handed_back_rather_than_waited_out(self):
         # No composer is coming while the modal is up, so delivery must not
-        # spend its whole appear budget on it (#800). Since #1130 it answers
-        # the dialog BEFORE pasting, so the paste reaches the composer.
+        # spend its whole appear budget on it (#800).
         sess = FakeSession(dialog=True)
-        self.assertTrue(self._deliver(sess))
+        self.assertFalse(self._deliver(sess))
+        self.assertEqual(sess.pastes, 1)
+        self.assertLess(sess.clock, CTM.PASTE_APPEAR_TIMEOUT)
+
+    def test_at_launch_the_trust_dialog_is_answered_before_the_paste(self):
+        # A Claude launch answers the dialog first (#1130), so the one paste
+        # reaches the composer, still well inside the appear budget.
+        sess = FakeSession(dialog=True)
+        self.assertTrue(self._deliver(sess, dialogs=CTM.DIALOGS_ANSWER))
         self.assertEqual(sess.pastes, 1)
         self.assertEqual(sess.submitted, [1])
         self.assertLess(sess.clock, CTM.PASTE_APPEAR_TIMEOUT)

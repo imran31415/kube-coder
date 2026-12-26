@@ -248,10 +248,17 @@ class FakeClaude:
     sends it.
     """
 
-    def __init__(self, dialog_at_start=True, dialog_on_paste=0):
+    def __init__(self, dialog_at_start=True, dialog_on_paste=0,
+                 dialog_after_submit=0, shows_busy=True):
         self.dialog = dialog_at_start
         self.selected = 'no'
         self.dialog_on_paste = dialog_on_paste   # pastes that pop the dialog
+        # Submits after which a dialog pops up over the composer, AFTER the
+        # Enter already sent the prompt (#1131 review, finding 4).
+        self.dialog_after_submit = dialog_after_submit
+        # False: the busy footer has not rendered yet after a submit.
+        self.shows_busy = shows_busy
+        self.keys = []
         self.box = ''
         self.busy = False
         self.exited = False
@@ -267,7 +274,8 @@ class FakeClaude:
             pane = TRUST_REPO_2_1_353
             return (pane if self.selected == 'no'
                     else TRUST_REPO_2_1_353_YES_SELECTED)
-        footer = '  esc to interrupt\n' if self.busy else '  ? for shortcuts\n'
+        footer = ('  esc to interrupt\n' if self.busy and self.shows_busy
+                  else '  ? for shortcuts\n')
         return ('╭──────────────────────────────────────────────╮\n'
                 f'│ > {self.box:<43}│\n'
                 '╰──────────────────────────────────────────────╯\n'
@@ -294,6 +302,7 @@ class FakeClaude:
             keys = cmd[4:]
             if keys[:1] == ['-l']:
                 return ok
+            self.keys.extend(keys)
             for key in keys:
                 self._key(key)
         return ok
@@ -313,6 +322,11 @@ class FakeClaude:
         if key == 'Enter' and self.box:
             self.sent.append(self.box)
             self.box, self.busy = '', True
+            if self.dialog_after_submit:
+                self.dialog_after_submit -= 1
+                self.dialog, self.selected = True, 'no'
+        elif key in ('1', '2'):
+            self.box += key            # a stray digit is typed, not obeyed
         elif key in ('C-u', 'Escape'):
             self.box = ''
 
@@ -377,7 +391,8 @@ class DeliveryThroughTheDialogTests(unittest.TestCase):
                                return_value=mock.Mock(returncode=0)) as run, \
              mock.patch.object(server.time, 'sleep'):
             outcome = CTM._deliver_prompt_outcome(
-                'sess', self.prompt_file, 'buf', appear_timeout=5)
+                'sess', self.prompt_file, 'buf', appear_timeout=5,
+                dialogs=CTM.DIALOGS_ANSWER)
         self.assertNotEqual(outcome['state'], CTM.DELIVERED)
         self.assertIn('dialog', outcome['reason'])
         run.assert_not_called()
@@ -403,6 +418,237 @@ class DeliveryThroughTheDialogTests(unittest.TestCase):
                                            tries=1, timeout=0)
         self.assertIsNot(sent, True)
 
+
+
+# ── Review of PR #1131 ─────────────────────────────────────────────────────
+# A dialog QUOTED on screen (in the transcript, or in the prompt sitting in
+# the input box) must never be read as the live dialog: answering it types
+# Down / `1` / Enter into a working session.
+
+_QUOTE = (
+    "● Reading issue #1130:\n"
+    "   Trust this repository?\n"
+    "   Files here can run code without asking. Learn more\n"
+    "   ❯ No, exit\n"
+    "     Yes, I trust this repository\n"
+    "   Do you want to use this API key?\n"
+    "\n"
+)
+
+# Busy: the spinner sits ABOVE the input box; bypass-mode footer below it.
+QUOTE_ABOVE_BUSY_BOX = _QUOTE + (
+    "✻ Thinking… (12s · esc to interrupt)\n"
+    "\n"
+    "╭──────────────────────────────────────────────╮\n"
+    "│ >                                            │\n"
+    "╰──────────────────────────────────────────────╯\n"
+    "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+)
+
+# 2.1.353's rule-delimited composer, idle, bypass-mode footer.
+QUOTE_ABOVE_RULE_COMPOSER = _QUOTE + (
+    "────────────────────────────────────────────────\n"
+    "❯ \n"
+    "────────────────────────────────────────────────\n"
+    "  ⏵⏵ bypass permissions on (shift+tab to cycle)\n"
+)
+
+# The quote is the PROMPT itself, sitting in the input box.
+QUOTE_INSIDE_THE_BOX = (
+    "╭──────────────────────────────────────────────╮\n"
+    "│ > Please handle this dialog:                 │\n"
+    "│ Trust this repository?                       │\n"
+    "│ ❯ No, exit                                   │\n"
+    "│   Yes, I trust this repository               │\n"
+    "╰──────────────────────────────────────────────╯\n"
+    "  ? for shortcuts\n"
+)
+
+QUOTE_INSIDE_THE_RULE_COMPOSER = (
+    "────────────────────────────────────────────────\n"
+    "❯ Please handle this dialog:\n"
+    "  Trust this repository?\n"
+    "  ❯ No, exit\n"
+    "    Yes, I trust this repository\n"
+    "────────────────────────────────────────────────\n"
+    "  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+)
+
+
+class QuotedDialogIsNotLiveTests(unittest.TestCase):
+    PANES = {
+        'quote above a busy box': QUOTE_ABOVE_BUSY_BOX,
+        'quote above the 2.1.353 composer': QUOTE_ABOVE_RULE_COMPOSER,
+        'quote inside the box': QUOTE_INSIDE_THE_BOX,
+        'quote inside the 2.1.353 composer': QUOTE_INSIDE_THE_RULE_COMPOSER,
+    }
+
+    def test_not_a_trust_dialog_nor_a_modal(self):
+        for name, pane in self.PANES.items():
+            with self.subTest(name):
+                self.assertFalse(CTM._pane_shows_trust_dialog(pane))
+                self.assertFalse(CTM._pane_shows_blocking_modal(pane))
+
+    def test_no_keys_for_a_quoted_dialog(self):
+        for name, pane in self.PANES.items():
+            with self.subTest(name):
+                self.assertEqual((), CTM._trust_dialog_answer_keys(pane))
+
+    def test_no_keys_without_an_option_line(self):
+        # The historical `1` + Enter fallback would SUBMIT a composer.
+        self.assertEqual((), CTM._trust_dialog_answer_keys(COMPOSER_READY))
+        self.assertEqual((), CTM._trust_dialog_answer_keys(
+            "  Do you trust the files in this folder?\n"))
+
+    def test_a_trust_stall_is_not_recorded_for_a_quote(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        with open(os.path.join(tmp, 'meta.json'), 'w') as f:
+            json.dump({'task_id': 't'}, f)
+        for name, pane in self.PANES.items():
+            with self.subTest(name):
+                meta = {}
+                CTM._note_trust_stall(meta, tmp, pane)
+                self.assertNotIn('stalled_at_trust_dialog', meta)
+
+
+class ReviewDeliveryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _prompt(self, text):
+        path = os.path.join(self.tmp, 'prompt.txt')
+        with open(path, 'w') as f:
+            f.write(text)
+        return path
+
+    def _drive(self, fake, fn, *args, **kw):
+        with mock.patch.object(CTM, '_capture_pane', side_effect=fake.pane), \
+             mock.patch.object(server.subprocess, 'run', side_effect=fake.run), \
+             mock.patch.object(server.time, 'sleep', side_effect=fake.sleep), \
+             mock.patch.object(server.time, 'time', side_effect=fake.time):
+            return fn(*args, **kw)
+
+    def test_a_prompt_quoting_the_dialog_is_sent_once(self):
+        # Finding 1: the prompt in the box matched the markers, so the
+        # "dialog" was answered with `1` + Enter, sending the box twice.
+        text = "Handle 'Trust this repository?'"
+        for dialogs in ('answer', 'detect'):
+            with self.subTest(dialogs=dialogs):
+                fake = FakeClaude(dialog_at_start=False)
+                outcome = self._drive(
+                    fake, CTM._deliver_prompt_outcome, 'sess',
+                    self._prompt(text), 'buf', dialogs=dialogs)
+                self.assertEqual(outcome['state'], CTM.DELIVERED)
+                self.assertEqual(fake.sent, [text])
+                self.assertNotIn('1', fake.keys)
+                self.assertEqual(fake.box, '')
+
+    def test_non_claude_launch_never_answers_a_dialog(self):
+        # Finding 3: no dialog keys and no wait for Claude's composer.
+        fake = FakeClaude(dialog_at_start=True)
+        with mock.patch.object(CTM, '_wait_for_pane_ready',
+                               return_value=False) as ready:
+            self._drive(fake, CTM._deliver_launch_prompt, 'sess',
+                        self._prompt('run the thing'), 'buf',
+                        expect_composer=False)
+        for key in ('Down', 'Up', '1'):
+            self.assertNotIn(key, fake.keys)
+        self.assertFalse(fake.exited)
+        self.assertFalse(any(c.kwargs.get('expect_composer')
+                             for c in ready.call_args_list))
+
+    def test_follow_up_into_a_dialog_types_nothing_into_it(self):
+        # Finding 3: a follow-up reports the dialog instead of answering it.
+        fake = FakeClaude(dialog_at_start=True)
+        start = fake.now
+        outcome = self._drive(fake, CTM._deliver_prompt_outcome, 'sess',
+                              self._prompt('next step'), 'buf')
+        self.assertNotEqual(outcome['state'], CTM.DELIVERED)
+        self.assertIn('dialog', outcome['reason'])
+        for key in ('Down', 'Up', '1', 'Enter', 'Escape'):
+            self.assertNotIn(key, fake.keys)
+        self.assertFalse(fake.exited)
+        self.assertLess(fake.now - start, 10)
+
+    def test_follow_up_mode_follows_the_assistant(self):
+        self.assertEqual(CTM._dialog_mode('claude'), 'detect')
+        self.assertEqual(CTM._dialog_mode(None), 'detect')
+        for other in ('opencode-openrouter', 'codex', 'ante'):
+            self.assertIsNone(CTM._dialog_mode(other))
+
+    def test_a_dialog_after_a_real_submit_does_not_re_send(self):
+        # Finding 4: the Enter sent the prompt, THEN a dialog popped up, and
+        # the busy footer had not drawn yet. One message, not two.
+        fake = FakeClaude(dialog_at_start=False, dialog_after_submit=1,
+                          shows_busy=False)
+        text = 'ship the fix'
+        outcome = self._drive(fake, CTM._deliver_prompt_outcome, 'sess',
+                              self._prompt(text), 'buf', dialogs='answer')
+        self.assertEqual(outcome['state'], CTM.DELIVERED)
+        self.assertEqual(fake.sent, [text])
+        self.assertFalse(fake.exited)
+
+
+from tests import followup_delivery_test as _fd  # noqa: E402  (module only)
+
+
+class FollowupDialogModeWiringTests(_fd._Base):
+    """A follow-up hands delivery the mode for ITS assistant (finding 3)."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(server.subprocess, 'run',
+                              side_effect=_fd._alive_tmux)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def _mode_for(self, assistant):
+        self._task(assistant=assistant)
+        fake = self._deliverer()
+        with mock.patch.object(CTM, '_deliver_prompt_outcome',
+                               wraps=fake) as spy:
+            self.assertEqual(CTM.followup('t1', 'and then?')['kind'], 'sent')
+        return spy.call_args.kwargs.get('dialogs', 'missing')
+
+    def test_claude_detects_without_answering(self):
+        self.assertEqual(self._mode_for('claude'), CTM.DIALOGS_DETECT)
+
+    def test_other_assistants_get_no_modal_logic(self):
+        self.assertIsNone(self._mode_for('opencode-openrouter'))
+
+    def test_codex_too(self):
+        self.assertIsNone(self._mode_for('codex'))
+
+class TrustPathScopeTests(unittest.TestCase):
+    """Finding 5: never widen trust to a home directory or `/`, and add the
+    main root only for a LINKED worktree."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = os.path.join(self.tmp, 'dotfiles')
+        os.makedirs(os.path.join(self.repo, 'proj'))
+        _git('init', '-q', cwd=self.repo)
+        self.sub = os.path.join(self.repo, 'proj')
+
+    def test_plain_repo_subfolder_adds_only_its_toplevel(self):
+        self.assertEqual(CTM._claude_trust_paths(self.sub),
+                         [self.sub, self.repo])
+
+    def test_a_home_directory_toplevel_is_never_added(self):
+        with mock.patch.dict(os.environ, {'HOME': self.repo}):
+            self.assertEqual(CTM._claude_trust_paths(self.sub), [self.sub])
+
+    def test_listed_never_trust_paths_are_not_added(self):
+        with mock.patch.object(CTM, 'TRUST_NEVER_WIDEN_TO',
+                               ('/', self.repo)):
+            self.assertEqual(CTM._claude_trust_paths(self.sub), [self.sub])
+
+    def test_default_never_trust_list(self):
+        for p in ('/', '/home/dev', '/home/ubuntu'):
+            self.assertIn(p, CTM.TRUST_NEVER_WIDEN_TO)
 
 if __name__ == '__main__':
     unittest.main()
