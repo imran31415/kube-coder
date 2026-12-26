@@ -281,12 +281,16 @@
   -webkit-user-select: text;
   user-select: text;
 }
-.vt-sheet-text {
+/* Specificity (0,4,0) on purpose: the Retro skin (#1119) restyles every
+   textarea from `:root[data-skin="retro"] :is(textarea, …)`, (0,3,1), which
+   would turn this always-dark sheet's box white. */
+:root .vt-root .vt-sheet .vt-sheet-text {
   min-height: 90px;
   padding: 8px;
   border: 1px solid var(--vt-border);
   border-radius: 8px;
   background: var(--vt-input);
+  box-shadow: none;
   color: var(--vt-text);
   font: inherit;
   font-size: var(--text-2xl);
