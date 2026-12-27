@@ -73,6 +73,32 @@ class LogExcerptTests(unittest.TestCase):
         self.assertNotIn('another step', excerpt)
         self.assertNotIn('Post job cleanup', excerpt)
 
+    def test_the_step_that_broke_the_job_wins_over_an_earlier_allowed_failure(self):
+        # Step a failed with continue-on-error; step b is what failed the job.
+        got = pd.log_excerpt('##[group]Run a\nok\n##[error]boom\n##[group]Run b\nFAIL: x\n##[error]exit 1')
+        self.assertEqual(got['step'], 'b')
+        self.assertIn('FAIL: x', got['excerpt'])
+        self.assertNotIn('boom', got['excerpt'])
+
+    def test_an_error_in_post_job_clean_up_does_not_hide_the_real_one(self):
+        got = pd.log_excerpt(job_log(
+            '##[group]Run make test', 'FAIL: test_x', '##[error]Process completed with exit code 1.',
+            'Post job cleanup.', '##[error]Failed to save cache'))
+        self.assertEqual(got['step'], 'make test')
+        self.assertIn('FAIL: test_x', got['excerpt'])
+        self.assertNotIn('save cache', got['excerpt'])
+        # A job that only failed in its clean-up shows that error.
+        got = pd.log_excerpt(job_log('##[group]Run make test', 'all ok',
+                                     'Post job cleanup.', '##[error]Failed to save cache'))
+        self.assertIn('Error: Failed to save cache', got['excerpt'])
+
+    def test_an_earlier_error_line_of_the_same_step_reads_as_an_error(self):
+        got = pd.log_excerpt(job_log('##[group]Run make test', 'FAIL: test_x',
+                                     '##[error]x_test.py:3 AssertionError',
+                                     '##[error]Process completed with exit code 1.'))
+        self.assertNotIn('##[error]', got['excerpt'])
+        self.assertIn('Error: x_test.py:3 AssertionError', got['excerpt'])
+
     def test_a_long_run_of_failures_keeps_the_end_where_the_summary_is(self):
         blocks = [line for i in range(40)
                   for line in (f'FAIL: test_{i}', 'Traceback', '  File', 'AssertionError', '')]
@@ -173,10 +199,18 @@ class CheckLogTests(unittest.TestCase):
 
     def test_a_log_github_refuses_is_not_mistaken_for_no_log(self):
         self.github.request_text.side_effect = PublishError('permission_denied', 'refused', 403)
+        self.github.request.return_value = []
         with self.assertRaises(PublishError) as ctx:
             pd.fetch_check_log(self.github, 'o/r', '1')
         self.assertEqual(ctx.exception.code, 'permission_denied')
-        self.github.request.assert_not_called()
+
+    def test_a_refused_log_still_shows_what_github_wrote_on_the_check(self):
+        # A token without Actions access may still read check annotations.
+        self.github.request_text.side_effect = PublishError('permission_denied', 'refused', 403)
+        self.github.request.return_value = [
+            {'annotation_level': 'failure', 'message': 'Process completed with exit code 2.'}]
+        self.assertEqual(pd.fetch_check_log(self.github, 'o/r', '1'),
+                         {'step': '', 'excerpt': 'Process completed with exit code 2.'})
 
     def test_a_job_id_that_is_not_a_number_never_reaches_github(self):
         with self.assertRaises(ValueError):

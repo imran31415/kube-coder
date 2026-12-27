@@ -49,6 +49,9 @@ _TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ')
 _COLOUR = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 _ERROR = '##[error]'
 _STEP = '##[group]Run '
+#: The line GitHub writes where post-job clean-up begins. An error after it
+#: (a cache that would not save) is rarely why the job failed.
+_CLEANUP = 'Post job cleanup.'
 #: How test runners and compilers start the line that names a failure:
 #: unittest `FAIL:`/`ERROR:`, pytest `FAILED`, vitest ` FAIL `, go `--- FAIL:`,
 #: tsc and rustc `error`.
@@ -85,7 +88,8 @@ def log_excerpt(text):
 
     The end of a failed log is clean-up noise, and the `##[error]` line only
     says "exit code 1". The reason is earlier, where the test runner named
-    what failed. So, inside the step that failed:
+    what failed. The step that failed is the one with the last `##[error]`
+    before post-job clean-up. So, inside it:
 
       * with failure lines (`FAIL: test_x`): up to `EXCERPT_LINES` lines
         ending just after the last one, so the summary and the last
@@ -96,7 +100,13 @@ def log_excerpt(text):
     of the failed step, or '' when the log does not say."""
     lines = [_COLOUR.sub('', _TIMESTAMP.sub('', line)).rstrip()
              for line in text.splitlines()]
-    error = next((i for i, line in enumerate(lines) if line.startswith(_ERROR)), len(lines))
+    cleanup = next((i for i, line in enumerate(lines) if line.strip() == _CLEANUP), len(lines))
+    errors = [i for i, line in enumerate(lines) if line.startswith(_ERROR)]
+    # The LAST error before clean-up: an earlier one may be a step allowed to
+    # fail (continue-on-error), and the job failed where it stopped. With
+    # none before clean-up, the job failed in its clean-up.
+    before = [i for i in errors if i < cleanup]
+    error = before[-1] if before else errors[0] if errors else len(lines)
     steps = [i for i in range(error) if lines[i].startswith(_STEP)]
     start = steps[-1] if steps else 0
     failures = [i for i in range(start, error) if _FAILURE.match(lines[i])]
@@ -109,9 +119,10 @@ def log_excerpt(text):
             first = max(first, failures[0] - _BEFORE_FAILURE)
     else:
         first, last = max(start, error - _BEFORE_ERROR), error
-    closing = [line.replace(_ERROR, 'Error: ', 1)
-               for line in lines[error:] if line.startswith(_ERROR)][:5]
-    kept = [line[:LINE_LENGTH] for line in lines[first:last] + closing]
+    end = cleanup if error < cleanup else len(lines)
+    closing = [line for line in lines[error:end] if line.startswith(_ERROR)][:5]
+    kept = [line.replace(_ERROR, 'Error: ', 1)[:LINE_LENGTH] if line.startswith(_ERROR)
+            else line[:LINE_LENGTH] for line in lines[first:last] + closing]
     return {'step': lines[start][len(_STEP):] if steps else '',
             'excerpt': '\n'.join(kept).strip('\n')}
 
@@ -121,12 +132,20 @@ def fetch_check_log(github, repo, job_id):
 
     A job GitHub never started (a locked account, no runner) and a check that
     is not a GitHub Actions job have no log. GitHub's own notes on the check
-    are the answer then. Raises `log_unavailable` when there is neither, and
+    are the answer then, and also when GitHub refuses the log itself. Raises `log_unavailable` when there is neither, and
     `log_too_long` past `LOG_LIMIT`."""
     job = int(job_id)
     try:
         text, cut = github.request_text(f'repos/{repo}/actions/jobs/{job}/logs', LOG_LIMIT)
     except PublishError as e:
+        if e.code == 'permission_denied':
+            # A login that may not read Actions logs may still read what
+            # GitHub wrote on the check. Only with nothing there is it a
+            # refusal.
+            notes = _check_notes(github, repo, job)
+            if notes:
+                return {'step': '', 'excerpt': notes}
+            raise
         if e.code != 'log_unavailable':
             raise
         text, cut = '', False
