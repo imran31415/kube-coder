@@ -180,6 +180,12 @@ export interface FixPlan {
 export const getFixPlan = (repo: string, number: number) =>
   apiGet<FixPlan>(`${pullPath(repo, number)}/fix`);
 
+/** Start the new Build a `new_build` target names. Only the message comes
+ *  from the page: its folder, agent, model and publish base come from the
+ *  Build that opened the pull request, on the server. */
+export const startFixBuild = (repo: string, number: number, message: string) =>
+  apiPost<{ task_id: string }>(`${pullPath(repo, number)}/fix/build`, { message });
+
 export type MergeMethod = 'squash' | 'merge' | 'rebase';
 
 /** The pull request as GitHub has it after a change. null when the change

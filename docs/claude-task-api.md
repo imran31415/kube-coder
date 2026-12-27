@@ -1500,9 +1500,11 @@ Three reads under `/api/pulls/{owner}/{repo}/{number}`, each one GitHub request,
 | --- | --- | --- |
 | `factory` | `board_id`, `item_id` | `POST /api/boards/{board_id}/staged/{item_id}/send-back` as `note`, with a new `approval_id` |
 | `build` | `task_id` | `POST /api/claude/tasks/{task_id}/message` as `prompt` |
-| `new_build` | `workdir`, `isolate`, `worktree_slug` | `POST /api/claude/tasks` as `prompt`, with the same `workdir`, and `isolate` and `worktree_slug` when `isolate` is true |
+| `new_build` | `workdir`, `isolate`, `worktree_slug` (for display) | `POST /api/pulls/{owner}/{repo}/{number}/fix/build` with `{"message": "..."}` |
 
-`target` is `null` when there is nowhere to send it, and `reason` is one short line saying why: no check is failing, the pull request was not opened here, its Factory card is still being worked on or was already decided, or its Build or folder is gone. `message` names the failed checks and quotes the end of the first one's log excerpt; a log that cannot be read leaves the quote out.
+`target` is `null` when there is nowhere to send it, and `reason` is one short line saying why: no check is failing, the pull request was not opened here, its Factory card is still being worked on or was already decided, its Build or folder is gone, or its Build had no worktree of its own. `message` names the failed checks and quotes the end of the first one's log excerpt inside a code fence, labelled as untrusted CI output; control characters, escape sequences and invisible Unicode are taken out first. A log that cannot be read leaves the quote out.
+
+`POST .../fix/build` starts the new Build. Only `message` comes from the request. The target is worked out again on the server, and the folder (the same worktree), assistant, model, effort, project and parent come from the Build that opened the pull request. The new Build publishes against the pull request's base branch, so publishing updates that pull request instead of opening a second one. It takes the same lock as Continue: while a Continue or another fix of that Build is starting, the answer is `409 busy`. `201 {"task_id": "..."}` on success. `409 fix_unavailable`, with `reason`'s wording as `error`, when the target is no longer a new Build (for example the first Send already started one); other refusals are Continue's (`429 at_capacity`, `409 folder_in_use`, `422 agent_not_ready`, `500 launch_failed`).
 
 ### Run checks again and merge
 

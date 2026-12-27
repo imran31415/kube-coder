@@ -1,6 +1,6 @@
 import { sendBackStagedActions } from '../../api/boards';
-import type { FixTarget } from '../../api/pulls';
-import { createTask, sendMessage } from '../../api/tasks';
+import { startFixBuild, type FixTarget } from '../../api/pulls';
+import { sendMessage } from '../../api/tasks';
 import { newApprovalId } from '../../store/boards';
 
 /** What to say once the message is on its way, and where to follow it. */
@@ -19,10 +19,16 @@ export const FIX_TARGET_NAME: Record<FixTarget['kind'], string> = {
 
 /**
  * Hand the message to its target through the route that target already has:
- * a Factory send-back, a message to a Build, or a new Build. Nothing here is
- * a second way to do any of them, so their own checks and errors apply.
+ * a Factory send-back or a message to a Build, so their own checks and
+ * errors apply. A new Build is started by the pull request's own route,
+ * which takes everything but the message from the Build that opened it.
  */
-export async function sendFix(target: FixTarget, message: string): Promise<FixSent> {
+export async function sendFix(
+  repo: string,
+  number: number,
+  target: FixTarget,
+  message: string,
+): Promise<FixSent> {
   if (target.kind === 'factory') {
     await sendBackStagedActions(target.board_id, target.item_id, {
       approval_id: newApprovalId(),
@@ -42,11 +48,7 @@ export async function sendFix(target: FixTarget, message: string): Promise<FixSe
       path: `/tasks/${encodeURIComponent(target.task_id)}`,
     };
   }
-  const task = await createTask({
-    prompt: message,
-    workdir: target.workdir,
-    ...(target.isolate ? { isolate: true, worktree_slug: target.worktree_slug } : {}),
-  });
+  const task = await startFixBuild(repo, number, message);
   return {
     text: 'A new Build is fixing it. Publish from that Build when it is done.',
     link: 'Open the Build',

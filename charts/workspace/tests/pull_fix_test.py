@@ -7,15 +7,20 @@ Run with:
     cd charts/workspace && python3 -m unittest tests.pull_fix_test
 """
 
+import contextlib
 import os
+import shutil
 import sys
 import tempfile
+import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+import build_publish  # noqa: E402
 import pull_fix  # noqa: E402
 from publish_git import PublishError  # noqa: E402
 
@@ -110,11 +115,11 @@ class BuildTargetTests(unittest.TestCase):
         self.assertEqual(pull_fix.find_target(pull(), BUILD, ws),
                          ({'kind': 'build', 'task_id': 't2'}, ''))
 
-    def test_an_ended_build_without_a_worktree_gets_a_new_one_in_its_folder(self):
+    def test_an_ended_build_without_a_worktree_is_refused(self):
+        # It could not have published, and a new Build there would work on
+        # whatever branch a shared folder has checked out.
         ws = workspace({'t1': {'workdir': self.folder}}, {'t1': 'killed'})
-        self.assertEqual(pull_fix.find_target(pull(), BUILD, ws), ({
-            'kind': 'new_build', 'workdir': self.folder, 'isolate': False,
-            'worktree_slug': ''}, ''))
+        self.assertEqual(pull_fix.find_target(pull(), BUILD, ws), (None, 'not_isolated'))
         ws.WorktreeManager.worktree_owner.assert_not_called()
 
     def test_a_deleted_build_or_a_missing_folder_has_no_target(self):
@@ -124,6 +129,122 @@ class BuildTargetTests(unittest.TestCase):
         gone = {'t1': {'workdir': os.path.join(self.folder, 'nope')}}
         self.assertEqual(pull_fix.find_target(pull(), BUILD, workspace(gone, {'t1': 'completed'})),
                          (None, 'folder_missing'))
+
+
+class FakePublisher:
+    """`BuildPublisher.path` and `.record`, on a temporary folder."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def path(self, task_id):
+        return self.root / task_id / 'state.json'
+
+    @contextlib.contextmanager
+    def record(self, task_id):
+        state = build_publish.read(self.path(task_id))
+        yield state
+        build_publish.write(self.path(task_id), state)
+
+
+class StartBuildTests(unittest.TestCase):
+    """A new Build for the fix: everything about it comes from the Build that
+    opened the pull request, and it takes Continue's lock."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp(prefix='kc-fix-')
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.metas = {'t1': {
+            'workdir': '/wt/x', 'assistant': 'codex', 'model': 'gpt-x', 'effort': 'high',
+            'project_id': 'p1', 'parent_task_id': 'parent', 'auto_approve': True,
+            'origin_thread_id': 'thread', 'prompt': 'Add dark mode',
+            'worktree': {'slug': 'dark-mode', 'source_workdir': self.folder,
+                         'base_sha': 'abc', 'base_ref': 'main'}}}
+        self.statuses = {'t1': 'completed'}
+        self.ws = workspace(self.metas, self.statuses)
+        self.new_meta = {'worktree': {'slug': 'dark-mode', 'base_ref': 'main'}}
+        tasks = self.ws.ClaudeTaskManager
+        tasks._continuing, tasks._continuing_lock = set(), threading.Lock()
+        tasks.TASKS_DIR = '/tasks'
+        tasks.assistant_not_ready_error = mock.Mock(return_value=None)
+        tasks.create_task = mock.Mock(return_value={'task_id': 't2', 'status': 'running'})
+
+        def update(task_dir, mutate):
+            self.assertEqual(task_dir, '/tasks/t2')
+            mutate(self.new_meta)
+            return self.new_meta
+        tasks._atomic_update_meta = mock.Mock(side_effect=update)
+        self.publisher = FakePublisher(self.folder + '/publish')
+        self.ws.build_publisher = lambda: self.publisher
+
+    def start(self, p=None):
+        return pull_fix.start_build(p or {**pull(), 'base': 'release/2'}, BUILD, self.ws, 'Fix it')
+
+    def test_it_carries_the_builds_settings_into_its_worktree(self):
+        self.assertEqual(self.start(), (201, {'task_id': 't2'}))
+        self.ws.ClaudeTaskManager.create_task.assert_called_once_with(
+            'Fix it', auto_approve=True, assistant='codex', model='gpt-x', effort='high',
+            project_id='p1', parent_task_id='parent', origin_thread_id='thread',
+            isolate=True, workdir=self.folder, worktree_slug='dark-mode',
+            base_sha='abc', base_ref='main')
+
+    def test_it_publishes_against_the_pull_requests_base(self):
+        with self.publisher.record('t1') as state:
+            state['last_selection'] = {'remote': 'fork', 'base_branch': 'main'}
+        self.start()
+        self.assertEqual(self.new_meta['worktree']['base_ref'], 'release/2')
+        self.assertEqual(build_publish.read(self.publisher.path('t2'))['last_selection'],
+                         {'remote': 'fork', 'base_branch': 'release/2'})
+
+    def test_a_base_git_would_not_take_is_not_written(self):
+        self.start({**pull(), 'base': '../etc'})
+        self.assertEqual(self.new_meta['worktree']['base_ref'], 'main')
+
+    def test_while_continue_or_another_fix_holds_the_lock_it_is_busy(self):
+        self.ws.ClaudeTaskManager._continuing.add('t1')
+        status, body = self.start()
+        self.assertEqual((status, body['code']), (409, 'busy'))
+        self.ws.ClaudeTaskManager.create_task.assert_not_called()
+
+    def test_the_lock_is_held_while_the_build_starts_and_let_go_after(self):
+        tasks = self.ws.ClaudeTaskManager
+        held = []
+        tasks.create_task.side_effect = lambda *a, **k: (
+            held.append(set(tasks._continuing)) or {'task_id': 't2'})
+        self.start()
+        self.assertEqual(held, [{'t1'}])
+        self.assertEqual(tasks._continuing, set())
+        tasks.create_task.side_effect = RuntimeError('boom')
+        with self.assertRaises(RuntimeError):
+            self.start()
+        self.assertEqual(tasks._continuing, set())
+
+    def test_a_second_send_after_the_first_goes_nowhere_new(self):
+        # The first fix's Build now owns the worktree.
+        self.ws.WorktreeManager.worktree_owner.return_value = 't2'
+        self.statuses['t2'] = 'running'
+        self.assertEqual(self.start(), (409, {'error': 'A Build is already working on it.',
+                                              'code': 'fix_unavailable'}))
+        self.ws.ClaudeTaskManager.create_task.assert_not_called()
+
+    def test_a_pull_request_that_cannot_take_a_new_build_is_refused(self):
+        for p, origin, line in ((pull(check('lint', 'passed')), BUILD, 'No check is failing.'),
+                                (pull(), None, 'Only a pull request opened here can be fixed here.')):
+            status, body = pull_fix.start_build(p, origin, self.ws, 'Fix it')
+            self.assertEqual((status, body), (409, {'error': line, 'code': 'fix_unavailable'}))
+        self.ws.ClaudeTaskManager.create_task.assert_not_called()
+
+    def test_refusals_from_starting_a_build_keep_continues_wording(self):
+        tasks = self.ws.ClaudeTaskManager
+        for answer, status, code in (({'status': 'rejected', 'code': 'at_capacity'}, 429, 'at_capacity'),
+                                     ({'status': 'conflict', 'code': 'busy'}, 409, 'folder_in_use'),
+                                     ({'status': 'invalid', 'code': 'bad_ref'}, 500, 'launch_failed'),
+                                     ({'task_id': 't2', 'status': 'error'}, 500, 'launch_failed')):
+            tasks.create_task.return_value = answer
+            got, body = self.start()
+            self.assertEqual((got, body['code']), (status, code), answer)
+        tasks.assistant_not_ready_error.return_value = 'connect codex'
+        self.assertEqual(self.start()[0], 422)
 
 
 class MessageTests(unittest.TestCase):

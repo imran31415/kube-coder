@@ -53,12 +53,12 @@ class PullRouteTableTests(DomainRouteTests, unittest.TestCase):
     oauth_samples = (('GET', PULL), ('GET', '/api/pulls'), ('GET', PULL + '/checks/99/log'),
                      ('GET', PULL + '/files'), ('GET', PULL + '/comments'),
                      ('GET', PULL + '/fix'), ('POST', PULL + '/rerun'),
-                     ('POST', PULL + '/merge'))
+                     ('POST', PULL + '/merge'), ('POST', PULL + '/fix/build'))
     wrong_verb_samples = (('POST', PULL), ('DELETE', PULL), ('POST', '/api/pulls'),
                           ('POST', PULL + '/files'), ('POST', PULL + '/comments'),
                           ('POST', PULL + '/checks/99/log'), ('POST', PULL + '/fix'),
                           ('GET', PULL + '/rerun'), ('GET', PULL + '/merge'),
-                          ('DELETE', PULL + '/merge'))
+                          ('DELETE', PULL + '/merge'), ('GET', PULL + '/fix/build'))
     query_handlers = {'handle_pull_get', 'handle_pull_list', 'handle_pull_check_log',
                       'handle_pull_files', 'handle_pull_comments', 'handle_pull_fix'}
 
@@ -311,6 +311,57 @@ class PullFixEndpointTests(EndpointTestCase):
                 mock.patch.object(pulls, '_origins', return_value={}):
             status, body = self.get(PULL + '/fix', headers=SIGNED_IN)
         self.assertEqual((status, json.loads(body)['error']), (502, 'Could not reach GitHub.'))
+
+
+class PullFixBuildEndpointTests(EndpointTestCase):
+    """`POST .../fix/build` over a real server: only the message comes from
+    the page, and Continue's lock is the one taken."""
+
+    ORIGIN = {('octo/widgets', 42): {'kind': 'build', 'repo': 'octo/widgets', 'number': 42,
+                                     'task_id': 't1', 'title': ''}}
+
+    def start(self, body, headers=SIGNED_IN, held=()):
+        self.reader = mock.Mock()
+        self.reader.get.return_value = PullFixEndpointTests.FAILING
+        data = json.dumps(body).encode()
+        with mock.patch.object(pulls, 'reader', return_value=self.reader), \
+                mock.patch.object(pulls, '_origins', return_value=self.ORIGIN), \
+                mock.patch.object(pulls.pull_fix, 'find_target',
+                                  return_value=({'kind': 'new_build'}, '')), \
+                mock.patch.object(server.ClaudeTaskManager, 'read_meta',
+                                  return_value={'workdir': '/', 'worktree': {}}), \
+                mock.patch.object(server.ClaudeTaskManager, 'create_task',
+                                  return_value={'task_id': 't2'}) as self.create, \
+                mock.patch.object(pulls.pull_fix, '_keep_base'), \
+                mock.patch.object(server.ClaudeTaskManager, '_continuing', set(held)):
+            status, answer = self.request(PULL + '/fix/build', 'POST', data, dict(
+                headers, **{'Content-Type': 'application/json'}))
+        return status, json.loads(answer)
+
+    def test_signed_out_starts_nothing(self):
+        status, _ = self.start({'message': 'Fix it'}, headers={})
+        self.assertEqual(status, 401)
+        self.create.assert_not_called()
+
+    def test_it_starts_the_build_with_the_message(self):
+        status, body = self.start({'message': 'Fix it', 'workdir': '/etc', 'model': 'x'})
+        self.assertEqual((status, body), (201, {'task_id': 't2'}))
+        # Only the message is taken from the page.
+        self.assertEqual(self.create.call_args.args, ('Fix it',))
+        self.assertEqual(self.create.call_args.kwargs['workdir'], '/')
+        self.assertIsNone(self.create.call_args.kwargs['model'])
+
+    def test_while_a_continue_of_the_same_build_is_starting_it_is_busy(self):
+        status, body = self.start({'message': 'Fix it'}, held={'t1'})
+        self.assertEqual((status, body['code']), (409, 'busy'))
+        self.create.assert_not_called()
+
+    def test_a_missing_or_empty_message_is_refused(self):
+        for body in ({}, {'message': '  '}, {'message': 7}, ['Fix it'],
+                     {'message': 'x' * (pulls.pull_fix.MAX_MESSAGE + 1)}):
+            status, answer = self.start(body)
+            self.assertEqual((status, answer['code']), (400, 'invalid'), str(body)[:40])
+        self.create.assert_not_called()
 
 
 class PullWriteEndpointTests(EndpointTestCase):

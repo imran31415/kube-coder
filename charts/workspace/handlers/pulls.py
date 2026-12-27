@@ -162,7 +162,7 @@ class PullRoutes:
     def handle_pull_fix(self, query, owner, name, number):
         """Fix with agent: where a fix for the failing checks can go and the
         message to send. It only reads; the page sends the message through
-        the target's own route."""
+        the target's own route, or `/fix/build` for a new Build."""
         repo, number = f'{owner}/{name}', int(number)
 
         def read_log(job):
@@ -174,6 +174,37 @@ class PullRoutes:
         self._answer_pull(number, lambda: pull_fix.plan(
             reader().get(repo, number), _origins().get((repo.lower(), number)),
             handlers.server, read_log))
+
+    def handle_pull_fix_build(self, owner, name, number):
+        """Fix with agent, when the fix needs a new Build: start it. Body:
+        `{message}`, the text the user saw and maybe edited. Everything
+        else (folder, agent, model, publish base) comes from the Build that
+        opened the pull request, never from the request."""
+        if not self._pulls_guard():
+            return
+        repo, number = f'{owner}/{name}', int(number)
+        try:
+            body = self.read_json_body()
+        except ValueError:          # too large, or not JSON
+            body = None
+        message = body.get('message') if isinstance(body, dict) else None
+        if (not isinstance(message, str) or not message.strip()
+                or len(message) > pull_fix.MAX_MESSAGE or number < 1):
+            self._send_pull_error('invalid')
+            return
+        try:
+            pull = reader().get(repo, number)
+        except PublishError as e:
+            self._send_pull_error(e.code)
+            return
+        try:
+            status, answer = pull_fix.start_build(
+                pull, _origins().get((repo.lower(), number)), handlers.server, message)
+        except Exception:                                # noqa: BLE001
+            event('workspace', 'pulls.fix_failed', logging.ERROR, repo=repo,
+                  number=number, exc_info=True)
+            status, answer = pull_fix.task_continue.error_response('launch_failed')
+        self.send_json(answer, status)
 
     def _change_pull(self, owner, name, number, act):
         """Run one write on a pull request, then answer with the pull request
@@ -250,5 +281,6 @@ ROUTES.add('GET', re.compile(_PULL + r'/checks/(\d{1,20})/log$'), 'handle_pull_c
 ROUTES.add('GET', re.compile(_PULL + '/files$'), 'handle_pull_files', query=True)
 ROUTES.add('GET', re.compile(_PULL + '/comments$'), 'handle_pull_comments', query=True)
 ROUTES.add('GET', re.compile(_PULL + '/fix$'), 'handle_pull_fix', query=True)
+ROUTES.add('POST', re.compile(_PULL + '/fix/build$'), 'handle_pull_fix_build')
 ROUTES.add('POST', re.compile(_PULL + '/rerun$'), 'handle_pull_rerun')
 ROUTES.add('POST', re.compile(_PULL + '/merge$'), 'handle_pull_merge')

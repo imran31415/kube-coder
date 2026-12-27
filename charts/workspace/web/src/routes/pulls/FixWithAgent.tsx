@@ -61,7 +61,7 @@ export function FixWithAgent({ repo, number }: { repo: string; number: number })
     if (!plan.target) return;
     setStep({ at: 'sending' });
     try {
-      setStep({ at: 'sent', sent: await sendFix(plan.target, message) });
+      setStep({ at: 'sent', sent: await sendFix(repo, number, plan.target, message) });
     } catch (e) {
       setStep({ at: 'stopped', draft: message, error: sendErrorFrom(e) });
     }

@@ -3,13 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/pr
 import { FixWithAgent } from './FixWithAgent';
 import { sendBackStagedActions } from '../../api/boards';
 import { ApiError } from '../../api/client';
-import { getFixPlan, type FixPlan, type FixTarget } from '../../api/pulls';
+import { getFixPlan, startFixBuild, type FixPlan, type FixTarget } from '../../api/pulls';
 import { createTask, sendMessage } from '../../api/tasks';
 import { serverMode } from '../../store/server-mode';
 
 vi.mock('../../api/pulls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/pulls')>()),
   getFixPlan: vi.fn(),
+  startFixBuild: vi.fn(),
 }));
 vi.mock('../../api/boards', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/boards')>()),
@@ -51,6 +52,7 @@ beforeEach(() => {
   vi.mocked(sendBackStagedActions).mockReset().mockResolvedValue({ replayed: false });
   vi.mocked(sendMessage).mockReset().mockResolvedValue({ task_id: 't1' } as never);
   vi.mocked(createTask).mockReset().mockResolvedValue({ task_id: 't9' } as never);
+  vi.mocked(startFixBuild).mockReset().mockResolvedValue({ task_id: 't9' });
   serverMode.value = { ...writable, readOnly: false };
 });
 afterEach(() => {
@@ -138,27 +140,24 @@ describe('Fix with agent', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     expect(await screen.findByText(/A new Build is fixing it\./)).toBeInTheDocument();
-    expect(createTask).toHaveBeenCalledWith({
-      prompt: MESSAGE,
-      workdir: '/home/dev/app',
-      isolate: true,
-      worktree_slug: 'dark-mode',
-    });
+    // The server starts it, from the old Build's record: the page sends
+    // only the message, never a folder or settings of its own.
+    expect(startFixBuild).toHaveBeenCalledWith('acme/app', 7, MESSAGE);
+    expect(createTask).not.toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'Open the Build' })).toHaveAttribute(
       'href',
       expect.stringMatching(/\/tasks\/t9$/),
     );
   });
 
-  it('asks for no worktree when the old Build had none', async () => {
+  it('says it is busy when another start holds the folder', async () => {
     vi.mocked(getFixPlan).mockResolvedValue(
-      plan({ kind: 'new_build', workdir: '/home/dev/app', isolate: false, worktree_slug: '' }),
+      plan({ kind: 'new_build', workdir: '/home/dev/app', isolate: true, worktree_slug: 'dark-mode' }),
     );
+    vi.mocked(startFixBuild).mockRejectedValue(new ApiError('Already starting. One moment.', 409, { code: 'busy' }));
     await openDialog();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() =>
-      expect(createTask).toHaveBeenCalledWith({ prompt: MESSAGE, workdir: '/home/dev/app' }),
-    );
+    expect(await screen.findByText(/It is busy right now/)).toBeInTheDocument();
   });
 
   it('says why in one line when it cannot be fixed from here', async () => {
