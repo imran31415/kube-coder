@@ -47,7 +47,19 @@ function items(nowSec: number): LinkedItem[] {
   ];
 }
 
+/** "Triage KC-214" dispatched one Build: the single-item header. */
+function single(nowSec: number): LinkedItem[] {
+  return [{
+    kind: 'build', id: 'build:p7q8r9', task_id: 'p7q8r9',
+    title: 'Polish the onboarding animation and add haptics to the connect button',
+    status: 'running', phase: 'running', failed: false, created_at: nowSec - 240, ended_at: null,
+    assistant: 'ante', model: '', branch: '', worktree: '', waiting_reason: '', watched: true,
+    pr: null, linked_by: 'origin',
+  }];
+}
+
 export function mockLinkedWork(threadId: string): LinkedWorkResponse {
-  const list = threadId === 'th-1' ? items(Math.floor(Date.now() / 1000)) : [];
+  const now = Math.floor(Date.now() / 1000);
+  const list = threadId === 'th-1' ? items(now) : threadId === 'th-board-1' ? single(now) : [];
   return { thread_id: threadId, items: list, counts: counts(list) };
 }

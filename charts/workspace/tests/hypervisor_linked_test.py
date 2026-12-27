@@ -273,7 +273,7 @@ class LinkedRouteTest(Stores):
             mock.patch.object(server.BoardRunsManager, 'runs_dir',
                               classmethod(lambda cls: self.runs_dir)),
             mock.patch.object(server.BoardsManager, 'get',
-                              classmethod(lambda cls, b: {'name': 'Board ' + b})),
+                              classmethod(lambda cls, b: {'display_name': 'Board ' + b})),
             mock.patch.object(server, 'build_publisher',
                               lambda: mock.Mock(root=self.publish)),
         ]

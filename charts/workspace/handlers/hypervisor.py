@@ -786,7 +786,7 @@ class HypervisorRoutes:
         if getattr(srv, '_BOARDS_AVAILABLE', False):
             try:
                 runs_dir = srv.BoardRunsManager.runs_dir()
-                board_name = lambda b: (srv.BoardsManager.get(b) or {}).get('name')
+                board_name = lambda b: (srv.BoardsManager.get(b) or {}).get('display_name')
             except Exception:
                 runs_dir = board_name = None
         try:

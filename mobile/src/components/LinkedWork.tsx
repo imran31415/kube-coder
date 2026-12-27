@@ -61,12 +61,12 @@ export function useLinkedWork(threadId: string | null, running: boolean): Linked
   const items = state.threadId === threadId ? state.items : [];
   const live = liveCount(items);
   usePolling(refresh, live > 0 ? POLL_LIVE_MS : POLL_IDLE_MS, ['task.', 'boards.']);
-  // A turn ending is when a newly dispatched Build is most likely to appear.
-  const first = useRef(true);
+  // usePolling keeps its timer when `refresh` changes, so opening another
+  // chat loads its list here rather than a poll interval later. A turn
+  // ending is when a newly dispatched Build is most likely to appear.
   useEffect(() => {
-    if (first.current) { first.current = false; return; }
     void refresh();
-  }, [running]);
+  }, [refresh, running]);
   return items;
 }
 

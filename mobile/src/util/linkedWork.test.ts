@@ -13,7 +13,8 @@ describe('Linked work on the phone (#1157)', () => {
     expect(new Set(demo.map((i) => i.kind))).toEqual(new Set(['build', 'factory_run', 'watcher']));
     expect(summaryLine(demo)).toBe('2 running · 1 waiting · 3 done');
     expect(liveCount(demo)).toBe(3);
-    expect(mockLinkedWork('th-other').items).toEqual([]);
+    expect(mockLinkedWork('th-board-1').items).toHaveLength(1);
+    expect(mockLinkedWork('th-cto-1').items).toEqual([]);
   });
 
   it('puts the waiting Build first and folds what ended over 24h ago', () => {
