@@ -224,7 +224,7 @@ if (typeof localStorage !== 'undefined') {
 }
 
 /** Browser-chrome colour while the Retro skin is on: the desk behind the windows. */
-export const RETRO_THEME_COLOR = '#34446a';
+export const RETRO_THEME_COLOR = '#008080';
 
 /** The Geist stylesheet only the Slate skin uses (Retro sticks to system fonts). */
 export const WEB_FONT_HREF =

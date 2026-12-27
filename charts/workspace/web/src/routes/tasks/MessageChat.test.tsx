@@ -16,7 +16,8 @@ vi.mock('../../api/tasks', () => ({
   getTask: mocks.getTask,
 }));
 vi.mock('../../store/tasks', () => ({ sendFollowup: mocks.sendFollowup }));
-vi.mock('../../store/ui', () => ({ pushToast: mocks.pushToast }));
+// Icon reads the skin from this store; the Slate skin keeps these tests on the stroke icons.
+vi.mock('../../store/ui', () => ({ pushToast: mocks.pushToast, skin: { value: 'default' } }));
 vi.mock('./TerminalPane', () => ({ TerminalPane: () => <div title="Task terminal" /> }));
 // Real signals, not `{ value: … }` literals: the composer both reads and
 // assigns draftText/draftAttachments, and the component subscribes by reading

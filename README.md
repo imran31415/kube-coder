@@ -175,7 +175,7 @@ A workspace home you drive from one composer, every agent in one queue, and a ch
 
 ## Appearance & design
 
-The dashboard has two **skins**. New browsers and devices open in **Retro**, an original 90s desktop-software look: gray beveled windows, navy title bars, one teal primary action and system fonts. **Slate** is the flat, modern look, with a dark and a light theme. Retro has a single palette, so there is no light or dark Retro. Pick a skin in **Settings → Appearance**, or with *Toggle retro skin* in the command palette (<kbd>⌘K</kbd>). The choice is saved per browser or device.
+The dashboard has two **skins**. New browsers and devices open in **Retro**, an original mid-90s desktop-software look: gray beveled windows on a teal desk, solid navy title bars and selections, raised gray push buttons, original pixel-art icons and system fonts. **Slate** is the flat, modern look, with a dark and a light theme. Retro has a single palette, so there is no light or dark Retro. Pick a skin in **Settings → Appearance**, or with *Toggle retro skin* in the command palette (<kbd>⌘K</kbd>). The choice is saved per browser or device.
 
 The same screens below use the same mock workspace in the same state. Only the look changes.
 

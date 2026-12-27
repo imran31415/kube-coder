@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../api/tasks', () => ({ sendTaskKey: vi.fn(), getTask: mocks.getTask }));
 vi.mock('../../store/tasks', () => ({ sendFollowup: mocks.sendFollowup }));
-vi.mock('../../store/ui', () => ({ pushToast: mocks.pushToast }));
+// Icon reads the skin from this store; the Slate skin keeps these tests on the stroke icons.
+vi.mock('../../store/ui', () => ({ pushToast: mocks.pushToast, skin: { value: 'default' } }));
 vi.mock('./TerminalPane', () => ({ TerminalPane: () => <div title="Task terminal" /> }));
 // The real attach module (paste parsing, duplicate guard) with only the
 // network upload stubbed.

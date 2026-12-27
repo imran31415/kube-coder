@@ -1,24 +1,32 @@
 /* Retro skin (#1119) — structure. tokens.css holds the palette and remaps
    the semantic tokens; this sheet adds what tokens alone cannot: bevels on
-   the shared primitives, navy title bars on chrome and dialogs, raised tabs,
-   window frames around embedded surfaces.
+   the shared primitives, navy title bars on chrome and dialogs, square
+   raised tabs, window frames around embedded surfaces.
+
+   Direction: an authentic mid-90s desktop, not a muted homage. Neutral
+   #c0c0c0 faces, 2px bevels in white / light face / grey / black, solid
+   #000080 title bars, selection and section bands with white text, a flat
+   #008080 desk, and grey raised buttons only — the default button is marked
+   by a black outer frame, a pressed button goes flat and framed, and focus
+   is a 1px dotted rectangle inside the button. No accent colours.
 
    EVERY rule here is scoped under :root[data-skin="retro"], so the default
    (Slate) skin is untouched. The :root prefix also lifts each rule's
    specificity by (0,2,0), so it beats the component rule it restyles even
    though route sheets are lazy-loaded after this one.
 
-   Original design, not a copy of any OS: no OS assets, icons or fonts. */
+   The style is matched, nothing is copied: no OS assets, icons, logos,
+   bitmap fonts or fetched fonts. The few glyphs below (scrollbar arrows, the
+   check mark, the dropdown arrow, the title-bar window mark) are drawn here
+   in CSS or inline SVG. */
 
 /* ── Foundation ──────────────────────────────────────────────────────────
    The desk is the page; the rail and the main area sit on it as windows.
    --bg maps to the window face (not the desk) because ~40 component rules
-   paint text straight onto var(--bg) — on the blue desk that text would fail
+   paint text straight onto var(--bg) — on the teal desk that text would fail
    contrast. The desk is applied here, to the page and its gutters only. */
 :root[data-skin="retro"] body {
-  background-color: var(--desk);
-  background-image: var(--desk-dither);
-  background-size: 4px 4px;
+  background: var(--desk);
   font-size: var(--text-lg);
   line-height: 1.5;
   font-feature-settings: normal;
@@ -32,15 +40,13 @@
 :root[data-skin="retro"][data-density="compact"] .app-main { font-size: var(--text-lg); }
 
 :root[data-skin="retro"] .app-body {
-  background-color: var(--desk);
-  background-image: var(--desk-dither);
-  background-size: 4px 4px;
+  background: var(--desk);
   padding: 8px;
   gap: 8px;
 }
 :root[data-skin="retro"] .app-main {
   background: var(--face);
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
 }
 @media (max-width: 720px) {
   :root[data-skin="retro"] .app-body { padding: 0; }
@@ -48,9 +54,14 @@
 
 :root[data-skin="retro"] ::selection { background: var(--navy); color: var(--hi); }
 
-/* Beveled scrollbars. */
+/* Scrollbars: a 1px white/face checker track, a raised thumb and raised
+   arrow buttons with black pixel triangles. */
 :root[data-skin="retro"] ::-webkit-scrollbar { width: 16px; height: 16px; }
-:root[data-skin="retro"] ::-webkit-scrollbar-track { background: var(--face-2); }
+:root[data-skin="retro"] ::-webkit-scrollbar-track {
+  background-color: var(--face);
+  background-image: conic-gradient(var(--hi) 25%, transparent 0 50%, var(--hi) 0 75%, transparent 0);
+  background-size: 2px 2px;
+}
 :root[data-skin="retro"] ::-webkit-scrollbar-thumb {
   background: var(--face);
   border-radius: 0;
@@ -58,8 +69,35 @@
 }
 :root[data-skin="retro"] ::-webkit-scrollbar-thumb:hover { background: var(--face); }
 :root[data-skin="retro"] ::-webkit-scrollbar-corner { background: var(--face); }
+:root[data-skin="retro"] ::-webkit-scrollbar-button:single-button {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background-color: var(--face);
+  background-repeat: no-repeat;
+  background-position: center;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] ::-webkit-scrollbar-button:single-button:active { box-shadow: inset 0 0 0 1px var(--lo); }
+:root[data-skin="retro"] ::-webkit-scrollbar-button:single-button:vertical:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M3 0h1v1h1v1h1v1h1v1H0V3h1V2h1V1h1z' fill='black'/%3E%3C/svg%3E");
+}
+:root[data-skin="retro"] ::-webkit-scrollbar-button:single-button:vertical:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h7v1H6v1H5v1H4v1H3V3H2V2H1V1H0z' fill='black'/%3E%3C/svg%3E");
+}
+:root[data-skin="retro"] ::-webkit-scrollbar-button:single-button:horizontal:decrement {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath d='M3 0h1v7H3V6H2V5H1V4H0V3h1V2h1V1h1z' fill='black'/%3E%3C/svg%3E");
+}
+:root[data-skin="retro"] ::-webkit-scrollbar-button:single-button:horizontal:increment {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='7' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1h1v1h1v1h1v1H3v1H2v1H1v1H0z' fill='black'/%3E%3C/svg%3E");
+}
+/* Browsers without ::-webkit-scrollbar (Firefox) get the closest flat match.
+   Kept out of Chromium, which ignores the pseudo-elements once this is set. */
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-skin="retro"] { scrollbar-color: var(--face) var(--face-2); }
+}
 
-/* Pixel-style icons: crisp edges, tinted navy, square caps. */
+/* Crisp, square-capped line icons, in navy where they label a place. */
 :root[data-skin="retro"] svg[stroke="currentColor"] { shape-rendering: crispEdges; }
 :root[data-skin="retro"] .rail-item svg,
 :root[data-skin="retro"] .settings-nav-tab svg,
@@ -69,10 +107,11 @@
 :root[data-skin="retro"] .palette-row svg,
 :root[data-skin="retro"] .bn-item svg { color: var(--navy); }
 
-/* Focus: dotted ink inside buttons, a navy ring inside fields. */
+/* Focus: a 1px dotted rectangle inset inside buttons; fields keep a solid
+   navy ring inside the well, so keyboard focus is never just a caret. */
 :root[data-skin="retro"] :is(button, [role="button"], a, summary, .btn):focus-visible {
   outline: 1px dotted var(--ink);
-  outline-offset: -5px;
+  outline-offset: -4px;
 }
 :root[data-skin="retro"] :is(input, textarea, select, .input, .ss-trigger):focus-visible {
   outline: 2px solid var(--navy);
@@ -84,12 +123,13 @@
   border-bottom: 1px solid var(--lo);
   box-shadow: 0 1px 0 var(--hi);
 }
-:root[data-skin="retro"] .route-title { color: var(--navy); font-family: var(--font-sans); font-weight: var(--weight-bold); }
-:root[data-skin="retro"] .route-title::before { color: var(--ink-2); }
+:root[data-skin="retro"] .route-title { color: var(--ink); font-family: var(--font-sans); font-weight: var(--weight-bold); }
+/* The "$" prompt before a page title is the Slate skin's terminal motif, not a 90s one. */
+:root[data-skin="retro"] .route-title::before { content: none; }
 :root[data-skin="retro"] hr { border: 0; border-top: 1px solid var(--lo); border-bottom: 1px solid var(--hi); }
-:root[data-skin="retro"] .route-loading { background: var(--face-2); }
+:root[data-skin="retro"] .route-loading { background: var(--face); }
 
-/* ── Buttons ──────────────────────────────────────────────────────────── */
+/* ── Buttons: all grey and raised ─────────────────────────────────────── */
 :root[data-skin="retro"] .btn {
   background: var(--face);
   color: var(--ink);
@@ -99,31 +139,51 @@
   transition: none;
 }
 :root[data-skin="retro"] .btn:hover:not(:disabled) { background: var(--face); color: var(--ink); }
-:root[data-skin="retro"] .btn:active:not(:disabled) { transform: none; box-shadow: var(--bevel-in); }
-/* Pressed: the label moves 1px down and right. */
+/* Pressed: flat, framed black over grey, and the label moves 1px down-right. */
+:root[data-skin="retro"] .btn:active:not(:disabled) { transform: none; box-shadow: var(--bevel-pressed); }
 :root[data-skin="retro"] .btn-sm:active:not(:disabled):not(.btn-icon) { padding: 5px 9px 3px 11px; }
 :root[data-skin="retro"] .btn-md:active:not(:disabled):not(.btn-icon) { padding: 7px 11px 5px 13px; }
 :root[data-skin="retro"] .btn-lg:active:not(:disabled):not(.btn-icon) { padding: 9px 15px 7px 17px; }
 :root[data-skin="retro"] .btn-icon:active:not(:disabled) > * { transform: translate(1px, 1px); }
 
+/* The default (primary) button: the same grey face, plus a black frame. */
 :root[data-skin="retro"] .btn-primary,
 :root[data-skin="retro"] .btn-primary:hover:not(:disabled) {
-  background: var(--teal);
-  color: var(--hi);
-  font-weight: var(--weight-bold);
+  background: var(--face);
+  color: var(--ink);
   box-shadow: var(--bevel-primary);
 }
 :root[data-skin="retro"] .btn-primary:active:not(:disabled) { box-shadow: var(--bevel-primary-pressed); }
-:root[data-skin="retro"] .btn-primary:focus-visible { outline-color: var(--hi); }
+:root[data-skin="retro"] .btn-primary:focus-visible { outline-offset: -5px; }
+/* An agent's reply options are push buttons too; the first (nearly always
+   "Yes") is the default one, framed black rather than filled navy. */
+:root[data-skin="retro"] .mission-reply,
+:root[data-skin="retro"] .mission-reply:hover:not(:disabled) {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  padding: 4px 10px;
+  box-shadow: var(--bevel-out);
+  transition: none;
+}
+:root[data-skin="retro"] .mission-prompt-replies .mission-reply:first-child,
+:root[data-skin="retro"] .mission-prompt-replies .mission-reply:first-child:hover:not(:disabled) {
+  background: var(--face);
+  color: var(--ink);
+  box-shadow: var(--bevel-primary);
+}
+:root[data-skin="retro"] .mission-reply:active:not(:disabled) { box-shadow: var(--bevel-pressed); padding: 5px 9px 3px 11px; }
+:root[data-skin="retro"] .mission-reply:focus-visible { outline: 1px dotted var(--ink); outline-offset: -4px; }
 
-/* Ghost = a flat toolbar button that raises on hover. */
+/* Ghost = a flat toolbar button that raises 1px on hover. */
 :root[data-skin="retro"] .btn-ghost { background: transparent; box-shadow: none; }
-:root[data-skin="retro"] .btn-ghost:hover:not(:disabled) { background: var(--face); box-shadow: var(--bevel-out); }
-:root[data-skin="retro"] .btn-ghost:active:not(:disabled) { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .btn-ghost:hover:not(:disabled) { background: var(--face); box-shadow: var(--bevel-thin-out); }
+:root[data-skin="retro"] .btn-ghost:active:not(:disabled) { box-shadow: var(--bevel-thin-in); }
 :root[data-skin="retro"] .btn-danger,
 :root[data-skin="retro"] .btn-danger:hover:not(:disabled) { color: var(--danger); background: var(--face); }
 
-/* Disabled: embossed gray text, no fade. */
+/* Disabled: embossed grey text, no fade. */
 :root[data-skin="retro"] .btn:disabled {
   opacity: 1;
   color: var(--lo);
@@ -131,7 +191,7 @@
 }
 :root[data-skin="retro"] .btn-primary:disabled { background: var(--face); box-shadow: var(--bevel-out); }
 
-/* ── Fields ───────────────────────────────────────────────────────────── */
+/* ── Fields: white wells with a sunken bevel ──────────────────────────── */
 :root[data-skin="retro"] .input,
 :root[data-skin="retro"] :is(input:not([type]), input[type="text"], input[type="search"], input[type="password"],
   input[type="email"], input[type="number"], input[type="url"], input[type="tel"], textarea, select) {
@@ -144,9 +204,58 @@
 :root[data-skin="retro"] .input:hover,
 :root[data-skin="retro"] .input:focus { background: var(--field); }
 :root[data-skin="retro"] :is(input, textarea)::placeholder { color: var(--ink-2); }
-:root[data-skin="retro"] :is(input, textarea, select):disabled { background-color: var(--field-2); color: var(--ink-2); }
+:root[data-skin="retro"] :is(input, textarea, select):disabled { background-color: var(--face); color: var(--ink-2); }
+
+/* Dropdown: the well with a raised arrow button set into its right edge.
+   Layers, top first: the arrow, the button's top/bottom bevel, then its
+   left/right bevel over a face fill. */
+:root[data-skin="retro"] select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 24px;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h7v1H6v1H5v1H4v1H3V3H2V2H1V1H0z' fill='black'/%3E%3C/svg%3E"),
+    linear-gradient(var(--hi-2) 0 1px, var(--hi) 1px 2px, transparent 2px calc(100% - 2px), var(--lo) calc(100% - 2px) calc(100% - 1px), var(--dk) calc(100% - 1px)),
+    linear-gradient(to right, var(--hi-2) 0 1px, var(--hi) 1px 2px, var(--face) 2px calc(100% - 2px), var(--lo) calc(100% - 2px) calc(100% - 1px), var(--dk) calc(100% - 1px));
+  background-repeat: no-repeat;
+  background-size: 7px 4px, 17px calc(100% - 4px), 17px calc(100% - 4px);
+  background-position: right 7px center, right 2px center, right 2px center;
+}
+
+/* Check boxes and option buttons: a white sunken square (or circle) with a
+   black mark, not the browser's modern control. */
 :root[data-skin="retro"] input[type="checkbox"],
-:root[data-skin="retro"] input[type="radio"] { accent-color: var(--navy); }
+:root[data-skin="retro"] input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background-color: var(--field);
+  background-repeat: no-repeat;
+  background-position: center;
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-in);
+  cursor: pointer;
+}
+:root[data-skin="retro"] input[type="radio"] { border-radius: 50%; }
+:root[data-skin="retro"] input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='7' shape-rendering='crispEdges'%3E%3Cpath d='M6 0h1v3H6v1H5v1H4v1H3v1H2V6H1V5H0V2h1v1h1v1h1V3h1V2h1V1h1z' fill='black'/%3E%3C/svg%3E");
+}
+:root[data-skin="retro"] input[type="radio"]:checked {
+  background-image: radial-gradient(circle, var(--ink) 0 2px, transparent 2.5px);
+}
+:root[data-skin="retro"] :is(input[type="checkbox"], input[type="radio"]):disabled { background-color: var(--face); cursor: default; }
+:root[data-skin="retro"] :is(input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 1px dotted var(--ink);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  :root[data-skin="retro"] input[type="checkbox"],
+  :root[data-skin="retro"] input[type="radio"] { width: 18px; height: 18px; background-size: 10px 10px; }
+  :root[data-skin="retro"] input[type="radio"]:checked { background-image: radial-gradient(circle, var(--ink) 0 3px, transparent 3.5px); background-size: auto; }
+}
 
 /* SearchSelect: the trigger is a field well, the list a raised window. */
 :root[data-skin="retro"] .ss-trigger {
@@ -158,33 +267,32 @@
 }
 :root[data-skin="retro"] .ss-pop {
   background: var(--face);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
 }
 :root[data-skin="retro"] .ss-list { background: var(--field); box-shadow: var(--bevel-in); }
 :root[data-skin="retro"] .ss-opt { border-radius: 0; }
 :root[data-skin="retro"] .ss-opt-cursor { background: var(--navy); color: var(--hi); }
-:root[data-skin="retro"] .ss-opt-cursor .ss-opt-hint { color: var(--navy-ink); }
-:root[data-skin="retro"] .ss-opt-on { color: var(--teal-text); }
-:root[data-skin="retro"] .ss-opt-cursor.ss-opt-on { color: var(--hi); }
+:root[data-skin="retro"] .ss-opt-cursor * { color: var(--hi); }
+:root[data-skin="retro"] .ss-opt-on { color: var(--navy); font-weight: var(--weight-bold); }
 
 /* ── Pill, EmptyState, Skeleton ───────────────────────────────────────── */
 :root[data-skin="retro"] .pill {
-  background: var(--face-2);
-  border: 1px solid var(--lo);
+  background: var(--face);
+  border: 1px solid var(--edge);
   border-radius: 0;
   color: var(--ink-2);
 }
-:root[data-skin="retro"] .pill-accent { background: var(--teal-tint); color: var(--teal-text); border-color: var(--teal-text); }
-:root[data-skin="retro"] .pill-warn { background: var(--amber-tint); color: var(--amber-ink); border-color: var(--amber-ink); }
+:root[data-skin="retro"] .pill-accent { background: var(--navy); color: var(--hi); border-color: var(--navy); }
+:root[data-skin="retro"] .pill-warn { background: var(--field); color: var(--warn); border-color: var(--warn); }
 
 :root[data-skin="retro"] .empty-state-icon {
   background: var(--face);
   border: 0;
   box-shadow: var(--bevel-out);
 }
-:root[data-skin="retro"] .empty-state-title { color: var(--navy); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .empty-state-title { color: var(--ink); font-weight: var(--weight-bold); }
 
 :root[data-skin="retro"] [class*="skel"] { border-radius: 0; }
 
@@ -198,16 +306,16 @@
 }
 :root[data-skin="retro"] .brand-button:hover { opacity: 1; }
 :root[data-skin="retro"] .brand-button:focus-visible { outline: 1px dotted var(--hi); outline-offset: 2px; }
-/* The amber numbered badge: 20×20 with a 1px dk inset outline. */
+/* The app mark: a small raised grey tile. */
 :root[data-skin="retro"] .brand-mark {
   width: 20px;
   height: 20px;
-  background: var(--amber);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--dk);
+  background: var(--face);
+  color: var(--navy);
+  box-shadow: var(--bevel-out);
 }
 :root[data-skin="retro"] .brand-name { color: var(--hi); font-weight: var(--weight-bold); font-size: var(--text-lg); letter-spacing: 0; }
-:root[data-skin="retro"] .brand-tag { color: var(--navy-ink); border-color: var(--navy-ink); }
+:root[data-skin="retro"] .brand-tag { color: var(--face); border-color: var(--face); }
 :root[data-skin="retro"] .topbar-search {
   background: var(--field);
   color: var(--ink-2);
@@ -223,23 +331,36 @@
   border-radius: 0;
   box-shadow: var(--bevel-out);
 }
-/* Title-bar controls: small raised face buttons. */
+/* Title-bar controls: small raised grey buttons with black glyphs. */
 :root[data-skin="retro"] .topbar-actions .btn,
 :root[data-skin="retro"] .sysapps-trigger,
-:root[data-skin="retro"] .mbar {
+:root[data-skin="retro"] .waiting-badge {
   background: var(--face);
   color: var(--ink);
   border: 0;
   border-radius: 0;
   box-shadow: var(--bevel-out);
 }
-:root[data-skin="retro"] .sysapps-trigger:active { box-shadow: var(--bevel-in); }
-:root[data-skin="retro"] .mbar * { color: var(--ink); }
-:root[data-skin="retro"] .readonly-pill {
-  background: var(--amber);
+:root[data-skin="retro"] .sysapps-trigger:active,
+:root[data-skin="retro"] .waiting-badge:active { transform: none; box-shadow: var(--bevel-pressed); }
+:root[data-skin="retro"] .waiting-badge:hover { background: var(--face); }
+:root[data-skin="retro"] .waiting-badge :is(.waiting-badge-count, .waiting-badge-label) { color: var(--ink); }
+:root[data-skin="retro"] .waiting-badge-dot { border-radius: 0; background: var(--danger); animation: none; box-shadow: none; }
+/* The metrics readout is the tray: a sunken status field. */
+:root[data-skin="retro"] .mbar {
+  background: var(--face);
   color: var(--ink);
   border: 0;
-  box-shadow: inset 0 0 0 1px var(--dk);
+  border-radius: 0;
+  box-shadow: var(--bevel-thin-in);
+}
+:root[data-skin="retro"] .mbar * { color: var(--ink); }
+:root[data-skin="retro"] .readonly-pill {
+  background: var(--face);
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  border: 0;
+  box-shadow: var(--bevel-thin-in);
 }
 :root[data-skin="retro"] .topbar-link { color: var(--hi); }
 :root[data-skin="retro"] .topbar-link:hover { background: var(--face); color: var(--ink); }
@@ -255,48 +376,120 @@
   :root[data-skin="retro"] .topbar-actions .btn-icon { width: 44px; }
 }
 
-/* ── Rail: a window of flat toolbar items ─────────────────────────────── */
+/* ── Rail: an Explorer-style tree in a window ──────────────────────────────
+   Rows are 24px: a 16px pixel icon, 6px of space, a 14px label. The
+   Workspace branch opens and closes on a boxed +/- at the left of its row,
+   and a dotted guide hangs from that box down to its children, each joined
+   to it by a short dotted stub. The current place is selected navy across
+   the whole row; icons keep their colours on it, as in a start menu. */
 :root[data-skin="retro"] .rail {
   background: var(--face);
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
+  padding: 6px 4px;
 }
+:root[data-skin="retro"] .rail-items { gap: 4px; }
+:root[data-skin="retro"] :is(.rail-group, .rail-group-items, .rail-section) { gap: 0; }
 :root[data-skin="retro"] .rail-item,
 :root[data-skin="retro"] .rail-group-label,
 :root[data-skin="retro"] .rail-group-chev { color: var(--ink); border-radius: 0; transition: none; }
+:root[data-skin="retro"] .rail-item {
+  gap: 6px;
+  min-height: 24px;
+  padding: 3px 6px 3px 4px;
+  font-size: var(--text-lg);
+  line-height: 18px;
+}
+:root[data-skin="retro"] .rail-item > svg { flex-shrink: 0; }
 :root[data-skin="retro"] .rail-item:hover,
 :root[data-skin="retro"] .rail-group-label:hover,
 :root[data-skin="retro"] .rail-group-chev:hover {
   background: var(--face);
   color: var(--ink);
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-thin-out);
 }
-:root[data-skin="retro"] .rail-item:active { box-shadow: var(--bevel-in); }
-/* Active = pressed in. */
+:root[data-skin="retro"] .rail-item:active { box-shadow: var(--bevel-thin-in); }
 :root[data-skin="retro"] .rail-item-active,
 :root[data-skin="retro"] .rail-item-active:hover {
-  background: var(--face-2);
-  color: var(--ink);
-  font-weight: var(--weight-bold);
-  box-shadow: var(--bevel-in);
+  background: var(--navy);
+  color: var(--hi);
+  font-weight: var(--weight-normal);
+  box-shadow: none;
 }
-:root[data-skin="retro"] .rail-item-active::before { display: none; }
+:root[data-skin="retro"] .rail-item-active .rail-item-label { color: var(--hi); }
+:root[data-skin="retro"] .rail-item-active:focus-visible { outline-color: var(--hi); }
 :root[data-skin="retro"] .rail-group-header-active .rail-group-label,
-:root[data-skin="retro"] .rail-group-header-active .rail-item,
 :root[data-skin="retro"] .rail-group-header-active .rail-group-chev { color: var(--ink); }
-:root[data-skin="retro"] .rail-section-title { color: var(--navy); font-weight: var(--weight-bold); }
-:root[data-skin="retro"] .rail-workspace-items { border-left: 1px solid var(--lo); }
-:root[data-skin="retro"] .rail-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); }
-:root[data-skin="retro"][data-density="compact"] .rail-item { padding-top: 4px; padding-bottom: 4px; }
+/* Chat is a leaf at the top level: its icon lines up with Workspace's,
+   past the column the expander box takes. */
+:root[data-skin="retro"] .rail:not(.rail-collapsed) .rail-items > .rail-group:first-child > .rail-item { padding-left: 26px; }
+/* The expander leads the Workspace row, Explorer-style. */
+:root[data-skin="retro"] .rail-group-toggle .rail-group-chev {
+  order: -1;
+  width: 16px;
+  margin: 0;
+  box-shadow: none;
+}
+/* The guide hangs from the box's centre: 4px rail padding + 4px row padding
+   + the box's middle pixel (7) = 15px from the rail's edge. */
+:root[data-skin="retro"] .rail-workspace-items {
+  margin: 0 0 0 11px;
+  padding: 0;
+  gap: 0;
+  border-left: 1px dotted var(--ink);
+  position: relative;
+}
+/* …and reaches up to the box, which ends 8px above the row's bottom edge. */
+:root[data-skin="retro"] .rail-workspace-items::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -8px;
+  height: 8px;
+  border-left: 1px dotted var(--ink);
+  pointer-events: none;
+}
+:root[data-skin="retro"] .rail-workspace-items .rail-item { padding-left: 14px; }
+:root[data-skin="retro"] .rail-item::before { display: none; }
+:root[data-skin="retro"] .rail-workspace-items .rail-item:not(.rail-item-active)::before {
+  content: '';
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 10px;
+  height: 0;
+  border-top: 1px dotted var(--ink);
+  background: none;
+}
+:root[data-skin="retro"] .rail-workspace-items .rail-section-title { margin: 2px 2px 2px 4px; }
+:root[data-skin="retro"] .rail-workspace-items > .rail-divider { margin: 4px 2px 4px 4px; }
+:root[data-skin="retro"] .rail-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); margin: 4px 2px; }
+/* Collapse: a plain raised push button at the foot of the tree. */
+:root[data-skin="retro"] .rail-toggle { color: var(--ink); font-size: var(--text-lg); padding: 4px 8px; gap: 6px; }
+/* Icon-only strip: no tree, just the icons, centred. */
+:root[data-skin="retro"] .rail-collapsed { padding: 6px 4px; }
+:root[data-skin="retro"] .rail-collapsed .rail-item { justify-content: center; padding: 6px 0; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items { margin: 0; border-left: 0; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items::before { display: none; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items .rail-item { padding-left: 0; }
+:root[data-skin="retro"] .rail-collapsed .rail-workspace-items .rail-item::before { display: none; }
+:root[data-skin="retro"] .rail-collapsed .rail-toggle { justify-content: center; padding: 6px 0; }
+:root[data-skin="retro"][data-density="compact"] .rail-item { min-height: 22px; padding-top: 2px; padding-bottom: 2px; }
+/* Touch screens wide enough to show the rail keep a finger-sized row. */
+@media (pointer: coarse) {
+  :root[data-skin="retro"] .rail-item,
+  :root[data-skin="retro"][data-density="compact"] .rail-item { min-height: 40px; }
+}
 
-/* ── Bottom nav: beveled buttons, the active one pressed in ──────────── */
+/* ── Bottom nav: a taskbar; the current place is its pressed-in button ─── */
 :root[data-skin="retro"] .bottomnav {
   background: var(--face);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-top: 1px solid var(--hi);
-  box-shadow: 0 -1px 0 var(--dk);
+  border-top: 0;
+  box-shadow: inset 0 1px 0 var(--hi-2), inset 0 2px 0 var(--hi);
   gap: 4px;
-  padding-top: 4px;
+  padding-top: 5px;
   padding-left: calc(4px + var(--safe-left));
   padding-right: calc(4px + var(--safe-right));
   padding-bottom: calc(4px + var(--safe-bottom));
@@ -319,44 +512,82 @@
 /* ── Dialogs, drawers, sheets, menus: raised windows with title bars ─── */
 :root[data-skin="retro"] .modal-scrim,
 :root[data-skin="retro"] .cd-scrim,
-:root[data-skin="retro"] .palette-scrim { background: color-mix(in srgb, var(--desk) 55%, transparent); }
+:root[data-skin="retro"] .sh-scrim,
+:root[data-skin="retro"] .ob-scrim,
+:root[data-skin="retro"] .palette-scrim { background: color-mix(in srgb, var(--dk) 25%, transparent); }
 :root[data-skin="retro"] .modal-dialog,
 :root[data-skin="retro"] .cd-dialog,
+:root[data-skin="retro"] .sh,
+:root[data-skin="retro"] .ob,
 :root[data-skin="retro"] .palette,
 :root[data-skin="retro"] .drawer,
 :root[data-skin="retro"] .sheet {
   background: var(--face);
   color: var(--ink);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
 }
-/* A dialog's first heading becomes its title bar. */
-:root[data-skin="retro"] .modal-dialog { padding-top: 0; }
+/* A dialog's first heading becomes its title bar, set 3px inside the frame. */
+:root[data-skin="retro"] :is(.modal-dialog, .cd-dialog) { padding-top: 0; }
 :root[data-skin="retro"] .modal-dialog > :is(h1, h2, h3):first-child,
 :root[data-skin="retro"] .cd-title {
-  margin: 0 -22px 0;
-  padding: 4px 10px;
-  min-height: 26px;
-  background: var(--titlebar-grad);
+  margin: 3px -19px 0;
+  padding: 3px 6px;
+  min-height: 24px;
+  background: var(--titlebar-bg);
   color: var(--titlebar-ink);
   font-size: var(--text-lg);
   font-weight: var(--weight-bold);
+  letter-spacing: 0;
 }
-:root[data-skin="retro"] .cd-title { margin: -2px -2px 0; }
+:root[data-skin="retro"] :is(.drawer, .sh) { padding: 3px; }
+/* Onboarding: its step/skip row becomes the title bar. */
+:root[data-skin="retro"] .ob { padding-top: 0; }
+:root[data-skin="retro"] .ob-header {
+  margin: 3px calc(3px - var(--size-5)) 0;
+  padding: 3px 3px 3px 6px;
+  min-height: 24px;
+  background: var(--titlebar-bg);
+}
+:root[data-skin="retro"] .ob-step { color: var(--titlebar-ink); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .ob-skip,
+:root[data-skin="retro"] .ob-skip:hover {
+  background: var(--face);
+  color: var(--ink);
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] .ob-skip:active { box-shadow: var(--bevel-pressed); }
+:root[data-skin="retro"] .sheet { padding: 3px 3px 0; }
 :root[data-skin="retro"] .drawer-header,
 :root[data-skin="retro"] .sheet-header,
+:root[data-skin="retro"] .sh-header,
 :root[data-skin="retro"] .sysapps-header {
-  background: var(--titlebar-grad);
+  background: var(--titlebar-bg);
   color: var(--titlebar-ink);
-  border-bottom: 1px solid var(--dk);
+  border-bottom: 0;
   min-height: 26px;
 }
+:root[data-skin="retro"] :is(.drawer-header, .sh-header) { padding-top: 3px; padding-bottom: 3px; padding-right: 3px; }
 :root[data-skin="retro"] .drawer-title,
-:root[data-skin="retro"] .sheet-title { color: var(--titlebar-ink); font-size: var(--text-lg); font-weight: var(--weight-bold); }
-/* Title-bar close buttons: white glyph on navy, a raised face on hover. */
-:root[data-skin="retro"] :is(.drawer-header, .sheet-header) .btn-ghost { color: var(--titlebar-ink); }
-:root[data-skin="retro"] :is(.drawer-header, .sheet-header) .btn-ghost:hover:not(:disabled) { color: var(--ink); }
+:root[data-skin="retro"] .sh-title,
+:root[data-skin="retro"] .sheet-title { color: var(--titlebar-ink); font-size: var(--text-lg); font-weight: var(--weight-bold); letter-spacing: 0; }
+/* Title-bar buttons (close and friends): small raised grey squares with a
+   black glyph — the same on navy as anywhere else. */
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) :is(.btn, .btn-ghost, .btn-icon),
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) :is(.btn, .btn-ghost, .btn-icon):hover:not(:disabled) {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) :is(.btn, .btn-ghost, .btn-icon):active:not(:disabled) { box-shadow: var(--bevel-pressed); }
+@media (pointer: fine) {
+  :root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) .btn-icon { width: 24px; height: 22px; padding: 0; }
+  :root[data-skin="retro"] :is(.drawer-header, .sheet-header, .sh-header) .btn-icon svg { width: 12px; height: 12px; stroke-width: 3; }
+}
 :root[data-skin="retro"] .sheet-handle,
 :root[data-skin="retro"] .sheet-grab { background: var(--lo); border-radius: 0; }
 
@@ -364,83 +595,86 @@
 :root[data-skin="retro"] .sysapps-menu {
   background: var(--face);
   color: var(--ink);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
+  padding: 3px;
 }
 :root[data-skin="retro"] .popover-item,
 :root[data-skin="retro"] .sysapps-item { border-radius: 0; color: var(--ink); }
 :root[data-skin="retro"] .popover-item:hover,
 :root[data-skin="retro"] .popover-item:focus-visible,
 :root[data-skin="retro"] .sysapps-item:hover,
-:root[data-skin="retro"] .sysapps-item:focus-visible { background: var(--navy); color: var(--hi); }
-:root[data-skin="retro"] .popover-item:hover *,
-:root[data-skin="retro"] .sysapps-item:hover * { color: var(--hi); }
+:root[data-skin="retro"] .sysapps-item:focus-visible { background: var(--navy); color: var(--hi); outline: 0; }
+:root[data-skin="retro"] :is(.popover-item, .sysapps-item):is(:hover, :focus-visible) * { color: var(--hi); }
 :root[data-skin="retro"] .popover-divider { background: var(--lo); box-shadow: 0 1px 0 var(--hi); }
 :root[data-skin="retro"] .sysapps-item-icon { background: var(--face); box-shadow: var(--bevel-out); border: 0; border-radius: 0; color: var(--navy); }
+:root[data-skin="retro"] :is(.sysapps-item:hover, .sysapps-item:focus-visible) .sysapps-item-icon { color: var(--navy); }
+:root[data-skin="retro"] :is(.sysapps-item:hover, .sysapps-item:focus-visible) .sysapps-item-icon * { color: var(--navy); }
 
-/* Command palette: the input row is a field well under a navy strip. */
-:root[data-skin="retro"] .palette { position: relative; padding-top: 26px; }
+/* Command palette: a window, its input a field well under the title bar. */
+:root[data-skin="retro"] .palette { position: relative; padding: 27px 3px 3px; }
 :root[data-skin="retro"] .palette::before {
   content: '';
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 26px;
-  background: var(--titlebar-grad);
+  top: 3px;
+  left: 3px;
+  right: 3px;
+  height: 22px;
+  background: var(--titlebar-bg);
 }
-:root[data-skin="retro"] .palette-input-row { background: var(--face); border-bottom: 1px solid var(--lo); }
+:root[data-skin="retro"] .palette-input-row { background: var(--face); border-bottom: 0; }
 :root[data-skin="retro"] .palette-input { background: var(--field); box-shadow: var(--bevel-in); padding-left: 8px; }
-:root[data-skin="retro"] .palette-list { background: var(--field); box-shadow: var(--bevel-in); margin: 4px; }
-:root[data-skin="retro"] .palette-group { color: var(--navy); font-weight: var(--weight-bold); }
+:root[data-skin="retro"] .palette-list { background: var(--field); box-shadow: var(--bevel-in); margin: 4px; padding: 2px; }
 :root[data-skin="retro"] .palette-row { border-radius: 0; }
 :root[data-skin="retro"] .palette-row-active { background: var(--navy); }
 :root[data-skin="retro"] .palette-row-active,
-:root[data-skin="retro"] .palette-row-active :is(.palette-row-label, .palette-row-hint, svg) { color: var(--hi); }
+:root[data-skin="retro"] .palette-row-active :is(.palette-row-label, .palette-row-hint, svg, *) { color: var(--hi); }
 
 /* GuidePanel: a raised window whose toggle is the title bar. */
 :root[data-skin="retro"] .guide {
   background: var(--face);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
+  padding: 3px;
 }
 :root[data-skin="retro"] .guide-toggle {
-  background: var(--titlebar-grad);
+  background: var(--titlebar-bg);
   color: var(--titlebar-ink);
   border-radius: 0;
   min-height: 26px;
 }
 :root[data-skin="retro"] .guide-toggle :is(.guide-toggle-title, .guide-toggle-icon, .guide-toggle-chevron, svg) { color: var(--titlebar-ink); }
 :root[data-skin="retro"] .guide-step-num {
-  background: var(--amber);
-  color: var(--ink);
+  background: var(--navy);
+  color: var(--hi);
   border: 0;
   border-radius: 0;
-  box-shadow: inset 0 0 0 1px var(--dk);
 }
 
 :root[data-skin="retro"] .toast {
   background: var(--face);
   color: var(--ink);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
 }
 
-/* ── Tabs and segmented controls: raised tabs, the selected one merges ─── */
+/* ── Tabs and segmented controls: square raised tabs ───────────────────
+   The strip's bottom edge is the panel's white top highlight; the selected
+   tab stands 2px taller and covers it, so it joins the panel below. */
 :root[data-skin="retro"] .seg,
 :root[data-skin="retro"] .settings-nav,
 :root[data-skin="retro"] .board-tabs,
 :root[data-skin="retro"] [role="tablist"] {
   background: transparent;
   border: 0;
-  border-bottom: 1px solid var(--dk);
+  border-bottom: 1px solid var(--hi);
   border-radius: 0;
-  box-shadow: 0 1px 0 var(--hi);
+  box-shadow: none;
   padding: 2px 2px 0;
-  gap: 2px;
+  gap: 0;
   align-items: flex-end;
 }
 :root[data-skin="retro"] .seg-item,
@@ -450,7 +684,7 @@
   background: var(--face);
   color: var(--ink);
   border: 0;
-  border-radius: 3px 3px 0 0;
+  border-radius: 0;
   box-shadow: inset 1px 1px 0 var(--hi), inset -1px 0 0 var(--dk), inset 2px 2px 0 var(--hi-2), inset -2px 0 0 var(--lo);
   transition: none;
 }
@@ -467,71 +701,94 @@
   background: var(--face);
   color: var(--ink);
   font-weight: var(--weight-bold);
-  padding-top: calc(var(--tab-pad, 5px) + 3px);
-  margin-top: -3px;
-  margin-bottom: -1px;
+  padding-top: calc(var(--tab-pad, 5px) + 2px);
+  margin: -2px -2px -1px;
   border-bottom: 1px solid var(--face);
 }
+:root[data-skin="retro"] .seg-item-active:first-child,
+:root[data-skin="retro"] .settings-nav-tab-active:first-child,
+:root[data-skin="retro"] .board-tab.is-active:first-child,
+:root[data-skin="retro"] [role="tab"][aria-selected="true"]:first-child { margin-left: 0; }
 :root[data-skin="retro"] .seg-item-active:hover,
 :root[data-skin="retro"] .settings-nav-tab-active:hover { background: var(--face); }
 :root[data-skin="retro"] .settings-nav-tab,
 :root[data-skin="retro"] .board-tab { --tab-pad: 8px; }
 :root[data-skin="retro"] .board-tab.is-active { border-bottom-color: var(--face); }
 :root[data-skin="retro"] .seg-item:disabled { color: var(--lo); text-shadow: 1px 1px 0 var(--hi); opacity: 1; }
+/* Counts on tabs: a small sunken status field. */
+:root[data-skin="retro"] :is(.hv-tab-count, .tl-seg-count, .board-tab-badge),
+:root[data-skin="retro"] .hv-tab-active .hv-tab-count {
+  background: var(--field);
+  color: var(--ink);
+  border-radius: 0;
+  box-shadow: var(--bevel-thin-in);
+}
 
 /* ── Panels and cards become windows ─────────────────────────────────── */
 :root[data-skin="retro"] .route-settings .settings-section {
   background: var(--face);
-  border: 1px solid var(--dk);
-  box-shadow: var(--bevel-out);
+  border: 0;
+  box-shadow: var(--bevel-window);
   padding-top: 0;
 }
 :root[data-skin="retro"] .route-settings .settings-section > .settings-section-title:first-child {
-  margin: 0 calc(-1 * var(--size-5)) var(--size-3);
-  padding: 4px 10px;
-  min-height: 26px;
-  background: var(--titlebar-grad);
+  margin: 3px calc(3px - var(--size-5)) var(--size-3);
+  padding: 3px 6px;
+  min-height: 24px;
+  background: var(--titlebar-bg);
   color: var(--titlebar-ink);
   font-weight: var(--weight-bold);
 }
-:root[data-skin="retro"] .settings-row { border-top: 1px solid var(--lo); }
+/* Option groups read as plain option buttons on the face, as in a setup
+   wizard: the round mark carries the state, not a card around it. */
 :root[data-skin="retro"] .settings-radio,
+:root[data-skin="retro"] .settings-radio:hover,
+:root[data-skin="retro"] .settings-radio:has(input:checked) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 :root[data-skin="retro"] .settings-cat {
-  background: var(--face-2);
+  background: var(--face);
   border: 0;
   border-radius: 0;
   box-shadow: var(--bevel-out);
 }
-:root[data-skin="retro"] .settings-cat:hover { background: var(--field-2); }
-:root[data-skin="retro"] .settings-cat:active { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .settings-cat:hover { background: var(--face); }
 :root[data-skin="retro"][data-density="compact"] .settings-row { padding: var(--size-2) 0; }
 :root[data-skin="retro"][data-density="compact"] .route { padding: var(--size-3); }
 
 /* ── Embedded surfaces (VS Code / terminal / VNC / app previews) ───────
-   Their contents cannot be skinned, so their frames become retro windows:
-   a raised frame, a navy title bar, the iframe set into an inset well. */
+   Their contents cannot be skinned, so their frames become windows: a
+   raised frame, a navy title bar, the iframe set into a sunken well. */
 :root[data-skin="retro"] .term-pane,
 :root[data-skin="retro"] .apps-embed,
 :root[data-skin="retro"] .hv-embed {
   background: var(--face);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
   padding: 3px;
 }
 :root[data-skin="retro"] .term-pane-bar,
 :root[data-skin="retro"] .apps-embed-header,
 :root[data-skin="retro"] .hv-embed-head {
-  background: var(--titlebar-grad);
+  background: var(--titlebar-bg);
   color: var(--titlebar-ink);
   border-bottom: 0;
   min-height: 26px;
 }
 :root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) > :is(.muted, .subtle, label),
-:root[data-skin="retro"] .apps-embed-title .muted { color: var(--navy-ink); }
-:root[data-skin="retro"] :is(.apps-embed-title, .hv-embed-url) { color: var(--titlebar-ink); }
-:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost { color: var(--hi); }
-:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost:hover:not(:disabled) { color: var(--ink); }
+:root[data-skin="retro"] .apps-embed-title .muted { color: var(--face); }
+:root[data-skin="retro"] .apps-embed-title { color: var(--titlebar-ink); }
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost,
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost:hover:not(:disabled) {
+  background: var(--face);
+  color: var(--ink);
+  box-shadow: var(--bevel-out);
+}
+:root[data-skin="retro"] :is(.term-pane-bar, .apps-embed-header, .hv-embed-head) .btn-ghost:active:not(:disabled) { box-shadow: var(--bevel-pressed); }
 :root[data-skin="retro"] .hv-embed-url {
   background: var(--field);
   color: var(--ink);
@@ -552,28 +809,27 @@
 /* ── Data colours that had a light-only variant ──────────────────────────
    Retro is a light palette, so it takes the light values wherever a sheet
    only switched them for [data-theme="light"] / prefers-color-scheme. */
-:root[data-skin="retro"] .popover-menu { box-shadow: var(--bevel-out); }
 :root[data-skin="retro"] .hv-ap-log { color: var(--text); }
 :root[data-skin="retro"] .route-desktop { background-image: none; background-color: var(--face); }
 :root[data-skin="retro"] .dt-composer-box,
 :root[data-skin="retro"] .dt-composer-box:focus-within {
   background: var(--face);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
 }
 :root[data-skin="retro"] .dt-dock-inner,
 :root[data-skin="retro"] .dt-dock-tip,
-:root[data-skin="retro"] .dt-dock-menu { box-shadow: var(--bevel-out); }
+:root[data-skin="retro"] .dt-dock-menu { box-shadow: var(--bevel-window); }
 
 /* ── Route specifics ─────────────────────────────────────────────────── */
 /* System Apps is also a .topbar-link; keep it ink on its face button. */
 :root[data-skin="retro"] .topbar-link.sysapps-trigger,
 :root[data-skin="retro"] .topbar-link.sysapps-trigger:hover,
 :root[data-skin="retro"] .sysapps-trigger.is-open { color: var(--ink); background: var(--face); }
-:root[data-skin="retro"] .sysapps-trigger.is-open { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .sysapps-trigger.is-open { box-shadow: var(--bevel-pressed); }
 
 /* Chat: title-bar buttons on the app preview, the composer as a window. */
 :root[data-skin="retro"] .hv-embed-btn,
@@ -585,39 +841,44 @@
   box-shadow: var(--bevel-out);
 }
 :root[data-skin="retro"] .hv-embed-btn:hover { color: var(--ink); }
-:root[data-skin="retro"] .hv-embed-btn:active { box-shadow: var(--bevel-in); }
+:root[data-skin="retro"] .hv-embed-btn:active { box-shadow: var(--bevel-pressed); }
 :root[data-skin="retro"] .hv-embed-live * { color: var(--ink); }
 :root[data-skin="retro"] .hv-composer,
 :root[data-skin="retro"] .hv-composer:focus-within {
   background: var(--face);
-  border: 1px solid var(--dk);
+  border: 0;
   border-radius: 0;
-  box-shadow: var(--bevel-out);
+  box-shadow: var(--bevel-window);
 }
 
-/* ── Separation, layers and flair (polish pass) ──────────────────────────
-   Layers read back to front: dithered desk → window face → raised cards
-   (face-2) → white field wells. Grooves (lo over hi) divide sections and flat
-   list rows; cards get full beveled frames with space between them. */
-
-/* Cards and list items: raised panels with a beveled frame. */
-:root[data-skin="retro"] :is(.tl-row, .mem-row, .apps-row, .more-item, .settings-cat, .settings-radio, .scan-start-card) {
+/* ── Lists, rows and section bands ──────────────────────────────────────
+   Cards are raised panels on the face. Selection follows the period rule:
+   a selected item's LABEL turns navy with white text (as a selected icon's
+   caption does) and the card itself presses in. */
+:root[data-skin="retro"] :is(.tl-row, .mem-row, .apps-row, .more-item, .settings-cat, .scan-start-card) {
+  background-color: var(--face);
   border: 0;
   border-radius: 0;
   box-shadow: var(--bevel-out);
 }
 :root[data-skin="retro"] :is(.tl-row, .mem-row, .more-item, .settings-cat):active { transform: none; box-shadow: var(--bevel-in); }
-/* Selected: pressed in, teal wash, a teal bar down the left edge. */
-:root[data-skin="retro"] :is(.tl-row-active, .mem-row-active),
-:root[data-skin="retro"] .settings-radio:has(input:checked) {
-  background: var(--teal-tint);
-  box-shadow: inset 4px 0 0 var(--teal), var(--bevel-in);
+:root[data-skin="retro"] :is(.tl-row-active, .mem-row-active) {
+  background-color: var(--face);
+  box-shadow: var(--bevel-in);
+}
+:root[data-skin="retro"] :is(.tl-row-active .tl-row-title, .mem-row-active .mem-row-ns) {
+  background: var(--navy);
+  color: var(--hi);
+  padding: 0 3px;
+  margin-left: -3px;
+  outline: 1px dotted var(--hi);
+  outline-offset: -1px;
 }
 :root[data-skin="retro"] .tl-list,
 :root[data-skin="retro"] .mem-list,
 :root[data-skin="retro"] .apps-list { gap: 8px; }
 
-/* Flat list rows: a groove under each, selection as a teal bar. */
+/* Flat list rows: a groove under each; the selected row is solid navy. */
 :root[data-skin="retro"] .hv-thread {
   border: 0;
   border-radius: 0;
@@ -625,12 +886,18 @@
   background-image: var(--groove-bottom);
   background-repeat: no-repeat;
 }
-:root[data-skin="retro"] .hv-thread:hover { background-color: var(--field-2); border-color: transparent; }
+:root[data-skin="retro"] .hv-thread:hover { background-color: var(--face-2); border-color: transparent; }
 :root[data-skin="retro"] .hv-thread-active,
 :root[data-skin="retro"] .hv-thread-active:hover {
-  background-color: var(--teal-tint);
-  box-shadow: inset 4px 0 0 var(--teal);
+  background-color: var(--navy);
+  background-image: none;
+  box-shadow: none;
 }
+:root[data-skin="retro"] .hv-thread-active,
+:root[data-skin="retro"] .hv-thread-active * { color: var(--hi); }
+:root[data-skin="retro"] .hv-thread-active :is(button, [role="button"]):focus-visible { outline-color: var(--hi); }
+/* The mode badge keeps its own light fill, so it keeps ink text. */
+:root[data-skin="retro"] .hv-thread-active .hv-thread-mode { color: var(--ink); }
 :root[data-skin="retro"] .hv-thread-active::before { display: none; }
 
 /* Section dividers: settings rows and the chat sidebar edge. */
@@ -642,65 +909,36 @@
 :root[data-skin="retro"] .settings-row:first-of-type { background-image: none; }
 :root[data-skin="retro"] .hv-sidebar { border-right: 1px solid var(--lo); box-shadow: 1px 0 0 var(--hi); }
 
-/* Section headers: a navy-tinted band with a groove underline. */
+/* Section headers: solid navy bands with white bold text. */
 :root[data-skin="retro"] :is(.rail-section-title, .more-section-title, .palette-group, .hv-thread-group-head, .apps-section-title, .settings-subsection-title) {
-  background-color: var(--band);
-  background-image: var(--groove-bottom);
-  background-repeat: no-repeat;
-  background-position: bottom;
-  color: var(--navy);
+  background: var(--navy);
+  color: var(--hi);
   font-weight: var(--weight-bold);
+  text-transform: none;
+  letter-spacing: 0;
   border-radius: 0;
-  padding-top: 3px;
-  padding-bottom: 4px;
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
-:root[data-skin="retro"] :is(.more-section-title, .apps-section-title, .settings-subsection-title) { padding-left: 8px; padding-right: 8px; }
-:root[data-skin="retro"] .hv-thread-group-head :is(.hv-thread-group-name, svg) { color: var(--navy); }
+:root[data-skin="retro"] :is(.more-section-title, .apps-section-title, .settings-subsection-title) { padding-left: 6px; padding-right: 6px; }
+:root[data-skin="retro"] .hv-thread-group-head :is(.hv-thread-group-name, svg) { color: var(--hi); }
+/* The rail's and the Workspace sheet's bands carry 14px labels like their rows. */
+:root[data-skin="retro"] :is(.rail-section-title, .more-section-title) { font-size: var(--text-lg); padding: 1px 6px; }
 
-/* Flair: a tiny pixel window glyph on title bars — amber title strip,
-   white body, dk outline. Pure CSS from tokens; no icon assets. */
+/* A small window mark at the left of title bars: white frame, navy caption
+   strip, white body. Drawn from tokens; no icon assets. */
 :root[data-skin="retro"] :is(
   .route-settings .settings-section > .settings-section-title:first-child,
-  .drawer-title, .sheet-title, .cd-title,
+  .drawer-title, .sheet-title, .sh-title, .cd-title,
   .modal-dialog > :is(h1, h2, h3):first-child
 )::before {
   content: '';
   display: inline-block;
-  width: 12px;
-  height: 10px;
-  margin-right: 7px;
+  width: 14px;
+  height: 12px;
+  margin-right: 6px;
   vertical-align: -1px;
-  border: 1px solid var(--dk);
-  background: linear-gradient(var(--amber) 0 3px, var(--dk) 3px 4px, var(--hi) 4px);
-}
-
-/* Flair: amber marks the active place — rail item, bottom-nav item and the
-   selected tab — and count badges become small amber chips. */
-:root[data-skin="retro"] .rail-item-active::before {
-  display: block;
-  left: 4px;
-  top: 7px;
-  bottom: 7px;
-  width: 4px;
-  background: var(--amber);
-  box-shadow: 0 0 0 1px var(--dk);
-}
-:root[data-skin="retro"] .bn-item-active::before {
-  display: block;
-  top: 5px;
-  width: 24px;
-  height: 3px;
-  border-radius: 0;
-  background: var(--amber);
-  box-shadow: 0 0 0 1px var(--dk);
-}
-:root[data-skin="retro"] :is(.seg-item-active, .settings-nav-tab-active, .board-tab.is-active, [role="tab"][aria-selected="true"]) {
-  box-shadow: inset 0 3px 0 var(--amber), inset 1px 1px 0 var(--hi), inset -1px 0 0 var(--dk), inset 2px 2px 0 var(--hi-2), inset -2px 0 0 var(--lo);
-}
-:root[data-skin="retro"] :is(.hv-tab-count, .tl-seg-count, .board-tab-badge),
-:root[data-skin="retro"] .hv-tab-active .hv-tab-count {
-  background: var(--amber-tint);
-  color: var(--ink);
-  border-radius: 0;
-  box-shadow: inset 0 0 0 1px var(--dk);
+  box-sizing: border-box;
+  border: 1px solid var(--hi);
+  background: linear-gradient(var(--navy) 0 3px, var(--hi) 3px 4px, var(--face) 4px);
 }

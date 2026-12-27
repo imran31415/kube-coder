@@ -1,8 +1,14 @@
 import type { JSX } from 'preact';
+import { skin } from '../store/ui';
+import { retroIconRuns } from './retroIcons';
 
 /** Minimal icon system — single-color stroke icons, 16px default.
  *  Inline so we don't ship an icon font/package.
  *  Stroke uses `currentColor`; size via the `size` prop.
+ *
+ *  Under the Retro skin (#1119) a name with a pixel drawing in retroIcons.ts
+ *  renders that instead: a full-colour 16x16 icon that keeps its colours on a
+ *  selected (navy) row. Names without one keep the stroke icon.
  */
 export type IconName =
   | 'tasks'
@@ -54,9 +60,18 @@ export type IconName =
   | 'board'
   | 'feed'
   | 'chevron-up'
-  | 'workspace';
+  | 'workspace'
+  // Names a place gives its icon so the Retro skin can draw it differently.
+  // In the Slate skin each one is the stroke icon noted beside it.
+  | 'security' // inbox
+  | 'sidebar-collapse' // chevron-left
+  | 'sidebar-expand' // chevron-right
+  | 'disclosure-open' // chevron-down
+  | 'disclosure-closed'; // chevron-right
 
-const PATHS: Record<IconName, JSX.Element> = {
+type Alias = 'security' | 'sidebar-collapse' | 'sidebar-expand' | 'disclosure-open' | 'disclosure-closed';
+
+const BASE: Record<Exclude<IconName, Alias>, JSX.Element> = {
   tasks: (
     <>
       <path d="M3 6h14M3 10h14M3 14h9" />
@@ -356,7 +371,41 @@ const PATHS: Record<IconName, JSX.Element> = {
   ),
 };
 
+const PATHS: Record<IconName, JSX.Element> = {
+  ...BASE,
+  security: BASE.inbox,
+  'sidebar-collapse': BASE['chevron-left'],
+  'sidebar-expand': BASE['chevron-right'],
+  'disclosure-open': BASE['chevron-down'],
+  'disclosure-closed': BASE['chevron-right'],
+};
+
+/** Pixel icons only come at whole multiples of their grid: 16px, or 32px
+ *  where a caller asks for a large icon. A fractional scale blurs the pixels. */
+export function retroIconSize(size: number): 16 | 32 {
+  return size >= 24 ? 32 : 16;
+}
+
 export function Icon({ name, size = 16, stroke = 1.6, class: klass }: { name: IconName; size?: number; stroke?: number; class?: string }) {
+  const runs = skin.value === 'retro' ? retroIconRuns(name) : null;
+  if (runs) {
+    const px = retroIconSize(size);
+    return (
+      <svg
+        width={px}
+        height={px}
+        viewBox="0 0 16 16"
+        shape-rendering="crispEdges"
+        class={klass ? `icon-retro ${klass}` : 'icon-retro'}
+        data-icon={name}
+        aria-hidden="true"
+      >
+        {runs.map((r) => (
+          <path key={r.fill} fill={r.fill} d={r.d} />
+        ))}
+      </svg>
+    );
+  }
   return (
     <svg
       width={size}

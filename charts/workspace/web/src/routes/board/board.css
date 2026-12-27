@@ -879,8 +879,8 @@
   }
 }
 /* Retro skin (#1119): one navy hue on the gray face. Same validation as
-   above — OKLab L 0.305/0.404/0.502/0.600 (ΔL 0.098), pale end 2.38:1 on the
-   #cbc8c0 face. Counts ride in white on slots 0–2 and in ink on the pale slot 3. */
+   above — OKLab L 0.305/0.404/0.502/0.600 (ΔL 0.098), pale end 2.18:1 on the
+   #c0c0c0 face. Counts ride in white on slots 0–2 and in ink on the pale slot 3. */
 :root[data-skin="retro"] .queue-shape {
   --qs-1: #1b2a5e;
   --qs-2: #33457c;
