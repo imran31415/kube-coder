@@ -1,4 +1,4 @@
-# Trivy ignore file for the kube-coder devlaptop image scan (CI security-scan job).
+# Trivy ignore file for the kube-coder devlaptop image scan (CI image-scan job).
 #
 # Only FALSE POSITIVES belong here. Genuinely no-fix findings are dropped by
 # `ignore-unfixed: true` in .github/workflows/ci.yml; actionable findings are

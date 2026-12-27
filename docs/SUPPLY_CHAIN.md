@@ -275,13 +275,20 @@ untracked from #420 until it was fixed). A few need more than a marker:
 ## Software Composition Analysis (SCA)
 
 CI fails on high/critical dependency advisories, with curated allowlists for
-accepted/unfixable cases (the `.trivyignore` pattern, applied to source deps):
+accepted/unfixable cases (the `.trivyignore` pattern, applied to source deps).
+Trivy is the exception: it reports to GitHub code scanning and does not fail CI.
+
+The scans run on every push to `main`. On a pull request, the dependency audit
+runs when a dependency list changes, and the image scan when `devlaptop/`,
+`provisioner/` or `keeper/` changes ([`scripts/ci-changes.sh`](../scripts/ci-changes.sh)).
+Secret scanning runs on every pull request.
+
 
 | Layer | Tool | Gate | Allowlist |
 |-------|------|------|-----------|
 | SPA deps (yarn classic) | `audit-ci` | high+ | `charts/*/web/audit-ci.jsonc` (GHSA IDs) |
 | Python deps | `pip-audit` | any | `--ignore-vuln <ID>` in `ci.yml` |
-| Image (OS + Python + Node CLIs) | Trivy | CRITICAL/HIGH | `.trivyignore` + `ignore-unfixed` |
+| Image (OS + Python + Node CLIs) | Trivy | none, reports CRITICAL/HIGH | `.trivyignore` + `ignore-unfixed` |
 
 Notes:
 - The SPA allowlist currently holds five **dev/build-time** advisories
@@ -298,7 +305,7 @@ Notes:
 ## Software Bill of Materials (SBOM)
 
 CI generates SPDX-JSON SBOMs with Syft (`anchore/sbom-action`) and uploads them
-as artifacts on every run — **both** images, so the privileged path is covered
+as artifacts on every image scan (see above) — **both** images, so the privileged path is covered
 too (#422 item 4):
 
 | Image | Artifact |
