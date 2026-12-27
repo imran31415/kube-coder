@@ -1,1 +1,1 @@
-Client for your dev workspace
+AI Coding Agents, Remote Dev
