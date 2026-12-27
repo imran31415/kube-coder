@@ -1,16 +1,23 @@
 name: CI
 
-# Run on every PR / push to main. The previous `paths: charts/**` filter
-# skipped CI entirely on changes under charts/workspace/web/ (the SPA),
-# letting frontend regressions ship green. The per-job step list is fast
-# enough (~3 min total) that running unconditionally is the right default.
+# Run on every PR / push to main, with no `paths:` filter: an earlier
+# `paths: charts/**` skipped CI entirely on some changes and let frontend
+# regressions ship green. Every test suite runs on every PR. Only the slow jobs
+# a change cannot affect are skipped, and only on PRs: the `changes` job decides
+# (scripts/ci-changes.sh). A push to main runs everything.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
-# Default to a read-only token for every job. The security-scan job widens
+# A new push to a PR cancels the run it replaces. Runs on main never cancel each
+# other: each commit there keeps its own result.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Default to a read-only token for every job. The image-scan job widens
 # this to upload SARIF (see its own permissions block). Without an explicit
 # block the workflow inherited the repo's read-only default, so the
 # upload-sarif step failed on pushes to main with "Resource not accessible
@@ -19,8 +26,34 @@ permissions:
   contents: read
 
 jobs:
+  # Which slow jobs this PR needs. The jobs that read it test `!= 'false'`, so
+  # if this job breaks they run rather than skip.
+  changes:
+    name: Changed areas
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runtime: ${{ steps.areas.outputs.runtime }}
+      image: ${{ steps.areas.outputs.image }}
+      deps: ${{ steps.areas.outputs.deps }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2  # the PR's merge commit and its first parent, the base
+
+      - name: Sort the changed files into areas
+        id: areas
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          cat "$RUNNER_TEMP/changed"
+          bash scripts/ci-changes.sh < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+
   dex-auth:
     name: Dex owner isolation
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.runtime != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -279,6 +312,10 @@ jobs:
         # rather than skips here if the daemon is missing (CI is set).
         run: bash scripts/backup_restore_test.sh
 
+      - name: ci-changes.sh tests
+        # Decides which slow jobs a PR skips, so a wrong answer hides a failure.
+        run: bash scripts/ci_changes_test.sh
+
       - name: doctor.sh operator-preflight tests (#580)
         # scripts/doctor.sh reaches the cluster only through read-only CLIs, so
         # the suite shims kubectl/helm/dig/git on PATH and drives each check's
@@ -462,6 +499,8 @@ jobs:
 
   docker-build:
     name: Docker Build Smoke Test
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.runtime != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -513,8 +552,11 @@ jobs:
           push: false
           load: true
           tags: kube-coder:ci-core
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Same rule as the build above: only pushes to main write the cache.
+          cache-from: |
+            type=gha,scope=devlaptop
+            type=gha,scope=devlaptop-core
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=devlaptop-core' || '' }}
           # core-base is the shared lower half of the runtime build above, so
           # this is mostly cache hits: it re-checks that the target still
           # resolves and that nothing heavy crept back into it.
@@ -607,13 +649,12 @@ jobs:
           test "$(docker inspect -f '{{ json .Config.Entrypoint }}' kube-coder-keeper:ci-test)" = '["/keeper"]'
           docker run --rm kube-coder-keeper:ci-test version
 
-  security-scan:
-    name: Security Scanning
+  # On every PR, unlike the scans below: a secret has to be caught before it is
+  # merged, and this takes seconds.
+  secret-scan:
+    name: Secret Scanning
     runs-on: ubuntu-latest
-    needs: docker-build  # Wait for docker-build to complete
-    permissions:
-      contents: read          # checkout + trufflehog
-      security-events: write  # upload-sarif -> GitHub code scanning
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -622,6 +663,76 @@ jobs:
         uses: trufflesecurity/trufflehog@bb97c3e212902236e5e55e19338664673d94f45a # main
         with:
           extra_args: --only-verified
+
+  # Pushes to main, and PRs that change a dependency list. An advisory published
+  # overnight then shows up on main instead of failing every open PR.
+  dependency-audit:
+    name: Dependency Audit
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.deps != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: SCA Scanning (SPA dependencies)
+        # yarn-classic advisories via audit-ci (blocking). Gates on high+
+        # severity; the per-package audit-ci.jsonc allowlist covers dev/build-
+        # time advisories that don't ship in the runtime image (tracked for
+        # upgrade by Renovate). See docs/SUPPLY_CHAIN.md.
+        run: |
+          set -euo pipefail
+          for dir in charts/workspace/web charts/workspace-controller/web; do
+            echo "::group::audit-ci ${dir}"
+            (cd "${dir}" && npx --yes audit-ci@^7 --config audit-ci.jsonc)
+            echo "::endgroup::"
+          done
+
+      - name: SCA Scanning (Mobile dependencies)
+        # Expo / React Native app npm lockfile via audit-ci (blocking). Same
+        # high+ gate and per-package allowlist policy as the SPAs, but npm (not
+        # yarn), so it gets its own step. `npm ci --ignore-scripts` gives audit
+        # a resolved tree without running any dependency lifecycle scripts
+        # during a security-only install. See mobile/audit-ci.jsonc.
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          echo "::group::audit-ci mobile"
+          (cd mobile && npm ci --ignore-scripts && npx --yes audit-ci@^7 --config audit-ci.jsonc)
+          echo "::endgroup::"
+
+      - name: SCA Scanning (Python dependencies)
+        # pip-audit (PyPA, OSV-backed, no account required) over the pinned
+        # runtime deps (blocking). Replaces the former `safety check`, which
+        # scanned only the runner's own install — the app is stdlib-only apart
+        # from these. Allowlist unfixable advisories with `--ignore-vuln <ID>`.
+        #
+        # Active allowlist (prune once a patched upstream release ships):
+        #   - CVE-2026-137940 (added 2026-12-22): pillow 13.0.0 is latest on
+        #     PyPI with no fix yet; pulled in transitively by voyageai==0.5.0
+        #     (text embeddings only). kube-coder never imports PIL or ImageMath.
+        if: success() || failure()
+        run: |
+          python -m pip install --upgrade pip-audit
+          pip-audit -r devlaptop/requirements.txt --desc \
+            --ignore-vuln CVE-2026-137940
+
+  # Pushes to main, and PRs that change what goes into an image. It reports to
+  # code scanning and never fails a run on a finding, so a PR that only changes
+  # our own code has nothing to learn from it. It does not wait for docker-build:
+  # it builds from the same cache, and waiting doubled the length of a run.
+  image-scan:
+    name: Image Scanning
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.image != 'false' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read          # checkout
+      security-events: write  # upload-sarif -> GitHub code scanning
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Set up Docker
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -742,46 +853,3 @@ jobs:
           format: spdx-json
           output-file: kube-coder-keeper-sbom.spdx.json
           artifact-name: kube-coder-keeper-sbom.spdx.json
-
-      - name: SCA Scanning (SPA dependencies)
-        # yarn-classic advisories via audit-ci (blocking). Gates on high+
-        # severity; the per-package audit-ci.jsonc allowlist covers dev/build-
-        # time advisories that don't ship in the runtime image (tracked for
-        # upgrade by Renovate). See docs/SUPPLY_CHAIN.md.
-        if: success() || failure()
-        run: |
-          set -euo pipefail
-          for dir in charts/workspace/web charts/workspace-controller/web; do
-            echo "::group::audit-ci ${dir}"
-            (cd "${dir}" && npx --yes audit-ci@^7 --config audit-ci.jsonc)
-            echo "::endgroup::"
-          done
-
-      - name: SCA Scanning (Mobile dependencies)
-        # Expo / React Native app npm lockfile via audit-ci (blocking). Same
-        # high+ gate and per-package allowlist policy as the SPAs, but npm (not
-        # yarn), so it gets its own step. `npm ci --ignore-scripts` gives audit
-        # a resolved tree without running any dependency lifecycle scripts
-        # during a security-only install. See mobile/audit-ci.jsonc.
-        if: success() || failure()
-        run: |
-          set -euo pipefail
-          echo "::group::audit-ci mobile"
-          (cd mobile && npm ci --ignore-scripts && npx --yes audit-ci@^7 --config audit-ci.jsonc)
-          echo "::endgroup::"
-
-      - name: SCA Scanning (Python dependencies)
-        # pip-audit (PyPA, OSV-backed, no account required) over the pinned
-        # runtime deps (blocking). Replaces the former `safety check`, which
-        # scanned only the runner's own install — the app is stdlib-only apart
-        # from these. Allowlist unfixable advisories with `--ignore-vuln <ID>`.
-        #
-        # Active allowlist (prune once a patched upstream release ships):
-        #   - CVE-2026-137940 (added 2026-12-22): pillow 13.0.0 is latest on
-        #     PyPI with no fix yet; pulled in transitively by voyageai==0.5.0
-        #     (text embeddings only). kube-coder never imports PIL or ImageMath.
-        if: success() || failure()
-        run: |
-          python -m pip install --upgrade pip-audit
-          pip-audit -r devlaptop/requirements.txt --desc \
-            --ignore-vuln CVE-2026-137940

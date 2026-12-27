@@ -100,7 +100,10 @@ covers syntax; `helm template … | grep` to eyeball the script if you edited it
 
 - **Docker Build Smoke Test** — a full image build (~2 min). Usually not worth
   reproducing locally; rely on CI. If you changed the `Dockerfile`, do build it.
-- **Trivy / Security Scanning** — image + dependency CVE scans. CI-only.
+- **Secret Scanning**, **Dependency Audit** and **Image Scanning** (Trivy). CI-only.
+  On a PR the last two run only when a dependency list or an image's own files
+  change; `main` always runs them, so a PR can be green and `main` still go red
+  on a newly published advisory.
 
 Call those out in your summary so the user knows what's still pending after push.
 
