@@ -1214,3 +1214,86 @@ export interface BoardHandoffRequest {
   scope: { board_name: string; repository: string };
   error?: { error?: string };
 }
+
+// ── Linked work (#1157): GET /api/hypervisor/threads/{id}/linked ──────────
+export type LinkedPhase = 'waiting' | 'running' | 'done';
+
+export interface LinkedPr {
+  number: number;
+  /** https only; '' when the record had none. */
+  url: string;
+  repo: string;
+  state?: string;
+}
+
+interface LinkedBase {
+  /** `build:<task>` / `factory_run:<run>` / `watcher:<id>`. */
+  id: string;
+  title: string;
+  phase: LinkedPhase;
+  failed: boolean;
+  /** Epoch seconds. */
+  created_at: number | null;
+  /** Epoch seconds; null while it is still live. */
+  ended_at: number | null;
+}
+
+export interface LinkedBuild extends LinkedBase {
+  kind: 'build';
+  task_id: string;
+  status: string;
+  assistant: string;
+  model: string;
+  branch: string;
+  worktree: string;
+  waiting_reason: string;
+  watched: boolean;
+  pr: LinkedPr | null;
+  linked_by: 'origin' | 'watcher';
+}
+
+export interface LinkedRunItem {
+  id: string;
+  key: string;
+  title: string;
+  state: string;
+  task_id: string;
+  pr: LinkedPr | null;
+}
+
+export interface LinkedFactoryRun extends LinkedBase {
+  kind: 'factory_run';
+  run_id: string;
+  board_id: string;
+  board_name: string;
+  status: string;
+  counts: Record<string, number>;
+  items: LinkedRunItem[];
+  pr: LinkedPr | null;
+  watched: boolean;
+  linked_by: 'origin' | 'watcher';
+}
+
+export interface LinkedWatcher extends LinkedBase {
+  kind: 'watcher';
+  watcher_id: string;
+  watcher_kind: string;
+  target: string;
+  note: string;
+  /** armed | fired | delivered | timeout | cancelled */
+  state: string;
+  /** It ended by timing out, including a timeout persisted as `delivered`. */
+  timed_out: boolean;
+  outcome: string;
+  expires_at: number | null;
+  fired_at: number | null;
+  delivered_turn: boolean;
+}
+
+export type LinkedItem = LinkedBuild | LinkedFactoryRun | LinkedWatcher;
+
+export interface LinkedWorkResponse {
+  thread_id: string;
+  items: LinkedItem[];
+  counts: Record<LinkedPhase, number>;
+}

@@ -27,6 +27,7 @@ import { refreshClaudeReady } from '../../store/claude';
 import { supportsSlash, slashToken, matchCommands } from './slashPicker';
 import { WorkspaceContext } from './WorkspaceContext';
 import { ActivityPanel } from './ActivityPanel';
+import { LinkedWork } from './LinkedWork';
 import {
   buildTurns,
   groupActivity,
@@ -1296,6 +1297,8 @@ export function Chat({
           <WorkspaceContext />
         </ActivityPanel>
       )}
+      {/* What this chat started (#1157). Nothing at all until there is some. */}
+      {active && <LinkedWork key={active} threadId={active} running={working} />}
 
       <div class="hv-transcript" ref={scrollRef} onScroll={onTranscriptScroll} onClick={onTranscriptClick}>
         {empty && !loading && !(active && threadLoading.value) && boardCards}

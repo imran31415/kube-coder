@@ -84,6 +84,7 @@ import {
   demoStop,
   demoThreadDetail,
 } from '../mock/demoChat';
+import { mockLinkedWork } from '../mock/linkedWork';
 import {
   DEMO_GATEWAY_PROVIDERS,
   demoCreateGatewayLink,
@@ -1365,6 +1366,12 @@ export async function getThreadDetail(id: string, since = 0): Promise<Hypervisor
   return request<HypervisorThreadDetail>(`/api/hypervisor/threads/${encodeURIComponent(id)}`, {
     query: { since },
   });
+}
+
+/** Everything this chat started: its Builds, Factory runs and watchers (#1157). */
+export async function getThreadLinked(id: string): Promise<import('./types').LinkedWorkResponse> {
+  if (getConfig().mock) return mockLinkedWork(id);
+  return request(`/api/hypervisor/threads/${encodeURIComponent(id)}/linked`);
 }
 
 export async function listBoardRequests(id: string): Promise<{ requests: import('./types').BoardHandoffRequest[] }> {

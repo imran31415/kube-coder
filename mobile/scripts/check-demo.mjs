@@ -11,7 +11,8 @@
  *   3. every drawer destination renders, with no error banner, no refusal and
  *      no request leaving the page (demo mode is fully on-device);
  *   4. the core actions answer: a chat send gets a (simulated) reply, a new
- *      Build starts and opens, a Feed link opens its chat;
+ *      Build starts and opens, a Feed link opens its chat, and the chat's
+ *      Linked work sheet opens the Build it lists (#1157);
  *   5. Settings' connect/sign-in flows (WhatsApp test + pairing, SSH key, MCP
  *      toggle) answer with a labelled simulated result, never an error;
  *   6. Settings → "Exit demo mode" returns to onboarding, and a reload stays
@@ -159,6 +160,29 @@ report.check(stayed && !backToOnboarding, 'demo mode survives a reload');
   report.check(/simulated on your device/i.test(after), 'a chat send gets a simulated reply');
   await noErrors('Chat');
   await shot('04-chat-reply');
+}
+
+// ---- 3b. Linked work (#1157): the chat's Builds, run and watcher ------------
+try {
+  await clickVisible(page.getByLabel(/^Linked work:/), 'Linked work button');
+  await sleep(800);
+  const text = await visibleText();
+  const missing = [/Linked work/, /needs you/, /Refund not received/, /#1187/].filter((re) => !re.test(text));
+  report.check(missing.length === 0, "Linked work: the header badge opens the chat's Builds, Factory run and PR",
+    missing.map(String).join(' '));
+  report.check(/Show 1 earlier/.test(text), 'Linked work: work that ended over 24h ago is folded');
+  await shot('05-linked-work');
+  await clickVisible(page.getByLabel(/^Build: Add a \/healthz endpoint/), 'a linked Build row');
+  await sleep(1500);
+  report.check(/healthz/.test(await visibleText()), 'Linked work: a Build row opens that Build');
+  await noErrors('Linked work');
+  await shot('06-linked-build');
+  if ((await visibleNth(page.getByLabel('Open menu'))) < 0) {
+    await clickVisible(page.getByLabel(/back/i), 'back button');
+    await sleep(600);
+  }
+} catch (e) {
+  report.fail('Linked work: opens from the chat header', e.message);
 }
 
 // ---- 4. every drawer destination -------------------------------------------

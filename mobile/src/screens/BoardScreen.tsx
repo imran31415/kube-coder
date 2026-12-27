@@ -408,6 +408,12 @@ export default function BoardScreen() {
       return;
     }
 
+    // A board-only request (#1157): the board is on screen, and that was all.
+    if (!focus.itemId) {
+      clearBoardFocus(focus.seq);
+      return;
+    }
+
     if (rows === null || groupsBoard !== focus.boardId) return;
 
     const index = rows.findIndex(

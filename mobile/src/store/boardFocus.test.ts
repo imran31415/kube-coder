@@ -3,6 +3,7 @@ import {
   clearBoardFocus,
   peekBoardFocus,
   requestBoardFocus,
+  requestBoardOpen,
   _resetBoardFocusForTest,
 } from './boardFocus';
 
@@ -68,6 +69,19 @@ describe('clearBoardFocus', () => {
   it('clears unconditionally when no seq is given', () => {
     requestBoardFocus('acme-jira', '812');
     clearBoardFocus();
+    expect(peekBoardFocus()).toBeNull();
+  });
+});
+
+describe('requestBoardOpen (#1157)', () => {
+  it('parks a board with no item, so the screen opens that board', () => {
+    const r = requestBoardOpen('acme-jira');
+    expect(r).toMatchObject({ boardId: 'acme-jira', itemId: '' });
+    expect(peekBoardFocus()).toMatchObject({ boardId: 'acme-jira', itemId: '' });
+  });
+
+  it('ignores a blank board id', () => {
+    expect(requestBoardOpen('')).toBeNull();
     expect(peekBoardFocus()).toBeNull();
   });
 });
