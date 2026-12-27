@@ -12,7 +12,8 @@
  *      no request leaving the page (demo mode is fully on-device);
  *   4. the core actions answer: a chat send gets a (simulated) reply, a new
  *      Build starts and opens, a Feed link opens its chat, and the chat's
- *      Linked work sheet opens the Build it lists (#1157);
+ *      Linked work sheet opens the Build it lists (#1157), and a Build chip
+ *      in the transcript shows its status and opens that Build (#1159);
  *   5. Settings' connect/sign-in flows (WhatsApp test + pairing, SSH key, MCP
  *      toggle) answer with a labelled simulated result, never an error;
  *   6. Settings → "Exit demo mode" returns to onboarding, and a reload stays
@@ -183,6 +184,43 @@ try {
   }
 } catch (e) {
   report.fail('Linked work: opens from the chat header', e.message);
+}
+
+// ---- 3c. Build chips (#1159): a create_task call in the transcript ----------
+try {
+  // 3b left the Builds tab on screen: back to the chat it came from.
+  await openDrawerAndGo(page, 'Chat');
+  await sleep(600);
+  if ((await page.getByLabel(/^Started Build: /).count()) === 0) {
+    await clickVisible(page.getByLabel(/past chats|chats/i), 'Past chats');
+    await sleep(600);
+    await clickVisible(page.getByText('Ship the chart change'), 'seeded thread');
+    await sleep(1500);
+  }
+  const chips = page.getByLabel(/^Started Build: /);
+  const labels = await chips.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') || ''));
+  const want = [
+    /^Started Build: Add a \/healthz endpoint.*, running$/,
+    /^Started Build: Refactor the auth middleware.*, needs you$/,
+    /^Started Build: Review a completed Build.*, completed$/,
+  ];
+  const missing = want.filter((re) => !labels.some((l) => re.test(l)));
+  report.check(missing.length === 0, "Build chips: the chat's create_task calls show each Build and its status",
+    missing.length ? `${missing.map(String).join(' ')}; on screen: ${labels.join(' | ')}` : '');
+  const healthz = page.getByLabel(/^Started Build: Add a \/healthz endpoint/).first();
+  await healthz.scrollIntoViewIfNeeded();
+  await sleep(400);
+  await shot('06b-build-chips');
+  await healthz.click();
+  await sleep(1500);
+  report.check(/healthz/.test(await visibleText()), 'Build chips: a tap opens that Build');
+  await noErrors('Build chip');
+  if ((await visibleNth(page.getByLabel('Open menu'))) < 0) {
+    await clickVisible(page.getByLabel(/back/i), 'back button');
+    await sleep(600);
+  }
+} catch (e) {
+  report.fail('Build chips: shown in the seeded chat', e.message);
 }
 
 // ---- 4. every drawer destination -------------------------------------------

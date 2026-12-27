@@ -7,6 +7,7 @@ import {
   POLL_IDLE_MS, POLL_LIVE_MS, fingerprint, groupLinked, liveCount, needsYou,
   rowPath, statusLabel, summaryLine, timeHint,
 } from './linkedWork';
+import { publishLinkedBuilds, resetLinkedBuildsFor } from './linkedBuilds';
 import './linkedWork.css';
 
 /**
@@ -39,7 +40,17 @@ export function LinkedWork({ threadId, running }: { threadId: string; running: b
     if (fp === seen.current) return;
     seen.current = fp;
     setItems(next);
+    // The transcript's Build chips (#1159) read the same answer.
+    publishLinkedBuilds(threadId, next);
   };
+  // A newly opened chat's chips never read the last chat's list. The reset
+  // happens here, on mount, not in the closing chat's cleanup: a write while
+  // the old transcript unmounts would re-render chips being torn down. An
+  // answer still in flight when this chat closes is dropped.
+  useEffect(() => {
+    resetLinkedBuildsFor(threadId);
+    return () => { seq.current += 1; };
+  }, [threadId]);
 
   const live = liveCount(items);
   usePoll(load, live > 0 ? POLL_LIVE_MS : POLL_IDLE_MS);

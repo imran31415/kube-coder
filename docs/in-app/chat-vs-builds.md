@@ -54,6 +54,10 @@ A Build waiting for your input is listed first and highlighted. Items that
 finished more than a day ago are under **Show N earlier**. Nothing is deleted.
 A chat that hasn't started anything shows no Linked work row.
 
+In the transcript, the turn that started a Build shows it as a **Build chip**:
+its title and a status dot (amber when it needs you). Click or tap the chip to
+open the Build; on the web, ⌘-click or middle-click opens it in a new tab.
+
 The list only shows work. To stop, nudge or publish a Build, open it.
 
 ## Builds

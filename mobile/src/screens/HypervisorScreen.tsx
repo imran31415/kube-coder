@@ -56,6 +56,7 @@ import {
 import { AppEmbed } from '../components/AppEmbed';
 import { BoardRequestCards } from '../components/BoardRequestCards';
 import { LinkedWorkButton, useLinkedWork } from '../components/LinkedWork';
+import { BuildChip, LinkedBuildsProvider } from '../components/BuildChip';
 import { WebView } from '../components/PlatformWebView';
 import { Markdown } from '../components/Markdown';
 import type { FilePreview, HvEvent, HypervisorConfig, HypervisorThread, Project, WorkdirOption } from '../api/types';
@@ -715,7 +716,7 @@ export default function HypervisorScreen() {
     );
   }
 
-  const turns = buildTurns(events);
+  const turns = buildTurns(events, { running: status === 'running' });
   // Bounded render window over the tail of the transcript (#525).
   const { start: turnStart, hidden: hiddenTurns } = turnWindow(turns.length, visibleTurns);
   const activeThread = threads.find((t) => t.id === activeId) || null;
@@ -1071,6 +1072,8 @@ export default function HypervisorScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
+        {/* Build chips (#1159) read the Linked work list: no request of their own. */}
+        <LinkedBuildsProvider items={linkedWork}>
         <ScrollView
           ref={scrollRef}
           style={styles.flex}
@@ -1212,6 +1215,7 @@ export default function HypervisorScreen() {
             />
           )}
         </ScrollView>
+        </LinkedBuildsProvider>
 
         {error && <ErrorBanner message={error} />}
 
@@ -1701,6 +1705,9 @@ function Block({
   }
   if (block.kind === 'file') {
     return <FileBlock block={block} />;
+  }
+  if (block.kind === 'build') {
+    return <BuildChip taskId={block.taskId} />;
   }
   if (block.kind === 'choice') {
     return <ChoiceBlock question={block.question} options={block.options} interactive={interactive} onChoose={onChoose} />;

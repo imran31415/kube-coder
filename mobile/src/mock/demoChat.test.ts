@@ -18,7 +18,9 @@ import {
   resetDemoChat,
   setDemoClock,
 } from './demoChat';
-import { syncTranscript, type HeldTranscript } from '../util/hvTranscript';
+import { buildTurns, syncTranscript, type HeldTranscript, type HvBlock } from '../util/hvTranscript';
+import { mockLinkedWork } from './linkedWork';
+import { buildChipView, indexLinkedBuilds } from '../util/linkedWork';
 import { chatStatusDot } from '../util/chatStatusDot';
 
 let clock = 1_800_000_000_000;
@@ -31,6 +33,18 @@ beforeEach(() => {
 afterEach(() => setDemoClock(() => Date.now()));
 
 describe('demoChat', () => {
+  it('seeded chats started Builds that show as chips with mixed statuses (#1159)', () => {
+    const chips = (id: string) => buildTurns(demoThreadDetail(id).events)
+      .flatMap((t) => (t.role === 'agent' ? t.blocks : []))
+      .filter((b): b is Extract<HvBlock, { kind: 'build' }> => b.kind === 'build');
+    const many = chips('th-1');
+    expect(many.map((b) => b.taskId)).toEqual(['a1b2c3', 'd4e5f6', 'publish-demo']);
+    const index = indexLinkedBuilds(mockLinkedWork('th-1').items);
+    expect(many.map((b) => buildChipView(b.taskId!, index.get(b.taskId!)).tone)).toEqual(['running', 'waiting', 'done']);
+    expect(chips('th-board-1').map((b) => b.taskId)).toEqual(['p7q8r9']);
+  });
+
+
   it('seeds a thread per chat mode (and the one Mission Control links), each with a transcript', () => {
     const list = demoListThreads();
     expect([...new Set(list.map((t) => t.persona))].sort()).toEqual(['', 'board', 'cto']);

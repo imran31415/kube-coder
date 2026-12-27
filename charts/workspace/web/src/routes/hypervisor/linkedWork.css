@@ -143,3 +143,45 @@
   cursor: pointer;
 }
 .hv-bubble--flash { outline: 2px solid var(--accent); outline-offset: 2px; transition: outline-color 1s; }
+
+/* A Build chip in the transcript (#1159): the create_task call that started
+   it, with the status its Linked work row shows. */
+.hv-bchip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2);
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  text-decoration: none;
+  vertical-align: middle;
+}
+a.hv-bchip { cursor: pointer; }
+a.hv-bchip:hover { background: var(--surface-2); color: var(--text); }
+a.hv-bchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hv-bchip--needs {
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+.hv-bchip > svg { flex: none; }
+.hv-bchip-kind { font-weight: var(--weight-semibold); color: var(--text-subtle); flex: none; }
+.hv-bchip-name {
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hv-bchip--starting .hv-bchip-name { color: var(--text-subtle); font-style: italic; }
+.hv-bchip--unlinked .hv-bchip-name { font-family: var(--font-mono); font-size: var(--text-sm); }
+.hv-bchip-status { flex: none; font-size: var(--text-xs); color: var(--text-subtle); white-space: nowrap; }
+.hv-bchip-go { flex: none; color: var(--text-subtle); }
+.hv-bchip-dot--starting { animation: hv-bchip-pulse 1.2s ease-in-out infinite; }
+@keyframes hv-bchip-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .hv-bchip-dot--starting { animation: none; } }

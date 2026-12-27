@@ -28,6 +28,7 @@ import { supportsSlash, slashToken, matchCommands } from './slashPicker';
 import { WorkspaceContext } from './WorkspaceContext';
 import { ActivityPanel } from './ActivityPanel';
 import { LinkedWork } from './LinkedWork';
+import { BuildChip } from './BuildChip';
 import {
   buildTurns,
   groupActivity,
@@ -540,6 +541,12 @@ function AgentBlocks({
                 onChoose={onChoose}
               />
             );
+          case 'build':
+            return (
+              <div key={i} class="hv-bchip-row">
+                <BuildChip taskId={b.taskId} />
+              </div>
+            );
           case 'activity_group':
             return (
               <ActivityGroup
@@ -844,7 +851,8 @@ export function Chat({
   const status = activeStatus.value;
   const evts = events.value;
 
-  const turns = useMemo(() => buildTurns(evts), [evts]);
+  // Only a running thread's last turn can still get a Build call's result (#1159).
+  const turns = useMemo(() => buildTurns(evts, { running: status === 'running' }), [evts, status]);
   const hasAgentTail = turns.length > 0 && turns[turns.length - 1].role === 'agent';
   // Bounded render window over the tail of the transcript (#525).
   const { start: turnStart, hidden: hiddenTurns } = turnWindow(turns.length, visibleTurns);
