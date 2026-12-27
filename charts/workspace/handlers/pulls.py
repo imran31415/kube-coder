@@ -81,9 +81,12 @@ def _may_change(repo, number):
     repository is one a project points at, or KubeCoder opened this pull
     request. The GitHub login can write to far more than the workspace's own
     repositories, and a signed-in page must not reach those through here."""
+    # Origins first: a pull request KubeCoder opened is allowed without
+    # reading the project store, which may not even exist (a fresh runner).
+    if (repo.lower(), int(number)) in _origins():
+        return True
     repos = pull_list.project_repos(handlers.server.ProjectsManager.list_projects())
-    return (repo.lower() in {r.lower() for r in repos}
-            or (repo.lower(), int(number)) in _origins())
+    return repo.lower() in {r.lower() for r in repos}
 
 
 def _fresh(query):

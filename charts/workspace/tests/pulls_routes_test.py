@@ -377,6 +377,9 @@ class PullWriteEndpointTests(EndpointTestCase):
     ORIGINS = {('octo/widgets', 42): {'kind': 'build', 'repo': 'octo/widgets', 'number': 42}}
     PROJECTS = []
 
+    def list_projects(self):
+        return list(self.PROJECTS)
+
     def send(self, tail, body=None, headers=SIGNED_IN, github=None, readonly=False):
         self.github = github or mock.Mock()
         self.github.merge_pr.return_value = {'merged': True}
@@ -389,7 +392,7 @@ class PullWriteEndpointTests(EndpointTestCase):
                 mock.patch.object(server, 'READONLY_MODE', readonly), \
                 mock.patch.object(pulls, '_origins', return_value=self.ORIGINS), \
                 mock.patch.object(server.ProjectsManager, 'list_projects',
-                                  return_value=self.PROJECTS):
+                                  side_effect=self.list_projects):
             status, answer = self.request(PULL + tail, 'POST', data, dict(
                 headers, **{'Content-Type': 'application/json'}))
         return status, json.loads(answer)
@@ -424,6 +427,16 @@ class PullWriteEndpointTests(EndpointTestCase):
             status, _ = self.send('/merge', {'head_sha': 'abc', 'method': 'squash'})
             self.assertEqual(status, 200, (origins, projects))
             self.github.merge_pr.assert_called_once()
+
+    def test_a_pull_request_opened_here_never_needs_the_project_store(self):
+        # CI regression (#1156): the runner cannot create the project store
+        # under /home/dev, and reading it first turned a merge of a pull
+        # request KubeCoder opened into a 500.
+        self.list_projects = mock.Mock(side_effect=PermissionError('no /home/dev here'))
+        for tail, body in (('/rerun', None), ('/merge', {'head_sha': 'abc', 'method': 'squash'})):
+            status, _ = self.send(tail, body)
+            self.assertEqual(status, 200, tail)
+        self.list_projects.assert_not_called()
 
     def test_rerun_starts_the_failed_run_and_answers_with_the_fresh_pull_request(self):
         status, body = self.send('/rerun')
