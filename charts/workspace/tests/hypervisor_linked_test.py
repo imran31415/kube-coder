@@ -168,6 +168,29 @@ class CollectTest(Stores):
         self.assertTrue(rows['w-ok']['delivered_turn'])
         self.assertFalse(rows['w-x']['delivered_turn'])
 
+    def test_a_delivered_timeout_stays_a_timeout(self):
+        """_tick_thread saves `timeout` only until the notice goes out, then
+        `delivered` with fired_at at or past the deadline. That is the state a
+        timed-out watcher lives in, port watchers included."""
+        t = self.thread()
+        deadline = self.now - 100
+        self.watchers(t, [
+            self.watcher('w-late', 'command', 'false', state='delivered',
+                         deadline=deadline, fired_at=deadline + 3,
+                         delivered_at=deadline + 4, outcome='timed out after 60s'),
+            self.watcher('w-port', 'port', 'new port', state='delivered',
+                         deadline=deadline, fired_at=deadline, delivered_at=deadline),
+            self.watcher('w-real', 'command', 'true', state='delivered',
+                         deadline=self.now + 100, fired_at=self.now - 50,
+                         delivered_at=self.now - 49),
+        ])
+        rows = {r['watcher_id']: r for r in self.collect(t)}
+        self.assertTrue(rows['w-late']['timed_out'])
+        self.assertTrue(rows['w-late']['failed'])
+        self.assertTrue(rows['w-port']['timed_out'])
+        self.assertFalse(rows['w-real']['timed_out'])
+        self.assertFalse(rows['w-real']['failed'])
+
     def test_a_watcher_on_a_deleted_task_does_not_crash_and_is_dropped(self):
         t = self.thread()
         self.watchers(t, [self.watcher('w1', 'task', 't-gone'),

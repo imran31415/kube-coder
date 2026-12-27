@@ -731,7 +731,7 @@ or OAuth); `401` without it, `404` for an unknown thread or an id that is not
     {"kind": "watcher", "id": "watcher:w1798-a1b2c3", "watcher_id": "w1798-a1b2c3",
      "watcher_kind": "command", "title": "CI goes green", "target": "gh pr checks 42",
      "note": "CI goes green", "state": "delivered", "phase": "done", "failed": false,
-     "outcome": "command exited 0", "created_at": 0, "expires_at": 0, "fired_at": 0,
+     "outcome": "command exited 0", "timed_out": false, "created_at": 0, "expires_at": 0, "fired_at": 0,
      "ended_at": 0, "delivered_turn": true}
   ]
 }
@@ -741,7 +741,7 @@ or OAuth); `401` without it, `404` for an unknown thread or an id that is not
 |---|---|---|
 | `build` | its `task.json` has `origin_thread_id` = this thread (`linked_by: origin`), or this thread holds a `task` watcher on it (`linked_by: watcher`) | The `task` watcher folds into the row as `watched` (live while the watcher is `armed` or `fired`), never a row of its own. A watcher on a task that no longer exists is dropped. `pr` comes from the Build's Push & Open PR state, so a PR opened some other way is not shown. |
 | `factory_run` | its run record has `origin_thread_id` = this thread, or this thread holds a `board_run` watcher on it | `title` is the item's title for a one-item run, `"N items"` otherwise. At most 10 `items`. `pr` is the first item's PR. |
-| `watcher` | every other watcher in `watchers.json` (`command`, `file`, `port`) | `state` is `armed`, `fired`, `delivered`, `timeout` or `cancelled`. `delivered_turn` is true when it posted a message into the chat (a `port` watcher posts a preview instead). |
+| `watcher` | every other watcher in `watchers.json` (`command`, `file`, `port`) | `state` is `armed`, `fired`, `delivered`, `timeout` or `cancelled`. `timed_out` is true for a watcher that ran out of time: the runner keeps `timeout` only until the notice goes out and then stores `delivered`, with `fired_at` at or past the deadline, so read `timed_out`, not `state`. `delivered_turn` is true when it posted a message into the chat (a `port` watcher posts a preview instead). |
 
 `phase` is `waiting` (a Build on `waiting-for-input`, or an `interrupted`
 Factory run), `running` (a running Build or run, a watcher still `armed` or

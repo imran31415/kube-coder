@@ -21,7 +21,7 @@ function watcher(id: string, over: Partial<Extract<LinkedItem, { kind: 'watcher'
     kind: 'watcher', id: `watcher:${id}`, watcher_id: id, watcher_kind: 'command',
     title: 'test -f x', target: 'test -f x', note: '', state: 'armed',
     phase: 'running', failed: false, outcome: '', created_at: NOW - 30,
-    ended_at: null, expires_at: NOW + 3000, fired_at: null, delivered_turn: false,
+    ended_at: null, expires_at: NOW + 3000, fired_at: null, delivered_turn: false, timed_out: false,
     ...over,
   };
 }
@@ -86,6 +86,9 @@ describe('row text and targets', () => {
     expect(statusLabel(build('w', { status: 'waiting-for-input', phase: 'waiting' }))).toBe('needs you');
     expect(statusLabel(watcher('t', { state: 'timeout' }))).toBe('timed out');
     expect(statusLabel(watcher('a'))).toBe('watching');
+    // A timeout is persisted as `delivered` once its notice went out.
+    expect(statusLabel(watcher('late', { state: 'delivered', timed_out: true, failed: true }))).toBe('timed out');
+    expect(statusLabel(watcher('ok', { state: 'delivered', timed_out: false }))).toBe('fired');
     expect(statusLabel({ ...run, status: 'interrupted' })).toBe('needs attention');
     expect(timeHint(build('a', { created_at: NOW - 720 }), NOW)).toBe('12m');
     expect(timeHint(build('d', { phase: 'done', ended_at: NOW - 3 * 3600 }), NOW)).toBe('3h ago');

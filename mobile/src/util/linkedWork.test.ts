@@ -36,5 +36,8 @@ describe('Linked work on the phone (#1157)', () => {
     const byId = Object.fromEntries(demo.map((i) => [i.id, i]));
     expect(statusLabel(byId['build:d4e5f6'])).toBe('needs you');
     expect(statusLabel(byId['watcher:w-demo-ci'])).toBe('fired');
+    // A timeout is persisted as `delivered` once its notice went out.
+    const late = { ...byId['watcher:w-demo-ci'], timed_out: true, failed: true } as typeof byId[string];
+    expect(statusLabel(late)).toBe('timed out');
   });
 });

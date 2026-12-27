@@ -47,7 +47,7 @@ const watcherRow: LinkedItem = {
   kind: 'watcher', id: 'watcher:w1', watcher_id: 'w1', watcher_kind: 'command',
   title: 'CI goes green', target: 'gh pr checks 42', note: 'CI goes green', state: 'delivered',
   phase: 'done', failed: false, outcome: 'command exited 0', created_at: NOW - 300,
-  ended_at: NOW - 30, expires_at: NOW + 3000, fired_at: NOW - 40, delivered_turn: true,
+  ended_at: NOW - 30, expires_at: NOW + 3000, fired_at: NOW - 40, delivered_turn: true, timed_out: false,
 };
 
 describe('LinkedWork (#1157)', () => {

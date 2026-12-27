@@ -63,6 +63,7 @@ export function groupLinked(items: LinkedItem[], nowSec: number): { recent: Link
 export function statusLabel(it: LinkedItem): string {
   if (it.kind === 'build') return it.status === 'waiting-for-input' ? 'needs you' : it.status;
   if (it.kind === 'factory_run') return it.status === 'interrupted' ? 'needs attention' : it.status;
+  if (it.timed_out) return 'timed out';
   const map: Record<string, string> = {
     armed: 'watching', fired: 'fired', delivered: 'fired', timeout: 'timed out', cancelled: 'cancelled',
   };

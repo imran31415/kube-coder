@@ -251,8 +251,23 @@ def _run_row(summary, *, watcher, board_name, linked_by):
     }
 
 
+def watcher_timed_out(w):
+    """Whether a watcher ended by timing out. `_tick_thread` keeps the
+    `timeout` state only until the notice is delivered, then saves
+    `delivered` with `fired_at` at or past the deadline. A real fire is only
+    ever recorded while now < deadline, so that comparison tells them apart."""
+    state = w.get('state')
+    if state == 'timeout':
+        return True
+    if state != 'delivered':
+        return False
+    fired, deadline = _num(w.get('fired_at')), _num(w.get('deadline'))
+    return fired is not None and deadline is not None and fired >= deadline
+
+
 def _watcher_row(w):
     state = str(w.get('state') or '')
+    timed_out = watcher_timed_out(w)
     ended = None
     if state == 'delivered':
         ended = _num(w.get('delivered_at'))
@@ -272,7 +287,8 @@ def _watcher_row(w):
         'note': note,
         'state': state,
         'phase': watcher_phase(state),
-        'failed': state == 'timeout',
+        'timed_out': timed_out,
+        'failed': timed_out,
         'outcome': _clip(w.get('outcome'), OUTCOME_MAX),
         'created_at': _num(w.get('created_at')),
         'expires_at': _num(w.get('deadline')),

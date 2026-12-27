@@ -90,6 +90,7 @@ export function statusLabel(it: LinkedItem): string {
   if (it.kind === 'factory_run') {
     return it.status === 'interrupted' ? 'needs attention' : it.status;
   }
+  if (it.timed_out) return 'timed out';
   return (
     {
       armed: 'watching',

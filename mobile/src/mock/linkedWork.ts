@@ -38,7 +38,7 @@ function items(nowSec: number): LinkedItem[] {
       title: 'Tell me when CI on the chart PR goes green', target: 'gh pr checks 1187 --required',
       note: 'Tell me when CI on the chart PR goes green', state: 'delivered', phase: 'done', failed: false,
       outcome: 'command exited 0', created_at: nowSec - 1700, ended_at: nowSec - 1200,
-      expires_at: nowSec + 1900, fired_at: nowSec - 1210, delivered_turn: true,
+      expires_at: nowSec + 1900, fired_at: nowSec - 1210, delivered_turn: true, timed_out: false,
     },
     {
       ...build, id: 'build:j1k2l3', task_id: 'j1k2l3', title: 'Bump the Helm chart version and regenerate the README table',

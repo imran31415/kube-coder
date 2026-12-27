@@ -361,6 +361,8 @@ export interface LinkedWatcher extends LinkedBase {
   note: string;
   /** armed | fired | delivered | timeout | cancelled */
   state: string;
+  /** It ended by timing out, including a timeout persisted as `delivered`. */
+  timed_out: boolean;
   outcome: string;
   expires_at: number | null;
   fired_at: number | null;
