@@ -120,6 +120,22 @@ class CollectTest(Stores):
         self.assertFalse(row['failed'])
         self.assertIsNone(row['pr'])
 
+    def test_a_parked_build_ends_when_it_was_parked(self):
+        """Parking writes parked_at, never finished_at (#928). Without it the
+        row stays live-looking forever and never folds under the 24h line."""
+        t = self.thread()
+        self.task('t-park', t, status='parked', age=3 * 86400)
+        meta_path = os.path.join(self.tasks_dir, 't-park', 'task.json')
+        with open(meta_path) as f:
+            meta = json.load(f)
+        meta.pop('finished_at', None)
+        meta['parked_at'] = self.now - 2 * 86400
+        write_json(meta_path, meta)
+        [row] = self.collect(t)
+        self.assertEqual(row['status'], 'parked')
+        self.assertEqual(row['phase'], 'done')
+        self.assertEqual(row['ended_at'], self.now - 2 * 86400)
+
     def test_a_task_watcher_folds_into_its_build_row(self):
         t = self.thread()
         self.task('t1', t)

@@ -76,6 +76,12 @@ describe('the 24h fold', () => {
     expect(g.earlier.map((i) => i.id)).toEqual(['build:stale']);
   });
 
+  it('a parked Build reads "parked" and folds by when it was parked', () => {
+    const parked = build('parked', { status: 'parked', phase: 'done', ended_at: NOW - 2 * FOLD_AFTER_SEC });
+    expect(statusLabel(parked)).toBe('parked');
+    expect(groupLinked([parked], NOW).earlier.map((i) => i.id)).toEqual(['build:parked']);
+  });
+
   it('an empty list groups to nothing', () => {
     expect(groupLinked([], NOW)).toEqual({ recent: [], earlier: [] });
   });

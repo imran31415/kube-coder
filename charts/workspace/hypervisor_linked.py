@@ -74,6 +74,17 @@ def _num(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def _ended_at(meta, status):
+    """When a Build stopped being live, or None while it is. A parked Build
+    (#928) records `parked_at`, never `finished_at`: its session was closed,
+    and it can be resumed, so its row says `parked` while it folds by age."""
+    if status in task_status.LIVE_STATUSES:
+        return None
+    if status == task_status.PARKED:
+        return _num(meta.get('parked_at'))
+    return _num(meta.get('finished_at') or meta.get('killed_at'))
+
+
 def _task_summary(meta):
     """task.json reduced to what a row needs. Cached per file version."""
     if not isinstance(meta, dict):
@@ -91,8 +102,7 @@ def _task_summary(meta):
         'branch': str(wt.get('branch') or ''),
         'worktree': str(wt.get('path') or ''),
         'created_at': _num(meta.get('created_at')),
-        'ended_at': _num(meta.get('finished_at') or meta.get('killed_at'))
-        if status not in task_status.LIVE_STATUSES else None,
+        'ended_at': _ended_at(meta, status),
         'waiting_reason': str(meta.get('waiting_reason') or ''),
     }
 
