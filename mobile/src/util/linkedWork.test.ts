@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mockLinkedWork } from '../mock/linkedWork';
 import {
-  FOLD_AFTER_SEC, groupLinked, liveCount, rowTarget, sortLinked, statusLabel, summaryLine,
+  FOLD_AFTER_SEC, fingerprint, groupLinked, liveCount, rowTarget, sortLinked, statusLabel, summaryLine,
 } from './linkedWork';
 
 const NOW = Date.now() / 1000;
@@ -30,6 +30,18 @@ describe('Linked work on the phone (#1157)', () => {
     expect(rowTarget(byId['build:a1b2c3'])).toEqual({ kind: 'task', id: 'a1b2c3' });
     expect(rowTarget(byId['factory_run:run-demo-1'])).toEqual({ kind: 'board', boardId: 'acme-jira', itemId: '812' });
     expect(rowTarget(byId['watcher:w-demo-ci'])).toEqual({ kind: 'expand' });
+  });
+
+  it('demo answers are identical poll to poll, so demo mode sets no state (#833)', () => {
+    vi.useFakeTimers();
+    try {
+      const first = fingerprint(mockLinkedWork('th-1').items);
+      vi.setSystemTime(Date.now() + 9_000);
+      expect(fingerprint(mockLinkedWork('th-1').items)).toBe(first);
+      expect(fingerprint(mockLinkedWork('th-board-1').items)).toBe(fingerprint(mockLinkedWork('th-board-1').items));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('labels rows in words', () => {

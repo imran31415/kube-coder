@@ -58,8 +58,12 @@ function single(nowSec: number): LinkedItem[] {
   }];
 }
 
+/** Pinned once per load: a poll that rebuilt every timestamp from the clock
+ *  would hand back a "changed" answer each time and re-render (#833). */
+const BASE_SEC = Math.floor(Date.now() / 1000);
+
 export function mockLinkedWork(threadId: string): LinkedWorkResponse {
-  const now = Math.floor(Date.now() / 1000);
+  const now = BASE_SEC;
   const list = threadId === 'th-1' ? items(now) : threadId === 'th-board-1' ? single(now) : [];
   return { thread_id: threadId, items: list, counts: counts(list) };
 }
