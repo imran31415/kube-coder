@@ -1,1 +1,1 @@
-kubernetes,dev,workspace,terminal,claude,ai,coding,remote,self-hosted,devops
+kubernetes,kubectl,devops,environment,workspace,self-hosted,terminal,k8s,ssh,cloud,vibe,tmux,homelab

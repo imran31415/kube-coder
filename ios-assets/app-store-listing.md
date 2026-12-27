@@ -13,7 +13,7 @@ client, and the listing should read that way for review.
 ## App information
 
 - **Name** (≤30): `kube-coder`
-- **Subtitle** (≤30): `Client for your dev workspace`
+- **Subtitle** (≤30): `AI Coding Agents, Remote Dev`
 - **Bundle ID**: `app.kubecoder.mobile` (matches `mobile/app.config.ts`)
 - **Primary category**: Developer Tools
 - **Copyright**: `© 2026 Imran Hassanali`
@@ -66,8 +66,12 @@ demo: github.com/imran31415/kube-coder
 
 ## Keywords (≤100 chars)
 
+Apple indexes name + subtitle + keywords as one set of single words, so the
+keyword field must not repeat words from the name or subtitle, and must not
+contain other companies' trademarks (Guideline 2.3.7).
+
 ```
-kubernetes,dev,workspace,terminal,claude,ai,coding,remote,self-hosted,devops
+kubernetes,kubectl,devops,environment,workspace,self-hosted,terminal,k8s,ssh,cloud,vibe,tmux,homelab
 ```
 
 ## What's New (first release)
