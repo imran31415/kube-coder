@@ -120,7 +120,11 @@ class BoardRoutes:
     def handle_boards_list(self):
         if not self._board_guard():
             return
-        self.send_json({'boards': handlers.server.BoardsManager.list_boards(),
+        # The open decisions per board come from the staged records on disk, so
+        # the count costs no call to a tracker.
+        count = handlers.server.BoardReviewManager.open_count_for
+        self.send_json({'boards': [dict(b, open_reviews=count(b['id']))
+                                   for b in handlers.server.BoardsManager.list_boards()],
                         'handoff_enabled': approval_auth.enabled()})
 
     def handle_board_credentials_list(self):

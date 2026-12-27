@@ -226,6 +226,32 @@ def _mc_git_branch(workdir):
         return ''
 
 
+#: Tasks whose Factory reference was already reported as unreadable. The
+#: queue is polled, so the line is written once per task, not once per poll.
+_mc_bad_board_refs = set()
+
+
+def _mc_board_ref(meta, task_id):
+    """The Factory source and item a Build works, or None for any other Build.
+
+    The Overview shows it as a "Factory" chip, so the same agent is not read
+    as two different pieces of work on the two views of the Factory page.
+    A value of the wrong type is left out and logged: one bad task.json must
+    not cost the whole queue.
+    """
+    board_id = meta.get('board_id')
+    item_id = meta.get('board_item_id')
+    if not board_id:
+        return None
+    if not isinstance(board_id, str) or not isinstance(item_id, (str, int, type(None))):
+        if task_id not in _mc_bad_board_refs:
+            _mc_bad_board_refs.add(task_id)
+            legacy_log('workspace', f'[missioncontrol] task {task_id}: Factory '
+                       'reference in task.json is not text, chip left out')
+        return None
+    return {'id': board_id, 'item_id': str(item_id or '')}
+
+
 def _mc_task_card(meta, task_dir, now):
     """One queue card from a task's meta (already status-reconciled), or None
     when the task is outside the board's working set."""
@@ -286,6 +312,7 @@ def _mc_task_card(meta, task_dir, now):
         # links back to it.
         'can_continue': task_continue.refusal(meta) is None,
         'continued_from': meta.get('continued_from') or None,
+        'board': _mc_board_ref(meta, task_id),
     }
 
     if meta.get('worktree'):

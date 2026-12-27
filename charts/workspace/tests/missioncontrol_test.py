@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import server  # noqa: E402
 import task_manager  # noqa: E402
+import mission_control  # noqa: E402
 
 
 def _fake_tmux(pane_text=''):
@@ -442,6 +443,40 @@ class MissionControlQueueTests(unittest.TestCase):
         self.assertIn('cards', body)
         self.assertIn('pulse', body)
         self.assertEqual(body['cards'][0]['id'], 'build:t_run')
+
+
+class MissionControlBoardRefTests(MissionControlQueueTests):
+    """A Build started by the Factory names its source and item on the card."""
+
+    def test_factory_build_carries_its_source_and_item(self):
+        self._write_task('fb1', board_id='splitpot', board_item_id='3')
+        card = self._card(self._queue(), 'build:fb1')
+        self.assertEqual(card['board'], {'id': 'splitpot', 'item_id': '3'})
+
+    def test_ordinary_build_has_no_reference(self):
+        self._write_task('ob1')
+        self._write_task('ob2', board_id='', board_item_id='')
+        result = self._queue()
+        self.assertIsNone(self._card(result, 'build:ob1')['board'])
+        self.assertIsNone(self._card(result, 'build:ob2')['board'])
+
+    def test_numeric_item_id_is_returned_as_text(self):
+        self._write_task('fb2', board_id='splitpot', board_item_id=7)
+        card = self._card(self._queue(), 'build:fb2')
+        self.assertEqual(card['board'], {'id': 'splitpot', 'item_id': '7'})
+
+    def test_wrong_type_is_left_out_and_logged_once(self):
+        self._write_task('bad1', board_id={'x': 1}, board_item_id='3')
+        self._write_task('ok1')
+        mission_control._mc_bad_board_refs.clear()
+        with mock.patch.object(mission_control, 'legacy_log') as log:
+            first = self._queue()
+            self._queue()
+        self.assertIsNone(self._card(first, 'build:bad1')['board'])
+        # The rest of the queue is still served.
+        self._card(first, 'build:ok1')
+        self.assertEqual(log.call_count, 1)
+        self.assertIn('bad1', log.call_args[0][1])
 
 
 class MissionControlCardDetailTests(MissionControlQueueTests):

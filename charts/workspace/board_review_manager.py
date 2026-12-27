@@ -174,6 +174,21 @@ class BoardReviewManager:
             total += len(cls.list_records(board_id, open_only=True))
         return total
 
+    @classmethod
+    def open_count_for(cls, board_id):
+        """Items awaiting a human on one board, or None when that cannot be read.
+
+        None and not 0: the Factory page shows this beside the source, and
+        "unknown" must never read as "nothing is waiting". One unreadable
+        board does not cost the list the others are in.
+        """
+        try:
+            return len(cls.list_records(board_id, open_only=True))
+        except Exception as e:
+            legacy_log('workspace', f'[board-review] open count for {board_id} '
+                       f'failed: {e}', file=sys.stderr)
+            return None
+
     # ── writing ────────────────────────────────────────────────────────────
 
     @classmethod

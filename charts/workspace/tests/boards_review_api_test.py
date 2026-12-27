@@ -212,6 +212,43 @@ class _Base(unittest.TestCase):
         return status, payload
 
 
+class OpenReviewCountTests(_Base):
+    """The list of boards says how many decisions wait on a person in each."""
+
+    def _counts(self):
+        status, body = self._req('GET', '/api/boards')
+        self.assertEqual(status, 200, body)
+        return {b['id']: b['open_reviews'] for b in body['boards']}
+
+    def test_counts_open_decisions_per_board(self):
+        cfg = self._board()
+        self._board('other')
+        self.assertEqual(self._counts(), {'acme-jira': 0, 'other': 0})
+        self._propose_run(cfg)
+        self._stage_a_comment(cfg)
+        calls = len(self.calls)
+        self.assertEqual(self._counts(), {'acme-jira': 1, 'other': 0})
+        # Read from disk: listing the boards never calls a tracker.
+        self.assertEqual(len(self.calls), calls)
+
+    def test_one_unreadable_board_is_unknown_and_the_rest_still_listed(self):
+        self._board()
+        self._board('other')
+        real = server.BoardReviewManager.list_records
+
+        def flaky(board_id, **kw):
+            if board_id == 'other':
+                raise RuntimeError('disk went away')
+            return real(board_id, **kw)
+
+        with mock.patch.object(server.BoardReviewManager, 'list_records', flaky), \
+                mock.patch('board_review_manager.legacy_log') as log:
+            counts = self._counts()
+        self.assertEqual(counts, {'acme-jira': 0, 'other': None})
+        self.assertIn('other', log.call_args[0][1])
+        self.assertIn('disk went away', log.call_args[0][1])
+
+
 class StagingTests(_Base):
     def test_a_propose_run_STAGES_the_write_instead_of_sending_it(self):
         cfg = self._board()
