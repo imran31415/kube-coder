@@ -1445,7 +1445,7 @@ See [Push & Open PR](in-app/build-publishing.md) for the user flow and limitatio
 | Field | Meaning |
 | --- | --- |
 | `state`, `draft` | `open`, `closed` or `merged`. |
-| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `checks_unknown`, `running`, `review_needed`, `blocked`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. `checks_unknown` means not every check could be read: GitHub refused part of the answer (for example a token without the Checks permission), or there are more checks than one page (`truncated`). A check nobody saw may have failed, so clients must treat `checks_unknown` like any other label that is not `ready` or `no_checks` and ask before merging. |
+| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `checks_unknown`, `running`, `review_needed`, `blocked`, `checking`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. `checks_unknown` means not every check could be read: GitHub refused part of the answer (for example a token without the Checks permission), or there are more checks than one page (`truncated`). A check nobody saw may have failed, so clients must treat `checks_unknown` like any other label that is not `ready` or `no_checks` and ask before merging. `checking` means GitHub has not worked out yet whether it can merge (`merge.can_merge` is `null`); it is never `ready`. |
 | `summary` | Check counts in words, for example `5 passed, 1 failed`. Empty when there are no checks. |
 | `note` | The one thing in the way of merging, or empty. |
 | `checks` | `passed`, `failed`, `running`, `skipped`, `total`, `truncated`, and `items` (`id`, `name`, `state`, `url`), failed first. A check's `url` is set by whoever reports the check, so it is passed on only when it is an absolute `http://` or `https://` address; anything else is `null`. |
@@ -1465,7 +1465,7 @@ The token behind these reads also publishes Builds and reads GitHub Issues board
 
 | Field | Meaning |
 | --- | --- |
-| `groups` | In display order: `needs_you`, `running`, `ready`, `draft`, each with `id`, `title` and `pulls`. A group with nothing in it is left out. A pull request whose checks could not all be read (`checks_unknown`) is under `needs_you`, never under `ready`. |
+| `groups` | In display order: `needs_you`, `running`, `ready`, `draft`, each with `id`, `title` and `pulls`. A group with nothing in it is left out. A pull request whose checks could not all be read (`checks_unknown`) is under `needs_you`, and one GitHub is still `checking` under `running`; neither is ever under `ready`. |
 | `groups[].pulls[]` | The same fields as one pull request, with check counts but no `checks.items`, plus `origin`. |
 | `origin` | Where KubeCoder opened it: `{kind: "build", task_id, title}` or `{kind: "factory", board_id, item_id, title}`. `null` for a pull request KubeCoder did not open. `task_id` is empty when that Build was deleted. |
 | `total`, `more` | How many are listed, and how many further open ones GitHub has that are not. Under `all` a repository lists its 20 most recently updated. Under `ours` a pull request already stored as merged or closed is not read; the rest are read newest first, 20 a request, until 20 open ones are found or 3 requests were made, and `more` counts only the ones not read, which may still be open. |

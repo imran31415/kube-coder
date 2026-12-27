@@ -88,6 +88,22 @@ describe('Pull request actions', () => {
     expect(mergePull).not.toHaveBeenCalled();
   });
 
+  it('asks before merging one GitHub is still checking', () => {
+    show(
+      mkPull({
+        label: 'checking',
+        label_text: 'Checking',
+        summary: '',
+        note: 'GitHub is still checking if this can merge.',
+        merge: { can_merge: null, reason: 'checking', text: 'GitHub is still checking if this can merge.' },
+      }),
+    );
+    fireEvent.click(button('Merge'));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('Checking. GitHub is still checking if this can merge.')).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Merge anyway' })).toBeInTheDocument();
+  });
+
   it('shows a refusal as one line and reads the status again', async () => {
     vi.mocked(mergePull).mockRejectedValue(
       new ApiError('x', 409, {

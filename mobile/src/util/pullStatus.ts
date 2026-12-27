@@ -18,6 +18,7 @@ export const LABEL_TONE: Record<PullLabel, PullTone> = {
   draft: 'muted',
   no_checks: 'muted',
   checks_unknown: 'warning',
+  checking: 'warning',
 };
 
 /** The workspace is older than this feature: show the plain link, no error. */

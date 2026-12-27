@@ -192,6 +192,21 @@ describe('checks_unknown', () => {
   });
 });
 
+describe('checking', () => {
+  const checking = pull({
+    label: 'checking', label_text: 'Checking', summary: '',
+    note: 'GitHub is still checking if this can merge.',
+  });
+
+  it('is never merged without asking', () => {
+    expect(mergeQuestion(checking)).toBe('Checking. GitHub is still checking if this can merge.');
+  });
+
+  it('is coloured like running', () => {
+    expect(LABEL_TONE.checking).toBe(LABEL_TONE.running);
+  });
+});
+
 describe('permission_denied', () => {
   const denied = pullErrorFrom(apiError('GitHub did not allow reading this pull request.', 502, 'permission_denied'));
 

@@ -68,6 +68,7 @@ LABEL_TEXT = {
     'ready': 'Ready',
     'no_checks': 'No checks',
     'checks_unknown': 'Checks unknown',
+    'checking': 'Checking',
 }
 
 #: GitHub's check-run conclusions, folded into the four states the UI shows.
@@ -195,7 +196,7 @@ _RUN_COUNT_STATE = {
 GROUPS = (
     ('needs_you', 'Needs you',
      ('checks_failing', 'checks_unknown', 'conflicts', 'review_needed', 'blocked')),
-    ('running', 'Running', ('running',)),
+    ('running', 'Running', ('running', 'checking')),
     ('ready', 'Ready', ('ready', 'no_checks')),
     ('draft', 'Drafts', ('draft',)),
 )
@@ -304,6 +305,10 @@ def label_for(state, draft, checks, review, merge, complete=True):
         return 'review_needed'
     if merge['can_merge'] is False:
         return 'blocked'
+    if merge['can_merge'] is None:
+        # GitHub works mergeability out lazily and has not yet. `ready` and
+        # `no_checks` are merged without asking, so neither may stand in.
+        return 'checking'
     return 'ready' if checks['total'] else 'no_checks'
 
 

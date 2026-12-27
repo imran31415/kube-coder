@@ -179,8 +179,21 @@ class LabelTests(unittest.TestCase):
         # Ready is never shown while GitHub refuses the merge.
         self.assertEqual(self.label(node(mergeStateStatus='BLOCKED')), 'blocked')
 
+    def test_a_merge_github_has_not_worked_out_is_never_ready(self):
+        # GitHub computes mergeability lazily: UNKNOWN (or no answer) is
+        # "not known yet", and a client merges `ready` without asking.
+        for status in ('UNKNOWN', None, 'SOMETHING_NEW'):
+            self.assertEqual(self.label(node(mergeStateStatus=status)), 'checking', status)
+            self.assertEqual(self.label(with_checks(mergeStateStatus=status)), 'checking', status)
+        # Anything that is known still wins.
+        self.assertEqual(self.label(with_checks(run('a', 'FAILURE'), mergeStateStatus='UNKNOWN')),
+                         'checks_failing')
+        self.assertEqual(self.label(node(reviewDecision='REVIEW_REQUIRED',
+                                         mergeStateStatus='UNKNOWN')), 'review_needed')
+
     def test_every_label_has_text(self):
         for want, n in (('Checks failing', with_checks(run('a', 'FAILURE'))),
+                        ('Checking', node(mergeStateStatus='UNKNOWN')),
                         ('Ready', node())):
             self.assertEqual(gp.normalize_pull('o/r', n)['label_text'], want)
 
@@ -595,6 +608,10 @@ class GroupTests(unittest.TestCase):
     def test_checks_nobody_could_read_need_you_and_are_never_ready(self):
         groups = gp.group_pulls([self.pull(1, 'checks_unknown')])
         self.assertEqual([g['id'] for g in groups], ['needs_you'])
+
+    def test_a_merge_still_being_worked_out_is_running_not_ready(self):
+        groups = gp.group_pulls([self.pull(1, 'checking')])
+        self.assertEqual([g['id'] for g in groups], ['running'])
 
 
 class ListReaderTests(unittest.TestCase):

@@ -14,7 +14,9 @@ export type PullLabel =
   | 'no_checks'
   /** Not every check could be read (refused, or more than one page). Never
    *  safe to merge without asking: a check nobody saw may have failed. */
-  | 'checks_unknown';
+  | 'checks_unknown'
+  /** GitHub has not worked out yet whether it can merge. Never `ready`. */
+  | 'checking';
 
 /** The colour each label is shown in, the same wherever it appears. */
 export const LABEL_TONE: Record<
@@ -32,6 +34,7 @@ export const LABEL_TONE: Record<
   draft: 'neutral',
   no_checks: 'neutral',
   checks_unknown: 'warn',
+  checking: 'warn',
 };
 
 export type CheckState = 'passed' | 'failed' | 'running' | 'skipped';

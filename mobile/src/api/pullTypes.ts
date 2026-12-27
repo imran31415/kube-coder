@@ -14,7 +14,9 @@ export type PullLabel =
   | 'no_checks'
   /** Not every check could be read (refused, or more than one page). Never
    *  merged without asking: a check nobody saw may have failed. */
-  | 'checks_unknown';
+  | 'checks_unknown'
+  /** GitHub has not worked out yet whether it can merge. Never `ready`. */
+  | 'checking';
 
 export type CheckState = 'passed' | 'failed' | 'running' | 'skipped';
 
