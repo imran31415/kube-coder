@@ -1,10 +1,11 @@
+import io
 import json
 import os
 from pathlib import Path
 import urllib.error
 from unittest import TestCase, mock
 
-from publish_github import GitHub, repository
+from publish_github import GitHub, _NoRedirect, repository
 from publish_git import PublishError
 from tests.git_fixtures import GitTestCase, git, make_repo
 import publish_git
@@ -63,6 +64,92 @@ class GitHubTests(TestCase):
                     self.github.request('user')
                 self.assertEqual(raised.exception.code, expected)
                 self.assertNotIn('secret', str(raised.exception).lower())
+
+
+    def test_a_write_that_answers_with_no_body_is_not_a_failure(self):
+        # Starting a workflow run again answers 201 with nothing in it.
+        for raw, expected in ((b'', {}), (b'  \n', {}), (b'{"ok": true}', {'ok': True})):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value.read.return_value = raw
+            with mock.patch.object(self.github, 'credentials', return_value=('personal', 't')), \
+                 mock.patch('urllib.request.urlopen', return_value=answer):
+                self.assertEqual(self.github.request('repos/a/b/x', {}, method='POST'), expected)
+
+
+class RequestTextTests(TestCase):
+    """`request_text` downloads a file the API serves through a redirect, and
+    never hands the download host the token."""
+
+    PATH = 'repos/o/r/actions/jobs/1/logs'
+    LINK = 'https://blob.example/log?sig=1'
+
+    def setUp(self):
+        self.github = GitHub()
+        patch = mock.patch.object(self.github, 'credentials', return_value=('personal', 'secret-token'))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def redirect(self, to=LINK, status=302):
+        return urllib.error.HTTPError('https://api.github.com', status, 'Found', {'Location': to}, None)
+
+    def fetch(self, api, download=None, limit=100):
+        """Run it with the API answering `api` and the download host `download`
+        (each a body or an exception). Returns `(result, opener, urlopen)`."""
+        def answer(value):
+            return {'side_effect': value} if isinstance(value, Exception) else \
+                {'return_value': io.BytesIO(value)}
+        opener = mock.Mock()
+        opener.open.configure_mock(**answer(api))
+        with mock.patch('urllib.request.build_opener', return_value=opener) as build, \
+                mock.patch('urllib.request.urlopen', **answer(download or b'')) as urlopen:
+            try:
+                result = self.github.request_text(self.PATH, limit)
+            except PublishError as e:
+                result = e
+        build.assert_called_once_with(_NoRedirect)
+        return result, opener, urlopen
+
+    def test_the_redirect_is_followed_without_the_token(self):
+        result, opener, urlopen = self.fetch(self.redirect(), b'line one\nline two')
+        self.assertEqual(result, ('line one\nline two', False))
+        asked = opener.open.call_args.args[0]
+        self.assertEqual(asked.full_url, 'https://api.github.com/' + self.PATH)
+        self.assertEqual(asked.get_header('Authorization'), 'Bearer secret-token')
+        followed = urlopen.call_args.args[0]
+        self.assertEqual(followed.full_url, self.LINK)
+        self.assertNotIn('secret-token', repr(followed.header_items()))
+        self.assertIsNone(followed.get_header('Authorization'))
+
+    def test_a_file_served_directly_is_read_too(self):
+        result, _, urlopen = self.fetch(b'direct')
+        self.assertEqual(result, ('direct', False))
+        urlopen.assert_not_called()
+
+    def test_a_file_longer_than_the_limit_is_cut_and_says_so(self):
+        result, _, _ = self.fetch(self.redirect(), b'x' * 500, limit=100)
+        self.assertEqual(result, ('x' * 100, True))
+
+    def test_a_redirect_that_is_not_https_is_not_followed(self):
+        result, _, urlopen = self.fetch(self.redirect('http://blob.example/log'))
+        self.assertEqual(result.code, 'github_unavailable')
+        urlopen.assert_not_called()
+
+    def test_each_failure_has_its_own_code_and_never_shows_the_token(self):
+        def http(status, headers=None):
+            return urllib.error.HTTPError('https://api.github.com', status, 'secret-token', headers or {}, None)
+        for api, download, expected in (
+                (http(404), None, 'log_unavailable'),
+                (http(410), None, 'log_unavailable'),
+                (http(403), None, 'permission_denied'),
+                (http(403, {'X-RateLimit-Remaining': '0'}), None, 'rate_limited'),
+                (http(500), None, 'github_unavailable'),
+                (OSError('no route'), None, 'github_unavailable'),
+                (self.redirect(), http(404), 'log_unavailable'),
+                (self.redirect(), OSError('reset'), 'github_unavailable')):
+            result, _, _ = self.fetch(api, download)
+            self.assertIsInstance(result, PublishError, expected)
+            self.assertEqual(result.code, expected)
+            self.assertNotIn('secret', str(result).lower())
 
 
 class DestinationTests(GitTestCase):

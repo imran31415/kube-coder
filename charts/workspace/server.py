@@ -18,13 +18,11 @@ import mimetypes
 import shutil
 import threading
 import queue
-import uuid
 import urllib.parse
 import urllib.request
 import urllib.error
 import http.client
 import socket
-import ipaddress
 import fcntl
 import signal
 import zipfile
@@ -3654,6 +3652,8 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                 return
             # Security scans (#726): start one, stop one, connect a model.
             elif scan_routes.ROUTES.dispatch(self, 'POST', path, self.path):
+                return
+            elif pull_routes.ROUTES.dispatch(self, 'POST', path, self.path):
                 return
             # Feed (#469) + the mobile push that delivers it, including
             # the two per-item routes that used to sit in the regex block.

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
+  LABEL_TONE,
+  getCheckLog,
   getPull,
   pullErrorFrom,
   safeHref,
@@ -7,8 +9,8 @@ import {
   type Pull,
   type PullCheck,
   type PullError,
-  type PullLabel,
 } from '../api/pulls';
+import { useLoad } from '../hooks/useLoad';
 import { usePoll } from '../hooks/usePoll';
 import { routeHref } from '../store/router';
 import { Icon } from './Icon';
@@ -31,21 +33,9 @@ import './PrStatus.css';
 
 const POLL_MS = 15_000;
 
-type Tone = 'neutral' | 'success' | 'warn' | 'danger' | 'accent';
-
-const TONE: Record<PullLabel, Tone> = {
-  ready: 'success',
-  checks_failing: 'danger',
-  conflicts: 'danger',
-  running: 'warn',
-  review_needed: 'warn',
-  blocked: 'warn',
-  merged: 'accent',
-  closed: 'neutral',
-  draft: 'neutral',
-  no_checks: 'neutral',
-  checks_unknown: 'warn',
-};
+/** How many checks show before "Show more". A matrix build can fail dozens
+ *  at once, and whatever sits under the list has to stay in reach. */
+const FIRST_CHECKS = 10;
 
 const MARK: Record<CheckState, string> = {
   passed: '✓',
@@ -54,7 +44,7 @@ const MARK: Record<CheckState, string> = {
   skipped: '○',
 };
 
-const SETTINGS_GITHUB = '/settings/account#github';
+export const SETTINGS_GITHUB = '/settings/account#github';
 
 export interface PrStatusProps {
   /** `owner/name`. */
@@ -64,6 +54,13 @@ export interface PrStatusProps {
   url?: string;
   /** Called with every successful read, for a parent that gates on it. */
   onPull?: (pull: Pull) => void;
+  /** Called when a read fails, so a parent can stop waiting for `onPull`. */
+  onError?: (error: PullError) => void;
+  /** Change it to read again at once, after something on the page changed
+   *  the pull request. What is on screen stays until the answer arrives. */
+  reloadKey?: number;
+  /** Start with the checks showing, where they are the point of the page. */
+  defaultOpen?: boolean;
 }
 
 /** Keyed on the pull request, so switching to another one starts clean
@@ -72,14 +69,22 @@ export function PrStatus(props: PrStatusProps) {
   return <Strip key={`${props.repo}#${props.number}`} {...props} />;
 }
 
-function Strip({ repo, number, url, onPull }: PrStatusProps) {
+function Strip({
+  repo,
+  number,
+  url,
+  onPull,
+  onError,
+  reloadKey = 0,
+  defaultOpen = false,
+}: PrStatusProps) {
   const [pull, setPull] = useState<Pull | null>(null);
   const [error, setError] = useState<PullError | null>(null);
-  const [open, setOpen] = useState(false);
-  const [showQuiet, setShowQuiet] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const [showAll, setShowAll] = useState(false);
   const alive = useRef(true);
-  const onPullRef = useRef(onPull);
-  onPullRef.current = onPull;
+  const tell = useRef({ onPull, onError });
+  tell.current = { onPull, onError };
 
   useEffect(() => {
     alive.current = true;
@@ -94,13 +99,17 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
       try {
         next = await getPull(repo, number, fresh);
       } catch (e) {
-        if (alive.current) setError(pullErrorFrom(e));
+        if (alive.current) {
+          const failure = pullErrorFrom(e);
+          setError(failure);
+          tell.current.onError?.(failure);
+        }
         throw e; // lets usePoll back off instead of hammering a broken read
       }
       if (!alive.current) return;
       setPull(next);
       setError(null);
-      onPullRef.current?.(next);
+      tell.current.onPull?.(next);
       // An old answer means GitHub is refusing or down: ask less often until
       // it recovers (the server backs off too).
       if (next.stale) throw new Error('pull request read is stale');
@@ -114,6 +123,10 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
   // show as if it did not exist) keeps being asked, with usePoll's backoff.
   const settled = pull ? pull.state !== 'open' : error?.code === 'not_found';
   usePoll(() => load(), POLL_MS, { enabled: !settled });
+
+  useEffect(() => {
+    if (reloadKey) void load().catch(() => {});
+  }, [reloadKey, load]);
 
   const retry = () => void load(true).catch(() => {});
   const link = safeHref(pull?.url) ?? safeHref(url) ?? undefined;
@@ -133,7 +146,7 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
           )}
           {link && <OutLink href={link} />}
         </div>
-        {error && <ErrorLine error={error} link={link} onRetry={retry} />}
+        {error && <PullErrorLine error={error} link={link} onRetry={retry} />}
       </div>
     );
   }
@@ -141,8 +154,12 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
   const items = pull.checks.items;
   const loud = items.filter((c) => c.state === 'failed' || c.state === 'running');
   const quiet = items.filter((c) => c.state !== 'failed' && c.state !== 'running');
-  // With nothing failing or running there is nothing to fold away.
-  const quietShown = showQuiet || loud.length === 0;
+  // Failed and running ones first. The rest wait behind "Show more", unless
+  // nothing failed or is running; so does the end of a long list.
+  const shown = showAll
+    ? [...loud, ...quiet]
+    : (loud.length ? loud : quiet).slice(0, FIRST_CHECKS);
+  const hidden = items.length - shown.length;
 
   return (
     <div class="pr-status" data-testid="pr-status">
@@ -154,7 +171,7 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
           disabled={!items.length}
           onClick={() => setOpen((v) => !v)}
         >
-          <Pill tone={TONE[pull.label]}>{pull.label_text}</Pill>
+          <Pill tone={LABEL_TONE[pull.label]}>{pull.label_text}</Pill>
           <span class="pr-status-number">PR #{pull.number}</span>
           {pull.summary && <span class="pr-status-summary">{pull.summary}</span>}
           {items.length > 0 && (
@@ -170,7 +187,7 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
       )}
 
       {pull.error && (
-        <ErrorLine
+        <PullErrorLine
           error={pull.error}
           link={link}
           onRetry={retry}
@@ -180,19 +197,13 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
 
       {open && (
         <ul class="pr-status-checks">
-          {loud.map((c) => (
-            <CheckRow key={c.name + c.id} check={c} />
+          {shown.map((c) => (
+            <CheckRow key={c.name + c.id} check={c} repo={repo} number={number} />
           ))}
-          {quietShown &&
-            quiet.map((c) => <CheckRow key={c.name + c.id} check={c} />)}
-          {!quietShown && quiet.length > 0 && (
+          {hidden > 0 && (
             <li>
-              <button
-                type="button"
-                class="pr-status-more"
-                onClick={() => setShowQuiet(true)}
-              >
-                Show {quiet.length} more
+              <button type="button" class="pr-status-more" onClick={() => setShowAll(true)}>
+                Show {hidden} more
               </button>
             </li>
           )}
@@ -207,26 +218,98 @@ function Strip({ repo, number, url, onPull }: PrStatusProps) {
   );
 }
 
-function CheckRow({ check }: { check: PullCheck }) {
+function CheckRow({
+  check,
+  repo,
+  number,
+}: {
+  check: PullCheck;
+  repo: string;
+  number: number;
+}) {
+  const [logOpen, setLogOpen] = useState(false);
+  // Only a failed check that GitHub keeps a log for has a "why".
+  const hasLog = check.state === 'failed' && check.id !== '';
   const href = safeHref(check.url);
   return (
     <li class={`pr-check pr-check-${check.state}`}>
-      <span class="pr-check-mark" role="img" aria-label={check.state}>
-        {MARK[check.state]}
-      </span>
-      {href ? (
-        <a
-          class="pr-check-name"
-          href={href}
-          target="_blank"
-          rel="noreferrer noopener"
-        >
-          {check.name}
-        </a>
-      ) : (
-        <span class="pr-check-name">{check.name}</span>
-      )}
+      <div class="pr-check-line">
+        <span class="pr-check-mark" role="img" aria-label={check.state}>
+          {MARK[check.state]}
+        </span>
+        {href ? (
+          <a
+            class="pr-check-name"
+            href={href}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            {check.name}
+          </a>
+        ) : (
+          <span class="pr-check-name">{check.name}</span>
+        )}
+        {hasLog && (
+          <button
+            type="button"
+            class="pr-status-more"
+            aria-expanded={logOpen}
+            aria-label={`${logOpen ? 'Hide' : 'Show'} log for ${check.name}`}
+            onClick={() => setLogOpen((v) => !v)}
+          >
+            {logOpen ? 'Hide log' : 'Show log'}
+          </button>
+        )}
+      </div>
+      {logOpen && <CheckLogView check={check} repo={repo} number={number} />}
     </li>
+  );
+}
+
+/** Why a check failed: the lines of its log that say so, not the whole log. */
+function CheckLogView({
+  check,
+  repo,
+  number,
+}: {
+  check: PullCheck;
+  repo: string;
+  number: number;
+}) {
+  const { data, error, retry } = useLoad(
+    (fresh) => getCheckLog(repo, number, check.id, fresh),
+    (e) => pullErrorFrom(e, 'this log'),
+  );
+  if (error) {
+    return (
+      <PullErrorLine
+        error={error}
+        link={safeHref(check.url) ?? undefined}
+        onRetry={retry}
+      />
+    );
+  }
+  if (!data) {
+    return (
+      <span
+        class="kc-skel-bar pr-status-skel"
+        role="status"
+        aria-busy="true"
+        aria-label="Loading log"
+      />
+    );
+  }
+  return (
+    <div class="pr-check-log">
+      {data.step && (
+        <p class="pr-status-note">
+          Failed at <code>{data.step}</code>
+        </p>
+      )}
+      <pre tabIndex={0} aria-label={`Log for ${check.name}`}>
+        {data.excerpt}
+      </pre>
+    </div>
   );
 }
 
@@ -244,7 +327,7 @@ function OutLink({ href }: { href: string }) {
 }
 
 /** One short line and, at most, one thing to press. */
-function ErrorLine({
+export function PullErrorLine({
   error,
   link,
   onRetry,

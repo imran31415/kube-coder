@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { Pull, PullCheck } from '../api/pullTypes';
+import type { ListedPull, Pull, PullCheck, PullList } from '../api/pullTypes';
 import {
   approvalPlan,
+  FIRST_CHECKS,
+  foldChecks,
   isSettled,
   LABEL_TONE,
+  listNotice,
   mergeQuestion,
   pollDelayMs,
   safeUrl,
   pullErrorFrom,
   repoFromPullUrl,
+  rowMeta,
   splitChecks,
   UNSUPPORTED,
 } from './pullStatus';
@@ -59,6 +63,10 @@ describe('pullErrorFrom', () => {
       expect(pullErrorFrom(e)).toEqual(generic);
     }
   });
+
+  it('names what it could not load, so the list does not talk about one pull request', () => {
+    expect(pullErrorFrom(new Error('boom'), 'pull requests').message).toBe('Could not load pull requests.');
+  });
 });
 
 describe('isSettled', () => {
@@ -89,6 +97,38 @@ describe('splitChecks', () => {
     ]);
     expect(loud.map((c) => c.name)).toEqual(['tests', 'deploy']);
     expect(quiet.map((c) => c.name)).toEqual(['lint', 'docs']);
+  });
+});
+
+describe('foldChecks', () => {
+  const many = (state: PullCheck['state']) =>
+    Array.from({ length: 12 }, (_, i) => check(`job-${i + 1}`, state));
+
+  it('shows failed and running checks and counts the passed ones as hidden', () => {
+    const { shown, hidden } = foldChecks(
+      [check('lint', 'passed'), check('tests', 'failed'), check('deploy', 'running')], false,
+    );
+    expect(shown.map((c) => c.name)).toEqual(['tests', 'deploy']);
+    expect(hidden).toBe(1);
+  });
+
+  it('shows every check when none failed or is running', () => {
+    expect(foldChecks([check('lint', 'passed'), check('docs', 'skipped')], false).hidden).toBe(0);
+  });
+
+  it('shows only the first ten of a long list, failed or passed', () => {
+    for (const state of ['failed', 'passed'] as const) {
+      const { shown, hidden } = foldChecks([check('lint', 'passed'), ...many(state)], false);
+      expect(shown).toHaveLength(FIRST_CHECKS);
+      expect(hidden).toBe(3);
+    }
+  });
+
+  it('shows everything when asked, failed ones still first', () => {
+    const { shown, hidden } = foldChecks([check('lint', 'passed'), ...many('failed')], true);
+    expect(shown).toHaveLength(13);
+    expect(shown[12].name).toBe('lint');
+    expect(hidden).toBe(0);
   });
 });
 
@@ -149,6 +189,21 @@ describe('checks_unknown', () => {
 
   it('is coloured as something to look at', () => {
     expect(LABEL_TONE.checks_unknown).toBe('warning');
+  });
+});
+
+describe('checking', () => {
+  const checking = pull({
+    label: 'checking', label_text: 'Checking', summary: '',
+    note: 'GitHub is still checking if this can merge.',
+  });
+
+  it('is never merged without asking', () => {
+    expect(mergeQuestion(checking)).toBe('Checking. GitHub is still checking if this can merge.');
+  });
+
+  it('is coloured like running', () => {
+    expect(LABEL_TONE.checking).toBe(LABEL_TONE.running);
   });
 });
 
@@ -225,5 +280,46 @@ describe('approvalPlan', () => {
   it('with no open PR on record, approves the staged actions as before', () => {
     expect(approvalPlan(null, 2, null)).toMatchObject({ mergePr: false, canApprove: true, label: 'Approve 2', question: null });
     expect(approvalPlan({ ...stored, merged: true }, 0, null)).toMatchObject({ mergePr: false, canApprove: false });
+  });
+});
+
+const listed = (over: Partial<ListedPull> = {}): ListedPull => ({ ...pull(), origin: null, ...over });
+
+describe('rowMeta', () => {
+  it('leaves the repository out when there is only one', () => {
+    expect(rowMeta(listed(), false, false)).toBe('#42 · 2 passed');
+    expect(rowMeta(listed(), true, false)).toBe('acme/app #42 · 2 passed');
+  });
+
+  it('says where it was opened only in the list of everyone\'s', () => {
+    const fromBuild = listed({ origin: { kind: 'build' } });
+    expect(rowMeta(fromBuild, false, false)).toBe('#42 · 2 passed');
+    expect(rowMeta(fromBuild, false, true)).toBe('#42 · 2 passed · Build');
+    expect(rowMeta(listed({ origin: { kind: 'factory' }, summary: '' }), false, true)).toBe('#42 · Factory');
+    // Not opened here: nothing to say.
+    expect(rowMeta(listed(), false, true)).toBe('#42 · 2 passed');
+  });
+});
+
+describe('listNotice', () => {
+  const list = (over: Partial<PullList> = {}): PullList => ({
+    scope: 'ours', groups: [], total: 1, more: 0, repos: ['acme/app'], stale: false, error: null, ...over,
+  });
+  const down = { code: 'github_unavailable', message: 'Could not reach GitHub.', action: 'retry' as const };
+
+  it('says nothing when the list is whole and fresh', () => {
+    expect(listNotice(list(), null)).toBeNull();
+  });
+
+  it('marks old rows as not updated', () => {
+    // The read itself failed: what is on screen is the previous answer.
+    expect(listNotice(list(), down)).toEqual({ error: down, prefix: 'Not updated.' });
+    // The server sent its last good answer.
+    expect(listNotice(list({ stale: true, error: down }), null)).toEqual({ error: down, prefix: 'Not updated.' });
+  });
+
+  it('says some are missing when only part of the list could be read', () => {
+    const denied = { code: 'permission_denied', message: 'GitHub did not allow reading acme/app.', action: '' as const };
+    expect(listNotice(list({ error: denied }), null)).toEqual({ error: denied, prefix: 'Some are missing.' });
   });
 });

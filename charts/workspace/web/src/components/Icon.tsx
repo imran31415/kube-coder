@@ -58,6 +58,7 @@ export type IconName =
   | 'mission'
   | 'cto'
   | 'board'
+  | 'pulls'
   | 'feed'
   | 'chevron-up'
   | 'workspace'
@@ -351,6 +352,15 @@ const BASE: Record<Exclude<IconName, Alias>, JSX.Element> = {
     <>
       <rect x="2.5" y="3.5" width="15" height="13" rx="1.5" />
       <path d="M7.5 3.5v13M12.5 3.5v13" />
+    </>
+  ),
+  // A branch joining another — a pull request.
+  pulls: (
+    <>
+      <circle cx="5.5" cy="5" r="2" />
+      <circle cx="5.5" cy="15" r="2" />
+      <circle cx="14.5" cy="15" r="2" />
+      <path d="M5.5 7v6M14.5 13V8.5A2.5 2.5 0 0 0 12 6h-2M11.5 4l-2 2 2 2" />
     </>
   ),
   // Window with a sidebar — the rail's Workspace disclosure: "the rest of the

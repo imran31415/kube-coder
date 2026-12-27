@@ -24,7 +24,7 @@ import {
   pollDelayMs,
   pullErrorFrom,
   safeUrl,
-  splitChecks,
+  foldChecks,
   UNSUPPORTED,
   type PullTone,
 } from '../util/pullStatus';
@@ -55,6 +55,8 @@ type Props = {
   url?: string;
   /** Called with every successful read, for a parent that gates on it. */
   onPull?: (pull: Pull) => void;
+  /** Start with the checks showing: a row that was opened to see them. */
+  defaultOpen?: boolean;
 };
 
 /** Keyed on the pull request, so a reused row starts clean instead of showing
@@ -63,11 +65,11 @@ export function PrStatus(props: Props) {
   return <Strip key={`${props.repo}#${props.number}`} {...props} />;
 }
 
-function Strip({ repo, number, url, onPull }: Props) {
+function Strip({ repo, number, url, onPull, defaultOpen = false }: Props) {
   const [pull, setPull] = useState<Pull | null>(null);
   const [error, setError] = useState<PullError | null>(null);
-  const [open, setOpen] = useState(false);
-  const [showQuiet, setShowQuiet] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const [showAll, setShowAll] = useState(false);
   const alive = useRef(true);
   const settled = useRef(false);
   // Failed or stale reads in a row, and when the next poll may ask again.
@@ -145,15 +147,13 @@ function Strip({ repo, number, url, onPull }: Props) {
           </View>
           {out}
         </View>
-        {!!error && error.code !== UNSUPPORTED && <ErrorLine error={error} link={link} onRetry={retry} />}
+        {!!error && error.code !== UNSUPPORTED && <PullErrorLine error={error} link={link} onRetry={retry} />}
       </View>
     );
   }
 
   const items = pull.checks.items;
-  const { loud, quiet } = splitChecks(items);
-  // With nothing failing or running there is nothing to fold away.
-  const quietShown = showQuiet || loud.length === 0;
+  const { shown, hidden } = foldChecks(items, showAll);
   const tone = TONE_COLOR[LABEL_TONE[pull.label] ?? 'muted'];
 
   return (
@@ -185,7 +185,7 @@ function Strip({ repo, number, url, onPull }: Props) {
       )}
 
       {!!pull.error && (
-        <ErrorLine
+        <PullErrorLine
           error={pull.error}
           link={link}
           onRetry={retry}
@@ -195,13 +195,12 @@ function Strip({ repo, number, url, onPull }: Props) {
 
       {open && (
         <View style={styles.checks}>
-          {loud.map((c) => (
+          {shown.map((c) => (
             <CheckRow key={c.name + c.id} check={c} />
           ))}
-          {quietShown && quiet.map((c) => <CheckRow key={c.name + c.id} check={c} />)}
-          {!quietShown && quiet.length > 0 && (
-            <Pressable accessibilityRole="button" style={styles.tap} onPress={() => setShowQuiet(true)}>
-              <Text style={styles.action}>Show {quiet.length} more</Text>
+          {hidden > 0 && (
+            <Pressable accessibilityRole="button" style={styles.tap} onPress={() => setShowAll(true)}>
+              <Text style={styles.action}>Show {hidden} more</Text>
             </Pressable>
           )}
           {pull.checks.truncated && (
@@ -228,7 +227,7 @@ function CheckRow({ check }: { check: PullCheck }) {
 }
 
 /** One short line and, at most, one thing to press. */
-function ErrorLine({
+export function PullErrorLine({
   error,
   link,
   onRetry,

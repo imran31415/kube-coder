@@ -2,7 +2,7 @@
  * The rules behind the pull request strip (components/PrStatus). No React and
  * no network here, so each rule has a unit test.
  */
-import type { Pull, PullCheck, PullError, PullLabel } from '../api/pullTypes';
+import type { ListedPull, Pull, PullCheck, PullError, PullLabel, PullList } from '../api/pullTypes';
 
 export type PullTone = 'success' | 'danger' | 'warning' | 'info' | 'muted';
 
@@ -18,6 +18,7 @@ export const LABEL_TONE: Record<PullLabel, PullTone> = {
   draft: 'muted',
   no_checks: 'muted',
   checks_unknown: 'warning',
+  checking: 'warning',
 };
 
 /** The workspace is older than this feature: show the plain link, no error. */
@@ -45,7 +46,7 @@ const ACTION: Record<string, PullError['action']> = {
 /** What a failed read becomes on screen. Anything the server did not word
  *  itself (offline, timed out, workspace restarting) is one generic line with
  *  Retry, never a raw error. */
-export function pullErrorFrom(e: unknown): PullError {
+export function pullErrorFrom(e: unknown, what = 'this pull request'): PullError {
   const { status, code, message } = (e ?? {}) as {
     status?: unknown;
     code?: unknown;
@@ -55,7 +56,7 @@ export function pullErrorFrom(e: unknown): PullError {
     return { code, message, action: ACTION[code] ?? '' };
   }
   if (status === 404) return { code: UNSUPPORTED, message: '', action: '' };
-  return { code: 'unreachable', message: 'Could not load this pull request.', action: 'retry' };
+  return { code: 'unreachable', message: `Could not load ${what}.`, action: 'retry' };
 }
 
 /** True when asking again cannot change the answer: the pull request is
@@ -97,6 +98,19 @@ export function repoFromPullUrl(url: string): string {
 export function splitChecks(items: PullCheck[]): { loud: PullCheck[]; quiet: PullCheck[] } {
   const isLoud = (c: PullCheck) => c.state === 'failed' || c.state === 'running';
   return { loud: items.filter(isLoud), quiet: items.filter((c) => !isLoud(c)) };
+}
+
+/** How many checks show before "Show more". A matrix build can fail dozens
+ *  at once, and the rest of the screen has to stay in reach. */
+export const FIRST_CHECKS = 10;
+
+/** The checks to show, and how many wait behind "Show more": failed and
+ *  running ones first, passed ones only when nothing else is there or when
+ *  asked for, and never more than the first few of a long list. */
+export function foldChecks(items: PullCheck[], all: boolean): { shown: PullCheck[]; hidden: number } {
+  const { loud, quiet } = splitChecks(items);
+  const shown = all ? [...loud, ...quiet] : (loud.length ? loud : quiet).slice(0, FIRST_CHECKS);
+  return { shown, hidden: items.length - shown.length };
 }
 
 /** What to ask before merging, or null to merge right away. A pull request
@@ -165,4 +179,28 @@ export function approvalPlan(
       ? `PR #${number} was closed without merging. Reopen it on GitHub to merge it, or approve the staged actions without it.`
       : '',
   };
+}
+
+const ORIGIN_NAME = { build: 'Build', factory: 'Factory' } as const;
+
+/** The small line under a row's title. One repository needs no repository
+ *  name on every row, and where a pull request was opened only tells them
+ *  apart in the list of everyone's. */
+export function rowMeta(pull: ListedPull, showRepo: boolean, showOrigin: boolean): string {
+  return [
+    showRepo ? `${pull.repo} #${pull.number}` : `#${pull.number}`,
+    pull.summary,
+    showOrigin && pull.origin ? ORIGIN_NAME[pull.origin.kind] : '',
+  ].filter(Boolean).join(' · ');
+}
+
+/** What to say above a list that is not the whole truth, or null. `failed`
+ *  is the last read's own failure: the rows on screen are then old ones. */
+export function listNotice(
+  list: PullList,
+  failed: PullError | null,
+): { error: PullError; prefix: string } | null {
+  const error = failed ?? list.error;
+  if (!error) return null;
+  return { error, prefix: failed || list.stale ? 'Not updated.' : 'Some are missing.' };
 }

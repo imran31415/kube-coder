@@ -120,6 +120,25 @@ def _retry_after(headers):
     return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Hands a redirect back to the caller instead of following it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _refused(e):
+    """The `PublishError` for a 401, 403 or 429 answer: out of quota, or not
+    allowed."""
+    limited = e.code == 429 or e.headers.get('Retry-After') or e.headers.get('X-RateLimit-Remaining') == '0'
+    err = PublishError('rate_limited' if limited else 'permission_denied',
+                       'GitHub rate limit reached; retry later.' if limited else
+                       'GitHub access was refused. Check the selected account and repository permissions.', 403)
+    if limited:
+        err.retry_after = _retry_after(e.headers)
+    return err
+
+
 class GitHub:
     def __init__(self, mode_file='/home/dev/.credentials/.github-auth-mode',
                  token_file='/home/dev/.credentials/.github-token', home='/home/dev'):
@@ -144,16 +163,12 @@ class GitHub:
                                               'User-Agent': 'kube-coder-publishing'})
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.load(r)
+                raw = r.read()
+            # Some writes (starting a run again) answer with no body at all.
+            return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as e:
             if e.code in (401, 403, 429):
-                limited = e.code == 429 or e.headers.get('Retry-After') or e.headers.get('X-RateLimit-Remaining') == '0'
-                err = PublishError('rate_limited' if limited else 'permission_denied',
-                                   'GitHub rate limit reached; retry later.' if limited else
-                                   'GitHub access was refused. Check the selected account and repository permissions.', 403)
-                if limited:
-                    err.retry_after = _retry_after(e.headers)
-                raise err from e
+                raise _refused(e) from e
             if e.code in (405, 409):
                 msg = ''
                 try:
@@ -169,6 +184,39 @@ class GitHub:
                                'GitHub could not complete the request. Retry will check for an existing PR.', 503) from e
         except (OSError, ValueError) as e:
             raise PublishError('github_unavailable', 'GitHub is unreachable; retry will check what succeeded.', 503) from e
+
+    def request_text(self, path, limit):
+        """Download a text file the API hands out through a redirect, such as
+        a job log. Returns `(text, cut)`; `cut` is True when the file is
+        longer than `limit` bytes and only its start was read.
+
+        The API answers with a short-lived link on another host. That link is
+        fetched WITHOUT the token: left to itself, urllib would forward the
+        Authorization header to a host that has no business seeing it.
+        A missing file is `log_unavailable`."""
+        _, token = self.credentials()
+        agent = {'User-Agent': 'kube-coder-publishing'}
+        req = urllib.request.Request('https://api.github.com/' + path, headers={
+            **agent, 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
+        try:
+            try:
+                with urllib.request.build_opener(_NoRedirect).open(req, timeout=30) as r:
+                    raw = r.read(limit + 1)
+            except urllib.error.HTTPError as e:
+                link = e.headers.get('Location') or ''
+                if e.code not in (301, 302, 303, 307, 308) or not link.startswith('https://'):
+                    raise
+                with urllib.request.urlopen(urllib.request.Request(link, headers=agent), timeout=30) as r:
+                    raw = r.read(limit + 1)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403, 429):
+                raise _refused(e) from e
+            if e.code in (404, 410):
+                raise PublishError('log_unavailable', 'GitHub has no log for this check.', 404) from e
+            raise PublishError('github_unavailable', 'GitHub could not send the file.', 503) from e
+        except (OSError, ValueError) as e:
+            raise PublishError('github_unavailable', 'GitHub is unreachable.', 503) from e
+        return raw[:limit].decode('utf-8', errors='replace'), len(raw) > limit
 
     def graphql(self, query, variables):
         """Run one GraphQL query. Returns `(data, errors)`.
@@ -353,6 +401,10 @@ class GitHub:
             raise PublishError('stale', 'The PR head commit changed since it was reviewed.', 409)
         if info['draft'] and undraft:
             self.mark_ready(repo, number, node_id=info.get('node_id') or '')
+        elif info['draft']:
+            # The caller asked to leave a draft alone; GitHub would refuse
+            # the merge anyway, so say why before asking.
+            raise PublishError('draft', f'PR #{number} is a draft.', 409)
         body = {'sha': head_sha, 'merge_method': method}
         if commit_title:
             body['commit_title'] = str(commit_title)[:256]

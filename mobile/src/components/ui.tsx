@@ -218,10 +218,13 @@ export function EmptyState({
   title,
   subtitle,
   icon = 'sparkles-outline',
+  action,
 }: {
   title: string;
   subtitle?: string;
   icon?: keyof typeof Ionicons.glyphMap;
+  /** The one thing to press, when pressing something helps. */
+  action?: React.ReactNode;
 }) {
   return (
     <View style={styles.center}>
@@ -230,6 +233,7 @@ export function EmptyState({
       </View>
       <Text style={styles.emptyTitle}>{title}</Text>
       {subtitle ? <Text style={[styles.muted, { textAlign: 'center', maxWidth: 280 }]}>{subtitle}</Text> : null}
+      {action}
     </View>
   );
 }

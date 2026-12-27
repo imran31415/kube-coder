@@ -78,6 +78,7 @@ describe('NAV_GROUPS (#267)', () => {
         'Memory',
         'Metrics',
         'MissionControl',
+        'Pulls',
         'Security',
         'Settings',
         'Skills',

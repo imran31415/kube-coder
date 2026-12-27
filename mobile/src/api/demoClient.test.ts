@@ -111,6 +111,17 @@ describe('demo mode — pull requests', () => {
     expect(pull).toMatchObject({ repo: 'demo/example', number: 42, label_text: 'Ready', summary: '3 passed', error: null });
     expect(pull.checks.items).toHaveLength(3);
   });
+
+  it('lists pull requests the way the server groups them, and each row opens to the same story', async () => {
+    const list = await api.getPulls('ours');
+    expect(list).toMatchObject({ scope: 'ours', total: 3, more: 0, stale: false, error: null });
+    expect(list.groups.map((g) => g.title)).toEqual(['Needs you', 'Running', 'Ready']);
+    for (const listed of list.groups.flatMap((g) => g.pulls)) {
+      const one = await api.getPull(listed.repo, listed.number);
+      expect(one).toMatchObject({ title: listed.title, label_text: listed.label_text, summary: listed.summary });
+    }
+    expect(list.groups[0].pulls[0]).toMatchObject({ label: 'checks_failing', summary: '2 passed, 1 failed' });
+  });
 });
 
 describe('demo mode — actions change state', () => {

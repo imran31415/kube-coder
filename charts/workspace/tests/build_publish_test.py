@@ -145,6 +145,21 @@ class PublishTests(PublishFixture):
         self.assertEqual(git(self.path, 'rev-list', '--count', before + '..HEAD'), '1')
         self.assertEqual(calls.read_text().splitlines(), [status['operation']['commit_sha']])
 
+    def open_pull(self, **over):
+        self.github.pr = {'number': 9, 'url': 'https://github.com/acme/app/pull/9', 'state': 'open',
+                          'draft': False, 'repo': 'acme/app', 'head_sha': 'a' * 40,
+                          'title': 'Add dark mode', **over}
+
+    def test_a_branch_with_an_open_pull_request_keeps_its_title(self):
+        # A later Build on the same branch (Fix with agent) would otherwise
+        # rename the pull request after its own first message.
+        self.open_pull()
+        self.assertEqual(self.prepare()['title'], 'Add dark mode')
+
+    def test_a_closed_pull_request_does_not_name_the_next_draft(self):
+        self.open_pull(state='closed')
+        self.assertNotEqual(self.prepare()['title'], 'Add dark mode')
+
     def test_probe_and_preparation_share_one_readiness_event(self):
         self.service.queue_probe('t1')
         self.service.probe('t1')

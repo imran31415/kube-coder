@@ -225,6 +225,11 @@ class Publisher:
                 raise PublishError('no_changes', 'There are no changes to propose against this base.')
             generated = self.summary(p, meta.get('prompt') or '')
             p.update(generated)
+            if existing and existing.get('state') == 'open' and existing.get('title'):
+                # The branch already has a pull request: it keeps its name
+                # unless the person changes it. A later Build on the branch
+                # (Fix with agent) would rename it after its own first message.
+                p['title'] = existing['title']
             audit = ea.audit_snapshot(p, untracked_paths=p.get('untracked'), excluded_files=excluded_files)
             if self.tasks_dir:
                 audit = ea.record_on_task(self.tasks_dir, task_id, audit)

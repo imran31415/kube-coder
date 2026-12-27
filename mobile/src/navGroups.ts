@@ -62,6 +62,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
       // internal screen name stays 'Board' so deep links and tests stay stable.
       { name: 'Board', label: 'Factory', icon: 'clipboard-outline' },
       { name: 'Tasks', label: 'Builds', icon: 'layers-outline' },
+      // Right after Builds, where the web rail has it: a Build's work ends
+      // up as a pull request.
+      { name: 'Pulls', label: 'Pull requests', icon: 'git-pull-request-outline' },
       // Security scans (#726) sit here for the same reason Board does: they
       // answer "what needs me?" — Board about someone else's tracker, this
       // about the app the user is building.

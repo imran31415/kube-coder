@@ -1445,7 +1445,7 @@ See [Push & Open PR](in-app/build-publishing.md) for the user flow and limitatio
 | Field | Meaning |
 | --- | --- |
 | `state`, `draft` | `open`, `closed` or `merged`. |
-| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `checks_unknown`, `running`, `review_needed`, `blocked`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. `checks_unknown` means not every check could be read: GitHub refused part of the answer (for example a token without the Checks permission), or there are more checks than one page (`truncated`). A check nobody saw may have failed, so clients must treat `checks_unknown` like any other label that is not `ready` or `no_checks` and ask before merging. |
+| `label`, `label_text` | One of `merged`, `closed`, `draft`, `conflicts`, `checks_failing`, `checks_unknown`, `running`, `review_needed`, `blocked`, `checking`, `ready`, `no_checks`, and its words. The first that applies wins, in that order. `checks_unknown` means not every check could be read: GitHub refused part of the answer (for example a token without the Checks permission), or there are more checks than one page (`truncated`). A check nobody saw may have failed, so clients must treat `checks_unknown` like any other label that is not `ready` or `no_checks` and ask before merging. `checking` means GitHub has not worked out yet whether it can merge (`merge.can_merge` is `null`); it is never `ready`. |
 | `summary` | Check counts in words, for example `5 passed, 1 failed`. Empty when there are no checks. |
 | `note` | The one thing in the way of merging, or empty. |
 | `checks` | `passed`, `failed`, `running`, `skipped`, `total`, `truncated`, and `items` (`id`, `name`, `state`, `url`), failed first. A check's `url` is set by whoever reports the check, so it is passed on only when it is an absolute `http://` or `https://` address; anything else is `null`. |
@@ -1458,3 +1458,63 @@ The answer is cached for 15 seconds per pull request (`KC_PULL_STATUS_TTL`); `?f
 `not_found` is final: the repository was read and has no such pull request, so clients stop polling. A repository that does not resolve at all is `permission_denied`, not `not_found`, because GitHub answers a repository the login cannot see exactly like one that does not exist; clients keep polling (with a backoff) and offer to open it on GitHub.
 
 The token behind these reads also publishes Builds and reads GitHub Issues boards, so a failure is remembered. After `rate_limited`, `github_unavailable` or `permission_denied`, GitHub is not asked again about that pull request until a backoff has passed: the `Retry-After` or rate-limit reset GitHub sent (at most 15 minutes), otherwise 60 seconds for a rate limit, 30 for an outage and 60 for a refusal, doubling while failures repeat (at most 5 minutes). Meanwhile every poll, `?fresh=1` included, gets the last good answer marked `stale`, or the same failure when there is none.
+
+### Pull request list
+
+`GET /api/pulls` returns the open pull requests for the Pull requests page, already labelled and grouped. `?scope=ours` (the default) lists the ones a Build or a Factory item opened. `?scope=all` lists every open pull request of those repositories and of the repositories the projects point at. Any other scope is `400 invalid`.
+
+| Field | Meaning |
+| --- | --- |
+| `groups` | In display order: `needs_you`, `running`, `ready`, `draft`, each with `id`, `title` and `pulls`. A group with nothing in it is left out. A pull request whose checks could not all be read (`checks_unknown`) is under `needs_you`, and one GitHub is still `checking` under `running`; neither is ever under `ready`. |
+| `groups[].pulls[]` | The same fields as one pull request, with check counts but no `checks.items`, plus `origin`. |
+| `origin` | Where KubeCoder opened it: `{kind: "build", task_id, title}` or `{kind: "factory", board_id, item_id, title}`. `null` for a pull request KubeCoder did not open. `task_id` is empty when that Build was deleted. |
+| `total`, `more` | How many are listed, and how many further open ones GitHub has that are not. Under `all` a repository lists its 20 most recently updated. Under `ours` a pull request already stored as merged or closed is not read; the rest are read newest first, 20 a request, until 20 open ones are found or 3 requests were made, and `more` counts only the ones not read, which may still be open. |
+| `repos` | The repositories that answered. At most 8 are read. |
+| `stale`, `error` | As for one pull request. When one repository cannot be read, the others are still listed and `error` says why, naming the repository when GitHub refused it. A repository that only a project points at and that GitHub does not show to this login is skipped without an error: the project may be on another git host. |
+
+The list costs one GitHub request per repository and is cached for 30 seconds per repository (`KC_PULL_LIST_TTL`). `?fresh=1` and the backoff after a failure work per repository, exactly as for one pull request.
+
+### Inside one pull request
+
+Three reads under `/api/pulls/{owner}/{repo}/{number}`, each one GitHub request, cached for 30 seconds (`KC_PULL_LIST_TTL`), with `?fresh=1` and the backoff after a failure as for one pull request. They only read.
+
+| Path | Returns |
+| --- | --- |
+| `GET .../checks/{id}/log` | Why a check failed: `step` (the command of the step that failed, or `""`) and `excerpt`, at most about 100 lines. `id` is the check's `id` from the pull request's `checks.items`. The excerpt is the lines where the test runner names what failed, not the end of the log, which is clean-up noise. |
+| `GET .../files` | `files`, each with `path`, `status` (GitHub's word: `added`, `modified`, `removed`, `renamed`), `additions`, `deletions`, `patch` and `patch_cut`; and `truncated` when more than 100 files changed. A diff is cut at 400 lines. A binary or very large file has an empty `patch`. |
+| `GET .../comments` | `description` (plain text), `comments` oldest first (`author`, `text`, `note`, `at`, `url`), and `more` for older ones that were not read. A review's verdict is in `note` (`Approved`, `Asked for changes`). A review with only comments on lines of code is left out. |
+
+### Fix with agent
+
+`GET /api/pulls/{owner}/{repo}/{number}/fix` answers who can fix the failing checks and what to tell them. It only reads: the caller sends `message` through the route the target already has, so that route's own checks apply.
+
+```json
+{
+  "target": {"kind": "build", "task_id": "20261223-101500-ab12"},
+  "reason": "",
+  "message": "Fix the failing checks on pull request #42: Add dark mode\n\nFailing: unit tests\n..."
+}
+```
+
+| `target.kind` | Other fields | Send `message` with |
+| --- | --- | --- |
+| `factory` | `board_id`, `item_id` | `POST /api/boards/{board_id}/staged/{item_id}/send-back` as `note`, with a new `approval_id` |
+| `build` | `task_id` | `POST /api/claude/tasks/{task_id}/message` as `prompt` |
+| `new_build` | `workdir`, `isolate`, `worktree_slug` (for display) | `POST /api/pulls/{owner}/{repo}/{number}/fix/build` with `{"message": "..."}` |
+
+`target` is `null` when there is nowhere to send it, and `reason` is one short line saying why: no check is failing, the pull request was not opened here, its Factory card is still being worked on or was already decided, its Build or folder is gone, or its Build had no worktree of its own. `message` names the failed checks and quotes the end of the first one's log excerpt inside a code fence, labelled as untrusted CI output; control characters, escape sequences and invisible Unicode are taken out first. A log that cannot be read leaves the quote out.
+
+`POST .../fix/build` starts the new Build. Only `message` comes from the request. The target is worked out again on the server, and the folder (the same worktree), assistant, model, effort, project and parent come from the Build that opened the pull request. The new Build publishes against the pull request's base branch, so publishing updates that pull request instead of opening a second one. It takes the same lock as Continue: while a Continue or another fix of that Build is starting, the answer is `409 busy`. `201 {"task_id": "..."}` on success. `409 fix_unavailable`, with `reason`'s wording as `error`, when the target is no longer a new Build (for example the first Send already started one); other refusals are Continue's (`429 at_capacity`, `409 folder_in_use`, `422 agent_not_ready`, `500 launch_failed`).
+
+### Run checks again and merge
+
+The only two routes under `/api/pulls` that change anything on GitHub. Both are refused on a read-only workspace, and both answer `{"pull": {...}}`: the pull request as GitHub has it after the change (`null` when the change went through and only that read failed).
+
+| Path | Body | Does |
+| --- | --- | --- |
+| `POST .../rerun` | none | Starts the failed jobs again in every GitHub Actions run that has a failed check. Every run is tried, and the answer adds `started` and `total`: when GitHub refuses some runs but not all, `started` is less than `total`. `409 rerun_unavailable` when no failed check belongs to GitHub Actions; `409 rerun_refused` or `502 action_denied` when GitHub started none. |
+| `POST .../merge` | `{"head_sha": "...", "method": "squash"}` | Merges with `squash`, `merge` or `rebase`. `head_sha` is the pull request's `head_sha` as last read: if the head has moved the answer is `409 stale` and nothing is merged. |
+
+Both are refused with `403 not_workspace_repo` unless the repository is one a project points at or KubeCoder opened the pull request. Failures use the same `{error, code, action}` shape: `409 draft` (a draft is never marked ready to merge it), `409 pr_closed`, `409 merge_conflict` (GitHub refused, for example a required check), `502 action_denied` (the GitHub login may not do it), `403 human_required` (the workspace asks for a signed-in person before a merge, as it does for a Factory merge, and the caller is not one).
+
+A check with no log on GitHub (a job that never started, not a GitHub Actions job, or an expired log), or whose log GitHub refuses to this login, answers with GitHub's own failure notes on the check as `excerpt` and `step` `''`; with no notes either it is `404 log_unavailable` (or the refusal). The step shown is the one with the last `##[error]` before post-job clean-up, so a step allowed to fail earlier is not mistaken for the one that failed the job. A log over 8 MiB is `404 log_too_long`: its end, where the failure is, would be the part left out. The log is downloaded from the link GitHub hands out, without the workspace's token.

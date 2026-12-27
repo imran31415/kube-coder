@@ -24,6 +24,7 @@ const ROUTE_HINTS: Record<string, string> = {
   '/mission': 'Every agent — builds, chats, sub-agents — on one board',
   '/board': 'Turn external issues into verified PRs and staged updates',
   '/factory': 'Turn external issues into verified PRs and staged updates',
+  '/pulls': 'Open pull requests and whether their checks passed',
   '/walkie': 'Chat with your workspace over the internal loopback preview',
   '/apps': 'Locally-listening services on this workspace',
   '/triggers': 'Webhooks + crons that fire builds',
