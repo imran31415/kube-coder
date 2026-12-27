@@ -76,12 +76,12 @@ export const BUILD_TOOLS = new Set([
 ]);
 
 /** A task id is safe to put in a route and to show: the `<epoch>-<hex>` the
- *  task manager mints, or anything else made of word characters, dots and
- *  dashes. */
-const TASK_ID_RE = /^[\w.-]{1,80}$/;
+ *  task manager mints, or another name of word characters, dots and dashes
+ *  that starts with a letter or digit, so `.` and `..` never reach a route. */
+const TASK_ID_RE = /^[A-Za-z0-9][\w.-]{0,79}$/;
 /** The dashboard MCP clips a long result to 8000 characters (`_pretty`), which
  *  breaks the JSON. `task_id` is the meta's first key, so it survives the cut. */
-const LEADING_TASK_ID_RE = /^\s*\{\s*"task_id"\s*:\s*"([\w.-]{1,80})"/;
+const LEADING_TASK_ID_RE = /^\s*\{\s*"task_id"\s*:\s*"([A-Za-z0-9][\w.-]{0,79})"/;
 
 /** The `task_id` a Build tool's result names, or null when the result is not
  *  the JSON it should be. Never throws. */

@@ -274,6 +274,16 @@ describe('Build chips (#1159)', () => {
       .toEqual({ kind: 'build', toolId: 'c1', taskId: '1798406661-aaaa0001' });
   });
 
+  it('rejects a task id that is not a plain name, so /tasks/.. can never be built (#1159)', () => {
+    for (const id of ['.', '..', '-rf', '_x', '.hidden']) {
+      expect(buildTaskId(JSON.stringify({ task_id: id }))).toBeNull();
+      // The clipped-result path too.
+      expect(buildTaskId(`{\n  "task_id": "${id}",\n  "prompt": "x`)).toBeNull();
+    }
+    expect(buildTaskId('{"task_id":"1798406661-bac64ae8"}')).toBe('1798406661-bac64ae8');
+    expect(buildTaskId('{"task_id":"a.b-c_d"}')).toBe('a.b-c_d');
+  });
+
   it('a spawn_agent call is a Build block too', () => {
     const text = JSON.stringify({ task_id: '1798406700-0badcafe', status: 'running', assistant: 'claude' });
     expect(blocksOf([call('s1', 1, 'mcp__agent-orchestrator__spawn_agent'), result('s1', 2, text)]))
