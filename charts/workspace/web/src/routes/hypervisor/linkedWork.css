@@ -1,0 +1,145 @@
+/* Linked work (#1157): a sibling of the Activity panel (.hv-ap), same rhythm. */
+.hv-lw {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.hv-lw-head {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+  width: 100%;
+  padding: var(--size-2) var(--size-4);
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+}
+.hv-lw-head:hover { color: var(--text); background: var(--surface-2); }
+.hv-lw-title { font-weight: var(--weight-semibold); white-space: nowrap; }
+.hv-lw-summary {
+  font-size: var(--text-sm);
+  color: var(--text-subtle);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hv-lw-summary--waiting { color: var(--warning-text); font-weight: var(--weight-semibold); }
+.hv-lw-caret { margin-left: auto; flex: none; transition: transform var(--motion-fast); }
+.hv-lw-caret--open { transform: rotate(180deg); }
+
+.hv-lw-body {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: var(--size-1) var(--size-3) var(--size-2);
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.hv-lw-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.hv-lw-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+  border-radius: var(--radius-sm, 6px);
+}
+.hv-lw-row--needs {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--warn);
+}
+.hv-lw-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+  padding: var(--size-1) var(--size-1);
+  background: none;
+  border: none;
+  border-radius: inherit;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.hv-lw-main:hover { background: var(--surface-3); }
+.hv-lw-main:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.hv-lw-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-subtle);
+}
+.hv-lw-dot--running { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 16%, transparent); }
+.hv-lw-dot--waiting { background: var(--warn); }
+.hv-lw-dot--failed { background: var(--danger); }
+.hv-lw-kind { flex: none; display: inline-flex; color: var(--text-muted); }
+.hv-lw-text { min-width: 0; display: flex; flex-direction: column; }
+.hv-lw-name {
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hv-lw-meta {
+  font-size: var(--text-xs);
+  color: var(--text-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hv-lw-status--waiting { color: var(--warning-text); font-weight: var(--weight-semibold); }
+.hv-lw-status--failed { color: var(--danger); }
+.hv-lw-pr {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: var(--size-1);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--accent);
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.hv-lw-pr:hover { text-decoration: underline; }
+.hv-lw-detail {
+  flex-basis: 100%;
+  margin: 0 0 var(--size-1) calc(8px + var(--size-2) * 2 + 12px);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--size-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.hv-lw-detail dt { color: var(--text-subtle); }
+.hv-lw-detail dd { margin: 0; overflow-wrap: anywhere; }
+.hv-lw-detail-actions { grid-column: 1 / -1; display: flex; gap: var(--size-2); align-items: center; }
+.hv-lw-detail-actions button {
+  font: inherit;
+  padding: 2px var(--size-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.hv-lw-earlier {
+  margin-top: var(--size-1);
+  padding: 2px var(--size-1);
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+.hv-bubble--flash { outline: 2px solid var(--accent); outline-offset: 2px; transition: outline-color 1s; }

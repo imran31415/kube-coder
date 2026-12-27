@@ -290,3 +290,94 @@ export const restoreThread = (id: string) =>
   apiPost<{ ok: boolean; restored: boolean }>(
     `/api/hypervisor/threads/${encodeURIComponent(id)}/restore`,
   );
+
+// ── Linked work (#1157) ────────────────────────────────────────────────────
+/** Where a linked item stands, for the collapsed summary. */
+export type LinkedPhase = 'waiting' | 'running' | 'done';
+
+export interface LinkedPr {
+  number: number;
+  /** https only; '' when the record had none. */
+  url: string;
+  repo: string;
+  state?: string;
+}
+
+interface LinkedBase {
+  /** `build:<task>` / `factory_run:<run>` / `watcher:<id>`: stable per row. */
+  id: string;
+  title: string;
+  phase: LinkedPhase;
+  failed: boolean;
+  /** Epoch seconds. */
+  created_at: number | null;
+  /** Epoch seconds; null while it is still live. */
+  ended_at: number | null;
+}
+
+export interface LinkedBuild extends LinkedBase {
+  kind: 'build';
+  task_id: string;
+  status: string;
+  assistant: string;
+  model: string;
+  branch: string;
+  worktree: string;
+  waiting_reason: string;
+  /** The chat holds a live `task` watcher on it. */
+  watched: boolean;
+  pr: LinkedPr | null;
+  /** `origin`: the chat dispatched it. `watcher`: the chat only watches it. */
+  linked_by: 'origin' | 'watcher';
+}
+
+export interface LinkedRunItem {
+  id: string;
+  key: string;
+  title: string;
+  state: string;
+  task_id: string;
+  pr: LinkedPr | null;
+}
+
+export interface LinkedFactoryRun extends LinkedBase {
+  kind: 'factory_run';
+  run_id: string;
+  board_id: string;
+  board_name: string;
+  status: string;
+  counts: Record<string, number>;
+  items: LinkedRunItem[];
+  pr: LinkedPr | null;
+  watched: boolean;
+  linked_by: 'origin' | 'watcher';
+}
+
+export interface LinkedWatcher extends LinkedBase {
+  kind: 'watcher';
+  watcher_id: string;
+  watcher_kind: string;
+  target: string;
+  note: string;
+  /** armed | fired | delivered | timeout | cancelled */
+  state: string;
+  outcome: string;
+  expires_at: number | null;
+  fired_at: number | null;
+  /** It posted a notification turn into this chat. */
+  delivered_turn: boolean;
+}
+
+export type LinkedItem = LinkedBuild | LinkedFactoryRun | LinkedWatcher;
+
+export interface LinkedWorkResponse {
+  thread_id: string;
+  items: LinkedItem[];
+  counts: Record<LinkedPhase, number>;
+}
+
+/** Everything this chat started: Builds, Factory runs, watchers. */
+export const getThreadLinked = (id: string) =>
+  apiGet<LinkedWorkResponse>(
+    `/api/hypervisor/threads/${encodeURIComponent(id)}/linked`,
+  );
