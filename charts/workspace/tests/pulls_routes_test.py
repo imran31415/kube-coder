@@ -321,6 +321,11 @@ class PullWriteEndpointTests(EndpointTestCase):
         {'id': '1', 'name': 'unit tests', 'state': 'failed',
          'url': 'https://github.com/octo/widgets/actions/runs/100/job/1'}]}}
 
+    #: What the workspace knows about: by default octo/widgets#42 is a pull
+    #: request a Build opened. Tests of the repository guard change these.
+    ORIGINS = {('octo/widgets', 42): {'kind': 'build', 'repo': 'octo/widgets', 'number': 42}}
+    PROJECTS = []
+
     def send(self, tail, body=None, headers=SIGNED_IN, github=None, readonly=False):
         self.github = github or mock.Mock()
         self.github.merge_pr.return_value = {'merged': True}
@@ -330,7 +335,10 @@ class PullWriteEndpointTests(EndpointTestCase):
         with mock.patch.object(pulls, 'reader', return_value=self.reader), \
                 mock.patch.object(server, 'build_publisher',
                                   return_value=mock.Mock(github=self.github)), \
-                mock.patch.object(server, 'READONLY_MODE', readonly):
+                mock.patch.object(server, 'READONLY_MODE', readonly), \
+                mock.patch.object(pulls, '_origins', return_value=self.ORIGINS), \
+                mock.patch.object(server.ProjectsManager, 'list_projects',
+                                  return_value=self.PROJECTS):
             status, answer = self.request(PULL + tail, 'POST', data, dict(
                 headers, **{'Content-Type': 'application/json'}))
         return status, json.loads(answer)
@@ -342,6 +350,29 @@ class PullWriteEndpointTests(EndpointTestCase):
                 self.assertEqual(status, expected, (tail, kwargs))
                 self.github.request.assert_not_called()
                 self.github.merge_pr.assert_not_called()
+
+    def test_a_repository_outside_the_workspace_is_never_written_to(self):
+        # The login may write to it, but no project points at it and
+        # KubeCoder did not open this pull request.
+        self.ORIGINS = {('octo/widgets', 41): {'kind': 'build'},
+                        ('octo/other', 42): {'kind': 'build'}}
+        self.PROJECTS = [{'repo': 'octo/other'}, {'repo': None}]
+        for tail, body in (('/rerun', None), ('/merge', {'head_sha': 'abc', 'method': 'squash'})):
+            status, answer = self.send(tail, body)
+            self.assertEqual((status, answer['code']), (403, 'not_workspace_repo'), tail)
+            self.assertEqual(answer['error'],
+                             'Only pull requests of this workspace can be changed here.')
+            self.github.request.assert_not_called()
+            self.github.merge_pr.assert_not_called()
+            self.reader.get.assert_not_called()
+
+    def test_a_project_repository_or_a_pull_request_opened_here_may_be_written_to(self):
+        for origins, projects in (({}, [{'repo': 'Octo/Widgets'}]),
+                                  ({('octo/widgets', 42): {'kind': 'factory'}}, [])):
+            self.ORIGINS, self.PROJECTS = origins, projects
+            status, _ = self.send('/merge', {'head_sha': 'abc', 'method': 'squash'})
+            self.assertEqual(status, 200, (origins, projects))
+            self.github.merge_pr.assert_called_once()
 
     def test_rerun_starts_the_failed_run_and_answers_with_the_fresh_pull_request(self):
         status, body = self.send('/rerun')
@@ -397,7 +428,8 @@ class PullWriteEndpointTests(EndpointTestCase):
         self.reader.get.side_effect = PublishError('github_unavailable', 'x', 503)
         with mock.patch.object(pulls, 'reader', return_value=self.reader), \
                 mock.patch.object(server, 'build_publisher', return_value=mock.Mock(github=github)), \
-                mock.patch.object(server, 'READONLY_MODE', False):
+                mock.patch.object(server, 'READONLY_MODE', False), \
+                mock.patch.object(pulls, '_origins', return_value=self.ORIGINS):
             github.merge_pr.return_value = {'merged': True}
             status, answer = self.request(
                 PULL + '/merge', 'POST', json.dumps({'head_sha': 'abc', 'method': 'squash'}).encode(),

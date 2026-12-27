@@ -37,7 +37,7 @@ from publish_git import PublishError
 
 _STATUS = {'not_found': 404, 'invalid': 400, 'log_unavailable': 404, 'log_too_long': 404,
            'rerun_unavailable': 409, 'pr_closed': 409, 'stale': 409, 'merge_conflict': 409,
-           'human_required': 403}
+           'human_required': 403, 'not_workspace_repo': 403}
 
 #: What a refusal from GitHub means when the request was a write. The read
 #: wording ("did not allow reading this pull request") would be wrong there.
@@ -69,6 +69,16 @@ def _origins():
         **pull_list.factory_origins(srv.BoardsManager.list_boards,
                                     srv.BoardReviewManager.list_records),
     }
+
+
+def _may_change(repo, number):
+    """True when a write to pull request `number` of `repo` is allowed: the
+    repository is one a project points at, or KubeCoder opened this pull
+    request. The GitHub login can write to far more than the workspace's own
+    repositories, and a signed-in page must not reach those through here."""
+    repos = pull_list.project_repos(handlers.server.ProjectsManager.list_projects())
+    return (repo.lower() in {r.lower() for r in repos}
+            or (repo.lower(), int(number)) in _origins())
 
 
 def _fresh(query):
@@ -172,6 +182,10 @@ class PullRoutes:
         repo, number = f'{owner}/{name}', int(number)
 
         def run():
+            if not _may_change(repo, number):
+                event('workspace', 'pulls.change_refused', logging.WARNING, repo=repo,
+                      number=number, code='not_workspace_repo')
+                raise PublishError('not_workspace_repo', 'not a workspace repository', 403)
             try:
                 act(handlers.server.build_publisher().github, repo, number)
             except PublishError as e:
