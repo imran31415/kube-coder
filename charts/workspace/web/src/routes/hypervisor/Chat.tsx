@@ -28,6 +28,7 @@ import { supportsSlash, slashToken, matchCommands } from './slashPicker';
 import { WorkspaceContext } from './WorkspaceContext';
 import { ActivityPanel } from './ActivityPanel';
 import { LinkedWork } from './LinkedWork';
+import { BuildChip } from './BuildChip';
 import {
   buildTurns,
   groupActivity,
@@ -539,6 +540,12 @@ function AgentBlocks({
                 interactive={interactive}
                 onChoose={onChoose}
               />
+            );
+          case 'build':
+            return (
+              <div key={i} class="hv-bchip-row">
+                <BuildChip taskId={b.taskId} />
+              </div>
             );
           case 'activity_group':
             return (
