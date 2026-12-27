@@ -121,6 +121,7 @@ class HypervisorRouteOrderTests(DomainRouteTests, unittest.TestCase):
                 ('', 'handle_hypervisor_get_thread'),
                 ('/activity', 'handle_hypervisor_get_activity'),
                 ('/watchers', 'handle_hypervisor_list_watchers'),
+                ('/linked', 'handle_hypervisor_linked'),
                 ('/memory', 'handle_hypervisor_get_memory')):
             path = '/api/hypervisor/threads/th1' + suffix
             self.assertEqual(self.resolve('GET', path), handler, path)

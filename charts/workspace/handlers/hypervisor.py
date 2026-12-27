@@ -41,6 +41,7 @@ from observability_logging import event, legacy_log
 
 import json
 import logging
+import os
 import re
 import sys
 import urllib.parse
@@ -51,6 +52,7 @@ try:
 except ImportError:
     _spend_caps = None
 import runtimes
+import hypervisor_linked
 from handlers.routing import RouteTable
 
 
@@ -766,6 +768,44 @@ class HypervisorRoutes:
             return
         self.send_json({'watchers': handlers.server.hv_watchers.list(thread_id)})
 
+    # ── Linked work (#1157) ───────────────────────────────────────────────
+    def handle_hypervisor_linked(self, thread_id):
+        """Everything this chat started: its Builds, Factory runs and
+        watchers, from recorded state only (hypervisor_linked.py)."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        srv = handlers.server
+        if not hypervisor_linked.SAFE_ID_RE.fullmatch(thread_id or ''):
+            self.send_json({'error': 'Thread not found'}, 404)
+            return
+        session = self._hv_session_or_404(thread_id)
+        if session is None:
+            return
+        runs_dir = publish_root = board_name = None
+        if getattr(srv, '_BOARDS_AVAILABLE', False):
+            try:
+                runs_dir = srv.BoardRunsManager.runs_dir()
+                board_name = lambda b: (srv.BoardsManager.get(b) or {}).get('name')
+            except Exception:
+                runs_dir = board_name = None
+        try:
+            publish_root = str(srv.build_publisher().root)
+        except Exception:
+            publish_root = None
+        # The directory the session itself was found in, so the scan and the
+        # 404 above can never disagree about where threads live.
+        hv_dir = os.path.dirname(session.dir)
+        try:
+            body = hypervisor_linked.response(
+                thread_id, hypervisor_dir=hv_dir,
+                tasks_dir=srv.ClaudeTaskManager.TASKS_DIR, runs_dir=runs_dir,
+                publish_root=publish_root, board_name=board_name)
+        except hypervisor_linked.InvalidThreadId:
+            self.send_json({'error': 'Thread not found'}, 404)
+            return
+        self.send_json(body)
+
     def handle_hypervisor_create_watcher(self, thread_id):
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
@@ -851,6 +891,8 @@ ROUTES.add('GET', re.compile(_THREADS + r'/activity$'),
            'handle_hypervisor_get_activity')
 ROUTES.add('GET', re.compile(_THREADS + r'/watchers$'),
            'handle_hypervisor_list_watchers')
+ROUTES.add('GET', re.compile(_THREADS + r'/linked$'),
+           'handle_hypervisor_linked')
 ROUTES.add('GET', re.compile(_THREADS + r'/memory$'),
            'handle_hypervisor_get_memory')
 ROUTES.add('GET', re.compile(_THREADS + r'$'), 'handle_hypervisor_get_thread')
