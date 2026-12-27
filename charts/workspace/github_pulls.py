@@ -52,6 +52,7 @@ USER_ERRORS = {
     'stale': ('It changed since you looked. Check it again.', ''),
     'merge_conflict': ('GitHub did not merge it.', 'open'),
     'human_required': ('Sign in to the dashboard to merge.', ''),
+    'draft': ('It is a draft. Mark it ready for review first.', 'open'),
     'not_workspace_repo': ('Only pull requests of this workspace can be changed here.', 'open'),
 }
 

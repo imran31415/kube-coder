@@ -390,7 +390,7 @@ class PullWriteEndpointTests(EndpointTestCase):
         status, body = self.send('/merge', {'head_sha': 'abc123', 'method': 'rebase'})
         self.assertEqual((status, body), (200, {'pull': self.FRESH}))
         self.github.merge_pr.assert_called_once_with(
-            'octo/widgets', 42, head_sha='abc123', method='rebase')
+            'octo/widgets', 42, head_sha='abc123', method='rebase', undraft=False)
 
     def test_merge_without_a_commit_or_with_a_bad_body_is_refused(self):
         for body in ({}, {'method': 'squash'}, {'head_sha': 'abc', 'method': 'yolo'}, ['abc']):
@@ -403,6 +403,7 @@ class PullWriteEndpointTests(EndpointTestCase):
                 ('permission_denied', 502, 'GitHub did not allow that.'),
                 ('stale', 409, 'It changed since you looked. Check it again.'),
                 ('pr_closed', 409, 'This pull request is already closed.'),
+                ('draft', 409, 'It is a draft. Mark it ready for review first.'),
                 ('merge_conflict', 409, 'GitHub did not merge it.'),
                 ('github_validation', 409, 'GitHub did not merge it.'),
                 ('github_unavailable', 502, 'Could not reach GitHub.')):

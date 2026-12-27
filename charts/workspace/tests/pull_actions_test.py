@@ -69,7 +69,28 @@ class MergeTests(unittest.TestCase):
         github = mock.Mock()
         github.merge_pr.return_value = {'merged': True, 'already_merged': False}
         pull_actions.merge(github, 'acme/app', 7, 'abc123', 'rebase')
-        github.merge_pr.assert_called_once_with('acme/app', 7, head_sha='abc123', method='rebase')
+        github.merge_pr.assert_called_once_with('acme/app', 7, head_sha='abc123', method='rebase',
+                                                undraft=False)
+
+    def test_a_draft_is_refused_and_never_marked_ready(self):
+        # The real client, with GitHub faked: a draft is someone saying "not
+        # yet". Merging from the list must not flip it to ready on the way.
+        from publish_github import GitHub
+        gh, calls = GitHub(), []
+
+        def fake_request(path, body=None, method=None):
+            calls.append((method or 'GET', path))
+            if path == 'repos/acme/app/pulls/7':
+                return {'number': 7, 'html_url': 'https://github.com/acme/app/pull/7',
+                        'state': 'open', 'draft': True, 'merged': False,
+                        'head': {'sha': 'abc123'}, 'node_id': 'PR_7'}
+            raise AssertionError(f'unexpected request: {method} {path}')
+
+        with mock.patch.object(gh, 'request', side_effect=fake_request):
+            with self.assertRaises(PublishError) as raised:
+                pull_actions.merge(gh, 'acme/app', 7, 'abc123', 'squash')
+        self.assertEqual((raised.exception.code, raised.exception.status), ('draft', 409))
+        self.assertEqual(calls, [('GET', 'repos/acme/app/pulls/7')])
 
     def test_an_unknown_method_or_a_missing_commit_never_reaches_github(self):
         github = mock.Mock()

@@ -401,6 +401,10 @@ class GitHub:
             raise PublishError('stale', 'The PR head commit changed since it was reviewed.', 409)
         if info['draft'] and undraft:
             self.mark_ready(repo, number, node_id=info.get('node_id') or '')
+        elif info['draft']:
+            # The caller asked to leave a draft alone; GitHub would refuse
+            # the merge anyway, so say why before asking.
+            raise PublishError('draft', f'PR #{number} is a draft.', 409)
         body = {'sha': head_sha, 'merge_method': method}
         if commit_title:
             body['commit_title'] = str(commit_title)[:256]

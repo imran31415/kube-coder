@@ -36,7 +36,7 @@ from observability_logging import event
 from publish_git import PublishError
 
 _STATUS = {'not_found': 404, 'invalid': 400, 'log_unavailable': 404, 'log_too_long': 404,
-           'rerun_unavailable': 409, 'pr_closed': 409, 'stale': 409, 'merge_conflict': 409,
+           'rerun_unavailable': 409, 'pr_closed': 409, 'draft': 409, 'stale': 409, 'merge_conflict': 409,
            'human_required': 403, 'not_workspace_repo': 403}
 
 #: What a refusal from GitHub means when the request was a write. The read

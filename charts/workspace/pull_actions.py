@@ -52,10 +52,13 @@ def rerun_failed(github, pull):
 
 
 def merge(github, repo, number, head_sha, method):
-    """Merge, only if the head commit is still `head_sha`."""
+    """Merge, only if the head commit is still `head_sha`. A draft is
+    refused (`draft`), never marked ready on the way: the author said "not
+    yet", and a button on a list is no answer to that."""
     if method not in MERGE_METHODS or not isinstance(head_sha, str) or not head_sha:
         raise PublishError('invalid', 'A merge needs a method and a head commit.', 400)
-    result = github.merge_pr(repo, number, head_sha=head_sha, method=method)
+    result = github.merge_pr(repo, number, head_sha=head_sha, method=method,
+                             undraft=False)
     if not result.get('merged'):
         raise PublishError('merge_conflict', result.get('message') or 'not merged', 409)
     event('workspace', 'pulls.merged', logging.INFO, repo=repo, number=number,
