@@ -31,6 +31,31 @@ you picked.
 > `hypervisor_session.py` backend — the same subsystem is still called
 > the Hypervisor. Same thing, two audiences.
 
+### Linked work
+
+A chat can start work that keeps going after it has replied: **Builds** it
+dispatched, **Factory runs** it handed off, and **watchers** it set up to tell
+you about something later ("tell me when CI goes green"). **Linked work**
+lists them for that chat, and nothing from other chats.
+
+- **Web:** a row under **Activity**, above the transcript. Collapsed, it
+  shows a count such as `2 running · 1 waiting · 3 done`. Click it to see each
+  item with its status, how long ago it started or finished, and its pull
+  request if it has one.
+- **Phone:** a button in the chat header. Its badge is the number of items
+  still in progress. Tap it for the same list.
+
+Click or tap a Build to open it. On the web, ⌘-click or middle-click opens it
+in a new tab. A Factory run opens on the Factory page. A watcher shows what it
+watches and what happened; on the web, if it posted into the chat, **Show the
+turn it started** scrolls to that message.
+
+A Build waiting for your input is listed first and highlighted. Items that
+finished more than a day ago are under **Show N earlier**. Nothing is deleted.
+A chat that hasn't started anything shows no Linked work row.
+
+The list only shows work. To stop, nudge or publish a Build, open it.
+
 ## Builds
 
 The **Builds** tab (**New build**) dispatches a task: a `claude` /

@@ -123,4 +123,12 @@ describe('compactChatHeader', () => {
     expect(compactChatHeader(390)).toBe(false);
     expect(compactChatHeader(1280)).toBe(false);
   });
+
+  it('drops it on a 390pt phone too once Linked work adds a button (#1157)', () => {
+    expect(compactChatHeader(390, 1)).toBe(true);
+    expect(compactChatHeader(403, 1)).toBe(true);
+    expect(compactChatHeader(404, 1)).toBe(false);
+    expect(compactChatHeader(1280, 1)).toBe(false);
+    expect(compactChatHeader(390, 0)).toBe(false);
+  });
 });

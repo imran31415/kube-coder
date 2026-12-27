@@ -55,6 +55,7 @@ import {
 } from '../api/client';
 import { AppEmbed } from '../components/AppEmbed';
 import { BoardRequestCards } from '../components/BoardRequestCards';
+import { LinkedWorkButton, useLinkedWork } from '../components/LinkedWork';
 import { WebView } from '../components/PlatformWebView';
 import { Markdown } from '../components/Markdown';
 import type { FilePreview, HvEvent, HypervisorConfig, HypervisorThread, Project, WorkdirOption } from '../api/types';
@@ -783,7 +784,9 @@ export default function HypervisorScreen() {
   });
   const settingsHint = { model: rows.model ? currentModel : undefined, speakOn };
   const pastChats = pastChatsButton(threads.length);
-  const compactHeader = compactChatHeader(windowWidth);
+  // Linked work (#1157) adds a header button; the New label gives way to it.
+  const linkedWork = useLinkedWork(activeId, working);
+  const compactHeader = compactChatHeader(windowWidth, linkedWork.length > 0 ? 1 : 0);
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -796,6 +799,8 @@ export default function HypervisorScreen() {
         }
         right={
           <View style={styles.headerActions}>
+            {/* What this chat started (#1157); absent until there is some. */}
+            <LinkedWorkButton items={linkedWork} style={styles.settingsBtn} />
             {/* The project brief, for any chat filed into a project (#683). */}
             {briefProjectId && (
               <Pressable

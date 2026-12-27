@@ -698,6 +698,57 @@ restart, or when there was never a watcher. Tasks from the Build tab,
 webhooks, crons, Board runs and sub-agents have no `origin_thread_id` and
 never change.
 
+### Linked work: what one chat started (#1157)
+
+`GET /api/hypervisor/threads/{thread_id}/linked` lists everything a chat
+started that is still worth knowing about. The chat's **Linked work** section
+(web) and its header badge (phone) read it.
+
+It reads recorded state only: `task.json`, Factory run records, the Build's
+publish state and the thread's `watchers.json`. It makes no GitHub call, runs
+no tmux command and uses no model, so a client can poll it every 5 to 10
+seconds while the chat is open. Same auth as the other thread routes (Bearer
+or OAuth); `401` without it, `404` for an unknown thread or an id that is not
+`[A-Za-z0-9_-]{1,64}`.
+
+```json
+{
+  "thread_id": "th-1",
+  "counts": {"waiting": 1, "running": 2, "done": 3},
+  "items": [
+    {"kind": "build", "id": "build:1798-ab12", "task_id": "1798-ab12",
+     "title": "Add a /healthz endpoint", "status": "waiting-for-input",
+     "phase": "waiting", "failed": false, "assistant": "claude", "model": "opus",
+     "branch": "kc/healthz", "worktree": "/home/dev/.worktrees/repo/healthz",
+     "pr": {"number": 42, "url": "https://github.com/o/r/pull/42", "repo": "o/r"},
+     "watched": true, "linked_by": "origin",
+     "created_at": 1798401248.0, "ended_at": null, "waiting_reason": ""},
+    {"kind": "factory_run", "id": "factory_run:run-…", "run_id": "run-…",
+     "board_id": "acme-jira", "board_name": "Acme — Support", "title": "Refund not received",
+     "status": "running", "phase": "running", "counts": {"working": 1},
+     "items": [{"id": "812", "key": "SUP-812", "title": "…", "state": "working", "task_id": "…", "pr": null}],
+     "pr": null, "watched": true, "linked_by": "origin", "created_at": 0, "ended_at": null},
+    {"kind": "watcher", "id": "watcher:w1798-a1b2c3", "watcher_id": "w1798-a1b2c3",
+     "watcher_kind": "command", "title": "CI goes green", "target": "gh pr checks 42",
+     "note": "CI goes green", "state": "delivered", "phase": "done", "failed": false,
+     "outcome": "command exited 0", "created_at": 0, "expires_at": 0, "fired_at": 0,
+     "ended_at": 0, "delivered_turn": true}
+  ]
+}
+```
+
+| Kind | Linked when | Notes |
+|---|---|---|
+| `build` | its `task.json` has `origin_thread_id` = this thread (`linked_by: origin`), or this thread holds a `task` watcher on it (`linked_by: watcher`) | The `task` watcher folds into the row as `watched` (live while the watcher is `armed` or `fired`), never a row of its own. A watcher on a task that no longer exists is dropped. `pr` comes from the Build's Push & Open PR state, so a PR opened some other way is not shown. |
+| `factory_run` | its run record has `origin_thread_id` = this thread, or this thread holds a `board_run` watcher on it | `title` is the item's title for a one-item run, `"N items"` otherwise. At most 10 `items`. `pr` is the first item's PR. |
+| `watcher` | every other watcher in `watchers.json` (`command`, `file`, `port`) | `state` is `armed`, `fired`, `delivered`, `timeout` or `cancelled`. `delivered_turn` is true when it posted a message into the chat (a `port` watcher posts a preview instead). |
+
+`phase` is `waiting` (a Build on `waiting-for-input`, or an `interrupted`
+Factory run), `running` (a running Build or run, a watcher still `armed` or
+`fired`) or `done`. `counts` tallies it. `ended_at` is null while an item is
+live. Items come newest first, except that a waiting Build comes before
+everything else. The list stops at 200 items.
+
 ### Isolated worktrees (#701)
 
 A task created with `"isolate": true` runs in `/home/dev/.worktrees/<repo>/<name>/`

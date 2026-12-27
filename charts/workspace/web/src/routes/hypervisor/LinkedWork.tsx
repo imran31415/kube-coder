@@ -169,10 +169,10 @@ function LinkedRow({
         pr.url ? (
           <a class="hv-lw-pr" href={pr.url} target="_blank" rel="noopener noreferrer"
             title={`Pull request ${pr.repo}#${pr.number}`}>
-            <Icon name="pulls" size={11} /> #{pr.number}
+            <Icon name="pulls" size={11} /> {`#${pr.number}`}
           </a>
         ) : (
-          <span class="hv-lw-pr"><Icon name="pulls" size={11} /> #{pr.number}</span>
+          <span class="hv-lw-pr"><Icon name="pulls" size={11} /> {`#${pr.number}`}</span>
         )
       )}
       {it.kind === 'watcher' && open && <WatcherDetail it={it} />}

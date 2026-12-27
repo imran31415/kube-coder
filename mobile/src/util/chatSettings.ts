@@ -103,6 +103,11 @@ export function pastChatsButton(threadCount: number): PastChatsButton | null {
  *  keeps the label on every current phone except the 320pt iPhone SE class. */
 export const COMPACT_HEADER_WIDTH = 360;
 
-export function compactChatHeader(windowWidth: number): boolean {
-  return windowWidth < COMPACT_HEADER_WIDTH;
+/** Room one more header button takes (34pt + the row's gap and slack). */
+export const HEADER_BUTTON_WIDTH = 44;
+
+/** `extraButtons`: header buttons beyond brief + options + past chats, such as
+ *  Linked work (#1157). Each one raises the width the label needs. */
+export function compactChatHeader(windowWidth: number, extraButtons = 0): boolean {
+  return windowWidth < COMPACT_HEADER_WIDTH + Math.max(0, extraButtons) * HEADER_BUTTON_WIDTH;
 }
