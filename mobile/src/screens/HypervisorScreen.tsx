@@ -716,7 +716,7 @@ export default function HypervisorScreen() {
     );
   }
 
-  const turns = buildTurns(events);
+  const turns = buildTurns(events, { running: status === 'running' });
   // Bounded render window over the tail of the transcript (#525).
   const { start: turnStart, hidden: hiddenTurns } = turnWindow(turns.length, visibleTurns);
   const activeThread = threads.find((t) => t.id === activeId) || null;

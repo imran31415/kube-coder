@@ -223,8 +223,21 @@ describe('Build chips (#1159)', () => {
     ]);
   });
 
-  it('a call whose result has not arrived yet is a starting Build block', () => {
-    expect(blocksOf([call('c1', 1)])).toEqual([{ kind: 'build', toolId: 'c1' }]);
+  it('a call whose result has not arrived yet is a starting Build block while its turn runs', () => {
+    expect(buildTurns([call('c1', 1)], { running: true })).toEqual([
+      { role: 'agent', blocks: [{ kind: 'build', toolId: 'c1' }] },
+    ]);
+  });
+
+  it('a call that can no longer get a result falls back to the plain chip', () => {
+    const plain = { kind: 'activity', label: 'create task', detail: JSON.stringify({ prompt: 'Add dark mode', isolate: true }, null, 2) };
+    // Stopped or restarted mid-call: the last turn, but the thread is idle.
+    expect(buildTurns([call('c1', 1)], { running: false })).toEqual([{ role: 'agent', blocks: [plain] }]);
+    expect(buildTurns([call('c1', 1)])).toEqual([{ role: 'agent', blocks: [plain] }]);
+    // An earlier turn never gets its result, even while a later one runs.
+    const turns = buildTurns([call('c1', 1), ev({ role: 'user', type: 'message', text: 'next' }, 2), call('c2', 3)], { running: true });
+    expect(turns[0]).toEqual({ role: 'agent', blocks: [plain] });
+    expect(turns[2]).toEqual({ role: 'agent', blocks: [{ kind: 'build', toolId: 'c2' }] });
   });
 
   it('an error result keeps the plain error chip', () => {

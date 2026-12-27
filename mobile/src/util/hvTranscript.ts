@@ -318,7 +318,13 @@ function toolLabel(name: string): string {
   return name;
 }
 
-export function buildTurns(events: HvEvent[]): HvTurn[] {
+/** Mirrors the web transcript.ts BuildTurnsOptions (#1159): only the last
+ *  agent turn of a running thread can still get a Build call's result. */
+export interface BuildTurnsOptions {
+  running?: boolean;
+}
+
+export function buildTurns(events: HvEvent[], opts: BuildTurnsOptions = {}): HvTurn[] {
   const turns: HvTurn[] = [];
   let agent: { role: 'agent'; blocks: HvBlock[] } | null = null;
   // tool_use_ids of render tool_calls — their tool_result is confirmation text
@@ -327,7 +333,7 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
   // Build tool_calls awaiting their result, by tool_id (#1159). The result
   // either fills in the task id or turns the chip back into today's plain
   // activity row (an error, or a result that does not parse).
-  const pendingBuilds = new Map<string, { blocks: HvBlock[]; block: HvBuildBlock; label: string; detail: string }>();
+  const pendingBuilds = new Map<string, { turn: { blocks: HvBlock[] }; block: HvBuildBlock; label: string; detail: string }>();
 
   const openAgent = () => {
     if (!agent) {
@@ -351,9 +357,9 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
       const name = e.tool?.name || '';
       if (BUILD_TOOLS.has(name) && e.tool_id && !pendingBuilds.has(e.tool_id)) {
         const block: HvBuildBlock = { kind: 'build', toolId: e.tool_id };
-        const blocks = openAgent().blocks;
-        blocks.push(block);
-        pendingBuilds.set(e.tool_id, { blocks, block, label: toolLabel(name), detail: prettyInput(e.tool?.input) });
+        const turn = openAgent();
+        turn.blocks.push(block);
+        pendingBuilds.set(e.tool_id, { turn, block, label: toolLabel(name), detail: prettyInput(e.tool?.input) });
         continue;
       }
       const rendered = renderBlock(name, e.tool?.input);
@@ -386,8 +392,8 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
           detail: result ? `${pending.detail}\n\n— result —\n${result}`.trim() : pending.detail,
           ...(e.is_error ? { error: true } : {}),
         };
-        const at = pending.blocks.indexOf(pending.block);
-        if (at >= 0) pending.blocks[at] = row;
+        const at = pending.turn.blocks.indexOf(pending.block);
+        if (at >= 0) pending.turn.blocks[at] = row;
         continue;
       }
       const blocks = openAgent().blocks;
@@ -419,6 +425,14 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
       });
     }
     // 'status' events carry no chat content.
+  }
+  // A Build call still without a result that can no longer get one (#1159):
+  // the plain chip, as before, so its input stays readable.
+  const lastTurn = turns[turns.length - 1];
+  for (const pending of pendingBuilds.values()) {
+    if (opts.running && pending.turn === lastTurn) continue;
+    const at = pending.turn.blocks.indexOf(pending.block);
+    if (at >= 0) pending.turn.blocks[at] = { kind: 'activity', label: pending.label, detail: pending.detail };
   }
   return turns;
 }

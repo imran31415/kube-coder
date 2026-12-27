@@ -142,8 +142,21 @@ describe('Build chips (mobile, #1159)', () => {
     ]);
   });
 
-  it('a call whose result has not arrived yet is a starting Build block', () => {
-    expect(blocksOf([call('c1', 1)])).toEqual([{ kind: 'build', toolId: 'c1' }]);
+  it('a call whose result has not arrived yet is a starting Build block while its turn runs', () => {
+    expect(buildTurns([call('c1', 1)], { running: true })).toEqual([
+      { role: 'agent', blocks: [{ kind: 'build', toolId: 'c1' }] },
+    ]);
+  });
+
+  it('a call that can no longer get a result falls back to the plain row', () => {
+    const plain = { kind: 'activity', label: 'create task', detail: JSON.stringify({ prompt: 'Add dark mode' }, null, 2) };
+    // Stopped or restarted mid-call: the last turn, but the thread is idle.
+    expect(buildTurns([call('c1', 1)], { running: false })).toEqual([{ role: 'agent', blocks: [plain] }]);
+    expect(buildTurns([call('c1', 1)])).toEqual([{ role: 'agent', blocks: [plain] }]);
+    // An earlier turn never gets its result, even while a later one runs.
+    const turns = buildTurns([call('c1', 1), ev({ role: 'user', type: 'message', text: 'next' }, 2), call('c2', 3)], { running: true });
+    expect(turns[0]).toEqual({ role: 'agent', blocks: [plain] });
+    expect(turns[2]).toEqual({ role: 'agent', blocks: [{ kind: 'build', toolId: 'c2' }] });
   });
 
   it('an error result keeps the plain error row', () => {
@@ -185,7 +198,8 @@ describe('Build chips (mobile, #1159)', () => {
   it('a call with no tool_id stays a plain row; a Build block is not prose', () => {
     const blocks = blocksOf([
       ev({ role: 'assistant', type: 'tool_call', tool: { name: 'mcp__dashboard__create_task', input: { prompt: 'x' } } }, 1),
-      call('c1', 2),
+      call('c1', 2, 'mcp__dashboard__create_task'),
+      ev({ role: 'system', type: 'tool_result', tool_use_id: 'c1', text: '{"task_id":"t-1"}' }, 3),
     ]);
     expect(blocks[0]).toMatchObject({ kind: 'activity', label: 'create task' });
     expect(groupActivity(blocks).map((b) => b.kind)).toEqual(['activity', 'build']);
