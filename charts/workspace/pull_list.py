@@ -44,6 +44,21 @@ def _usable(pr):
             and isinstance(pr.get('repo'), str) and bool(_REPO.fullmatch(pr['repo'])))
 
 
+def _finished(pr):
+    """True when the stored record already says merged or closed. Such a
+    pull request is not read for the list: it would only take a place that
+    an open one needs. (A stored `open` may be out of date; the reader
+    learns that from GitHub.)"""
+    return pr.get('merged') is True or str(pr.get('state') or '').lower() in ('closed', 'merged')
+
+
+def _origin(kind, pr, **fields):
+    origin = {'kind': kind, 'repo': pr['repo'], 'number': pr['number'], **fields}
+    if _finished(pr):
+        origin['closed'] = True
+    return origin
+
+
 def build_origins(publish_root, read_meta):
     """Pull requests opened from a Build → `{(repo, number): origin}`.
 
@@ -60,10 +75,8 @@ def build_origins(publish_root, read_meta):
         task_id = path.parent.name
         meta = read_meta(task_id)
         title = (meta or {}).get('name') or (meta or {}).get('prompt') or ''
-        out[_key(pr['repo'], pr['number'])] = {
-            'kind': 'build', 'repo': pr['repo'], 'number': pr['number'],
-            'task_id': task_id if meta else '',
-            'title': str(title)[:_TITLE_LENGTH]}
+        out[_key(pr['repo'], pr['number'])] = _origin(
+            'build', pr, task_id=task_id if meta else '', title=str(title)[:_TITLE_LENGTH])
     return out
 
 
@@ -75,10 +88,9 @@ def factory_origins(boards, records):
             pr = record.get('pr')
             if not _usable(pr):
                 continue
-            out[_key(pr['repo'], pr['number'])] = {
-                'kind': 'factory', 'repo': pr['repo'], 'number': pr['number'],
-                'board_id': board['id'], 'item_id': str(record.get('item_id') or ''),
-                'title': str(record.get('item_title') or '')[:_TITLE_LENGTH]}
+            out[_key(pr['repo'], pr['number'])] = _origin(
+                'factory', pr, board_id=board['id'], item_id=str(record.get('item_id') or ''),
+                title=str(record.get('item_title') or '')[:_TITLE_LENGTH])
     return out
 
 
@@ -123,17 +135,20 @@ def build_list(reader, origins, extra_repos, scope, fresh=False):
 
     `origins` is `{(repo, number): origin}` for the pull requests KubeCoder
     opened; `extra_repos` are further repositories to include under `all`."""
-    numbers = {}
+    # Only the ones that may still be open are read; `opened` keeps every
+    # repository KubeCoder opened a pull request in, for the error rule below.
+    numbers, opened = {}, {origin['repo'].lower() for origin in origins.values()}
     for origin in origins.values():
-        numbers.setdefault(origin['repo'].lower(), []).append(origin['number'])
-    ours = _distinct(origin['repo'] for origin in origins.values())
+        if not origin.get('closed'):
+            numbers.setdefault(origin['repo'].lower(), []).append(origin['number'])
     if scope == 'ours':
-        repos = ours
+        repos = _distinct(origin['repo'] for origin in origins.values()
+                          if origin['repo'].lower() in numbers)
 
         def read(repo):
             return reader.pulls(repo, numbers[repo.lower()], fresh)
     else:
-        repos = _distinct([*ours, *extra_repos])
+        repos = _distinct([*(origin['repo'] for origin in origins.values()), *extra_repos])
 
         def read(repo):
             return reader.open_pulls(repo, fresh)
@@ -148,7 +163,7 @@ def build_list(reader, origins, extra_repos, scope, fresh=False):
             # repository this login cannot see. GitHub answers both the same
             # way and neither is an error to show. A repository KubeCoder
             # opened a pull request in is on GitHub, so there it is one.
-            if code != 'permission_denied' or repo.lower() in numbers:
+            if code != 'permission_denied' or repo.lower() in opened:
                 error = error or _list_error(code, repo)
             continue
         read_repos.append(repo)

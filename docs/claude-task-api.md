@@ -1468,7 +1468,7 @@ The token behind these reads also publishes Builds and reads GitHub Issues board
 | `groups` | In display order: `needs_you`, `running`, `ready`, `draft`, each with `id`, `title` and `pulls`. A group with nothing in it is left out. A pull request whose checks could not all be read (`checks_unknown`) is under `needs_you`, never under `ready`. |
 | `groups[].pulls[]` | The same fields as one pull request, with check counts but no `checks.items`, plus `origin`. |
 | `origin` | Where KubeCoder opened it: `{kind: "build", task_id, title}` or `{kind: "factory", board_id, item_id, title}`. `null` for a pull request KubeCoder did not open. `task_id` is empty when that Build was deleted. |
-| `total`, `more` | How many are listed, and how many further open ones GitHub has that are not. A repository lists its 20 most recently updated. |
+| `total`, `more` | How many are listed, and how many further open ones GitHub has that are not. Under `all` a repository lists its 20 most recently updated. Under `ours` a pull request already stored as merged or closed is not read; the rest are read newest first, 20 a request, until 20 open ones are found or 3 requests were made, and `more` counts only the ones not read, which may still be open. |
 | `repos` | The repositories that answered. At most 8 are read. |
 | `stale`, `error` | As for one pull request. When one repository cannot be read, the others are still listed and `error` says why, naming the repository when GitHub refused it. A repository that only a project points at and that GitHub does not show to this login is skipped without an error: the project may be on another git host. |
 

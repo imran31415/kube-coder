@@ -115,6 +115,10 @@ MAX_CHECKS = 100
 #: 3 seconds, 50 time out on GitHub's side.
 LIST_SIZE = 20
 
+#: How many requests of `LIST_SIZE` named pull requests one list read may
+#: make while looking for open ones among merged and closed ones.
+MAX_NAMED_BATCHES = 3
+
 #: The fields both queries read, so a row in the list and the strip on a card
 #: are labelled from the same facts.
 _PULL_FIELDS = '''
@@ -505,21 +509,33 @@ def fetch_open_pulls(github, repo):
 
 
 def fetch_pulls(github, repo, numbers):
-    """The named pull requests of one repository, with check counts, in one
-    request. The newest `LIST_SIZE` are read; `more` counts the rest. One
-    that no longer exists is left out. Raises `PublishError` when the
-    repository itself cannot be read."""
+    """The named pull requests of one repository, with check counts.
+
+    Read newest first, `LIST_SIZE` a request, until `LIST_SIZE` open ones
+    are found or `MAX_NAMED_BATCHES` requests were made. A number stored
+    long ago may since have merged, so taking only the newest `LIST_SIZE`
+    would let newer merged ones push older open ones off the list. `more`
+    counts the numbers not read, which may still be open; ones read and
+    found merged or closed are not counted. One that no longer exists is
+    left out. Raises `PublishError` when the repository itself cannot be
+    read."""
     wanted = sorted({int(n) for n in numbers}, reverse=True)
-    numbers = wanted[:LIST_SIZE]
-    if not numbers:
-        return _listed(repo, [], [], 0)
     owner, name = repo.split('/', 1)
-    data, errors = github.graphql(_named_query(numbers), {'owner': owner, 'name': name})
-    found = _repository(data, _list(errors))
-    # A number that is gone comes back as null with a NOT_FOUND error. That
-    # is not a refused part of the answer.
-    errors = [e for e in _list(errors) if _dict(e).get('type') != 'NOT_FOUND']
-    return _listed(repo, list(found.values()), errors, len(wanted) - len(numbers))
+    nodes, errors, read = [], [], 0
+    for _ in range(MAX_NAMED_BATCHES):
+        batch = wanted[read:read + LIST_SIZE]
+        if not batch:
+            break
+        data, found_errors = github.graphql(_named_query(batch), {'owner': owner, 'name': name})
+        found = _repository(data, _list(found_errors))
+        read += len(batch)
+        nodes += [node for node in found.values() if isinstance(node, dict)]
+        # A number that is gone comes back as null with a NOT_FOUND error.
+        # That is not a refused part of the answer.
+        errors += [e for e in _list(found_errors) if _dict(e).get('type') != 'NOT_FOUND']
+        if sum(1 for node in nodes if node.get('state') == 'OPEN') >= LIST_SIZE:
+            break
+    return _listed(repo, nodes, errors, len(wanted) - read)
 
 
 # ── cache + last good answer ────────────────────────────────────────────────
@@ -570,6 +586,7 @@ class PullReader:
         self._fetch_list, self._fetch_named = fetch_list, fetch_named
         self._lock = threading.Lock()
         self._entries = {}   # key -> entry, least recently used first
+        self._merged = {}    # repo -> numbers GitHub said are merged (final)
 
     def _entry(self, key):
         with self._lock:
@@ -672,8 +689,19 @@ class PullReader:
             lambda: self._fetch_list(self._github, repo), fresh, repo=repo)
 
     def pulls(self, repo, numbers, fresh=False):
-        """The named pull requests of one repository, with check counts."""
-        numbers = tuple(sorted({int(n) for n in numbers}))
-        return self._read(
-            (repo.lower(), numbers), self.LIST_TTL,
-            lambda: self._fetch_named(self._github, repo, numbers), fresh, repo=repo)
+        """The named pull requests of one repository, with check counts.
+        One GitHub has said is merged is not asked about again: merged is
+        final, and reading it again would only delay the open ones."""
+        with self._lock:
+            merged = set(self._merged.get(repo.lower(), ()))
+        numbers = tuple(sorted({int(n) for n in numbers} - merged))
+
+        def fetch():
+            answer = self._fetch_named(self._github, repo, numbers)
+            done = {p['number'] for p in answer['pulls'] if p.get('state') == 'merged'}
+            if done:
+                with self._lock:
+                    self._merged.setdefault(repo.lower(), set()).update(done)
+            return answer
+
+        return self._read((repo.lower(), numbers), self.LIST_TTL, fetch, fresh, repo=repo)

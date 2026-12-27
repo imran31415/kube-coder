@@ -12,6 +12,7 @@ Run with:
 """
 
 import os
+import re
 import sys
 import threading
 import unittest
@@ -517,13 +518,47 @@ class ListTests(unittest.TestCase):
             self.assertIn(alias, query)
         self.assertEqual(query.count('pullRequest(number:'), 3)
 
-    def test_only_the_newest_named_ones_are_read_and_the_rest_are_counted(self):
-        self.github.graphql.return_value = ({'repository': {}}, [])
-        got = gp.fetch_pulls(self.github, 'o/r', range(1, gp.LIST_SIZE + 6))
-        self.assertEqual(got['more'], 5)
-        (query, _), _ = self.github.graphql.call_args
-        self.assertIn(f'p{gp.LIST_SIZE + 5}:', query)
-        self.assertNotIn('p5:', query)
+    def batches(self, opened):
+        """GitHub answering each batch: the numbers in `opened` are open, the
+        rest merged. Returns the numbers each request asked for."""
+        asked = []
+
+        def graphql(query, variables):
+            numbers = [int(n) for n in re.findall(r'pullRequest\(number: (\d+)\)', query)]
+            asked.append(numbers)
+            return ({'repository': {f'p{n}': counted(
+                number=n, state='OPEN' if n in opened else 'MERGED',
+                merged=n not in opened) for n in numbers}}, [])
+        self.github.graphql.side_effect = graphql
+        return asked
+
+    def test_merged_ones_do_not_hide_older_open_ones(self):
+        # Old behaviour: the 20 newest numbers were read, merged or not, so
+        # once 20 newer pull requests had merged, #1-#5 vanished from the
+        # list and were not even counted in `more`.
+        newest_merged = range(6, gp.LIST_SIZE + 6)
+        asked = self.batches(opened={1, 2, 3, 4, 5})
+        got = gp.fetch_pulls(self.github, 'o/r', [*range(1, 6), *newest_merged])
+        open_numbers = sorted(p['number'] for p in got['pulls'] if p['state'] == 'open')
+        self.assertEqual(open_numbers, [1, 2, 3, 4, 5])
+        self.assertEqual(got['more'], 0)
+        self.assertEqual([len(batch) for batch in asked], [gp.LIST_SIZE, 5])
+        self.assertEqual(asked[0][0], gp.LIST_SIZE + 5)      # newest first
+
+    def test_reading_stops_once_a_page_of_open_ones_is_found(self):
+        total = gp.LIST_SIZE * 2 + 5
+        asked = self.batches(opened=set(range(1, total + 1)))
+        got = gp.fetch_pulls(self.github, 'o/r', range(1, total + 1))
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(got['more'], gp.LIST_SIZE + 5)
+
+    def test_reading_is_bounded_and_counts_only_what_was_not_read(self):
+        total = gp.LIST_SIZE * (gp.MAX_NAMED_BATCHES + 1)
+        asked = self.batches(opened={1})
+        got = gp.fetch_pulls(self.github, 'o/r', range(1, total + 1))
+        self.assertEqual(len(asked), gp.MAX_NAMED_BATCHES)
+        # Merged ones read along the way are not counted as maybe open.
+        self.assertEqual(got['more'], gp.LIST_SIZE)
 
     def test_no_numbers_asks_github_nothing(self):
         self.assertEqual(gp.fetch_pulls(self.github, 'o/r', []),
@@ -638,6 +673,20 @@ class ListReaderTests(unittest.TestCase):
         reader.pulls('O/R', [7, 9, 7])      # same set, any order or spelling
         reader.pulls('o/r', [7, 9, 11])     # a new pull request joins
         self.assertEqual(calls, [('o/r', (7, 9)), ('o/r', (7, 9, 11))])
+
+    def test_a_merged_pull_request_is_not_asked_about_again(self):
+        # Merged is final. Without this every poll would read the same
+        # merged ones again before reaching the open ones behind them.
+        calls = []
+        reader = gp.PullReader(
+            github=object(),
+            fetch_named=lambda g, repo, numbers: calls.append(numbers) or {'pulls': [
+                {'number': 9, 'state': 'merged'}, {'number': 7, 'state': 'closed'}],
+                'more': 0})
+        reader.pulls('o/r', [9, 7])
+        reader.pulls('O/R', [9, 7, 11])
+        reader.pulls('o/other', [9])
+        self.assertEqual(calls, [(7, 9), (7, 11), (9,)])
 
     def test_any_other_read_gets_the_same_cache_and_stale_fallback(self):
         answers = [{'files': ['a.py']}, PublishError('github_unavailable', 'x', 503)]

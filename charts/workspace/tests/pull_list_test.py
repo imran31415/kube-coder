@@ -50,6 +50,14 @@ class BuildOriginTests(unittest.TestCase):
             'kind': 'build', 'repo': 'Acme/App', 'number': 7, 'task_id': 't1',
             'title': 'Fix login'}})
 
+    def test_a_pull_request_stored_as_closed_or_merged_is_marked(self):
+        self.save('t1', {'number': 7, 'repo': 'acme/app', 'state': 'closed'})
+        self.save('t2', {'number': 8, 'repo': 'acme/app', 'state': 'open', 'merged': True})
+        self.save('t3', {'number': 9, 'repo': 'acme/app', 'state': 'open'})
+        got = self.origins({})
+        self.assertEqual([got[('acme/app', n)].get('closed') for n in (7, 8, 9)],
+                         [True, True, None])
+
     def test_the_prompt_stands_in_for_a_missing_name_and_is_cut_short(self):
         self.save('t1', {'number': 7, 'repo': 'acme/app'})
         got = self.origins({'t1': {'prompt': 'x' * 500}})
@@ -145,6 +153,16 @@ class BuildListTests(unittest.TestCase):
         self.assertEqual((got['scope'], got['total'], got['more'], got['stale'], got['error']),
                          ('ours', 3, 0, False, None))
         self.assertEqual(got['repos'], ['acme/app', 'acme/site'])
+
+    def test_ours_does_not_ask_about_one_stored_as_finished(self):
+        self.origins[('acme/app', 9)] = origin('acme/app', 9, closed=True)
+        self.origins[('acme/done', 1)] = origin('acme/done', 1, closed=True)
+        reader = FakeReader(named={
+            'acme/app': {'pulls': [pull('acme/app', 7)], 'more': 0},
+            'acme/site': {'pulls': [], 'more': 0}})
+        pull_list.build_list(reader, self.origins, [], 'ours')
+        self.assertEqual(sorted(reader.calls), [('pulls', 'acme/app', [7], False),
+                                                ('pulls', 'acme/site', [3], False)])
 
     def test_every_row_says_where_it_came_from(self):
         reader = FakeReader(named={'acme/app': {'pulls': [pull('acme/app', 7)], 'more': 0}})
