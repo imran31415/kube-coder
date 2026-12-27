@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { currentPath, matchRoute } from '../../store/router';
+import { currentPath, matchRoute, navigate } from '../../store/router';
 import { serverMode, serverModeLoaded } from '../../store/server-mode';
 import { refreshBoards } from '../../store/boards';
 import {
@@ -26,8 +26,9 @@ import './factory.css';
  * The URL picks the view, so no older link changed its meaning and Back
  * works. The left list is on screen in both views and is how you switch.
  *
- * With the Factory turned off there is nothing to switch to, so the
- * workspace view is shown alone, exactly as it was before the two merged.
+ * On a workspace without the Factory there is nothing to switch to, so the
+ * workspace view is shown alone, exactly as it was before the two merged. A
+ * link to the Factory opens it too: every read of a source would be refused.
  */
 export function FactoryRoute() {
   const view: FactoryView =
@@ -36,10 +37,11 @@ export function FactoryRoute() {
 
   useEffect(() => {
     if (factoryOn) rememberFactoryView(view);
+    else if (view === 'factory') navigate(WORKSPACE_PATH, true);
   }, [view, factoryOn]);
 
-  if (view === 'factory') return <BoardRoute />;
-  return factoryOn ? <WorkspaceView /> : <MissionRoute />;
+  if (!factoryOn) return <MissionRoute />;
+  return view === 'factory' ? <BoardRoute /> : <WorkspaceView />;
 }
 
 /** The workspace view: the left list beside the overview of every agent. */

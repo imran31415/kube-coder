@@ -188,7 +188,7 @@ describe('Factory page: the URL picks the view', () => {
   });
 });
 
-describe('Factory page: with the Factory turned off', () => {
+describe('Factory page: with the Factory not available', () => {
   beforeEach(() => {
     serverMode.value = { ...initialMode, boardEnabled: false };
   });
@@ -198,12 +198,39 @@ describe('Factory page: with the Factory turned off', () => {
     render(<FactoryRoute />);
     expect(screen.getByRole('heading', { name: 'Workspace overview' })).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Factory views' })).toBeNull();
-    // Nothing asks the boards API, which answers 404 while the Factory is off.
+    // Nothing asks the boards API, which refuses every call without the Factory.
     const asked = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
       String(c[0]),
     );
     expect(asked.some((u) => u.includes('/api/boards'))).toBe(false);
     expect(localStorage.getItem('kc.factoryView')).toBeNull();
+  });
+
+  it.each(['/board', '/factory', '/board?board=splitpot&review=3', '/board/splitpot/runs/r1'])(
+    'an older link, %s, opens the overview instead of an error that cannot be fixed',
+    async (link) => {
+      navigate(link, true);
+      render(<FactoryRoute />);
+      expect(screen.getByRole('heading', { name: 'Workspace overview' })).toBeInTheDocument();
+      expect(screen.queryByText("Couldn't load your sources.")).toBeNull();
+      // The address follows, so the menu and the page title name what is open.
+      await waitFor(() => expect(currentPath.value).toBe('/mission'));
+      expect(currentSearch.value).toBe('');
+    },
+  );
+
+  it('an older link opens the overview once the workspace says it has no Factory', async () => {
+    // Until the workspace answers, the Factory is assumed to be there.
+    serverMode.value = initialMode;
+    serverModeLoaded.value = false;
+    navigate('/board', true);
+    render(<FactoryRoute />);
+    expect(screen.getByRole('navigation', { name: 'Factory sections' })).toBeInTheDocument();
+    serverMode.value = { ...initialMode, boardEnabled: false };
+    serverModeLoaded.value = true;
+    await waitFor(() => expect(currentPath.value).toBe('/mission'));
+    expect(screen.getByRole('heading', { name: 'Workspace overview' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Factory sections' })).toBeNull();
   });
 
   it('labels an older Factory Build as a plain Build, with no way into a page that is off', async () => {

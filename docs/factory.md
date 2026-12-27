@@ -44,8 +44,9 @@ its left switches between them, so there is one menu entry, **Factory**.
 - A Build the Factory started is labelled **FACTORY** on the workspace
   overview. Click the label to open its source.
 - Every older link keeps working: the path decides the view.
-- With the Factory turned off, the workspace overview is a page of its own and
-  the menu entry reads **Overview**.
+- On a workspace where the Factory is not available, the workspace overview is
+  a page of its own, the menu entry reads **Overview**, and links to the
+  Factory open it.
 
 ## What ships in Software Factory v1
 
