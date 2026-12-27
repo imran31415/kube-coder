@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mockLinkedWork } from '../mock/linkedWork';
 import {
-  FOLD_AFTER_SEC, fingerprint, groupLinked, liveCount, rowTarget, sortLinked, statusLabel, summaryLine,
+  FOLD_AFTER_SEC, createRequestGate, fingerprint, groupLinked, liveCount, rowTarget, sortLinked, statusLabel, summaryLine,
 } from './linkedWork';
 
 const NOW = Date.now() / 1000;
@@ -42,6 +42,15 @@ describe('Linked work on the phone (#1157)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('only the newest request may write: an older answer landing last is dropped', () => {
+    const gate = createRequestGate();
+    const poll = gate.begin();      // a poll tick goes out
+    const turnEnd = gate.begin();   // the turn ends and reloads
+    expect(gate.isCurrent(turnEnd)).toBe(true);
+    expect(gate.isCurrent(poll)).toBe(false); // lands last: dropped
+    expect(gate.isCurrent(gate.begin())).toBe(true);
   });
 
   it('labels rows in words', () => {

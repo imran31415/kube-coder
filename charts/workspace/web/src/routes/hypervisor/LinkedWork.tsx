@@ -26,9 +26,14 @@ export function LinkedWork({ threadId, running }: { threadId: string; running: b
   const [showEarlier, setShowEarlier] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
   const seen = useRef('');
+  // The turn-end reload can race a poll tick; only the newest request may
+  // write, so an older answer that lands last is dropped.
+  const seq = useRef(0);
 
   const load = async () => {
+    const mine = ++seq.current;
     const res = await getThreadLinked(threadId);
+    if (mine !== seq.current) return;
     const next = Array.isArray(res?.items) ? res.items : [];
     const fp = fingerprint(next);
     if (fp === seen.current) return;

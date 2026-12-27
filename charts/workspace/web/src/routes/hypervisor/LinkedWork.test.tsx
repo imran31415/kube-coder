@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/preact';
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/preact';
 import { options } from 'preact';
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import { LinkedWork, jumpToWatcherTurn } from './LinkedWork';
@@ -109,6 +109,39 @@ describe('LinkedWork (#1157)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show the turn it started' }));
     expect(scroll).toHaveBeenCalled();
     expect(jumpToWatcherTurn('nope')).toBe(false);
+  });
+
+  it('an older answer that lands last does not overwrite a newer one', async () => {
+    const reads: string[] = [];
+    const respond = (tag: string, items: LinkedItem[]) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => {
+        reads.push(tag);
+        return { thread_id: 'th1', items, counts: {} };
+      },
+    }) as unknown as Response;
+    let releaseOld: (r: Response) => void = () => {};
+    let calls = 0;
+    globalThis.fetch = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return new Promise<Response>((r) => { releaseOld = r; });
+      if (calls === 2) return respond('new', [doneBuild]);
+      // Later polls never answer, so nothing can paper over a stale write.
+      return new Promise<Response>(() => {});
+    }) as unknown as typeof fetch;
+    const { rerender } = render(<LinkedWork threadId="th1" running={false} />);
+    await waitFor(() => expect(calls).toBe(1));
+    // The turn ends: a second, newer request answers first.
+    rerender(<LinkedWork threadId="th1" running={true} />);
+    const head = await screen.findByRole('button', { name: /Linked work/ });
+    expect(head.textContent).toContain('1 done');
+    // Now the first (older) request lands, and is read in full.
+    releaseOld(respond('old', [waitingBuild]));
+    await waitFor(() => expect(reads).toContain('old'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByRole('button', { name: /Linked work/ }).textContent).toContain('1 done');
   });
 
   it('a poll that changed nothing does not re-render (#833)', async () => {

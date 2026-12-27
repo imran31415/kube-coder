@@ -9,7 +9,7 @@ import { requestBoardFocus } from '../store/boardFocus';
 import { chrome, colors, font, radius, round, space } from '../theme';
 import { relativeTime } from '../util/format';
 import {
-  KIND_LABEL, POLL_IDLE_MS, POLL_LIVE_MS, fingerprint, groupLinked, liveCount, needsYou,
+  KIND_LABEL, POLL_IDLE_MS, createRequestGate, POLL_LIVE_MS, fingerprint, groupLinked, liveCount, needsYou,
   rowTarget, statusLabel, summaryLine,
 } from '../util/linkedWork';
 import { openLink } from '../util/openLink';
@@ -35,6 +35,7 @@ const KIND_ICON: Record<LinkedItem['kind'], keyof typeof Ionicons.glyphMap> = {
 export function useLinkedWork(threadId: string | null, running: boolean): LinkedItem[] {
   const [state, setState] = useState<{ threadId: string | null; items: LinkedItem[] }>({ threadId, items: [] });
   const seen = useRef('');
+  const gate = useRef(createRequestGate());
   const alive = useRef(true);
   const current = useRef(threadId);
   current.current = threadId;
@@ -45,8 +46,10 @@ export function useLinkedWork(threadId: string | null, running: boolean): Linked
 
   const refresh = useCallback(async () => {
     if (!threadId) return;
+    const mine = gate.current.begin();
     try {
       const res = await getThreadLinked(threadId);
+      if (!gate.current.isCurrent(mine)) return;
       const next = Array.isArray(res?.items) ? res.items : [];
       const fp = `${threadId}|${fingerprint(next)}`;
       if (!alive.current || current.current !== threadId || fp === seen.current) return;

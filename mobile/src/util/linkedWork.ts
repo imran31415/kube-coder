@@ -94,3 +94,11 @@ export function rowTarget(it: LinkedItem): LinkedTarget {
   }
   return { kind: 'expand' };
 }
+
+/** Orders overlapping requests: `begin()` numbers each one, and only the
+ *  newest may write. A poll tick and the turn-end reload can overlap, and the
+ *  older answer must not land on top of the newer one. */
+export function createRequestGate(): { begin: () => number; isCurrent: (n: number) => boolean } {
+  let latest = 0;
+  return { begin: () => ++latest, isCurrent: (n) => n === latest };
+}
