@@ -1,10 +1,10 @@
-import { createContext, useContext } from 'react';
+import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
-import type { LinkedBuild } from '../api/types';
+import type { LinkedBuild, LinkedItem } from '../api/types';
 import { colors, font, radius, space } from '../theme';
-import { buildChipView, type BuildChipView } from '../util/linkedWork';
+import { buildChipView, indexLinkedBuilds, type BuildChipView } from '../util/linkedWork';
 
 type Nav = { navigate: (tab: string, opts?: object) => void };
 
@@ -12,6 +12,13 @@ type Nav = { navigate: (tab: string, opts?: object) => void };
  *  provides it from the list `useLinkedWork` already polls, whose state only
  *  changes when the answer did, so a chip makes no request of its own. */
 export const LinkedBuildsContext = createContext<ReadonlyMap<string, LinkedBuild>>(new Map());
+
+/** Hands the chat's Linked work list to the Build chips under it, indexed
+ *  once per change of the list itself. */
+export function LinkedBuildsProvider({ items, children }: { items: LinkedItem[]; children: ReactNode }) {
+  const index = useMemo(() => indexLinkedBuilds(items), [items]);
+  return <LinkedBuildsContext.Provider value={index}>{children}</LinkedBuildsContext.Provider>;
+}
 
 const TONE: Record<BuildChipView['tone'], string> = {
   running: colors.running,
