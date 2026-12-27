@@ -84,13 +84,14 @@ export function fingerprint(items: LinkedItem[]): string {
 /** Where tapping a row goes. A watcher has no screen: it expands in place. */
 export type LinkedTarget =
   | { kind: 'task'; id: string }
-  | { kind: 'board'; boardId: string; itemId: string }
+  /** `itemId` null: a run with no items opens its board. */
+  | { kind: 'board'; boardId: string; itemId: string | null }
   | { kind: 'expand' };
 
 export function rowTarget(it: LinkedItem): LinkedTarget {
   if (it.kind === 'build') return { kind: 'task', id: it.task_id };
   if (it.kind === 'factory_run') {
-    return { kind: 'board', boardId: it.board_id, itemId: it.items[0]?.id ?? '' };
+    return { kind: 'board', boardId: it.board_id, itemId: it.items.find((i) => i.id)?.id ?? null };
   }
   return { kind: 'expand' };
 }

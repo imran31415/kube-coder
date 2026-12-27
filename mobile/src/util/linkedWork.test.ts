@@ -30,6 +30,9 @@ describe('Linked work on the phone (#1157)', () => {
     expect(rowTarget(byId['build:a1b2c3'])).toEqual({ kind: 'task', id: 'a1b2c3' });
     expect(rowTarget(byId['factory_run:run-demo-1'])).toEqual({ kind: 'board', boardId: 'acme-jira', itemId: '812' });
     expect(rowTarget(byId['watcher:w-demo-ci'])).toEqual({ kind: 'expand' });
+    // A run with no items still lands somewhere: its board.
+    const empty = { ...byId['factory_run:run-demo-1'], items: [] } as typeof byId[string];
+    expect(rowTarget(empty)).toEqual({ kind: 'board', boardId: 'acme-jira', itemId: null });
   });
 
   it('demo answers are identical poll to poll, so demo mode sets no state (#833)', () => {

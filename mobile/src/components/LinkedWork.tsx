@@ -5,7 +5,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getThreadLinked } from '../api/client';
 import type { LinkedItem } from '../api/types';
-import { requestBoardFocus } from '../store/boardFocus';
+import { requestBoardFocus, requestBoardOpen } from '../store/boardFocus';
 import { chrome, colors, font, radius, round, space } from '../theme';
 import { relativeTime } from '../util/format';
 import {
@@ -125,7 +125,8 @@ export function LinkedWorkSheet({ visible, items, onClose }: {
     if (target.kind === 'task') {
       nav.navigate('Tasks', { screen: 'TaskDetail', params: { id: target.id }, initial: false });
     } else {
-      requestBoardFocus(target.boardId, target.itemId);
+      if (target.itemId) requestBoardFocus(target.boardId, target.itemId);
+      else requestBoardOpen(target.boardId);
       nav.navigate('Board', {});
     }
   }

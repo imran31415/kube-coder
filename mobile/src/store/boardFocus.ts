@@ -35,6 +35,17 @@ export function requestBoardFocus(boardId: string, itemId: string): BoardFocusRe
   return pending;
 }
 
+/** Ask the Board screen to open `boardId` with no item in view (#1157): a
+ *  Factory run with no items has nothing narrower to point at. The request
+ *  carries an empty `itemId`, which the screen reads as "just switch". */
+export function requestBoardOpen(boardId: string): BoardFocusRequest | null {
+  if (!boardId) return null;
+  seq += 1;
+  pending = { boardId, itemId: '', seq };
+  listeners.forEach((l) => l(pending));
+  return pending;
+}
+
 /** The outstanding request, if any. */
 export function peekBoardFocus(): BoardFocusRequest | null {
   return pending;
