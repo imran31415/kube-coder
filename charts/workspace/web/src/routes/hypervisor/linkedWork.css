@@ -169,6 +169,7 @@ a.hv-bchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px
   background: color-mix(in srgb, var(--warn) 12%, var(--surface));
   box-shadow: inset 2px 0 0 var(--warn);
 }
+.hv-bchip > svg { flex: none; }
 .hv-bchip-kind { font-weight: var(--weight-semibold); color: var(--text-subtle); flex: none; }
 .hv-bchip-name {
   min-width: 0;
