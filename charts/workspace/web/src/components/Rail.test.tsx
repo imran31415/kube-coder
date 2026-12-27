@@ -54,9 +54,10 @@ describe('Rail: Chat + Workspace', () => {
     const titles = [...body.querySelectorAll('.rail-section-title')].map((t) => t.textContent);
     expect(titles).toEqual(['Mission Control', 'Machine', 'Knowledge']);
     const w = within(body);
-    // Mission Control's landing reads "Overview" and opens /mission.
-    w.getByText('Overview').click();
-    expect(currentPath.value).toBe('/mission');
+    // The overview is a view of the Factory page now, not an entry of its own.
+    expect(w.queryByText('Overview')).toBeNull();
+    w.getByText('Factory').click();
+    expect(currentPath.value).toBe('/board');
     expect(w.getByText('Builds')).toBeInTheDocument();
     // Settings closes Workspace, after the sections.
     const items = [...body.querySelectorAll('.rail-item-label')].map((l) => l.textContent);
@@ -71,10 +72,11 @@ describe('Rail: Chat + Workspace', () => {
       btn.click();
       reachable.add(currentPath.value);
     }
-    // /cto is resolvable but deliberately not a destination (#683), and
-    // /factory is an alias for /board (#1032).
+    // /cto is resolvable but deliberately not a destination (#683),
+    // /factory is an alias for /board (#1032), and /mission is the Factory
+    // page's workspace view, opened from inside that page.
     const expected = ROUTES.map((r) => r.path).filter(
-      (p) => p !== '/cto' && p !== '/factory',
+      (p) => p !== '/cto' && p !== '/factory' && p !== '/mission',
     );
     expect([...reachable].sort()).toEqual(expected.sort());
   });
@@ -139,6 +141,41 @@ describe('Rail: Chat + Workspace', () => {
     expect(screen.getByText('Builds')).toBeInTheDocument();
   });
 
+  it('with the Factory off, the Overview entry is back and opens /mission', () => {
+    serverMode.value = { ...initialMode, boardEnabled: false };
+    render(<Rail />);
+    expect(screen.queryByText('Factory')).toBeNull();
+    screen.getByText('Overview').click();
+    expect(currentPath.value).toBe('/mission');
+  });
+
+  it('with the Factory off, the Overview entry is the open one on /mission', () => {
+    serverMode.value = { ...initialMode, boardEnabled: false };
+    navigate('/mission', true);
+    render(<Rail />);
+    expect(
+      screen.getByText('Overview').closest('button')?.getAttribute('aria-current'),
+    ).toBe('page');
+  });
+
+  it('Factory stays the open entry on all three of its paths', () => {
+    for (const path of ['/board', '/factory', '/mission']) {
+      navigate(path, true);
+      const { unmount } = render(<Rail />);
+      expect(
+        screen.getByText('Factory').closest('button')?.getAttribute('aria-current'),
+      ).toBe('page');
+      unmount();
+    }
+  });
+
+  it('Factory reopens the view that was open last', () => {
+    localStorage.setItem('kc.factoryView', 'workspace');
+    render(<Rail />);
+    screen.getByText('Factory').click();
+    expect(currentPath.value).toBe('/mission');
+  });
+
   it('collapsed rail: Chat + Workspace icons, Workspace expands to icon runs', () => {
     railCollapsed.value = true;
     const { container } = render(<Rail />);
@@ -148,8 +185,9 @@ describe('Rail: Chat + Workspace', () => {
     // One divider per section, one before Settings, one before Collapse.
     expect(container.querySelectorAll('.rail-divider')).toHaveLength(NAV_GROUPS.length + 2);
     expect(container.querySelector('.rail-items .rail-toggle')).toBeTruthy();
-    // The Mission landing gets an icon slot (leads its run).
-    expect(container.querySelector('.rail-item[title="Mission Control"]')).toBeTruthy();
+    // The overview lives inside Factory, so the run starts with Factory.
+    expect(container.querySelector('.rail-item[title="Mission Control"]')).toBeNull();
+    expect(container.querySelector('.rail-item[title="Factory"]')).toBeTruthy();
     // Active route still marked for orientation.
     const active = container.querySelector('.rail-item[aria-current="page"]');
     expect(active?.getAttribute('title')).toBe('Desktop');

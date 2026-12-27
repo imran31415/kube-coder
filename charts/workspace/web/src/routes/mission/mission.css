@@ -195,6 +195,15 @@
   color: var(--text-muted);
   flex: none;
 }
+/* A Build the Factory started. A button: it opens the source it works. */
+.mission-factory-chip {
+  appearance: none;
+  border: 0;
+  cursor: pointer;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.mission-factory-chip:hover { background: var(--surface-2); }
 /* AI CTO threads (#467) get the accent wash so the strategic layer reads apart
    from plain build/chat cards on the board. */
 .mission-kind-cto {

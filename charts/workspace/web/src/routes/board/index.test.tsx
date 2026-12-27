@@ -241,7 +241,9 @@ describe('/board deep link', () => {
       // incomplete-listing banner reads both. A stub that omitted them was
       // testing a response the server cannot send.
       json: async () => ({
-        boards: [], items: [], groups: [], runs: [],
+        // The linked source is connected: a link to one that is not shows a
+        // single line instead of the tabs (routes/factory/index.test.tsx).
+        boards: [mkBoard()], items: [], groups: [], runs: [],
         complete: true, truncation_reason: '', pages_fetched: 1,
       }),
       text: async () => '{}',

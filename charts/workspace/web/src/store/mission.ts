@@ -52,6 +52,9 @@ export async function refreshMission(): Promise<void> {
       missionError.value = null;
       missionLastFetch.value = Date.now();
     } catch (err) {
+      // The page shows one short line; the reason is kept here. Logged when
+      // the failure starts, not on every poll while it lasts.
+      if (!missionError.value) console.warn('[mission] could not read the overview', err);
       missionError.value = err instanceof Error ? err.message : String(err);
     } finally {
       missionLoading.value = false;

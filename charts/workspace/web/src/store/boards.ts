@@ -114,6 +114,8 @@ export async function refreshBoards(): Promise<void> {
       boardsError.value = null;
       boardsLastFetch.value = Date.now();
     } catch (err) {
+      // The page shows one short line; the reason is kept here.
+      if (!boardsError.value) console.warn('[boards] could not read the sources', err);
       boardsError.value = err instanceof Error ? err.message : String(err);
     } finally {
       boardsLoading.value = false;
@@ -895,6 +897,38 @@ export function stopBoardsEvents(): void {
   }
 }
 
+const LIST_FALLBACK_MS = 15000;
+
+/**
+ * Keep the list of sources, and what waits on a person in each, current while
+ * it is on screen. Returns the function that stops it.
+ *
+ * Separate from startBoardsEvents, which also reloads the open board's items:
+ * that is a call to a tracker, and the workspace view shows no items. This
+ * only re-reads the list, which is the workspace's own files. The timer works
+ * only while the event stream is down.
+ */
+export function watchBoardList(): () => void {
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const unsubscribe = subscribeEvents((ev) => {
+    if (ev.type !== 'boards.review' && ev.type !== 'boards.changed') return;
+    if (pending != null) return;
+    pending = setTimeout(() => {
+      pending = null;
+      void refreshBoards();
+    }, 250);
+  });
+  const fallback = setInterval(() => {
+    if (document.hidden || eventStreamConnected.value) return;
+    void refreshBoards();
+  }, LIST_FALLBACK_MS);
+  return () => {
+    unsubscribe();
+    clearInterval(fallback);
+    if (pending != null) clearTimeout(pending);
+  };
+}
+
 /** True when SSE is up, so the UI can say "live" instead of implying a poll. */
 export const boardsLive = computed(() => eventStreamConnected.value);
 
@@ -1195,6 +1229,7 @@ export function _resetBoardsForTest(): void {
   templatesError.value = null;
   boards.value = [];
   boardsLoading.value = false;
+  boardsLastFetch.value = null;
   try {
     localStorage.removeItem(LAST_BOARD_KEY);
   } catch {

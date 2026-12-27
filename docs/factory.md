@@ -29,6 +29,24 @@ Factory Throughput Telemetry (#1032)
 
 ---
 
+## One page, two views
+
+The Factory page shows either the whole workspace or one source. The list on
+its left switches between them, so there is one menu entry, **Factory**.
+
+| View | Path | What it shows |
+|---|---|---|
+| Workspace overview | `/mission` | Every agent: builds, chats and sub-agents, by state |
+| A source | `/board` (alias `/factory`) | One tracker's items, runs and review queue |
+
+- Each entry of the list carries the number of things waiting on you there, so
+  the view you are not looking at can still call for you.
+- A Build the Factory started is labelled **FACTORY** on the workspace
+  overview. Click the label to open its source.
+- Every older link keeps working: the path decides the view.
+- With the Factory turned off, the workspace overview is a page of its own and
+  the menu entry reads **Overview**.
+
 ## What ships in Software Factory v1
 
 ### 1. Deterministic Verification Gate (`verify: true`, #1030)

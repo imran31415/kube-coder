@@ -111,7 +111,9 @@ export const ROUTES: RouteDef[] = [
   // Listed first because it is HOME_PATH, so the command palette's jump list
   // starts where the rail does.
   { path: '/hypervisor', title: 'Chat' },
-  { path: '/mission', title: 'Mission Control' },
+  // The workspace view of the Factory page. Its own path, so every older
+  // link to it still opens it.
+  { path: '/mission', title: 'Workspace overview' },
   { path: '/desktop', title: 'Desktop' },
   // Kept resolvable, not navigable (#683): /cto is a permanent redirect into
   // Chat with CTO mode pre-selected, so old bookmarks and doc links still land
@@ -217,6 +219,9 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
+/** The workspace overview: a page of its own only while the Factory is off. */
+const OVERVIEW_PATH = '/mission';
+
 /**
  * NAV_GROUPS with capability-gated items removed. Pure — callers pass the flags
  * (from serverMode) so this module stays free of store imports.
@@ -238,11 +243,26 @@ export function visibleNavGroups(caps: {
   // Scanning needs a container runtime the workspace may not have, so unlike
   // the gates above this one is off unless the deployment turned it on.
   if (caps.scansEnabled !== true) hidden.add('/security');
-  if (hidden.size === 0) return NAV_GROUPS;
+  // With the Factory on, the overview is a view of the Factory page, so it
+  // has no entry of its own. With it off there is no Factory page to hold
+  // it, and the entry stays exactly as it was.
+  const overviewInFactory = caps.boardEnabled !== false;
   return NAV_GROUPS.map((g) => ({
     ...g,
+    landing: overviewInFactory && g.landing === OVERVIEW_PATH ? undefined : g.landing,
     items: g.items.filter((i) => !hidden.has(i.path)),
   }));
+}
+
+/**
+ * The menu entry that stands for `path`. The Factory page answers on three
+ * paths (`/board`, its alias `/factory`, and `/mission` for its workspace
+ * view), and all three must light the one "Factory" entry.
+ */
+export function navPathFor(path: string, caps: { boardEnabled?: boolean }): string {
+  if (path === '/factory') return '/board';
+  if (path === OVERVIEW_PATH && caps.boardEnabled !== false) return '/board';
+  return path;
 }
 
 /** The Workspace section containing `path` (as landing or item), if any. */

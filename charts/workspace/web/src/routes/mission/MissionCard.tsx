@@ -5,6 +5,8 @@ import { stopThread } from '../../api/hypervisor';
 import { killTask, sendFollowup } from '../../store/tasks';
 import { refreshMission } from '../../store/mission';
 import { navigate } from '../../store/router';
+import { sourcePath } from '../../store/factoryView';
+import { serverMode } from '../../store/server-mode';
 import { pushToast } from '../../store/ui';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -215,6 +217,25 @@ function outcomeTone(outcome: NonNullable<Card['outcome']>): { cls: string; glyp
   return { cls: 'mission-outcome-bad', glyph: '✕' };
 }
 
+/** Stands in for the BUILD label on a Build the Factory started, and opens
+ *  the source it works. Without it the same agent reads as two pieces of
+ *  work on the page's two views. One label, because the row has room for one. */
+function FactoryChip({ boardId }: { boardId: string }) {
+  return (
+    <button
+      type="button"
+      class="mission-kind mission-factory-chip"
+      title="Started by the Factory. Open its source."
+      onClick={(e) => {
+        e.stopPropagation();
+        navigate(sourcePath(boardId));
+      }}
+    >
+      FACTORY
+    </button>
+  );
+}
+
 /**
  * One board card. The whole body is clickable — it opens the detail drawer
  * when the board provides onSelect (falling back to full-session navigation),
@@ -237,6 +258,8 @@ export function MissionCard({
   const isCto = card.persona === 'cto';
   const idle = card.waiting_reason === 'idle';
   const needsYou = card.state === 'waiting' && !idle;
+  // With the Factory off there is no source to open, so it is a plain Build.
+  const sourceId = serverMode.value.boardEnabled === false ? undefined : card.board?.id;
   const open = () => navigate(cardHref(card.id));
   const select = onSelect ? () => onSelect(card.id) : open;
 
@@ -284,9 +307,13 @@ export function MissionCard({
       data-card-id={card.id}
     >
       <div class="mission-card-row">
-        <span class={`mission-kind ${isCto ? 'mission-kind-cto' : ''}`}>
-          {isCto ? 'AI CTO' : KIND_LABEL[card.kind]}
-        </span>
+        {sourceId ? (
+          <FactoryChip boardId={sourceId} />
+        ) : (
+          <span class={`mission-kind ${isCto ? 'mission-kind-cto' : ''}`}>
+            {isCto ? 'AI CTO' : KIND_LABEL[card.kind]}
+          </span>
+        )}
         {(card.assistant || card.model) && (
           <span class="mission-agent">
             {card.assistant}

@@ -143,7 +143,7 @@ is the same either way: `test-fetch` plus one held write.
 |---|---|
 | Chat (Hypervisor) | Reactive assistant; operates this workspace |
 | Chat in **CTO mode** | Strategy over **our** projects and decisions (#683 — it used to be its own `/cto` page) |
-| Mission Control | What is running right now |
+| Workspace overview (`/mission`) | What is running right now, across every agent. A view of the Factory page |
 | **Board Processor (`/board`)** | Pulls items from an **external** board, works them, writes results back |
 
 The unit of work is an item on someone else's board, and success means that

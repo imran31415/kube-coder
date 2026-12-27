@@ -43,8 +43,29 @@ describe('MoreSheet categories (#267)', () => {
     expect(screen.getByText('Switch to light')).toBeInTheDocument();
   });
 
-  it('the Mission Control Overview entry navigates to /mission and closes the sheet', () => {
+  it('the overview is reached through Factory, which closes the sheet', () => {
+    localStorage.clear();
     render(<MoreSheet />);
+    expect(screen.queryByText('Overview')).toBeNull();
+    screen.getByText('Factory').click();
+    expect(currentPath.value).toBe('/board');
+    expect(sheetOpen.value).toBeNull();
+  });
+
+  it('Factory reopens the workspace view when it was open last', () => {
+    localStorage.setItem('kc.factoryView', 'workspace');
+    render(<MoreSheet />);
+    screen.getByText('Factory').click();
+    expect(currentPath.value).toBe('/mission');
+    localStorage.clear();
+  });
+
+  it('with the Factory off, the Overview entry opens /mission', () => {
+    serverMode.value = {
+      readOnly: false, authed: true, authMode: 'basic', demoShowAll: false, boardEnabled: false,
+    };
+    render(<MoreSheet />);
+    expect(screen.queryByText('Factory')).toBeNull();
     screen.getByText('Overview').click();
     expect(currentPath.value).toBe('/mission');
     expect(sheetOpen.value).toBeNull();

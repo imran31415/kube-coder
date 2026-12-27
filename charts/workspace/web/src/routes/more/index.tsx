@@ -5,6 +5,7 @@ import { ROUTE_ICONS } from '../../components/routeIcons';
 import { Button } from '../../components/primitives/Button';
 import { visibleSystemApps } from '../../config/systemApps';
 import { serverMode } from '../../store/server-mode';
+import { FACTORY_PATH, factoryEntryPath } from '../../store/factoryView';
 import './more.css';
 
 interface MoreEntry {
@@ -36,7 +37,11 @@ function routeEntry(path: string, label?: string): MoreEntry {
   return {
     label: label ?? navLabel(path),
     icon: ROUTE_ICONS[path] ?? 'inbox',
-    onSelect: () => { navigate(path); sheetOpen.value = null; },
+    // "Factory" reopens the view that was open last (workspace or source).
+    onSelect: () => {
+      navigate(path === FACTORY_PATH ? factoryEntryPath() : path);
+      sheetOpen.value = null;
+    },
     hint: ROUTE_HINTS[path],
   };
 }

@@ -443,8 +443,13 @@
 
 /* ── narrow ────────────────────────────────────────────────────────────── */
 @media (max-width: 860px) {
+  /* Every desktop variant is named here: the detail-collapsed ones carry two
+     classes, so the bare selector lost to them and the page stayed in
+     columns on a phone-width screen. */
   .route-board,
-  .route-board.board-rail-is-collapsed {
+  .route-board.board-rail-is-collapsed,
+  .route-board.board-detail-is-collapsed,
+  .route-board.board-detail-is-collapsed.board-rail-is-collapsed {
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: min-content;
     height: auto;
@@ -1298,4 +1303,60 @@
   display: grid;
   gap: var(--size-1);
   margin: var(--size-2) 0;
+}
+
+/* ── views list: workspace entry and waiting counts ────────────────────── */
+/* The whole workspace sits above the sources: it is a view, not a source. */
+.board-card-workspace { margin-bottom: var(--size-4); }
+.board-rail-subhead {
+  font-size: var(--text-2xs);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+  font-weight: var(--weight-semibold);
+  margin: 0 0 var(--size-3);
+}
+.board-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+  min-width: 0;
+}
+.board-card-head .board-card-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* What waits on a person in that view. Same tone as the Review tab's badge. */
+.board-card-count {
+  flex: none;
+  background: var(--warn);
+  color: var(--bg);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--size-2);
+  font-size: var(--text-2xs);
+}
+.board-rail-chip { position: relative; }
+.board-rail-chip-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--warn);
+}
+
+/* The Factory page is a three-column grid, not a column of text, so it is not
+   held to the reading width. Its left list then stays in the same place in
+   both views of the page. */
+.route.route-board { max-width: none; }
+
+/* An error line at the top of either view lines up with the content under it. */
+.board-main > .error-line,
+.factory-workspace-main > .error-line {
+  margin: 0;
+  padding: var(--size-3) var(--size-4) 0;
 }

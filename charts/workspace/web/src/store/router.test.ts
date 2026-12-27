@@ -9,6 +9,7 @@ import {
   ROUTES,
   NAV_GROUPS,
   visibleNavGroups,
+  navPathFor,
   navGroupFor,
   navLabel,
   inWorkspace,
@@ -158,6 +159,29 @@ describe('NAV_GROUPS (#267)', () => {
     expect(paths(hidden)).toContain('/tasks');
     // Pure: the module constant is not mutated.
     expect(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.path))).toContain('/feed');
+  });
+
+  it('the Overview entry exists only while the Factory is off', () => {
+    const landing = (gs: ReturnType<typeof visibleNavGroups>) =>
+      gs.find((g) => g.id === 'mission')?.landing;
+    // On (the default, and an older server that sends no flag): the overview
+    // is a view of the Factory page.
+    expect(landing(visibleNavGroups({}))).toBeUndefined();
+    expect(landing(visibleNavGroups({ boardEnabled: true }))).toBeUndefined();
+    // Off: there is no Factory page to hold it, so it keeps its entry.
+    const off = visibleNavGroups({ boardEnabled: false });
+    expect(landing(off)).toBe('/mission');
+    expect(off.flatMap((g) => g.items.map((i) => i.path))).not.toContain('/board');
+    // Pure: the module constant is not mutated.
+    expect(NAV_GROUPS.find((g) => g.id === 'mission')?.landing).toBe('/mission');
+  });
+
+  it('navPathFor lights Factory for every path of the Factory page', () => {
+    expect(navPathFor('/board', {})).toBe('/board');
+    expect(navPathFor('/factory', {})).toBe('/board');
+    expect(navPathFor('/mission', {})).toBe('/board');
+    expect(navPathFor('/mission', { boardEnabled: false })).toBe('/mission');
+    expect(navPathFor('/tasks', {})).toBe('/tasks');
   });
 
   it('navGroupFor resolves items and landings, and misses Chat and /settings', () => {

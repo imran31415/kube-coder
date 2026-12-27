@@ -5,11 +5,11 @@ import {
   boardTemplates,
   connectBoard,
   refreshTemplates,
-  selectBoard,
   setRunForm,
   templatesError,
   type ConnectOutcome,
 } from '../../store/boards';
+import { openSource } from './openSource';
 import type { BoardTemplate } from '../../api/boards';
 import { getGithubFullStatus, type GithubFullStatus } from '../../api/github';
 import { listWorkdirs, type WorkdirOption } from '../../api/tasks';
@@ -363,7 +363,7 @@ function Result({
             type="button"
             class="btn btn-primary btn-sm"
             onClick={() => {
-              void selectBoard(outcome.boardId);
+              openSource(outcome.boardId);
               boardTab.value = 'runs';
               onClose();
             }}
@@ -375,7 +375,7 @@ function Result({
           type="button"
           class={ok && repoWorkdir ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm'}
           onClick={() => {
-            void selectBoard(outcome.boardId);
+            openSource(outcome.boardId);
             onClose();
           }}
         >

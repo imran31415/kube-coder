@@ -7,11 +7,13 @@ import {
   missionFilter,
   missionKindFilter,
   filteredMissionCards,
+  refreshMission,
   startMissionPolling,
   stopMissionPolling,
   type MissionKindFilter,
 } from '../../store/mission';
 import { needsYouCount, type MissionState } from '../../api/mission';
+import { ErrorLine } from '../../components/ErrorLine';
 import { GuidePanel } from '../../components/GuidePanel';
 import { Icon } from '../../components/Icon';
 import { Input } from '../../components/primitives/Input';
@@ -62,14 +64,14 @@ export function MissionRoute() {
   return (
     <div class="route route-mission">
       <header class="route-header">
-        <h1 class="route-title">Mission Control</h1>
+        <h1 class="route-title">Workspace overview</h1>
         <p class="route-subtitle muted">
           Every agent across builds, chats and sub-agents — one queue.
         </p>
       </header>
 
       <GuidePanel
-        title="How Mission Control works"
+        title="How the overview works"
         storageKey="kc.guide.mission"
         intro="One board for everything the workspace is doing. Cards flow right as agents finish; the left column is where your attention pays off."
         steps={[
@@ -139,12 +141,14 @@ export function MissionRoute() {
       )}
 
       {missionError.value && (
-        <div class="mission-error" role="alert">{missionError.value}</div>
+        <ErrorLine message="Couldn't load the overview." onAction={() => void refreshMission()} />
       )}
 
       {missionLastFetch.value === null && !hasAny && !missionError.value ? (
         <MissionBoardSkeleton />
-      ) : !hasAny ? (
+      ) : !hasAny && missionError.value ? null : !hasAny ? (
+        // "No agents" is only true when the read worked; a failed one has
+        // already said so above.
         <EmptyState
           icon={<Icon name="mission" size={24} />}
           title="No agents on the board"

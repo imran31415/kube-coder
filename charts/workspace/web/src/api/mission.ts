@@ -102,6 +102,9 @@ export interface MissionCard {
   publication?: { stage: string | null; pr: { number: number; url: string } | null };
   /** Namespaced id like `build:<id>` / `chat:<id>` / `subagent:<id>`. */
   id: string;
+  /** The Factory source and item this Build works. Absent or null for every
+   *  other card, and on a server older than the merged Factory page. */
+  board?: { id: string; item_id: string } | null;
   /** Raw id for task/thread API calls (kill, follow-up, navigation). */
   ref_id: string;
   kind: MissionKind;
