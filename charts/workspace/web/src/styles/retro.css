@@ -124,7 +124,8 @@
   box-shadow: 0 1px 0 var(--hi);
 }
 :root[data-skin="retro"] .route-title { color: var(--ink); font-family: var(--font-sans); font-weight: var(--weight-bold); }
-:root[data-skin="retro"] .route-title::before { color: var(--ink-2); }
+/* The "$" prompt before a page title is the Slate skin's terminal motif, not a 90s one. */
+:root[data-skin="retro"] .route-title::before { content: none; }
 :root[data-skin="retro"] hr { border: 0; border-top: 1px solid var(--lo); border-bottom: 1px solid var(--hi); }
 :root[data-skin="retro"] .route-loading { background: var(--face); }
 
@@ -154,6 +155,26 @@
 }
 :root[data-skin="retro"] .btn-primary:active:not(:disabled) { box-shadow: var(--bevel-primary-pressed); }
 :root[data-skin="retro"] .btn-primary:focus-visible { outline-offset: -5px; }
+/* An agent's reply options are push buttons too; the first (nearly always
+   "Yes") is the default one, framed black rather than filled navy. */
+:root[data-skin="retro"] .mission-reply,
+:root[data-skin="retro"] .mission-reply:hover:not(:disabled) {
+  background: var(--face);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  padding: 4px 10px;
+  box-shadow: var(--bevel-out);
+  transition: none;
+}
+:root[data-skin="retro"] .mission-prompt-replies .mission-reply:first-child,
+:root[data-skin="retro"] .mission-prompt-replies .mission-reply:first-child:hover:not(:disabled) {
+  background: var(--face);
+  color: var(--ink);
+  box-shadow: var(--bevel-primary);
+}
+:root[data-skin="retro"] .mission-reply:active:not(:disabled) { box-shadow: var(--bevel-pressed); padding: 5px 9px 3px 11px; }
+:root[data-skin="retro"] .mission-reply:focus-visible { outline: 1px dotted var(--ink); outline-offset: -4px; }
 
 /* Ghost = a flat toolbar button that raises 1px on hover. */
 :root[data-skin="retro"] .btn-ghost { background: transparent; box-shadow: none; }
