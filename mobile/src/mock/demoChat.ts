@@ -47,6 +47,16 @@ const GAUGE: ContextGauge = {
   split: { input: 14, cache_read: 414_200, cache_write: 7_186, output: 1_240 },
 };
 
+/** A `create_task` call and the Build meta it returns, as the dashboard MCP
+ *  sends it (#1159). The task ids are mockTasks', so each chip opens a
+ *  populated Build screen. */
+function buildCall(toolId: string, taskId: string, prompt: string): Draft[] {
+  return [
+    { role: 'assistant', type: 'tool_call', tool: { name: 'mcp__dashboard__create_task', input: { prompt, isolate: true } }, tool_id: toolId },
+    { role: 'system', type: 'tool_result', tool_use_id: toolId, text: JSON.stringify({ task_id: taskId, status: 'running', prompt }, null, 2) },
+  ];
+}
+
 function seqd(drafts: Draft[], start: number, ts: number): HvEvent[] {
   return drafts.map((d, i) => ({ ...d, seq: start + i, ts: ts + i }));
 }
@@ -61,6 +71,14 @@ function seed(): Map<string, DemoThread> {
         persona: '', project_id: 'kube-coder', context_gauge: { ...GAUGE, at: t0 - 120 },
       },
       events: seqd([
+        // Builds this chat started (#1159): each create_task call shows as a
+        // Build chip with its Linked work status (mock/linkedWork.ts).
+        { role: 'user', type: 'message', text: 'Start Builds for the /healthz endpoint and the auth middleware refactor, and get the health-check PR reviewed.' },
+        { role: 'assistant', type: 'message', text: 'Starting three Builds, one per change.' },
+        ...buildCall('bd1', 'a1b2c3', 'Add a /healthz endpoint to server.py and a unit test for it'),
+        ...buildCall('bd2', 'd4e5f6', 'Refactor the auth middleware to share the Bearer-token check'),
+        ...buildCall('bd3', 'publish-demo', 'Review a completed Build and open a PR'),
+        { role: 'assistant', type: 'message', text: "All three are under way. I'll report back as each one finishes; tap a Build above to follow it." },
         { role: 'user', type: 'message', text: 'Bump the chart to 1.90.0, lint it, and show me the storefront preview.' },
         { role: 'assistant', type: 'message', text: "I'll bump the version, lint the chart, then open the running storefront so you can check it." },
         { role: 'assistant', type: 'tool_call', tool: { name: 'Edit', input: { file_path: 'charts/workspace/Chart.yaml' } }, tool_id: 'tu1' },
@@ -108,6 +126,9 @@ function seed(): Map<string, DemoThread> {
           role: 'assistant', type: 'message',
           text: 'Reproduced. The terminal re-measures on resize and loses its pinned-to-bottom flag. I staged a one-line fix and a comment for the reporter; both are waiting for your approval on the **Factory** screen.',
         },
+        { role: 'user', type: 'message', text: 'While that waits, start a Build to polish the onboarding animation.' },
+        ...buildCall('bp1', 'p7q8r9', 'Polish the onboarding animation and add haptics to the connect button'),
+        { role: 'assistant', type: 'message', text: 'Started. It is on the Build above, and I will tell you when it is done.' },
       ], 1, t0 - 40000),
       pending: null,
     },

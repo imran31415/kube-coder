@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import type { HvEvent } from '../api/types';
 import {
+  buildTaskId,
   buildTurns,
+  turnCopyText,
   groupActivity,
   turnWindow,
   TURN_WINDOW,
@@ -116,5 +119,76 @@ describe('groupActivity (mobile, #546)', () => {
     const g = groupActivity(blocks)[0] as Extract<HvRenderBlock, { kind: 'activity_group' }>;
     expect(g.errors).toBe(1);
     expect(g.label).toBe('Ran 3 commands · 1 failed');
+  });
+});
+
+describe('Build chips (mobile, #1159)', () => {
+  const ev = (p: Partial<HvEvent> & Pick<HvEvent, 'role' | 'type'>, seq: number): HvEvent =>
+    ({ seq, ts: seq, ...p }) as HvEvent;
+  const call = (id: string, seq: number, name = 'mcp__dashboard__create_task') =>
+    ev({ role: 'assistant', type: 'tool_call', tool_id: id, tool: { name, input: { prompt: 'Add dark mode' } } }, seq);
+  const result = (id: string, seq: number, text: string, is_error = false) =>
+    ev({ role: 'system', type: 'tool_result', tool_use_id: id, text, is_error }, seq);
+  const blocksOf = (events: HvEvent[]): HvBlock[] => {
+    const t = buildTurns(events);
+    if (t[0].role !== 'agent') throw new Error('expected an agent turn');
+    return t[0].blocks;
+  };
+
+  it('a create_task call with its result is a Build block naming the task', () => {
+    const meta = JSON.stringify({ task_id: '1798406661-bac64ae8', status: 'running' }, null, 2);
+    expect(blocksOf([call('c1', 1), result('c1', 2, meta)])).toEqual([
+      { kind: 'build', toolId: 'c1', taskId: '1798406661-bac64ae8' },
+    ]);
+  });
+
+  it('a call whose result has not arrived yet is a starting Build block', () => {
+    expect(blocksOf([call('c1', 1)])).toEqual([{ kind: 'build', toolId: 'c1' }]);
+  });
+
+  it('an error result keeps the plain error row', () => {
+    const blocks = blocksOf([call('c1', 1), result('c1', 2, 'HTTP 429: at capacity', true)]);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatchObject({ kind: 'activity', label: 'create task', error: true });
+    expect((blocks[0] as { detail: string }).detail).toContain('HTTP 429');
+  });
+
+  it('a result that does not parse falls back to the plain row and never throws', () => {
+    for (const text of ['not json', '{"task_id": 42}', '[1]', '{"task_id":"a/b"}', '', 'null']) {
+      const blocks = blocksOf([call('c1', 1), result('c1', 2, text)]);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toMatchObject({ kind: 'activity', label: 'create task' });
+      expect((blocks[0] as { error?: boolean }).error).toBeUndefined();
+    }
+  });
+
+  it('a result the dashboard MCP clipped mid-JSON still names its task', () => {
+    const long = JSON.stringify({ task_id: '1798406661-aaaa0001', prompt: 'p'.repeat(9000) }, null, 2);
+    expect(buildTaskId(long.slice(0, 8000) + '\n… (truncated)')).toBe('1798406661-aaaa0001');
+  });
+
+  it('a spawn_agent call is a Build block too, and results pair by tool_use_id', () => {
+    const blocks = blocksOf([
+      call('c1', 1),
+      call('s1', 2, 'mcp__agent-orchestrator__spawn_agent'),
+      ev({ role: 'assistant', type: 'tool_call', tool_id: 'b1', tool: { name: 'Bash', input: { command: 'ls' } } }, 3),
+      result('s1', 4, '{"task_id":"t-2"}'),
+      result('b1', 5, 'README.md'),
+      result('c1', 6, '{"task_id":"t-1"}'),
+    ]);
+    expect(blocks[0]).toEqual({ kind: 'build', toolId: 'c1', taskId: 't-1' });
+    expect(blocks[1]).toEqual({ kind: 'build', toolId: 's1', taskId: 't-2' });
+    expect(blocks[2]).toMatchObject({ kind: 'activity', label: 'Ran command' });
+    expect((blocks[2] as { detail: string }).detail).toContain('README.md');
+  });
+
+  it('a call with no tool_id stays a plain row; a Build block is not prose', () => {
+    const blocks = blocksOf([
+      ev({ role: 'assistant', type: 'tool_call', tool: { name: 'mcp__dashboard__create_task', input: { prompt: 'x' } } }, 1),
+      call('c1', 2),
+    ]);
+    expect(blocks[0]).toMatchObject({ kind: 'activity', label: 'create task' });
+    expect(groupActivity(blocks).map((b) => b.kind)).toEqual(['activity', 'build']);
+    expect(turnCopyText(blocks)).toBe('');
   });
 });

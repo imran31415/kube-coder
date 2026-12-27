@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { mockLinkedWork } from '../mock/linkedWork';
+import type { LinkedBuild } from '../api/types';
 import {
+  buildChipView, indexLinkedBuilds,
   FOLD_AFTER_SEC, createRequestGate, fingerprint, groupLinked, liveCount, rowTarget, sortLinked, statusLabel, summaryLine,
 } from './linkedWork';
 
@@ -63,5 +65,29 @@ describe('Linked work on the phone (#1157)', () => {
     // A timeout is persisted as `delivered` once its notice went out.
     const late = { ...byId['watcher:w-demo-ci'], timed_out: true, failed: true } as typeof byId[string];
     expect(statusLabel(late)).toBe('timed out');
+  });
+});
+
+describe('Build chips on the phone (#1159)', () => {
+  const demo = mockLinkedWork('th-1').items;
+  const builds = indexLinkedBuilds(demo);
+
+  it('indexes the Builds by task id and nothing else', () => {
+    expect([...builds.keys()].sort()).toEqual(
+      demo.filter((i) => i.kind === 'build').map((i) => (i as LinkedBuild).task_id).sort());
+  });
+
+  it('shows the title and status of a listed Build, highlighted when it needs you', () => {
+    const waiting = builds.get('d4e5f6');
+    expect(waiting).toBeTruthy();
+    expect(buildChipView('d4e5f6', waiting)).toMatchObject({ tone: 'waiting', status: 'needs you', needs: true, linked: true });
+    const running = builds.get('a1b2c3');
+    expect(buildChipView('a1b2c3', running)).toMatchObject({ title: running!.title, tone: 'running', needs: false });
+    const failed = { ...running!, failed: true, phase: 'done' as const, status: 'error' };
+    expect(buildChipView('a1b2c3', failed).tone).toBe('failed');
+  });
+
+  it('a Build the list does not have shows its id and a neutral dot', () => {
+    expect(buildChipView('t-gone', undefined)).toEqual({ title: 't-gone', tone: 'unknown', status: '', needs: false, linked: false });
   });
 });

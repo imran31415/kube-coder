@@ -1,4 +1,4 @@
-import type { LinkedItem, LinkedPhase } from '../api/types';
+import type { LinkedBuild, LinkedItem, LinkedPhase } from '../api/types';
 
 /**
  * Pure helpers behind the chat's Linked work sheet (#1157), the phone's twin
@@ -102,4 +102,38 @@ export function rowTarget(it: LinkedItem): LinkedTarget {
 export function createRequestGate(): { begin: () => number; isCurrent: (n: number) => boolean } {
   let latest = 0;
   return { begin: () => ++latest, isCurrent: (n) => n === latest };
+}
+
+/** The open chat's Linked work Builds by task id (#1159): what a Build chip in
+ *  the transcript reads its title and status from, so it makes no request. */
+export function indexLinkedBuilds(items: LinkedItem[]): ReadonlyMap<string, LinkedBuild> {
+  const out = new Map<string, LinkedBuild>();
+  for (const it of items) if (it.kind === 'build' && it.task_id) out.set(it.task_id, it);
+  return out;
+}
+
+export interface BuildChipView {
+  /** The Build's short title, or its id when the list does not have it. */
+  title: string;
+  /** Dot colour: a Linked work phase, `failed`, or `unknown` (neutral). */
+  tone: LinkedPhase | 'failed' | 'unknown';
+  /** The Linked work row's status label; '' when not in the list. */
+  status: string;
+  /** Waiting for input: highlighted, as its Linked work row is. */
+  needs: boolean;
+  /** In the open chat's Linked work list. */
+  linked: boolean;
+}
+
+/** What a Build chip shows. A Build the list does not have (deleted, or
+ *  started by another chat) shows its id with a neutral dot, and still opens. */
+export function buildChipView(taskId: string, it: LinkedBuild | undefined): BuildChipView {
+  if (!it) return { title: taskId, tone: 'unknown', status: '', needs: false, linked: false };
+  return {
+    title: it.title || taskId,
+    tone: it.failed ? 'failed' : it.phase,
+    status: statusLabel(it),
+    needs: needsYou(it),
+    linked: true,
+  };
 }

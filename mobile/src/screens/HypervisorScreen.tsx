@@ -6,7 +6,7 @@
  * expandable tool-activity chips). See charts/workspace/hypervisor_session.py.
  */
 import { ChatAuthTurn } from '../components/ProviderAuthCard';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -56,6 +56,8 @@ import {
 import { AppEmbed } from '../components/AppEmbed';
 import { BoardRequestCards } from '../components/BoardRequestCards';
 import { LinkedWorkButton, useLinkedWork } from '../components/LinkedWork';
+import { BuildChip, LinkedBuildsContext } from '../components/BuildChip';
+import { indexLinkedBuilds } from '../util/linkedWork';
 import { WebView } from '../components/PlatformWebView';
 import { Markdown } from '../components/Markdown';
 import type { FilePreview, HvEvent, HypervisorConfig, HypervisorThread, Project, WorkdirOption } from '../api/types';
@@ -786,6 +788,9 @@ export default function HypervisorScreen() {
   const pastChats = pastChatsButton(threads.length);
   // Linked work (#1157) adds a header button; the New label gives way to it.
   const linkedWork = useLinkedWork(activeId, working);
+  // The transcript's Build chips (#1159) read the same list: no request of
+  // their own, and a new index only when the list itself changed.
+  const linkedBuilds = useMemo(() => indexLinkedBuilds(linkedWork), [linkedWork]);
   const compactHeader = compactChatHeader(windowWidth, linkedWork.length > 0 ? 1 : 0);
 
   return (
@@ -1071,6 +1076,7 @@ export default function HypervisorScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={0}
       >
+        <LinkedBuildsContext.Provider value={linkedBuilds}>
         <ScrollView
           ref={scrollRef}
           style={styles.flex}
@@ -1212,6 +1218,7 @@ export default function HypervisorScreen() {
             />
           )}
         </ScrollView>
+        </LinkedBuildsContext.Provider>
 
         {error && <ErrorBanner message={error} />}
 
@@ -1701,6 +1708,9 @@ function Block({
   }
   if (block.kind === 'file') {
     return <FileBlock block={block} />;
+  }
+  if (block.kind === 'build') {
+    return <BuildChip taskId={block.taskId} />;
   }
   if (block.kind === 'choice') {
     return <ChoiceBlock question={block.question} options={block.options} interactive={interactive} onChoose={onChoose} />;

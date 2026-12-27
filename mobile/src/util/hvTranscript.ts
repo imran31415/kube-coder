@@ -14,7 +14,15 @@ export type HvBlock =
   | { kind: 'embed'; port: number; title?: string; height?: number }
   | { kind: 'media'; mediaKind: 'image' | 'video'; path?: string; url?: string; title?: string; height?: number }
   | { kind: 'file'; path: string; title?: string; height?: number }
-  | { kind: 'choice'; question?: string; options: string[] };
+  | { kind: 'choice'; question?: string; options: string[] }
+  | HvBuildBlock;
+
+/** A Build this turn started (#1159): a `create_task` / `spawn_agent` call.
+ *  `taskId` is read from the paired tool_result; absent while that result has
+ *  not arrived yet, which renders as a "starting…" chip. Its title and live
+ *  status come from the chat's Linked work data at render time, not from here.
+ *  Mirrors the web transcript.ts BuildBlock. */
+export type HvBuildBlock = { kind: 'build'; toolId: string; taskId?: string };
 
 export type HvTurn =
   | { role: 'user'; text: string }
@@ -213,6 +221,34 @@ export function turnWindow(total: number, visible: number): TurnWindow {
 const APP_PREVIEW_TOOL = 'mcp__dashboard__show_app_preview';
 const MEDIA_TOOL = 'mcp__dashboard__show_media';
 const FILE_TOOL = 'mcp__dashboard__show_file';
+/** Tools that start a Build TaskDetail can open (#1159). The orchestrator's
+ *  sub-agents live in the same task store. */
+export const BUILD_TOOLS = new Set([
+  'mcp__dashboard__create_task',
+  'mcp__agent-orchestrator__spawn_agent',
+]);
+
+/** A task id safe to route to and to show: the `<epoch>-<hex>` the task
+ *  manager mints, or anything else of word characters, dots and dashes. */
+const TASK_ID_RE = /^[\w.-]{1,80}$/;
+/** The dashboard MCP clips a long result to 8000 characters (`_pretty`), which
+ *  breaks the JSON. `task_id` is the meta's first key, so it survives the cut. */
+const LEADING_TASK_ID_RE = /^\s*\{\s*"task_id"\s*:\s*"([\w.-]{1,80})"/;
+
+/** The `task_id` a Build tool's result names, or null when the result is not
+ *  the JSON it should be. Never throws. */
+export function buildTaskId(text: string | undefined): string | null {
+  const t = (text || '').trim();
+  if (!t) return null;
+  try {
+    const v = JSON.parse(t) as unknown;
+    const id = v && typeof v === 'object' ? (v as Record<string, unknown>).task_id : undefined;
+    return typeof id === 'string' && TASK_ID_RE.test(id) ? id : null;
+  } catch {
+    const m = t.match(LEADING_TASK_ID_RE);
+    return m ? m[1] : null;
+  }
+}
 
 function num(v: unknown): number | undefined {
   const n = typeof v === 'string' ? Number(v) : (v as number);
@@ -288,6 +324,10 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
   // tool_use_ids of render tool_calls — their tool_result is confirmation text
   // we swallow (the rendered block is the real output), unless it errored.
   const renderIds = new Set<string>();
+  // Build tool_calls awaiting their result, by tool_id (#1159). The result
+  // either fills in the task id or turns the chip back into today's plain
+  // activity row (an error, or a result that does not parse).
+  const pendingBuilds = new Map<string, { blocks: HvBlock[]; block: HvBuildBlock; label: string; detail: string }>();
 
   const openAgent = () => {
     if (!agent) {
@@ -308,7 +348,15 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
     } else if (e.type === 'choice' && (e.options?.length || 0) > 0) {
       openAgent().blocks.push({ kind: 'choice', question: e.question, options: e.options || [] });
     } else if (e.type === 'tool_call') {
-      const rendered = renderBlock(e.tool?.name || '', e.tool?.input);
+      const name = e.tool?.name || '';
+      if (BUILD_TOOLS.has(name) && e.tool_id && !pendingBuilds.has(e.tool_id)) {
+        const block: HvBuildBlock = { kind: 'build', toolId: e.tool_id };
+        const blocks = openAgent().blocks;
+        blocks.push(block);
+        pendingBuilds.set(e.tool_id, { blocks, block, label: toolLabel(name), detail: prettyInput(e.tool?.input) });
+        continue;
+      }
+      const rendered = renderBlock(name, e.tool?.input);
       if (rendered) {
         if (e.tool_id) renderIds.add(e.tool_id);
         openAgent().blocks.push(rendered);
@@ -321,6 +369,27 @@ export function buildTurns(events: HvEvent[]): HvTurn[] {
       }
     } else if (e.type === 'tool_result') {
       if (e.tool_use_id && renderIds.has(e.tool_use_id) && !e.is_error) continue;
+      const pending = e.tool_use_id ? pendingBuilds.get(e.tool_use_id) : undefined;
+      if (pending) {
+        pendingBuilds.delete(e.tool_use_id as string);
+        const taskId = e.is_error ? null : buildTaskId(e.text);
+        if (taskId) {
+          pending.block.taskId = taskId;
+          continue;
+        }
+        // An error, or a result that is not the Build JSON: the plain row,
+        // exactly as before #1159, result folded in.
+        const result = (e.text || '').trim();
+        const row: HvActivityBlock = {
+          kind: 'activity',
+          label: pending.label,
+          detail: result ? `${pending.detail}\n\n— result —\n${result}`.trim() : pending.detail,
+          ...(e.is_error ? { error: true } : {}),
+        };
+        const at = pending.blocks.indexOf(pending.block);
+        if (at >= 0) pending.blocks[at] = row;
+        continue;
+      }
       const blocks = openAgent().blocks;
       const last = [...blocks].reverse().find((b) => b.kind === 'activity') as
         | { kind: 'activity'; label: string; detail: string; error?: boolean }
