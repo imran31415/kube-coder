@@ -193,8 +193,12 @@ export type MergeMethod = 'squash' | 'merge' | 'rebase';
 
 /** The pull request as GitHub has it after a change. null when the change
  *  went through and only the read after it failed. */
-interface Changed {
+export interface Changed {
   pull: Pull | null;
+  /** Running checks again: how many of the failed runs GitHub started. Some
+   *  may start while GitHub refuses others. */
+  started?: number;
+  total?: number;
 }
 
 export const rerunFailedChecks = (repo: string, number: number) =>

@@ -48,6 +48,7 @@ USER_ERRORS = {
     # Running checks again and merging (`pull_actions`).
     'action_denied': ('GitHub did not allow that.', 'open'),
     'rerun_unavailable': ('These checks cannot be run again from here.', 'open'),
+    'rerun_refused': ('GitHub did not start them again.', 'open'),
     'pr_closed': ('This pull request is already closed.', ''),
     'stale': ('It changed since you looked. Check it again.', ''),
     'merge_conflict': ('GitHub did not merge it.', 'open'),
@@ -665,14 +666,16 @@ class PullReader:
     def expire(self, repo):
         """After a write to a pull request of `repo`: the next read of
         anything in that repository asks GitHub, instead of answering with
-        what was true before the write. A read already running is waited
+        what was true before the write or waiting out a backoff. A read already running is waited
         for, so its older answer cannot land after this."""
         with self._lock:
             entries = [entry for key, entry in self._entries.items()
                        if key[0] == repo.lower()]
         for entry in entries:
             with entry['lock']:
-                entry['at'] = float('-inf')
+                # The backoff too: it was waiting out a GitHub that has
+                # since accepted a write, and the page wants the result now.
+                entry['at'], entry['fail'] = float('-inf'), None
 
     def read(self, key, fetch, fresh=False, **where):
         """Any other read of one pull request (`pull_detail`), behind the

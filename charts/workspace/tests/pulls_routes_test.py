@@ -427,7 +427,7 @@ class PullWriteEndpointTests(EndpointTestCase):
 
     def test_rerun_starts_the_failed_run_and_answers_with_the_fresh_pull_request(self):
         status, body = self.send('/rerun')
-        self.assertEqual((status, body), (200, {'pull': self.FRESH}))
+        self.assertEqual((status, body), (200, {'pull': self.FRESH, 'started': 1, 'total': 1}))
         self.github.request.assert_called_once_with(
             'repos/octo/widgets/actions/runs/100/rerun-failed-jobs', {}, method='POST')
         # Read before (which runs failed), then forget what was cached for
@@ -436,6 +436,29 @@ class PullWriteEndpointTests(EndpointTestCase):
             mock.call.get('octo/widgets', 42, fresh=True),
             mock.call.expire('octo/widgets'),
             mock.call.get('octo/widgets', 42)])
+
+    def test_a_partial_rerun_says_how_many_started_and_expires_the_cache(self):
+        self.FRESH = {**self.FRESH, 'checks': {'items': [
+            {'id': '1', 'name': 'a', 'state': 'failed',
+             'url': 'https://github.com/octo/widgets/actions/runs/100/job/1'},
+            {'id': '2', 'name': 'b', 'state': 'failed',
+             'url': 'https://github.com/octo/widgets/actions/runs/200/job/2'}]}}
+        github = mock.Mock()
+        github.request.side_effect = [PublishError('github_validation', 'x', 422), None]
+        status, body = self.send('/rerun', github=github)
+        self.assertEqual((status, body['started'], body['total']), (200, 1, 2))
+        self.assertIn(mock.call.expire('octo/widgets'), self.reader.mock_calls)
+
+    def test_a_rerun_github_refused_is_never_called_a_merge(self):
+        for code, status, line in (
+                ('github_validation', 409, 'GitHub did not start them again.'),
+                ('permission_denied', 502, 'GitHub did not allow that.')):
+            github = mock.Mock()
+            github.request.side_effect = PublishError(code, 'GitHub wording', 422)
+            got, answer = self.send('/rerun', github=github)
+            self.assertEqual((got, answer['error']), (status, line), code)
+            self.assertNotEqual(answer['code'], 'merge_conflict')
+            self.assertNotIn(mock.call.expire('octo/widgets'), self.reader.mock_calls)
 
     def test_merge_passes_the_commit_and_the_method(self):
         status, body = self.send('/merge', {'head_sha': 'abc123', 'method': 'rebase'})

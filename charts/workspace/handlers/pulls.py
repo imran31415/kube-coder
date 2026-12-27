@@ -36,13 +36,18 @@ from observability_logging import event
 from publish_git import PublishError
 
 _STATUS = {'not_found': 404, 'invalid': 400, 'log_unavailable': 404, 'log_too_long': 404,
-           'rerun_unavailable': 409, 'pr_closed': 409, 'draft': 409, 'stale': 409, 'merge_conflict': 409,
+           'rerun_unavailable': 409, 'rerun_refused': 409, 'pr_closed': 409, 'draft': 409, 'stale': 409, 'merge_conflict': 409,
            'human_required': 403, 'not_workspace_repo': 403}
 
-#: What a refusal from GitHub means when the request was a write. The read
-#: wording ("did not allow reading this pull request") would be wrong there.
-_WRITE_CODES = {'permission_denied': 'action_denied', 'checks_denied': 'action_denied',
-                'github_validation': 'merge_conflict'}
+#: What a refusal from GitHub means when the request was a write, per write.
+#: The read wording ("did not allow reading this pull request") would be
+#: wrong there, and a refused re-run is not a refused merge.
+_DENIED = {'permission_denied': 'action_denied', 'checks_denied': 'action_denied'}
+_WRITE_CODES = {
+    'rerun': {**_DENIED, 'github_validation': 'rerun_refused', 'not_found': 'rerun_refused',
+              'merge_conflict': 'rerun_refused'},
+    'merge': {**_DENIED, 'github_validation': 'merge_conflict'},
+}
 
 _READER = None
 _READER_LOCK = threading.Lock()
@@ -206,10 +211,12 @@ class PullRoutes:
             status, answer = pull_fix.task_continue.error_response('launch_failed')
         self.send_json(answer, status)
 
-    def _change_pull(self, owner, name, number, act):
-        """Run one write on a pull request, then answer with the pull request
-        as GitHub now has it, so the page shows the result without waiting
-        for its next refresh. `act(github, repo, number)` does the write."""
+    def _change_pull(self, owner, name, number, kind, act):
+        """Run one write (`kind`, a key of `_WRITE_CODES`) on a pull request,
+        then answer with the pull request as GitHub now has it, so the page
+        shows the result without waiting for its next refresh.
+        `act(github, repo, number)` does the write; a dict it returns is
+        added to the answer. A write that raises changed nothing."""
         repo, number = f'{owner}/{name}', int(number)
 
         def run():
@@ -218,26 +225,27 @@ class PullRoutes:
                       number=number, code='not_workspace_repo')
                 raise PublishError('not_workspace_repo', 'not a workspace repository', 403)
             try:
-                act(handlers.server.build_publisher().github, repo, number)
+                extra = act(handlers.server.build_publisher().github, repo, number) or {}
             except PublishError as e:
-                code = _WRITE_CODES.get(e.code, e.code)
+                code = _WRITE_CODES[kind].get(e.code, e.code)
                 event('workspace', 'pulls.change_failed', logging.WARNING, repo=repo,
                       number=number, code=code, detail=str(e))
                 raise PublishError(code, str(e)) from e
             # What was read before the write is no longer true.
             reader().expire(repo)
             try:
-                return {'pull': reader().get(repo, number)}
+                return {'pull': reader().get(repo, number), **extra}
             except PublishError:
                 # The write went through; only the read after it failed. The
                 # page keeps what it has and refreshes by itself.
-                return {'pull': None}
+                return {'pull': None, **extra}
 
         self._answer_pull(number, run)
 
     def handle_pull_rerun(self, owner, name, number):
-        """Run the failed checks again."""
-        self._change_pull(owner, name, number, lambda github, repo, n: pull_actions.rerun_failed(
+        """Run the failed checks again. The answer adds `started` and `total`:
+        some runs may start while GitHub refuses others."""
+        self._change_pull(owner, name, number, 'rerun', lambda github, repo, n: pull_actions.rerun_failed(
             github, reader().get(repo, n, fresh=True)))
 
     def handle_pull_merge(self, owner, name, number):
@@ -248,7 +256,7 @@ class PullRoutes:
             pull_actions.merge(github, repo, n, body.get('head_sha'),
                                body.get('method') or 'squash')
 
-        self._change_pull(owner, name, number, act)
+        self._change_pull(owner, name, number, 'merge', act)
 
     def _merge_request(self):
         """The merge request's body, once the caller is allowed to merge."""

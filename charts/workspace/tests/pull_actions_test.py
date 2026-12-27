@@ -36,7 +36,7 @@ class RerunTests(unittest.TestCase):
             check('failed', RUNS + '100/job/1'), check('failed', RUNS + '100/job/2'),
             check('failed', RUNS + '200/job/3'), check('passed', RUNS + '300/job/4'),
             check('running', RUNS + '400/job/5')))
-        self.assertEqual(started, 2)
+        self.assertEqual(started, {'started': 2, 'total': 2})
         self.assertEqual(github.request.call_args_list, [
             mock.call('repos/acme/app/actions/runs/100/rerun-failed-jobs', {}, method='POST'),
             mock.call('repos/acme/app/actions/runs/200/rerun-failed-jobs', {}, method='POST')])
@@ -54,6 +54,15 @@ class RerunTests(unittest.TestCase):
                 pull_actions.rerun_failed(github, p)
             self.assertEqual(raised.exception.code, 'rerun_unavailable')
         github.request.assert_not_called()
+
+    def test_one_refused_run_does_not_stop_the_others_and_is_counted(self):
+        github = mock.Mock()
+        github.request.side_effect = [None, PublishError('github_validation', 'x', 422), None]
+        got = pull_actions.rerun_failed(github, pull(
+            check('failed', RUNS + '100/job/1'), check('failed', RUNS + '200/job/2'),
+            check('failed', RUNS + '300/job/3')))
+        self.assertEqual(got, {'started': 2, 'total': 3})
+        self.assertEqual(github.request.call_count, 3)
 
     def test_a_refusal_from_github_reaches_the_caller(self):
         github = mock.Mock()

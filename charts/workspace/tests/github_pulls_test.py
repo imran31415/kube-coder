@@ -680,6 +680,19 @@ class ListReaderTests(unittest.TestCase):
         reader.get('o/r', 7), reader.open_pulls('o/r'), reader.open_pulls('o/other')
         self.assertEqual((pulls, self.calls), (['o/r', 'o/r'], ['o/r', 'o/other', 'o/r']))
 
+    def test_a_write_also_ends_the_backoff(self):
+        # After a failure the reader waits before asking GitHub again. A
+        # write changed what GitHub has, so the next read must ask.
+        answers = [PublishError('github_unavailable', 'x', 503), {'number': 7}]
+        reader = gp.PullReader(github=object(), clock=lambda: self.now,
+                               fetch=lambda g, repo, number: (
+                                   answers.pop(0) if not isinstance(answers[0], Exception)
+                                   else (_ for _ in ()).throw(answers.pop(0))))
+        with self.assertRaises(PublishError):
+            reader.get('o/r', 7)
+        reader.expire('o/r')
+        self.assertEqual(reader.get('o/r', 7), {'number': 7})
+
     def test_named_reads_are_cached_per_set_of_numbers(self):
         calls = []
         reader = gp.PullReader(

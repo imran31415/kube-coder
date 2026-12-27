@@ -38,17 +38,30 @@ def failed_runs(pull):
 
 
 def rerun_failed(github, pull):
-    """Start the failed jobs of every failed run again. Returns how many
-    runs were started."""
+    """Start the failed jobs of every failed run again →
+    `{'started', 'total'}`.
+
+    Every run is tried, so one GitHub refuses does not leave the ones after
+    it unstarted. With none started, the first refusal is raised: nothing
+    changed, and the caller says why."""
     runs = failed_runs(pull)
     if not runs:
         raise PublishError('rerun_unavailable', 'No failed check here can be run again.', 409)
+    started, refused = 0, []
     for run in runs:
-        github.request(f"repos/{pull['repo']}/actions/runs/{run}/rerun-failed-jobs",
-                       {}, method='POST')
+        try:
+            github.request(f"repos/{pull['repo']}/actions/runs/{run}/rerun-failed-jobs",
+                           {}, method='POST')
+            started += 1
+        except PublishError as e:
+            refused.append(e)
+            event('workspace', 'pulls.rerun_refused', logging.WARNING, repo=pull['repo'],
+                  number=pull['number'], run=run, code=e.code)
     event('workspace', 'pulls.rerun', logging.INFO, repo=pull['repo'],
-          number=pull['number'], runs=len(runs))
-    return len(runs)
+          number=pull['number'], runs=len(runs), started=started)
+    if not started:
+        raise refused[0]
+    return {'started': started, 'total': len(runs)}
 
 
 def merge(github, repo, number, head_sha, method):

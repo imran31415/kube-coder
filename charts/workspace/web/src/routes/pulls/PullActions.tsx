@@ -4,6 +4,7 @@ import {
   pullErrorFrom,
   rerunFailedChecks,
   safeHref,
+  type Changed,
   type MergeMethod,
   type Pull,
   type PullError,
@@ -29,6 +30,12 @@ function changeErrorFrom(e: unknown): PullError {
   return error.code === 'unreachable' ? { ...error, message: 'It did not go through.' } : error;
 }
 
+/** What a re-run did, in one line: all of it, or how much of it. */
+export function rerunDone({ started, total }: Changed): string {
+  if (started === undefined || total === undefined || started >= total) return 'Started again.';
+  return `Started ${started} of ${total} again. GitHub did not start the rest.`;
+}
+
 /**
  * The two things this page changes on GitHub: run the failed checks again,
  * and merge. Each button is there only when it can do something.
@@ -41,13 +48,12 @@ export function PullActions({ pull, onChanged }: { pull: Pull; onChanged: () => 
   const [result, setResult] = useState<{ text?: string; error?: PullError } | null>(null);
   const last = useRef<() => void>(() => {});
 
-  const run = (what: 'rerun' | 'merge', act: () => Promise<unknown>, done: string) => {
+  const run = (what: 'rerun' | 'merge', act: () => Promise<Changed>, done: (r: Changed) => string) => {
     const attempt = async () => {
       setBusy(what);
       setResult(null);
       try {
-        await act();
-        setResult({ text: done });
+        setResult({ text: done(await act()) });
       } catch (e) {
         setResult({ error: changeErrorFrom(e) });
       } finally {
@@ -72,7 +78,7 @@ export function PullActions({ pull, onChanged }: { pull: Pull; onChanged: () => 
           <Button
             disabled={busy !== null}
             onClick={() =>
-              run('rerun', () => rerunFailedChecks(pull.repo, pull.number), 'Started again.')
+              run('rerun', () => rerunFailedChecks(pull.repo, pull.number), rerunDone)
             }
           >
             {busy === 'rerun' ? 'Starting…' : 'Run failed checks again'}
@@ -106,7 +112,7 @@ export function PullActions({ pull, onChanged }: { pull: Pull; onChanged: () => 
         onClose={() => setChoosing(false)}
         onMerge={(method) => {
           setChoosing(false);
-          run('merge', () => mergePull(pull.repo, pull.number, pull.head_sha, method), 'Merged.');
+          run('merge', () => mergePull(pull.repo, pull.number, pull.head_sha, method), () => 'Merged.');
         }}
       />
     </MutatorOnly>

@@ -59,6 +59,15 @@ describe('Pull request actions', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
+  it('says so when only some of the failed runs started again', async () => {
+    vi.mocked(rerunFailedChecks).mockResolvedValue({ pull: null, started: 1, total: 3 });
+    show(failing());
+    fireEvent.click(button('Run failed checks again'));
+    expect(
+      await screen.findByText('Started 1 of 3 again. GitHub did not start the rest.'),
+    ).toBeInTheDocument();
+  });
+
   it('merges a ready pull request with the method that was chosen', async () => {
     show(mkPull());
     fireEvent.click(button('Merge'));
