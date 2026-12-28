@@ -94,13 +94,14 @@ describe('Build publication', () => {
     expect(screen.getByText(/Tests: unknown/)).toBeInTheDocument();
   });
 
-  it('replaces the completed publish action with a direct PR link', async () => {
+  it('has nothing left to press once this review is published, and one link to the PR', async () => {
     const s = prepared();
     s.operation = { id: 'pub-done', preparation_id: s.preparation!.id, stage: 'published' };
     s.pr = { number: 7, url: 'https://github.com/team/app/pull/7', state: 'open', draft: false, head_sha: 'sha' };
     vi.mocked(getPublish).mockResolvedValue(s);
     render(<PublishPanel taskId="t1" />);
-    expect(await screen.findByRole('link', { name: 'View PR' })).toHaveAttribute('href', s.pr.url);
+    expect(await screen.findByRole('link', { name: /Open on GitHub/ })).toHaveAttribute('href', s.pr.url);
+    expect(screen.getAllByRole('link')).toHaveLength(1);
     expect(screen.queryByText('Push updates')).not.toBeInTheDocument();
   });
 

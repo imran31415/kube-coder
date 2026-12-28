@@ -31,7 +31,7 @@ try {
   await title.waitFor();
   assert.equal(await title.inputValue(), 'Reviewed from a phone');
   assert.equal(await page.getByLabel('Create as draft PR').isChecked(), true);
-  await page.getByText('Reviewed snapshot · 1 files', { exact: true }).click();
+  await page.getByText('Reviewed snapshot · 1 file', { exact: true }).click();
   await page.getByRole('button', { name: 'f0.txt +1 −1', exact: true }).click();
   await page.getByText('+reviewed', { exact: false }).waitFor();
   const action = page.getByRole('button', { name: 'Push & Open PR', exact: true });
@@ -52,7 +52,9 @@ try {
   assert.equal(result.pr_creates, 1);
   assert.equal(result.main_clean, true);
   await fetch(backend + '/fixture/change', { method: 'POST' });
-  assert.equal(await page.getByRole('link', { name: 'View PR', exact: true }).getAttribute('href'), result.status.pr.url);
+  // Published: nothing left to press, and one link to the pull request.
+  assert.equal(await page.getByRole('link', { name: 'Open on GitHub ↗', exact: true }).getAttribute('href'), result.status.pr.url);
+  assert.equal(await page.locator('.publish-footer').count(), 0);
   await page.getByRole('button', { name: 'Refresh review', exact: true }).click();
   const update = page.getByRole('button', { name: 'Push updates', exact: true });
   await update.waitFor();
@@ -66,7 +68,7 @@ try {
     if (result.status.operation.stage === 'published') break;
     await new Promise(resolve => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
-  await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some(e => e.textContent.includes('Publishing: published')));
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some(e => e.textContent.startsWith('Published · ')));
   result = await (await fetch(backend + '/fixture/assertions')).json();
   assert.equal(result.commit_count, 2);
   assert.equal(result.pr_creates, 1);
