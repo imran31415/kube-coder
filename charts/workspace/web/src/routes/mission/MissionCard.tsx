@@ -236,6 +236,20 @@ function FactoryChip({ boardId }: { boardId: string }) {
   );
 }
 
+/** What a card is: a Build, a chat, a sub-agent, or work the Factory started.
+ *  The card and the drawer it opens share it, so the two always agree. */
+export function KindLabel({ card }: { card: Card }) {
+  // With the Factory off there is no source to open, so it is a plain Build.
+  const sourceId = serverMode.value.boardEnabled === false ? undefined : card.board?.id;
+  if (sourceId) return <FactoryChip boardId={sourceId} />;
+  const isCto = card.persona === 'cto';
+  return (
+    <span class={`mission-kind ${isCto ? 'mission-kind-cto' : ''}`}>
+      {isCto ? 'AI CTO' : KIND_LABEL[card.kind]}
+    </span>
+  );
+}
+
 /**
  * One board card. The whole body is clickable — it opens the detail drawer
  * when the board provides onSelect (falling back to full-session navigation),
@@ -255,11 +269,8 @@ export function MissionCard({
 
   const live = card.state === 'running' || card.state === 'waiting';
   const isTask = card.kind !== 'chat';
-  const isCto = card.persona === 'cto';
   const idle = card.waiting_reason === 'idle';
   const needsYou = card.state === 'waiting' && !idle;
-  // With the Factory off there is no source to open, so it is a plain Build.
-  const sourceId = serverMode.value.boardEnabled === false ? undefined : card.board?.id;
   const open = () => navigate(cardHref(card.id));
   const select = onSelect ? () => onSelect(card.id) : open;
 
@@ -307,13 +318,7 @@ export function MissionCard({
       data-card-id={card.id}
     >
       <div class="mission-card-row">
-        {sourceId ? (
-          <FactoryChip boardId={sourceId} />
-        ) : (
-          <span class={`mission-kind ${isCto ? 'mission-kind-cto' : ''}`}>
-            {isCto ? 'AI CTO' : KIND_LABEL[card.kind]}
-          </span>
-        )}
+        <KindLabel card={card} />
         {(card.assistant || card.model) && (
           <span class="mission-agent">
             {card.assistant}
