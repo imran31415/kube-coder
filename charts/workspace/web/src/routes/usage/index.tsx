@@ -38,6 +38,7 @@ const STATE_PILL: Partial<Record<UsageState, { text: string; tone: 'warn' | 'dan
   stale: { text: 'Needs sign-in', tone: 'warn' },
   error: { text: 'Not available', tone: 'danger' },
   unsupported: { text: 'No usage API', tone: 'neutral' },
+  pending: { text: 'Checking…', tone: 'neutral' },
   not_connected: { text: 'Not connected', tone: 'neutral' },
 };
 

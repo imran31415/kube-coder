@@ -38,6 +38,7 @@ A 5-hour window that shows **No active session** has not started: it starts with
 | **Needs sign-in** | The Claude sign-in has expired, or Anthropic did not accept it | Open a Claude session (a chat or a Build). Claude Code renews the sign-in by itself, and the card catches up on its next refresh |
 | **Not available** | The provider did not answer, was busy, or refused the key | Check the key in **Settings → Provider keys**, or wait a few minutes |
 | **No usage API** | The provider does not report usage for this kind of account | Use the console link on the card |
+| **Checking…** | KubeCoder is asking the provider right now, for the first time | Nothing: the next refresh shows the numbers |
 
 KubeCoder never renews a sign-in itself. Renewing it from the dashboard would replace the sign-in that Claude Code or Codex is using, and could sign them out.
 

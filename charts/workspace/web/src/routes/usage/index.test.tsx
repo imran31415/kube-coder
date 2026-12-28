@@ -116,6 +116,16 @@ describe('Usage page', () => {
     expect(within(rest).getByText('Hidden One')).toBeTruthy();
   });
 
+  it('a provider still being read shows Checking…', async () => {
+    vi.mocked(getUsageLimits).mockResolvedValue(
+      mkUsage([mkProvider({ state: 'pending', source: null, message: 'Still asking the provider. Refresh in a moment.' })]),
+    );
+    render(<UsageRoute />);
+    const c = within(await screen.findByRole('region', { name: 'Claude subscription' }));
+    expect(c.getByText('Checking…')).toBeTruthy();
+    expect(c.getByText(/Still asking the provider/)).toBeTruthy();
+  });
+
   it('the bar is a progressbar capped at 100', async () => {
     vi.mocked(getUsageLimits).mockResolvedValue(
       mkUsage([mkProvider({ windows: [mkWindow({ used_percent: 130 })] })]),

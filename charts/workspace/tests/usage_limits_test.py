@@ -537,6 +537,88 @@ class ReaderTests(TempDirCase):
             self.assertNotIn(secret, out)
 
 
+class HungProviderTests(unittest.TestCase):
+    """A provider that never answers (a hung DNS lookup is not covered by the
+    socket timeout) must cost the route one deadline, never one per provider,
+    and must never starve the providers that only read a local file."""
+
+    def setUp(self):
+        self.gate = threading.Event()
+        self.addCleanup(self.gate.set)
+
+    def hangs(self, name, entered=None):
+        def source():
+            if entered is not None:
+                entered.set()
+            self.gate.wait(10)
+            return ul.entry(name, 'ok')
+        return source
+
+    def test_three_hanging_providers_cost_one_deadline_not_three(self):
+        r = ul.UsageReader({'claude': self.hangs('claude'), 'openrouter': self.hangs('openrouter'),
+                            'deepseek': self.hangs('deepseek'),
+                            'gemini': lambda: ul.entry('gemini', 'unsupported')},
+                           ttl=300, refresh_min=60, timeout=0.4)
+        started = time.monotonic()
+        got = {e['provider']: e['state'] for e in r.read()}
+        elapsed = time.monotonic() - started
+        self.assertLess(elapsed, 0.8)       # one deadline (0.4 s), not three (1.2 s)
+        self.assertEqual(got, {'claude': 'error', 'openrouter': 'error',
+                               'deepseek': 'error', 'gemini': 'unsupported'})
+
+    def test_local_providers_answer_while_remote_ones_hang_under_concurrent_requests(self):
+        r = ul.UsageReader({'claude': self.hangs('claude'), 'openrouter': self.hangs('openrouter'),
+                            'codex': lambda: ul.entry('codex', 'ok'),
+                            'anthropic_api': lambda: ul.entry('anthropic_api', 'unsupported')},
+                           ttl=300, refresh_min=60, timeout=0.5)
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(r.read())) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(5)
+        results.append(r.read())
+        self.assertEqual(len(results), 7)
+        for res in results:
+            by = {e['provider']: e['state'] for e in res}
+            self.assertEqual((by['codex'], by['anthropic_api']), ('ok', 'unsupported'))
+            self.assertIn(by['claude'], ('error', 'pending'))
+
+    def test_a_read_already_running_answers_in_progress_without_waiting(self):
+        entered = threading.Event()
+        r = ul.UsageReader({'claude': self.hangs('claude', entered)}, ttl=300, refresh_min=60,
+                           timeout=0.3)
+        first = threading.Thread(target=r.read)
+        first.start()
+        self.assertTrue(entered.wait(2))
+        started = time.monotonic()
+        e, = r.read()
+        self.assertLess(time.monotonic() - started, 0.2)
+        self.assertEqual((e['state'], e['message']), ('pending', ul.MESSAGES['pending']))
+        first.join(2)
+
+    def test_a_read_already_running_answers_the_cached_entry_when_there_is_one(self):
+        calls, entered = [], threading.Event()
+
+        def source():
+            calls.append(1)
+            if len(calls) == 1:
+                return ul.entry('claude', 'ok', windows=[{'name': 'Weekly'}])
+            entered.set()
+            self.gate.wait(10)
+            return ul.entry('claude', 'ok')
+        r = ul.UsageReader({'claude': source}, ttl=300, refresh_min=0, timeout=0.3)
+        r.read()
+        refreshing = threading.Thread(target=r.read, kwargs={'refresh': True})
+        refreshing.start()
+        self.assertTrue(entered.wait(2))
+        started = time.monotonic()
+        e, = r.read(refresh=True)
+        self.assertLess(time.monotonic() - started, 0.2)
+        self.assertEqual((e['state'], e['windows']), ('ok', [{'name': 'Weekly'}]))
+        refreshing.join(2)
+
+
 class SpendTests(unittest.TestCase):
 
     ATTRIBUTION = {'by_assistant': [

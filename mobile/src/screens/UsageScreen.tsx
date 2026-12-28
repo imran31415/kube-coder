@@ -47,6 +47,7 @@ const STATE_PILL: Partial<Record<UsageState, { text: string; color: string }>> =
   stale: { text: 'Needs sign-in', color: colors.warning },
   error: { text: 'Not available', color: colors.danger },
   unsupported: { text: 'No usage API', color: colors.textMuted },
+  pending: { text: 'Checking…', color: colors.textMuted },
 };
 
 /** Re-render every minute so "resets in" stays true without a request. */

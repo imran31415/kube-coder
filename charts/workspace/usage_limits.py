@@ -17,6 +17,8 @@ agents run on. One adapter per provider, each answering the same shape:
   which this module never does (see below), or the last numbers are from
   before a window reset.
 * ``error`` - the provider did not answer, or refused.
+* ``pending`` - another request is reading this provider right now and
+  there is no earlier answer to show; the next read has one.
 
 ## Sources, probed 2026-12-28
 
@@ -142,6 +144,7 @@ MESSAGES = {
     'busy': 'The provider is busy. Trying again in a few minutes.',
     'unreachable': 'Could not reach the provider.',
     'unreadable': 'The provider answered in a form KubeCoder does not understand.',
+    'pending': 'Still asking the provider. Refresh in a moment.',
 }
 
 
@@ -636,15 +639,19 @@ class UsageReader:
                             if refresh_min is None else refresh_min)
         self.clock = clock
         self.wall = wall
-        #: How long one read may take before its provider is answered as an
-        #: error. A request itself times out after 5 s; this bounds a provider
-        #: that makes two.
+        #: How long `read` waits for all providers together. A request times
+        #: out after 5 s, but a hung DNS lookup does not, and OpenRouter makes
+        #: two requests: past this, a provider still reading is answered from
+        #: its last entry, or as an error.
         self.timeout = timeout
         self._cache = {}        # provider -> (expires, fetched, entry)
         self._lock = threading.Lock()
         self._locks = {p: threading.Lock() for p in sources}
+        # At most one read per provider runs at a time (the per-provider
+        # lock, never waited on), so at most len(sources) workers can be held
+        # by hung providers. Twice that always leaves one free per provider.
         self._pool = concurrent.futures.ThreadPoolExecutor(
-            max_workers=max(1, len(sources)), thread_name_prefix='usage-limits')
+            max_workers=2 * max(1, len(sources)), thread_name_prefix='usage-limits')
 
     def _due(self, provider, refresh):
         with self._lock:
@@ -657,11 +664,38 @@ class UsageReader:
             return True
         return now >= expires
 
+    def _cached(self, provider):
+        with self._lock:
+            hit = self._cache.get(provider)
+        return hit[2] if hit else None
+
+    def _busy(self, provider, timed_out=False):
+        """The answer while a read of `provider` is still running: its last
+        entry when there is one, else `error` (the read ran out the deadline)
+        or `pending` (another request's read is under way)."""
+        cached = self._cached(provider)
+        if cached is not None:
+            return cached
+        if timed_out:
+            got = _error_entry(provider, ProviderError('unreachable'))
+        else:
+            got = entry(provider, 'pending', message=MESSAGES['pending'])
+        got['checked_at'] = _iso(self.wall())
+        return got
+
     def _read_one(self, provider, refresh):
-        with self._locks[provider]:
+        if not self._due(provider, refresh):
+            return self._cached(provider)
+        # Never wait for another request's read of the same provider: that
+        # would hold a pool worker for as long as the provider hangs, and a
+        # few overlapping requests would use up the pool and starve the
+        # providers that only read a local file.
+        lock = self._locks[provider]
+        if not lock.acquire(blocking=False):
+            return self._busy(provider)
+        try:
             if not self._due(provider, refresh):
-                with self._lock:
-                    return self._cache[provider][2]
+                return self._cached(provider)
             ttl = self.ttl
             try:
                 got = self.sources[provider]()
@@ -682,19 +716,22 @@ class UsageReader:
             with self._lock:
                 self._cache[provider] = (now + ttl, now, got)
             return got
+        finally:
+            lock.release()
 
     def read(self, refresh=False):
-        """Every provider's entry, in PROVIDERS order."""
+        """Every provider's entry, in PROVIDERS order, within one deadline
+        for all of them: a slow provider never adds its wait to another's."""
         futures = {p: self._pool.submit(self._read_one, p, refresh) for p in self.sources}
+        concurrent.futures.wait(futures.values(), timeout=self.timeout)
         out = []
         for p, fut in futures.items():
-            try:
-                out.append(dict(fut.result(timeout=self.timeout)))
-            except concurrent.futures.TimeoutError:
-                # Still running: answered as an error now; its result lands
-                # in the cache for the next read.
-                out.append({**_error_entry(p, ProviderError('unreachable')),
-                            'checked_at': _iso(self.wall())})
+            if fut.done():
+                out.append(dict(fut.result()))
+            else:
+                # Still running: its result lands in the cache for the next
+                # read. Until then, the last entry, or an error.
+                out.append(dict(self._busy(p, timed_out=True)))
         return out
 
     def next_refresh_in(self):

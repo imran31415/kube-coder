@@ -4,7 +4,9 @@
  * knows how each provider answers; every client shows what it sends.
  */
 
-export type UsageState = 'ok' | 'not_connected' | 'unsupported' | 'stale' | 'error';
+/** `pending`: another request is reading this provider and there is no
+ *  earlier answer yet; the next poll has one. */
+export type UsageState = 'ok' | 'not_connected' | 'unsupported' | 'stale' | 'error' | 'pending';
 
 /** Where the numbers came from: the provider itself, the last Codex run's
  *  record, or KubeCoder's own estimate. */
