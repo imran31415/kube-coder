@@ -266,9 +266,12 @@ try {
   );
   report.check(/from the last Codex run at/.test(text), 'Usage: the Codex card says it is as of the last run');
   report.check(/Credits left/.test(text) && /\$7\.42/.test(text), 'Usage: OpenRouter shows its credits');
-  report.check(/Not connected/.test(text), 'Usage: providers that are not connected are listed together');
-  await noErrors('Usage');
   await shot('18c-usage');
+  // Below the cards, so scroll to it before reading the screen.
+  await page.getByText(/^Not connected/).last().scrollIntoViewIfNeeded();
+  await sleep(400);
+  report.check(/Not connected/.test(await visibleText()), 'Usage: providers that are not connected are listed together');
+  await noErrors('Usage');
 } catch (e) {
   report.fail('Usage: cards render in demo mode', e.message);
 }
