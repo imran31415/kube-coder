@@ -8,7 +8,7 @@
  * that pace, only while it is focused and the app is in front. A poll that
  * changes nothing is dropped before it reaches state (#833).
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -32,6 +32,7 @@ import {
   windowTone,
   type UsageTone,
 } from '../util/usageFormat';
+import { createUsageLoader } from '../util/usageLoader';
 import { usePolling } from '../util/usePolling';
 
 const POLL_MS = 5 * 60_000;
@@ -66,32 +67,16 @@ export default function UsageScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const away = useWorkspaceState().reach !== 'awake';
-  const lastKey = useRef('');
-  const blockedUntil = useRef(0);
   const now = useNow();
-
-  const load = useCallback(async (refresh = false) => {
-    try {
-      const next = await getUsageLimits(refresh);
-      // The top-level stamps change on every call; the cards may not.
-      const key = JSON.stringify([next.providers, next.spend_days]);
-      if (key !== lastKey.current) {
-        lastKey.current = key;
-        setData(next);
-      }
-      setFailed(false);
-      if (refresh) blockedUntil.current = Date.now() + Math.max(0, next.refresh_in) * 1000;
-    } catch {
-      setFailed(true);
-    }
-  }, []);
-  usePolling(load, POLL_MS);
-  useOnAwake(load);
+  // One loader for the screen's life: it drops answers that change nothing
+  // and writes `failed` only when it changes (util/usageLoader).
+  const [loader] = useState(() => createUsageLoader(getUsageLimits, { onData: setData, onFailed: setFailed }));
+  usePolling(() => loader.load(), POLL_MS);
+  useOnAwake(() => loader.load());
 
   const onRefresh = async () => {
     setRefreshing(true);
-    // Inside the throttle the server would re-read nothing: just re-ask.
-    await load(Date.now() >= blockedUntil.current);
+    await loader.refresh();
     setRefreshing(false);
   };
 
@@ -110,7 +95,7 @@ export default function UsageScreen() {
             <EmptyState
               icon="cloud-offline-outline"
               title="Could not load usage."
-              action={<Button title="Retry" variant="secondary" onPress={() => void load(true)} />}
+              action={<Button title="Retry" variant="secondary" onPress={() => void loader.load(true)} />}
             />
           )
         ) : (
