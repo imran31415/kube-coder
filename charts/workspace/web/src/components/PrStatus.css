@@ -17,6 +17,11 @@
   gap: var(--size-2);
   min-width: 0;
 }
+/* The link sits at the end of the line. When it does not fit there, it
+   starts a line of its own at the left, like everything else. */
+.pr-status-row > :nth-last-child(2) {
+  margin-right: auto;
+}
 
 /* The whole line is the toggle, so the target is large on a phone without a
    separate "show checks" control. Scoped high enough to win over a host
@@ -50,16 +55,20 @@
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
 }
+/* The counts and the arrow stay together when the line wraps. */
 .pr-status-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2);
   color: var(--text-muted);
   font-size: var(--text-sm);
+  white-space: nowrap;
 }
 .pr-status-skel {
   width: 120px;
 }
 
 .pr-status-link {
-  margin-left: auto;
   font-size: var(--text-sm);
   white-space: nowrap;
 }
@@ -161,5 +170,5 @@ a.pr-check-name:hover {
 
 /* Retro greys every label but the teal and amber ones, so "Checks failing"
    and "Ready" would look alike. These two get their colour back. */
-:root[data-skin="retro"] .pr-status .pill-danger { color: var(--danger); border-color: var(--danger); }
-:root[data-skin="retro"] .pr-status .pill-success { color: var(--success); border-color: var(--success); }
+:root[data-skin="retro"] .pr-status .pill-danger { background: var(--field); color: var(--danger); border-color: var(--danger); }
+:root[data-skin="retro"] .pr-status .pill-success { background: var(--field); color: var(--success); border-color: var(--success); }

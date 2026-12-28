@@ -15,6 +15,8 @@ import {
  */
 
 export const pullScope = signal<PullScope>('ours');
+/** The one repository to show, or '' for all of them. */
+export const pullRepo = signal('');
 /** The last answer for the chosen scope; null until the first one arrives. */
 export const pullList = signal<PullList | null>(null);
 /** Set when the list could not be loaded at all (offline, no GitHub login). */

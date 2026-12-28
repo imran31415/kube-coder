@@ -69,6 +69,7 @@ export function mkPullList(
     groups: built,
     total: pulls.length,
     more: 0,
+    more_by_repo: {},
     repos: [...new Set(pulls.map((p) => p.repo))],
     stale: false,
     error: null,

@@ -1,6 +1,8 @@
 import { getPullConversation, safeHref, type PullComment } from '../../api/pulls';
+import { agoLabel } from '../../api/scans';
 import { Pill } from '../../components/primitives/Pill';
 import { Loaded } from './Loaded';
+import { PullText } from './PullText';
 
 /** What the pull request says it does, then what people said about it. */
 export function DescriptionTab({ repo, number }: { repo: string; number: number }) {
@@ -11,8 +13,8 @@ export function DescriptionTab({ repo, number }: { repo: string; number: number 
     >
       {(data) => (
         <>
-          {data.description ? (
-            <p class="pulls-text">{data.description}</p>
+          {data.description_html ? (
+            <PullText html={data.description_html} />
           ) : (
             <p class="pulls-hint muted">No description.</p>
           )}
@@ -39,7 +41,7 @@ export function DescriptionTab({ repo, number }: { repo: string; number: number 
 }
 
 function Comment({ comment }: { comment: PullComment }) {
-  const day = comment.at ? new Date(comment.at).toLocaleDateString() : '';
+  const when = comment.at ? agoLabel(Date.parse(comment.at) / 1000) : '';
   const href = safeHref(comment.url);
   return (
     <li class="pulls-comment">
@@ -50,13 +52,13 @@ function Comment({ comment }: { comment: PullComment }) {
         )}
         {href ? (
           <a class="muted" href={href} target="_blank" rel="noreferrer noopener">
-            {day || 'Open on GitHub'}
+            {when || 'Open on GitHub'}
           </a>
         ) : (
-          <span class="muted">{day}</span>
+          <span class="muted">{when}</span>
         )}
       </p>
-      {comment.text && <p class="pulls-text">{comment.text}</p>}
+      {comment.html && <PullText html={comment.html} />}
     </li>
   );
 }

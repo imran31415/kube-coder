@@ -59,7 +59,10 @@ export interface PrStatusProps {
   /** Change it to read again at once, after something on the page changed
    *  the pull request. What is on screen stays until the answer arrives. */
   reloadKey?: number;
-  /** Start with the checks showing, where they are the point of the page. */
+  /** False where the page's own title already carries the number. */
+  numbered?: boolean;
+  /** Start with the checks showing when one failed or is still running. When
+   *  they all passed, the count in the line says everything. */
   defaultOpen?: boolean;
 }
 
@@ -76,11 +79,13 @@ function Strip({
   onPull,
   onError,
   reloadKey = 0,
+  numbered = true,
   defaultOpen = false,
 }: PrStatusProps) {
   const [pull, setPull] = useState<Pull | null>(null);
   const [error, setError] = useState<PullError | null>(null);
-  const [open, setOpen] = useState(defaultOpen);
+  // null until the user opens or closes the checks: their choice then stays.
+  const [chosen, setChosen] = useState<boolean | null>(null);
   const [showAll, setShowAll] = useState(false);
   const alive = useRef(true);
   const tell = useRef({ onPull, onError });
@@ -134,18 +139,20 @@ function Strip({
   if (!pull) {
     return (
       <div class="pr-status" data-testid="pr-status">
-        <div class="pr-status-row">
-          <span class="pr-status-number">PR #{number}</span>
-          {!error && (
-            <span
-              class="kc-skel-bar pr-status-skel"
-              role="status"
-              aria-busy="true"
-              aria-label="Loading pull request"
-            />
-          )}
-          {link && <OutLink href={link} />}
-        </div>
+        {(numbered || !error || link) && (
+          <div class="pr-status-row">
+            {numbered && <span class="pr-status-number">PR #{number}</span>}
+            {!error && (
+              <span
+                class="kc-skel-bar pr-status-skel"
+                role="status"
+                aria-busy="true"
+                aria-label="Loading pull request"
+              />
+            )}
+            {link && <OutLink href={link} />}
+          </div>
+        )}
         {error && <PullErrorLine error={error} link={link} onRetry={retry} />}
       </div>
     );
@@ -160,6 +167,7 @@ function Strip({
     ? [...loud, ...quiet]
     : (loud.length ? loud : quiet).slice(0, FIRST_CHECKS);
   const hidden = items.length - shown.length;
+  const open = chosen ?? (defaultOpen && loud.length > 0);
 
   return (
     <div class="pr-status" data-testid="pr-status">
@@ -169,13 +177,17 @@ function Strip({
           class="pr-status-head"
           aria-expanded={items.length ? open : undefined}
           disabled={!items.length}
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => setChosen(!open)}
         >
           <Pill tone={LABEL_TONE[pull.label]}>{pull.label_text}</Pill>
-          <span class="pr-status-number">PR #{pull.number}</span>
-          {pull.summary && <span class="pr-status-summary">{pull.summary}</span>}
-          {items.length > 0 && (
-            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
+          {numbered && <span class="pr-status-number">PR #{pull.number}</span>}
+          {(pull.summary || items.length > 0) && (
+            <span class="pr-status-summary">
+              {pull.summary}
+              {items.length > 0 && (
+                <Icon name={open ? 'chevron-down' : 'chevron-right'} size={14} />
+              )}
+            </span>
           )}
         </button>
         {link && <OutLink href={link} />}

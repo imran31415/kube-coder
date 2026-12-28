@@ -20,14 +20,16 @@ Two buttons choose what is listed:
 - **Opened here** lists the pull requests a Build or the Factory opened in this workspace.
 - **All open** lists every open pull request in those repositories and in the repositories your projects point at. The ones opened here are marked **Build** or **Factory**. Each repository shows its 20 most recently updated; the page says how many more GitHub has.
 
+When there is more than one repository, the **Repository** choice beside them shows one at a time.
+
 The list refreshes by itself every 30 seconds while the page is open.
 
 ## One pull request
 
-Click a row to open it. You see its title, its branches, one label, and every check. Failed checks come first. Passed ones, and the end of a long list, are folded behind **Show more**. A check's name opens that check on GitHub. **Open on GitHub** opens the pull request itself.
+Click a row to open it. You see its title, its branches, one label, and how many checks passed. The checks open by themselves when one failed or is still running; otherwise click the line to see them. Failed checks come first. Passed ones, and the end of a long list, are folded behind **Show more**. A check's name opens that check on GitHub. **Open on GitHub** opens the pull request itself.
 
 - **Show log** beside a failed check shows why it failed: the lines where the tests name what went wrong, not the whole log. The same button is on the Build panel and the Factory card.
-- **Description** shows what the pull request says it does, then the comments and reviews.
+- **Description** shows what the pull request says it does, with the same headings, tables and pictures as on GitHub, then the comments and reviews.
 - **Changes** lists the changed files. Click a file to see its diff.
 
 A pull request opened from a Build or a Factory item has a link back to it at the bottom.

@@ -12,7 +12,31 @@
   margin-bottom: 0;
 }
 
-/* Which pull requests: two choices, one always on. */
+/* The list's two choices: which repository, and which of its pull requests. */
+.pulls-filters {
+  display: flex;
+  flex: none;
+  gap: var(--size-2);
+}
+.pulls-repo {
+  width: auto;
+  max-width: 220px;
+  min-height: 32px;
+  padding-block: 4px;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+}
+/* Under the title before they would squeeze it. The buttons come first here,
+   so they stay put when the repositories come and go. */
+@media (max-width: 1000px) {
+  .pulls-route .route-header-with-action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pulls-scope {
+    order: -1;
+  }
+}
 .pulls-scope {
   display: inline-flex;
   flex: none;
@@ -85,8 +109,8 @@
 }
 /* Retro greys every label but the teal and amber ones, so "Checks failing"
    and "Ready" would look alike. These two get their colour back. */
-:root[data-skin="retro"] .pull-row .pill-danger { color: var(--danger); border-color: var(--danger); }
-:root[data-skin="retro"] .pull-row .pill-success { color: var(--success); border-color: var(--success); }
+:root[data-skin="retro"] .pull-row .pill-danger { background: var(--field); color: var(--danger); border-color: var(--danger); }
+:root[data-skin="retro"] .pull-row .pill-success { background: var(--field); color: var(--success); border-color: var(--success); }
 .pull-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -208,27 +232,45 @@
   gap: var(--size-2);
 }
 
-/* One pull request. */
+/* One pull request: the way back, what it is called, where it goes. */
 .pulls-back {
-  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--size-1);
+  /* The arrow's own blank edge, so its tip lines up with the title. */
+  margin-left: -4px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
   text-decoration: none;
 }
 .pulls-back:hover {
+  color: var(--text);
   text-decoration: underline;
 }
-.pulls-detail-title {
-  margin: var(--size-1) 0 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
+/* A sentence that wraps, not the row of parts a page's own name is. */
+.pulls-title {
+  display: block;
+  margin: 0;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
-
+.pulls-title::before {
+  margin-right: 6px;
+}
+.pulls-title-number {
+  color: var(--text-muted);
+  font-weight: var(--weight-medium);
+}
+:is(.pulls-title, .pull-row-title) code {
+  font-family: var(--font-mono);
+}
 /* Holds the title's line while it loads, so the page does not jump. */
 .pulls-title-skel {
+  display: inline-block;
   width: min(360px, 70%);
-  height: 1.1em;
-  margin: var(--size-2) 0;
-  font-size: var(--text-lg);
+  height: 0.9em;
+  vertical-align: -0.1em;
 }
 
 /* Description and Changes: an underlined pair, quieter than the page's
@@ -267,12 +309,124 @@
   min-width: 0;
 }
 
-/* Text people wrote: keep their line breaks, never widen the page. */
+/* Text people wrote, laid out the way GitHub laid it out. Sentences stop at
+   a width that is easy to read, however wide the screen; tables and code
+   may use all of it, and scroll inside themselves past that. */
 .pulls-text {
-  margin: 0;
-  white-space: pre-wrap;
+  min-width: 0;
   overflow-wrap: anywhere;
   line-height: 1.6;
+}
+.pulls-text :is(p, ul, ol, div, pre, table, blockquote, details, hr) {
+  margin: 0 0 var(--size-3);
+}
+.pulls-text :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 100ch;
+}
+.pulls-text :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--size-5) 0 var(--size-2);
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+}
+.pulls-text :is(h1, h2) {
+  font-size: var(--text-2xl);
+}
+.pulls-text > :first-child {
+  margin-top: 0;
+}
+.pulls-text :last-child {
+  margin-bottom: 0;
+}
+.pulls-text :is(ul, ol) {
+  padding-left: 1.4em;
+}
+.pulls-text ul {
+  list-style: disc;
+}
+.pulls-text ol {
+  list-style: decimal;
+}
+.pulls-text li + li,
+.pulls-text li > :is(ul, ol) {
+  margin-top: var(--size-1);
+}
+/* A task list: the box stands where the bullet would be. */
+.pulls-text li:has(> input) {
+  list-style: none;
+}
+.pulls-text li > input {
+  margin: 0 var(--size-1) 0 -1.4em;
+  vertical-align: middle;
+}
+.pulls-text a {
+  color: var(--accent);
+}
+.pulls-text :is(code, tt, kbd) {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+}
+.pulls-text pre {
+  max-height: 420px;
+  overflow: auto;
+  padding: var(--size-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: normal;
+}
+.pulls-text pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+.pulls-text table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  /* Whole words set a column's width: broken anywhere, a full table would
+     squeeze its cells to one letter instead of scrolling. */
+  overflow-wrap: normal;
+}
+.pulls-text :is(th, td) {
+  padding: 6px var(--size-3);
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+.pulls-text th {
+  background: var(--surface-2);
+  font-weight: var(--weight-semibold);
+}
+.pulls-text blockquote {
+  padding-left: var(--size-3);
+  border-left: 3px solid var(--border-2);
+  color: var(--text-muted);
+}
+.pulls-text hr {
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.pulls-text :is(img, video) {
+  max-width: 100%;
+  max-height: 480px;
+  height: auto;
+}
+.pulls-text summary {
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+}
+.pulls-text details[open] > summary {
+  margin-bottom: var(--size-2);
 }
 .pulls-comments {
   list-style: none;
@@ -361,8 +515,32 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  .pulls-back,
   .pulls-scope-btn,
   .pulls-more {
     min-height: 44px;
+  }
+  .pulls-repo {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    min-height: 44px;
+  }
+}
+
+/* A small phone: the title gets the whole width, and the label sits under
+   it beside the counts instead of squeezing both. */
+@media (max-width: 480px) {
+  a.pull-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--size-1) var(--size-3);
+    padding-block: var(--size-3);
+  }
+  a.pull-row .pull-row-text {
+    display: contents;
+  }
+  a.pull-row .pull-row-title {
+    grid-column: 1 / -1;
   }
 }

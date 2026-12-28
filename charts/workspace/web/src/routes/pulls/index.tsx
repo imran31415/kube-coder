@@ -17,11 +17,13 @@ import {
   loadPulls,
   pullList,
   pullListError,
+  pullRepo,
   pullScope,
   setPullScope,
 } from '../../store/pulls';
 import { currentPath, pathSuffix, routeHref } from '../../store/router';
 import { PullDetail } from './PullDetail';
+import { PullTitle } from './PullText';
 import './pulls.css';
 
 /**
@@ -73,23 +75,61 @@ function PullListPage() {
             Open pull requests and their checks, without leaving KubeCoder.
           </p>
         </div>
-        <div class="pulls-scope" role="group" aria-label="Which pull requests">
-          {SCOPES.map((s) => (
-            <button
-              key={s.value}
-              type="button"
-              class={`pulls-scope-btn ${scope === s.value ? 'pulls-scope-on' : ''}`}
-              aria-pressed={scope === s.value}
-              onClick={() => setPullScope(s.value)}
-            >
-              {s.label}
-            </button>
-          ))}
+        <div class="pulls-filters">
+          <RepoFilter />
+          <div class="pulls-scope" role="group" aria-label="Which pull requests">
+            {SCOPES.map((s) => (
+              <button
+                key={s.value}
+                type="button"
+                class={`pulls-scope-btn ${scope === s.value ? 'pulls-scope-on' : ''}`}
+                aria-pressed={scope === s.value}
+                onClick={() => setPullScope(s.value)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
       <PullListBody />
     </div>
   );
+}
+
+/** The chosen repository, or '' when it is not in this list (any more). */
+function chosenRepo(repos: string[]): string {
+  return repos.includes(pullRepo.value) ? pullRepo.value : '';
+}
+
+/** One repository at a time. Only there when there is more than one. */
+function RepoFilter() {
+  const repos = pullList.value?.repos ?? [];
+  if (repos.length < 2) return null;
+  return (
+    <select
+      class="input pulls-repo"
+      aria-label="Repository"
+      value={chosenRepo(repos)}
+      onChange={(e) => (pullRepo.value = e.currentTarget.value)}
+    >
+      <option value="">All repositories</option>
+      {repos.map((repo) => (
+        <option key={repo} value={repo}>
+          {repo}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The groups with only `repo`'s pull requests; a group left empty goes. */
+function groupsOf(groups: PullGroup[], repo: string): PullGroup[] {
+  if (!repo) return groups;
+  const wanted = repo.toLowerCase();
+  return groups
+    .map((g) => ({ ...g, pulls: g.pulls.filter((p) => p.repo.toLowerCase() === wanted) }))
+    .filter((g) => g.pulls.length > 0);
 }
 
 function PullListBody() {
@@ -114,8 +154,11 @@ function PullListBody() {
     );
   }
 
+  const repo = chosenRepo(data.repos);
+  const groups = groupsOf(data.groups, repo);
+  const more = repo ? data.more_by_repo[repo] : data.more;
   // One repository needs no repository name on every row.
-  const showRepo = data.repos.length > 1;
+  const showRepo = data.repos.length > 1 && !repo;
   return (
     <>
       {error && (
@@ -127,16 +170,19 @@ function PullListBody() {
           prefix={failed || data.stale ? 'Not updated.' : 'Some are missing.'}
         />
       )}
-      {data.groups.map((group) => (
+      {groups.length === 0 && (
+        <EmptyState title="No open pull requests" description={`Nothing is open in ${repo}.`} />
+      )}
+      {groups.map((group) => (
         <Group
-          key={group.id}
+          key={group.id + repo}
           group={group}
           showRepo={showRepo}
           showOrigin={data.scope === 'all'}
         />
       ))}
-      {data.more > 0 && (
-        <p class="pulls-hint muted">{data.more} more are open on GitHub.</p>
+      {more > 0 && (
+        <p class="pulls-hint muted">{more} more are open on GitHub.</p>
       )}
     </>
   );
@@ -218,7 +264,9 @@ function PullRow({
     <li>
       <AppLink class="pull-row" path={`/pulls/${pull.repo}/${pull.number}`}>
         <span class="pull-row-text">
-          <span class="pull-row-title">{pull.title}</span>
+          <span class="pull-row-title">
+            <PullTitle text={pull.title} />
+          </span>
           <span class="pull-row-meta">{meta.join(' · ')}</span>
         </span>
         <Pill tone={LABEL_TONE[pull.label]}>{pull.label_text}</Pill>
