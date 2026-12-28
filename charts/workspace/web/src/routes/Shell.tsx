@@ -43,6 +43,7 @@ const DocsRoute = lazyRoute(() => import('./docs/index').then((m) => m.DocsRoute
 const AppsRoute = lazyRoute(() => import('./apps/index').then((m) => m.AppsRoute));
 const SkillsRoute = lazyRoute(() => import('./skills/index').then((m) => m.SkillsRoute));
 const SecurityRoute = lazyRoute(() => import('./security/index').then((m) => m.SecurityRoute));
+const UsageRoute = lazyRoute(() => import('./usage/index').then((m) => m.UsageRoute));
 
 const ROUTE_COMPONENTS: Record<string, ComponentType> = {
   '/tasks': TasksRoute,
@@ -62,6 +63,7 @@ const ROUTE_COMPONENTS: Record<string, ComponentType> = {
   '/triggers': TriggersRoute,
   '/files': FilesRoute,
   '/docs': DocsRoute,
+  '/usage': UsageRoute,
   '/settings': SettingsRoute,
 };
 

@@ -9,6 +9,7 @@ export const ROUTE_ICONS: Record<string, IconName> = {
   '/hypervisor': 'hypervisor',
   '/tasks': 'tasks',
   '/pulls': 'pulls',
+  '/usage': 'usage',
   '/desktop': 'desktop',
   '/mission': 'mission',
   '/board': 'board',

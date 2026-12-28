@@ -83,6 +83,10 @@ export const NAV_GROUPS: NavGroupDef[] = [
       { name: 'T3', label: 'T3 Code', icon: 'code-slash-outline' },
       { name: 'Files', label: 'Files', icon: 'folder-outline' },
       { name: 'Metrics', label: 'Metrics', icon: 'stats-chart-outline' },
+      // Usage (#1164) beside Metrics: both say how much of something is
+      // left. The web rail lists it beside Settings; here the pinned Settings
+      // footer is kept to what must always be on screen.
+      { name: 'Usage', label: 'Usage', icon: 'speedometer-outline' },
     ],
   },
   {

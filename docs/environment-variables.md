@@ -300,3 +300,7 @@ Default values are defined in code. To override, set the environment variable to
 `KC_PULL_STATUS_TTL` is how many seconds a pull request's status is kept before GitHub is asked again (default: `15`). `KC_PULL_FRESH_MIN` is the least number of seconds between two reads of one pull request that skip that cache (`?fresh=1`, the Retry button; default: `10`).
 
 `KC_PULL_LIST_TTL` is the same cache for the Pull requests page's list, per repository (default: `30`).
+
+### Usage limits (#1164)
+
+`KC_USAGE_TTL` is how many seconds each provider's usage answer is kept before the provider is asked again (default: `300`). `KC_USAGE_REFRESH_MIN` is the least number of seconds between two reads of one provider when the page asks for a refresh (`?refresh=1`; default: `60`). `KC_USAGE_CLAUDE_CREDS` is the Claude Code credential file it reads the sign-in from (default: `/home/dev/.claude/.credentials.json`); it is only ever read. Codex numbers are read from `$CODEX_HOME/sessions/` (default: `/home/dev/.codex`).

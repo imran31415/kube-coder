@@ -1569,3 +1569,41 @@ The only two routes under `/api/pulls` that change anything on GitHub. Both are 
 Both are refused with `403 not_workspace_repo` unless the repository is one a project points at or KubeCoder opened the pull request. Failures use the same `{error, code, action}` shape: `409 draft` (a draft is never marked ready to merge it), `409 pr_closed`, `409 merge_conflict` (GitHub refused, for example a required check), `502 action_denied` (the GitHub login may not do it), `403 human_required` (the workspace asks for a signed-in person before a merge, as it does for a Factory merge, and the caller is not one).
 
 A check with no log on GitHub (a job that never started, not a GitHub Actions job, or an expired log), or whose log GitHub refuses to this login, answers with GitHub's own failure notes on the check as `excerpt` and `step` `''`; with no notes either it is `404 log_unavailable` (or the refusal). The step shown is the one with the last `##[error]` before post-job clean-up, so a step allowed to fail earlier is not mistaken for the one that failed the job. A log over 8 MiB is `404 log_too_long`: its end, where the failure is, would be the part left out. The log is downloaded from the link GitHub hands out, without the workspace's token.
+
+## Usage limits
+
+`GET /api/usage-limits` answers the Usage page (#1164): how much of each provider account's limit is used, and when it resets. It requires task API authentication; the unauthenticated read-only demo gets made-up numbers, and no credential is read or provider asked. Nothing in the answer is a token or a key.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" localhost:6080/api/usage-limits
+curl -H "Authorization: Bearer $TOKEN" 'localhost:6080/api/usage-limits?refresh=1'
+```
+
+The answer is `{providers, checked_at, refresh_in, spend_days}`. `providers` has one entry for each of `claude`, `anthropic_api`, `codex`, `openrouter`, `deepseek` and `gemini`, always in that order; clients sort them for display.
+
+| Field | Meaning |
+| --- | --- |
+| `provider`, `label` | Which account, and its name for display. |
+| `state` | `ok`; `not_connected` (no sign-in or key here); `unsupported` (connected, but the provider has no usage API for this kind of account); `stale` (a sign-in that must be renewed first, which KubeCoder never does itself, or Codex numbers from before every window reset); `error` (the provider did not answer, was busy, or refused); `pending` (another request is reading this provider right now and there is no earlier answer; the next read has one). |
+| `plan` | The plan, when the provider says (`Max 5x`, `Plus`, `Pay as you go`), else `null`. |
+| `windows[]` | `name` (`5-hour`, `Weekly`, `Key limit`, …), `scope` (`all models`, `Opus`, …), `used_percent` (may exceed 100; `null` when not reported), `resets_at` (ISO 8601 or `null`), `window_minutes`, `locked` (the provider says agents on the account are stopped), `note` (why there is no number, for example `No active session`). |
+| `balances[]` | For credit providers: `label`, `kind` (`remaining`: `amount` left of `limit`; `used`: `amount` spent of `limit`), `amount`, `limit`, `currency`. |
+| `own_spend` | KubeCoder's own estimate for the Builds and chats it ran on this account in the last `days` days: `{usd, tokens, days}`. `null` when it measured nothing. |
+| `source`, `as_of` | Where the numbers came from: `provider`, `last_run` (Codex's own record of its last run, taken at `as_of`) or `kubecoder`. |
+| `message` | One short fixed sentence for the card. Never the provider's own text. |
+| `locked` | Some window is full or locked. |
+| `in_use` | An assistant on this account ran a Build or chat in the last `spend_days` days. Always `false` when not connected. Claude (and LibreFang) runs count on one card only: `anthropic_api` when `ANTHROPIC_API_KEY` is set, else `claude`. |
+| `console_url` | The provider's own usage page. |
+| `checked_at` | When this provider was last asked. |
+
+Where each provider's numbers come from:
+
+| Provider | Source |
+| --- | --- |
+| `claude` | `GET https://api.anthropic.com/api/oauth/usage` with the Claude Code sign-in from `/home/dev/.claude/.credentials.json` (`KC_USAGE_CLAUDE_CREDS`). The endpoint is undocumented, so only `five_hour`, `seven_day`, `seven_day_opus`, `seven_day_sonnet` and `extra_usage` are read; every other key is ignored, and a missing or renamed field is "not reported", never an error. An expired access token is `stale` and nothing is sent. |
+| `codex` | The `rate_limits` of the last `token_count` event in the newest rollout files under `$CODEX_HOME/sessions/` (default `/home/dev/.codex`). No request is made. |
+| `openrouter` | `GET https://openrouter.ai/api/v1/key` and `GET /api/v1/credits` with `OPENROUTER_API_KEY`. |
+| `deepseek` | `GET https://api.deepseek.com/user/balance` with `DEEPSEEK_API_KEY`. |
+| `anthropic_api`, `gemini` | No usage API: `unsupported` when `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` is set. |
+
+Keys come from **Settings → Provider keys**, else the pod environment. Each provider's answer is cached for 5 minutes (`KC_USAGE_TTL`), a failure for 1 minute, or longer when the provider sent `Retry-After` (at most 15 minutes). `?refresh=1` re-reads only the providers asked at least a minute ago (`KC_USAGE_REFRESH_MIN`); `refresh_in` says how many seconds until a refresh would re-read any. Each request times out after 5 seconds, and the providers are read side by side against one shared deadline of 15 seconds: a provider still reading past it is answered with its last entry, or as `error`, without holding up the rest. A request that arrives while another is reading the same provider gets that provider's last entry, or `pending`, at once. The route always answers 200 once authenticated: a missing credential file is `not_connected`, never a 500.

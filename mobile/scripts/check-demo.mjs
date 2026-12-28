@@ -47,7 +47,7 @@ const DEMO_BUTTON = 'Try the demo — no account needed';
 // is present because demo mode includes a mock controller connection.
 const SCREENS = [
   'Overview', 'Feed', 'Factory', 'Builds', 'Pull requests', 'Security', 'Walkie-Talkie', 'Triggers',
-  'Desktop', 'Apps', 'T3 Code', 'Files', 'Metrics',
+  'Desktop', 'Apps', 'T3 Code', 'Files', 'Metrics', 'Usage',
   'Memory', 'Skills', 'Docs',
   'Controller', 'Settings',
 ];
@@ -253,6 +253,27 @@ try {
   await shot('18b-apps-internals');
 } catch (e) {
   report.fail('Apps: internals section expands', e.message);
+}
+
+// ---- 4c. Usage: one card per provider, from the demo mock (#1164) ---------
+try {
+  await openDrawerAndGo(page, 'Usage');
+  await sleep(900);
+  const text = await visibleText();
+  report.check(
+    /Claude subscription/.test(text) && /30% used/.test(text) && /resets in 2h 1\dm/.test(text),
+    'Usage: the Claude card shows its 5-hour window and when it resets',
+  );
+  report.check(/from the last Codex run at/.test(text), 'Usage: the Codex card says it is as of the last run');
+  report.check(/Credits left/.test(text) && /\$7\.42/.test(text), 'Usage: OpenRouter shows its credits');
+  await shot('18c-usage');
+  // Below the cards, so scroll to it before reading the screen.
+  await page.getByText(/^Not connected/).last().scrollIntoViewIfNeeded();
+  await sleep(400);
+  report.check(/Not connected/.test(await visibleText()), 'Usage: providers that are not connected are listed together');
+  await noErrors('Usage');
+} catch (e) {
+  report.fail('Usage: cards render in demo mode', e.message);
 }
 
 // ---- 5. a new Build starts and opens ---------------------------------------

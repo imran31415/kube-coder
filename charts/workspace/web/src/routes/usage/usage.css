@@ -1,0 +1,204 @@
+/* Usage (#1164): one card per provider account. A bar per window, a line per
+   balance, and where the numbers came from at the bottom. */
+.usage-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--size-4);
+  align-content: start;
+}
+.usage-route .route-header {
+  margin-bottom: 0;
+}
+
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: var(--size-3);
+  align-items: start;
+}
+
+.usage-card {
+  display: grid;
+  gap: var(--size-3);
+  min-width: 0;
+  padding: var(--size-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.usage-card.usage-tone-warn {
+  border-color: var(--warn);
+}
+.usage-card.usage-tone-danger {
+  border-color: var(--danger);
+}
+
+.usage-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+}
+.usage-card-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+.usage-plan {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+.usage-card-head .pill {
+  margin-left: auto;
+}
+
+.usage-locked {
+  margin: 0;
+  padding: var(--size-2) var(--size-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border-left: 3px solid var(--danger);
+  font-size: var(--text-sm);
+}
+
+.usage-windows,
+.usage-balances {
+  display: grid;
+  gap: var(--size-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-window {
+  display: grid;
+  gap: 6px;
+}
+.usage-window-line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--size-2);
+  font-size: var(--text-sm);
+}
+.usage-window-name {
+  font-weight: var(--weight-medium);
+}
+.usage-window-pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.usage-tone-warn .usage-window-pct,
+.usage-tone-danger .usage-window-pct {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+.usage-window-reset {
+  font-size: var(--text-xs);
+  justify-self: start;
+}
+
+.usage-bar {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.usage-bar-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--motion-base);
+}
+.usage-window.usage-tone-warn .usage-bar-fill {
+  background: var(--warn);
+}
+.usage-window.usage-tone-danger .usage-bar-fill {
+  background: var(--danger);
+}
+
+.usage-balance {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--size-2);
+  font-size: var(--text-sm);
+}
+.usage-balance-amount {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+.usage-balance-amount .muted {
+  font-weight: var(--weight-normal);
+}
+
+.usage-message {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.usage-spend {
+  margin: 0;
+  padding-top: var(--size-2);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.usage-spend-label {
+  font-weight: var(--weight-medium);
+}
+.usage-spend-note {
+  font-size: var(--text-xs);
+}
+
+.usage-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--size-2);
+  font-size: var(--text-xs);
+}
+.usage-card-foot a {
+  color: var(--accent);
+}
+
+.usage-stale-line {
+  margin: 0;
+  color: var(--warning-text);
+  font-size: var(--text-sm);
+}
+
+.usage-unconnected {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: var(--size-3) var(--size-4);
+}
+.usage-unconnected summary {
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+}
+.usage-count {
+  margin-left: var(--size-1);
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.usage-unconnected ul {
+  display: grid;
+  gap: var(--size-2);
+  margin: var(--size-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.usage-unconnected li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-1) var(--size-3);
+  font-size: var(--text-sm);
+}
+.usage-unconnected-name {
+  font-weight: var(--weight-medium);
+}
+
+.usage-footnote {
+  margin: 0;
+  font-size: var(--text-xs);
+}

@@ -109,7 +109,7 @@ describe('top-level nav: Chat + Workspace', () => {
     // "Machine" is the former Workspace category, renamed so it does not
     // share a name with the container it sits in.
     expect(NAV_GROUPS.map((g) => g.title)).toEqual(['Mission Control', 'Machine', 'Knowledge']);
-    expect(WORKSPACE_TAIL).toEqual(['/settings']);
+    expect(WORKSPACE_TAIL).toEqual(['/usage', '/settings']);
   });
 
   it('inWorkspace covers everything except Chat', () => {
