@@ -25,7 +25,6 @@ import http.client
 import socket
 import fcntl
 import signal
-import zipfile
 
 # Hidden-text detection for agent-readable instruction files (#559). Pure and
 # dependency-free; deliberately imported here rather than exposed as an MCP
@@ -201,7 +200,7 @@ from handlers import gateway as gateway_routes
 from handlers import hypervisor as hypervisor_routes
 from handlers import memory as memory_routes
 from handlers import projects as project_routes
-from handlers import pulls as pull_routes
+from handlers import pulls as pull_routes, usage as usage_routes
 from handlers import settings as settings_routes
 from handlers import skills as skills_routes
 from handlers import tasks as task_routes
@@ -2788,7 +2787,7 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
                      hypervisor_routes.HypervisorRoutes,
                      memory_routes.MemoryRoutes,
                      project_routes.ProjectRoutes,
-                     pull_routes.PullRoutes,
+                     pull_routes.PullRoutes, usage_routes.UsageRoutes,
                      scan_routes.ScanRoutes,
                      settings_routes.SettingsRoutes,
                      skills_routes.SkillsRoutes,
@@ -2957,8 +2956,9 @@ class BrowserHandler(ObservedHTTP, app_routes.AppRoutes,
         if scan_routes.ROUTES.dispatch(self, 'GET', claude_path, self.path):
             return
 
-        # --- Pull requests: state and checks, read from the git host ---
-        if pull_routes.ROUTES.dispatch(self, 'GET', claude_path, self.path):
+        # --- Pull requests (git host); provider usage limits (#1164) ---
+        if (pull_routes.ROUTES.dispatch(self, 'GET', claude_path, self.path)
+                or usage_routes.ROUTES.dispatch(self, 'GET', claude_path, self.path)):
             return
 
         # --- Feed (#469), and the mobile push that delivers it ---
