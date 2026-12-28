@@ -16,7 +16,9 @@ Each connected account gets a card:
 
 The fullest account comes first. A window at **80% or more** turns the card the warning colour. At **100%**, or when the provider says the account is locked, the card turns the danger colour and says **Agents on this account will stop until** the time the window resets.
 
-Accounts that are not connected are listed together under **Not connected**, collapsed. An account that a recent Build or chat used gets its own card even when it is not connected, so you can see why that run stopped.
+Accounts that are not connected are listed together under **Not connected**, collapsed.
+
+Claude runs count on one card only. With an Anthropic API key in **Settings → Provider keys**, Claude Code bills the key, so KubeCoder spend for Claude is shown on the **Anthropic API key** card. Without one, it is on the **Claude subscription** card.
 
 ## What each provider reports
 

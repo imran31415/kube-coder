@@ -1592,7 +1592,7 @@ The answer is `{providers, checked_at, refresh_in, spend_days}`. `providers` has
 | `source`, `as_of` | Where the numbers came from: `provider`, `last_run` (Codex's own record of its last run, taken at `as_of`) or `kubecoder`. |
 | `message` | One short fixed sentence for the card. Never the provider's own text. |
 | `locked` | Some window is full or locked. |
-| `in_use` | An assistant on this account ran a Build or chat in the last `spend_days` days. Clients show such an account even when it is not connected. |
+| `in_use` | An assistant on this account ran a Build or chat in the last `spend_days` days. Always `false` when not connected. Claude (and LibreFang) runs count on one card only: `anthropic_api` when `ANTHROPIC_API_KEY` is set, else `claude`. |
 | `console_url` | The provider's own usage page. |
 | `checked_at` | When this provider was last asked. |
 

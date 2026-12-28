@@ -116,6 +116,21 @@ describe('Usage page', () => {
     expect(within(rest).getByText('Hidden One')).toBeTruthy();
   });
 
+  it('a subscription-only workspace shows one Claude card; the API key card is collapsed', async () => {
+    vi.mocked(getUsageLimits).mockResolvedValue(
+      mkUsage([
+        mkProvider({ windows: [mkWindow()] }),
+        // An older server marked it in use; it is still not a card of its own.
+        mkProvider({ provider: 'anthropic_api', label: 'Anthropic API key', state: 'not_connected', in_use: true, source: null }),
+      ]),
+    );
+    render(<UsageRoute />);
+    await screen.findByRole('region', { name: 'Claude subscription' });
+    expect(screen.queryByRole('region', { name: 'Anthropic API key' })).toBeNull();
+    const rest = screen.getByText('Not connected').closest('details')!;
+    expect(within(rest).getByText('Anthropic API key')).toBeTruthy();
+  });
+
   it('a provider still being read shows Checking…', async () => {
     vi.mocked(getUsageLimits).mockResolvedValue(
       mkUsage([mkProvider({ state: 'pending', source: null, message: 'Still asking the provider. Refresh in a moment.' })]),

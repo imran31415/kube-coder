@@ -81,9 +81,13 @@ LABELS = {
 
 #: Which assistants spend each provider's limit. Drives `own_spend` and
 #: `in_use` (an assistant of a recent Build or chat).
+#: Claude runs (and LibreFang's, through Claude Code) belong to exactly one
+#: card: the API key's when ANTHROPIC_API_KEY is set, since Claude Code then
+#: bills the key, else the subscription's. See `_owners`.
+CLAUDE_RUNS = ('claude', 'librefang')
 ASSISTANTS = {
-    'claude': ('claude', 'librefang'),
-    'anthropic_api': ('claude',),
+    'claude': CLAUDE_RUNS,
+    'anthropic_api': CLAUDE_RUNS,
     'codex': ('codex',),
     'openrouter': ('opencode-openrouter', 'ante'),
     'deepseek': ('opencode-deepseek', 'deepseek-harness'),
@@ -778,14 +782,29 @@ def spend_by_assistant(attribution):
     return out
 
 
+def _owners(entries):
+    """provider -> the assistants whose runs count on its card. Claude runs
+    go to one card only, so the same spend is never shown twice."""
+    owners = dict(ASSISTANTS)
+    key_connected = any(e['provider'] == 'anthropic_api' and e['state'] != 'not_connected'
+                        for e in entries)
+    owners['claude' if key_connected else 'anthropic_api'] = ()
+    return owners
+
+
 def add_own_spend(entries, by_assistant, days=SPEND_DAYS):
-    """Attach `own_spend` and `in_use` to each entry, in place."""
+    """Attach `own_spend` and `in_use` to each entry, in place. A provider
+    that is not connected is never in use and gets no spend line."""
+    owners = _owners(entries)
     for e in entries:
-        rows = [by_assistant[a] for a in ASSISTANTS.get(e['provider'], ()) if a in by_assistant]
+        e['in_use'] = False
+        if e['state'] == 'not_connected':
+            continue
+        rows = [by_assistant[a] for a in owners.get(e['provider'], ()) if a in by_assistant]
         e['in_use'] = any(r['runs'] > 0 for r in rows)
         tokens = sum(r['tokens'] for r in rows)
         priced = [r['usd'] for r in rows if r['usd'] is not None]
-        if e['state'] == 'not_connected' or not rows or (not tokens and not any(priced)):
+        if not rows or (not tokens and not any(priced)):
             continue
         e['own_spend'] = {
             'usd': round(sum(priced), 2) if priced else None,

@@ -643,6 +643,30 @@ class SpendTests(unittest.TestCase):
         self.assertEqual((deepseek['in_use'], deepseek['own_spend']), (False, None))
         self.assertEqual(gemini['own_spend'], None)
 
+    def test_subscription_only_gives_claude_runs_to_the_subscription_card(self):
+        entries = [ul.entry('claude', 'ok'), ul.entry('anthropic_api', 'not_connected')]
+        ul.add_own_spend(entries, ul.spend_by_assistant(self.ATTRIBUTION))
+        claude, api = entries
+        self.assertEqual(claude['own_spend']['tokens'], 1_000_500)
+        self.assertTrue(claude['in_use'])
+        # Not connected: never in use, never a spend line, so it stays collapsed.
+        self.assertEqual((api['in_use'], api['own_spend']), (False, None))
+
+    def test_with_an_api_key_claude_runs_are_counted_once_on_the_key_card(self):
+        entries = [ul.entry('claude', 'ok'), ul.entry('anthropic_api', 'unsupported')]
+        ul.add_own_spend(entries, ul.spend_by_assistant(self.ATTRIBUTION))
+        claude, api = entries
+        self.assertEqual(api['own_spend'], {'usd': 12.36, 'tokens': 1_000_500, 'days': 7})
+        self.assertTrue(api['in_use'])
+        self.assertEqual((claude['in_use'], claude['own_spend']), (False, None))
+        counted = sum(e['own_spend']['tokens'] for e in entries if e['own_spend'])
+        self.assertEqual(counted, 1_000_500)
+
+    def test_a_not_connected_provider_is_never_in_use(self):
+        entries = [ul.entry('codex', 'not_connected')]
+        ul.add_own_spend(entries, ul.spend_by_assistant(self.ATTRIBUTION))
+        self.assertFalse(entries[0]['in_use'])
+
     def test_no_attribution_is_no_spend(self):
         entries = [ul.entry('claude', 'ok')]
         ul.add_own_spend(entries, ul.spend_by_assistant(None))

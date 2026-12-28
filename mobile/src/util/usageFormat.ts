@@ -113,10 +113,10 @@ export function providerTone(p: UsageProvider): UsageTone {
   return 'ok';
 }
 
-/** Connected accounts, or ones a Build or chat ran on, get a card of their
- *  own; the rest are listed together, collapsed. */
+/** Connected accounts get a card of their own; the rest are listed
+ *  together, collapsed. */
 export function isShown(p: UsageProvider): boolean {
-  return p.state !== 'not_connected' || p.in_use;
+  return p.state !== 'not_connected';
 }
 
 /**

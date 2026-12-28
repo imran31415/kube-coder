@@ -130,9 +130,10 @@ describe('sortProviders', () => {
     expect(sortProviders([b, a]).map((p) => p.provider)).toEqual(['b', 'a']);
   });
 
-  it('a not-connected account a Build ran on still gets its own card', () => {
-    expect(isShown(mkProvider({ state: 'not_connected', in_use: true }))).toBe(true);
+  it('a not-connected account is always collapsed, whatever in_use says', () => {
+    expect(isShown(mkProvider({ state: 'not_connected', in_use: true }))).toBe(false);
     expect(isShown(mkProvider({ state: 'not_connected' }))).toBe(false);
+    expect(isShown(mkProvider({ state: 'unsupported' }))).toBe(true);
   });
 });
 

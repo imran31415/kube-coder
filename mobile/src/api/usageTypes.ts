@@ -58,7 +58,8 @@ export interface UsageProvider {
   as_of: string | null;
   message: string;
   locked: boolean;
-  /** An assistant on this account ran a Build or chat recently. */
+  /** An assistant on this account ran a Build or chat recently. Never true
+   *  for an account that is not connected. */
   in_use: boolean;
   console_url: string | null;
 }
