@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const loaded: string[] = [];
 const SCREEN_FILES = [
   'DesktopScreen', 'WalkieScreen', 'MissionControlScreen', 'FeedScreen', 'BoardScreen',
-  'PullsScreen', 'MemoryScreen', 'FilesScreen', 'SkillsScreen', 'TriggersScreen', 'MetricsScreen',
+  'PullsScreen', 'UsageScreen', 'MemoryScreen', 'FilesScreen', 'SkillsScreen', 'TriggersScreen', 'MetricsScreen',
   'ControllerScreen', 'SettingsScreen', 'TasksScreen', 'TaskDetailScreen', 'NewTaskScreen',
   'AppsScreen', 'AppViewScreen', 'T3Screen', 'SecurityScreen', 'ScanDetailScreen', 'DocsScreen',
   'DocsArticleScreen',
@@ -50,6 +50,7 @@ const EXPECTED_FILE: Record<LazyScreenName, string> = {
   Skills: 'SkillsScreen',
   Triggers: 'TriggersScreen',
   Pulls: 'PullsScreen',
+  Usage: 'UsageScreen',
   Metrics: 'MetricsScreen',
   Controller: 'ControllerScreen',
   Settings: 'SettingsScreen',

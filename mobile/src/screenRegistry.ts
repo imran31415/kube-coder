@@ -29,6 +29,7 @@ export const screenLoaders = {
   Feed: () => import('./screens/FeedScreen'),
   Board: () => import('./screens/BoardScreen'),
   Pulls: () => import('./screens/PullsScreen'),
+  Usage: () => import('./screens/UsageScreen'),
   Memory: () => import('./screens/MemoryScreen'),
   T3: () => import('./screens/T3Screen'),
   Files: () => import('./screens/FilesScreen'),
@@ -72,6 +73,7 @@ export const TAB_ROUTES = [
   'Docs',
   'Metrics',
   'Controller',
+  'Usage',
   'Settings',
 ] as const;
 

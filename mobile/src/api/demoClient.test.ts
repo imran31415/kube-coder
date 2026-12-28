@@ -103,6 +103,23 @@ describe('demo mode — Settings cards', () => {
   });
 });
 
+describe('demo mode — usage (#1164)', () => {
+  it('answers a Claude, a Codex and an OpenRouter card, Gemini unsupported and one not connected', async () => {
+    const usage = await api.getUsageLimits(true);
+    const by = Object.fromEntries(usage.providers.map((p) => [p.provider, p]));
+    expect(by.claude.windows.map((w) => [w.name, w.used_percent])).toEqual([
+      ['5-hour', 30],
+      ['Weekly', 62],
+      ['Weekly', 12],
+    ]);
+    expect(by.codex).toMatchObject({ state: 'ok', source: 'last_run' });
+    expect(by.codex.as_of).toBeTruthy();
+    expect(by.openrouter.balances[0]).toMatchObject({ label: 'Credits left', amount: 7.42 });
+    expect(by.gemini.state).toBe('unsupported');
+    expect(usage.providers.filter((p) => p.state === 'not_connected')).toHaveLength(1);
+  });
+});
+
 describe('demo mode — pull requests', () => {
   it('shows a published Build as a ready pull request with its checks', async () => {
     await api.buildPublishAction('publish-demo', 'prepare');

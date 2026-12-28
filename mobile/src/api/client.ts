@@ -2439,6 +2439,14 @@ export const getPulls = (scope: PullScope, fresh = false) => getConfig().mock
   ? Promise.resolve(mockPullList(scope))
   : request<PullList>('/api/pulls', { query: { scope, fresh: fresh ? 1 : undefined } });
 
+// How much of each provider's limit is used, and when it resets (#1164).
+// `refresh` re-reads providers whose answer is a minute old or more.
+import type { UsageLimits } from './usageTypes';
+import { mockUsageLimits } from '../mock/usage';
+export const getUsageLimits = (refresh = false) => getConfig().mock
+  ? Promise.resolve(mockUsageLimits())
+  : request<UsageLimits>('/api/usage-limits', { query: { refresh: refresh ? 1 : undefined } });
+
 // Walkie-Talkie voice settings: loopback local Whisper STT + opt-in Realtime Voice (#1066 slice 2).
 import type { LocalSttProbeResult, VoiceSettingsView } from './types';
 

@@ -85,10 +85,16 @@ describe('NAV_GROUPS (#267)', () => {
         'T3',
         'Tasks',
         'Triggers',
+        'Usage',
         'Walkie',
       ].sort(),
     );
     expect(new Set(names).size).toBe(names.length);
+  });
+
+  it('lists Usage right after Metrics (#1164)', () => {
+    const machine = NAV_GROUPS.find((g) => g.title === 'Machine')!.items.map((i) => i.name);
+    expect(machine.slice(-2)).toEqual(['Metrics', 'Usage']);
   });
 
   it('files security scanning under Mission Control, beside Board', () => {
