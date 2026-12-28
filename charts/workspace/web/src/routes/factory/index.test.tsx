@@ -3,7 +3,7 @@ import { render, screen, cleanup, waitFor, within } from '@testing-library/preac
 import { FactoryRoute } from './index';
 import { currentPath, currentSearch, navigate } from '../../store/router';
 import { serverMode, serverModeLoaded } from '../../store/server-mode';
-import { _resetBoardsForTest, selectedBoardId } from '../../store/boards';
+import { _resetBoardsForTest, boards, boardsLastFetch, selectedBoardId } from '../../store/boards';
 import {
   missionCards,
   missionError,
@@ -12,6 +12,7 @@ import {
   stopMissionPolling,
 } from '../../store/mission';
 import type { MissionCard } from '../../api/mission';
+import { eventStreamConnected } from '../../api/events';
 
 const realFetch = globalThis.fetch;
 const initialMode = serverMode.value;
@@ -172,8 +173,8 @@ describe('Factory page: the URL picks the view', () => {
       expect(viewEntry('Support desk').getAttribute('aria-current')).toBe('page'),
     );
     expect(window.location.search).toBe('?board=support');
-    // What Back does: the address changes, the page stays.
-    navigate('/board?board=splitpot', true);
+    // Fails if picking a source replaced the history entry instead of adding one.
+    window.history.back();
     await waitFor(() => expect(selectedBoardId.value).toBe('splitpot'));
   });
 
@@ -276,6 +277,21 @@ describe('Factory page: the view you are not on can still need you', () => {
     expect(within(viewEntry('splitpot')).queryByLabelText(/waiting on you/)).toBeNull();
   });
 
+  it('reads the counts again when live updates come back after a drop', async () => {
+    eventStreamConnected.value = true;
+    navigate('/mission', true);
+    render(<FactoryRoute />);
+    await waitFor(() => expect(viewEntry('Support desk')).toBeInTheDocument());
+    // Decided elsewhere while the stream was down: no event will say so.
+    eventStreamConnected.value = false;
+    answers.openReviews = { support: 4 };
+    eventStreamConnected.value = true;
+    await waitFor(() =>
+      expect(within(viewEntry('Support desk')).getByLabelText('4 waiting on you')).toBeInTheDocument(),
+    );
+    eventStreamConnected.value = false;
+  });
+
   it('shows no number while the overview cannot be read', async () => {
     answers.queueFails = true;
     missionPulse.value = {
@@ -286,6 +302,25 @@ describe('Factory page: the view you are not on can still need you', () => {
     render(<FactoryRoute />);
     await waitFor(() => expect(missionError.value).not.toBeNull());
     expect(within(viewEntry('Workspace overview')).queryByLabelText(/waiting on you/)).toBeNull();
+  });
+});
+
+describe('Factory page: the left list folded to icons', () => {
+  beforeEach(() => localStorage.setItem('kc.boardRailCollapsed', '1'));
+
+  it.each(['/mission', '/board'])('%s: each icon says how much waits there', async (path) => {
+    answers.needsYou = 2;
+    answers.openReviews = { support: 3 };
+    navigate(path, true);
+    render(<FactoryRoute />);
+    expect(
+      await screen.findByRole('button', { name: 'Workspace overview, 2 waiting on you' }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Support desk, 3 waiting on you' }),
+    ).toBeInTheDocument();
+    // Nothing waiting: just the name.
+    expect(screen.getByRole('button', { name: 'splitpot' })).toBeInTheDocument();
   });
 });
 
@@ -338,5 +373,16 @@ describe('Factory page: errors are one short line with one action', () => {
     expect(screen.queryByRole('navigation', { name: 'Factory sections' })).toBeNull();
     screen.getByRole('button', { name: 'Open workspace overview' }).click();
     expect(currentPath.value).toBe('/mission');
+  });
+
+  it('does not call a new source gone because of an older list', async () => {
+    // Read before the page opened, and without the source the link names.
+    boards.value = [BOARDS[0]] as typeof boards.value;
+    boardsLastFetch.value = Date.now() - 60_000;
+    navigate('/board?board=support', true);
+    render(<FactoryRoute />);
+    expect(screen.queryByText("That source isn't connected anymore.")).toBeNull();
+    await waitFor(() => expect(boards.value).toHaveLength(2));
+    expect(screen.queryByText("That source isn't connected anymore.")).toBeNull();
   });
 });

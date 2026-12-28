@@ -146,14 +146,16 @@ export function MissionRoute() {
 
       {missionLastFetch.value === null && !hasAny && !missionError.value ? (
         <MissionBoardSkeleton />
-      ) : !hasAny && missionError.value ? null : !hasAny ? (
+      ) : !hasAny ? (
         // "No agents" is only true when the read worked; a failed one has
         // already said so above.
-        <EmptyState
-          icon={<Icon name="mission" size={24} />}
-          title="No agents on the board"
-          description="Start a build or a chat and it will appear here."
-        />
+        missionError.value ? null : (
+          <EmptyState
+            icon={<Icon name="mission" size={24} />}
+            title="No agents on the board"
+            description="Start a build or a chat and it will appear here."
+          />
+        )
       ) : cards.length === 0 && filtering ? (
         <EmptyState title="No matches" description="Try clearing the filters." />
       ) : (

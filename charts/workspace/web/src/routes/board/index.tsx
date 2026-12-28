@@ -81,6 +81,7 @@ export function BoardRoute() {
     boardTab.value = t;
   };
   const [connecting, setConnecting] = useState(false);
+  const [openedAt] = useState(() => Date.now());
 
   // Read again whenever the query changes: picking another source, or Back,
   // changes the address without leaving the page.
@@ -155,8 +156,9 @@ export function BoardRoute() {
   // A link can name a source that has since been disconnected. Said once the
   // list is back, never while it is still loading, and in place of the tabs'
   // content: every read of that source fails, and one line says why.
-  const sourceGone =
-    !!boardId && boardsLastFetch.value !== null && !boards.value.some((b) => b.id === boardId);
+  // A list read before this page opened may be older than the source.
+  const listIsFresh = boardsLastFetch.value !== null && boardsLastFetch.value >= openedAt;
+  const sourceGone = !!boardId && listIsFresh && !boards.value.some((b) => b.id === boardId);
 
   return (
     <div

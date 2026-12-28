@@ -6,6 +6,7 @@ import { sheetOpen, skin, theme } from '../../store/ui';
 import { serverMode } from '../../store/server-mode';
 
 beforeEach(() => {
+  localStorage.clear();
   sheetOpen.value = 'more';
   theme.value = 'system';
   skin.value = 'default';
@@ -44,7 +45,6 @@ describe('MoreSheet categories (#267)', () => {
   });
 
   it('the overview is reached through Factory, which closes the sheet', () => {
-    localStorage.clear();
     render(<MoreSheet />);
     expect(screen.queryByText('Overview')).toBeNull();
     screen.getByText('Factory').click();
@@ -57,7 +57,6 @@ describe('MoreSheet categories (#267)', () => {
     render(<MoreSheet />);
     screen.getByText('Factory').click();
     expect(currentPath.value).toBe('/mission');
-    localStorage.clear();
   });
 
   it('with the Factory off, the Overview entry opens /mission', () => {

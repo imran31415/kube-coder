@@ -465,6 +465,13 @@ class MissionControlBoardRefTests(MissionControlQueueTests):
         card = self._card(self._queue(), 'build:fb2')
         self.assertEqual(card['board'], {'id': 'splitpot', 'item_id': '7'})
 
+    def test_item_id_zero_is_kept_and_a_missing_one_is_empty(self):
+        self._write_task('fb3', board_id='splitpot', board_item_id=0)
+        self._write_task('fb4', board_id='splitpot')
+        result = self._queue()
+        self.assertEqual(self._card(result, 'build:fb3')['board']['item_id'], '0')
+        self.assertEqual(self._card(result, 'build:fb4')['board']['item_id'], '')
+
     def test_wrong_type_is_left_out_and_logged_once(self):
         self._write_task('bad1', board_id={'x': 1}, board_item_id='3')
         self._write_task('ok1')

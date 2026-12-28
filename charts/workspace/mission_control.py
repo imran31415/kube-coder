@@ -249,7 +249,7 @@ def _mc_board_ref(meta, task_id):
             legacy_log('workspace', f'[missioncontrol] task {task_id}: Factory '
                        'reference in task.json is not text, chip left out')
         return None
-    return {'id': board_id, 'item_id': str(item_id or '')}
+    return {'id': board_id, 'item_id': '' if item_id is None else str(item_id)}
 
 
 def _mc_task_card(meta, task_dir, now):

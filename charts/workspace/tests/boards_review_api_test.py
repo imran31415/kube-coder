@@ -244,9 +244,14 @@ class OpenReviewCountTests(_Base):
         with mock.patch.object(server.BoardReviewManager, 'list_records', flaky), \
                 mock.patch('board_review_manager.legacy_log') as log:
             counts = self._counts()
+            self._counts()
+            self.assertEqual(log.call_count, 1)  # once, not on every read
         self.assertEqual(counts, {'acme-jira': 0, 'other': None})
         self.assertIn('other', log.call_args[0][1])
         self.assertIn('disk went away', log.call_args[0][1])
+        # A good read clears it, so the next failure is logged again.
+        self.assertEqual(self._counts(), {'acme-jira': 0, 'other': 0})
+        self.assertNotIn('other', server.BoardReviewManager._unreadable_counts)
 
 
 class StagingTests(_Base):

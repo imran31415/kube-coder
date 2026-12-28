@@ -922,8 +922,18 @@ export function watchBoardList(): () => void {
     if (document.hidden || eventStreamConnected.value) return;
     void refreshBoards();
   }, LIST_FALLBACK_MS);
+  // Events sent while the stream was down are not sent again, so read the list
+  // once when it comes back.
+  let wasUp = eventStreamConnected.value;
+  let dropped = false;
+  const stopReconnectWatch = eventStreamConnected.subscribe((up) => {
+    if (up && dropped) void refreshBoards();
+    dropped = !up && (wasUp || dropped);
+    wasUp = up;
+  });
   return () => {
     unsubscribe();
+    stopReconnectWatch();
     clearInterval(fallback);
     if (pending != null) clearTimeout(pending);
   };

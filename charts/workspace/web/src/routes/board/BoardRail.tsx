@@ -22,6 +22,11 @@ import { openSource } from './openSource';
 import { Icon } from '../../components/Icon';
 import { MutatorOnly } from '../../components/MutatorOnly';
 
+/** An entry's full name when it is folded to an icon: the dot is only visual. */
+function chipName(name: string, waiting: number): string {
+  return waiting > 0 ? `${name}, ${waiting} waiting on you` : name;
+}
+
 /** How many things wait on a person in a view. Nothing at all for zero: an
  *  empty badge is noise on a list this short. */
 function WaitingCount({ count }: { count: number }) {
@@ -96,8 +101,8 @@ export function BoardRail({
         <button
           type="button"
           class={`board-rail-chip ${onWorkspace ? 'is-active' : ''}`}
-          title="Workspace overview"
-          aria-label="Workspace overview"
+          title={chipName('Workspace overview', agentsWaiting)}
+          aria-label={chipName('Workspace overview', agentsWaiting)}
           aria-current={onWorkspace ? 'page' : undefined}
           onClick={openWorkspace}
         >
@@ -109,7 +114,8 @@ export function BoardRail({
             key={b.id}
             type="button"
             class={`board-rail-chip ${openId === b.id ? 'is-active' : ''}`}
-            title={b.display_name}
+            title={chipName(b.display_name, decisionsWaiting(b))}
+            aria-label={chipName(b.display_name, decisionsWaiting(b))}
             aria-current={openId === b.id ? 'page' : undefined}
             onClick={() => openSource(b.id)}
           >
