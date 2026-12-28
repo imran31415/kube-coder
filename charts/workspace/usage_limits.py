@@ -254,14 +254,31 @@ def _window(name, scope, used, resets_at, minutes=None, locked=False, note=''):
             'locked': bool(locked), 'note': note}
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect. urllib would carry the Authorization header
+    to whatever host the Location names (https -> http included), handing it
+    the token or key, and then parse that host's body as the provider's
+    answer. Returning None makes every 3xx an HTTPError instead."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+#: Built once. Everything else (proxies from the environment, TLS) is
+#: urllib's default.
+_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
 def _http_get(url, headers, timeout=TIMEOUT):
     """GET -> (status, parsed JSON or None, retry_after). Never raises for
     an HTTP status; raises ProviderError('unreachable') when no answer came.
-    The body of a non-2xx answer is never read: some providers echo the key."""
+    A redirect is answered as its own 3xx status, which every adapter reads
+    as unreachable. The body of a non-2xx answer is never read: some
+    providers echo the key."""
     req = urllib.request.Request(url, headers={'Accept': 'application/json',
                                                'User-Agent': _UA, **headers})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             raw = resp.read(1024 * 1024)
             status = resp.status
     except urllib.error.HTTPError as e:

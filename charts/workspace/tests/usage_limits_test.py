@@ -8,6 +8,7 @@ Run with:
     cd charts/workspace && python3 -m unittest tests.usage_limits_test
 """
 
+import http.server
 import json
 import os
 import sys
@@ -15,6 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -338,6 +340,88 @@ class UnsupportedTests(unittest.TestCase):
     def test_no_key_is_not_connected(self):
         self.assertEqual(ul.read_keyed_unsupported('gemini', None)['state'], 'not_connected')
         self.assertEqual(ul.read_keyed_unsupported('anthropic_api', '')['state'], 'not_connected')
+
+
+class _Recorder(http.server.BaseHTTPRequestHandler):
+    """A tiny HTTP server: `answer(handler)` writes the reply, and every
+    request's headers are kept in `seen`."""
+
+    def do_GET(self):
+        self.server.seen.append(dict(self.headers))
+        self.server.answer(self)
+
+    def log_message(self, *args):
+        pass
+
+
+def _serve(answer):
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Recorder)
+    srv.seen, srv.answer = [], answer
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f'http://127.0.0.1:{srv.server_address[1]}'
+
+
+class RedirectTests(TempDirCase):
+    """A provider that answers with a redirect must never get the token or
+    key carried to wherever it points, and its target is never read."""
+
+    def setUp(self):
+        super().setUp()
+        def ok(h):
+            body = json.dumps(claude_body()).encode()
+            h.send_response(200)
+            h.send_header('Content-Type', 'application/json')
+            h.send_header('Content-Length', str(len(body)))
+            h.end_headers()
+            h.wfile.write(body)
+        self.other, other_url = _serve(ok)
+
+        def moved(h):
+            h.send_response(302)
+            h.send_header('Location', other_url + '/steal')
+            h.send_header('Content-Length', '0')
+            h.end_headers()
+        self.provider, self.provider_url = _serve(moved)
+
+    def tearDown(self):
+        for srv in (self.other, self.provider):
+            srv.shutdown()
+            srv.server_close()
+        super().tearDown()
+
+    def test_claude_redirect_carries_no_token_and_reads_as_unreachable(self):
+        with mock.patch.object(ul, 'CLAUDE_USAGE_URL', self.provider_url + '/api/oauth/usage'):
+            creds = self.creds((time.time() + 3600) * 1000)
+            reader = ul.UsageReader({'claude': lambda: ul.read_claude(creds)},
+                                    ttl=300, refresh_min=60)
+            e, = reader.read()
+        self.assertEqual(len(self.provider.seen), 1)
+        self.assertEqual(self.provider.seen[0].get('Authorization'), 'Bearer ' + TOKEN)
+        # The redirect target was never asked, so no header could reach it.
+        self.assertEqual(self.other.seen, [])
+        self.assertEqual((e['state'], e['message']), ('error', ul.MESSAGES['unreachable']))
+
+    def test_openrouter_redirect_carries_no_key(self):
+        with mock.patch.object(ul, 'OPENROUTER_KEY_URL', self.provider_url + '/api/v1/key'):
+            with self.assertRaises(ul.ProviderError) as cm:
+                ul.read_openrouter(OR_KEY)
+        self.assertEqual(cm.exception.code, 'unreachable')
+        self.assertEqual(self.other.seen, [])
+
+    def test_every_3xx_is_refused(self):
+        for code in (301, 303, 307, 308):
+            def moved(h, code=code):
+                h.send_response(code)
+                h.send_header('Location', 'http://127.0.0.1:9/elsewhere')
+                h.send_header('Content-Length', '0')
+                h.end_headers()
+            srv, url = _serve(moved)
+            try:
+                status, body, _ = ul._http_get(url, {'Authorization': 'Bearer x'})
+            finally:
+                srv.shutdown()
+                srv.server_close()
+            self.assertEqual((status, body), (code, None), code)
 
 
 class Clock:
