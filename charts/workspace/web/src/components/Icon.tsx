@@ -59,6 +59,7 @@ export type IconName =
   | 'cto'
   | 'board'
   | 'pulls'
+  | 'usage'
   | 'feed'
   | 'chevron-up'
   | 'workspace'
@@ -361,6 +362,15 @@ const BASE: Record<Exclude<IconName, Alias>, JSX.Element> = {
       <circle cx="5.5" cy="15" r="2" />
       <circle cx="14.5" cy="15" r="2" />
       <path d="M5.5 7v6M14.5 13V8.5A2.5 2.5 0 0 0 12 6h-2M11.5 4l-2 2 2 2" />
+    </>
+  ),
+  // A half dial with its needle - how much of a limit is used.
+  usage: (
+    <>
+      <path d="M3 14a7 7 0 0 1 14 0" />
+      <path d="M10 14l3.5-4.5" />
+      <circle cx="10" cy="14" r="1.2" />
+      <path d="M3 17h14" />
     </>
   ),
   // Window with a sidebar — the rail's Workspace disclosure: "the rest of the

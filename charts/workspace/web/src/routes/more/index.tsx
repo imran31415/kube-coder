@@ -29,6 +29,7 @@ const ROUTE_HINTS: Record<string, string> = {
   '/apps': 'Locally-listening services on this workspace',
   '/triggers': 'Webhooks + crons that fire builds',
   '/docs': 'Learn how every feature works',
+  '/usage': "How much of each provider's limit is used",
 };
 
 function routeEntry(path: string, label?: string): MoreEntry {

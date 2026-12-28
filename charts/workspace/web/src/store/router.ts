@@ -130,6 +130,7 @@ export const ROUTES: RouteDef[] = [
   { path: '/triggers', title: 'Triggers' },
   { path: '/files', title: 'Files' },
   { path: '/docs', title: 'Docs' },
+  { path: '/usage', title: 'Usage' },
   { path: '/settings', title: 'Settings' },
 ];
 
@@ -162,8 +163,10 @@ export const NAV_TOP = [
 /** The id of the one collapsible top-level group (the Rail's disclosure). */
 export const WORKSPACE_GROUP_ID = 'workspace';
 
-/** Routes listed inside Workspace after its sections, below a divider. */
-export const WORKSPACE_TAIL: readonly string[] = ['/settings'];
+/** Routes listed inside Workspace after its sections, below a divider.
+ *  Usage (#1164) sits beside Settings: both are about the accounts the
+ *  agents run on rather than the work itself. */
+export const WORKSPACE_TAIL: readonly string[] = ['/usage', '/settings'];
 
 /**
  * The sections inside the Workspace disclosure (#267, regrouped when the

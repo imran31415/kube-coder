@@ -171,6 +171,25 @@ export const RETRO_ICON_ROWS: Partial<Record<IconName, readonly string[]>> = {
     'kcbnk.....kleek.',
     'kkkkk.....kkkkk.',
   ],
+  // Usage: a gauge, its needle well into the yellow.
+  usage: [
+    '................',
+    '................',
+    '.....kkkkkk.....',
+    '...kkwwwwwwkk...',
+    '..kwwelwwyrrwk..',
+    '.kwwelwwwyyrrgk.',
+    '.kwelwwwwwkyrgk.',
+    'kwwlwwwwwkwwwwgk',
+    'kwwwwwwwkwwwwwgk',
+    'kwwwwwwkwwwwwwgk',
+    'kwwwwwkkkwwwwwgk',
+    'kwwwwwkkkwwwwwgk',
+    'kgggggggggggggk.',
+    '.kkkkkkkkkkkkkk.',
+    '................',
+    '................',
+  ],
   // Security: a brass padlock.
   security: [
     '................',
