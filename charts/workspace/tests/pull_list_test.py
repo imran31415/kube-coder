@@ -184,6 +184,7 @@ class BuildListTests(unittest.TestCase):
         # The same repository spelled differently is read once.
         self.assertEqual(got['repos'], ['acme/app', 'acme/site', 'acme/other'])
         self.assertEqual(got['more'], 4)
+        self.assertEqual(got['more_by_repo'], {'acme/app': 4, 'acme/site': 0, 'acme/other': 0})
         by_number = {(p['repo'], p['number']): p['origin'] for p in got['groups'][0]['pulls']}
         self.assertEqual(by_number[('acme/app', 7)]['kind'], 'build')
         self.assertIsNone(by_number[('acme/app', 50)])

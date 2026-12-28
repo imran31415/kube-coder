@@ -276,16 +276,16 @@ class FilesTests(unittest.TestCase):
 
 def conversation(**over):
     return {'repository': {'pullRequest': {
-        'bodyText': 'What this does.',
+        'bodyHTML': 'What this does.',
         'comments': {'totalCount': 1, 'nodes': [
-            {'author': {'login': 'ann'}, 'bodyText': 'Looks good', 'createdAt': '2026-12-03T10:00:00Z',
+            {'author': {'login': 'ann'}, 'bodyHTML': 'Looks good', 'createdAt': '2026-12-03T10:00:00Z',
              'url': 'https://github.com/o/r/pull/7#issuecomment-1'}]},
         'reviews': {'totalCount': 3, 'nodes': [
-            {'author': {'login': 'bob'}, 'state': 'CHANGES_REQUESTED', 'bodyText': 'Please test it',
+            {'author': {'login': 'bob'}, 'state': 'CHANGES_REQUESTED', 'bodyHTML': 'Please test it',
              'submittedAt': '2026-12-02T10:00:00Z', 'url': 'https://github.com/o/r/pull/7#pullrequestreview-1'},
-            {'author': {'login': 'bob'}, 'state': 'COMMENTED', 'bodyText': '',
+            {'author': {'login': 'bob'}, 'state': 'COMMENTED', 'bodyHTML': '',
              'submittedAt': '2026-12-02T11:00:00Z', 'url': 'u'},
-            {'author': None, 'state': 'APPROVED', 'bodyText': '',
+            {'author': None, 'state': 'APPROVED', 'bodyHTML': '',
              'submittedAt': '2026-12-04T10:00:00Z', 'url': 'u'}]},
         **over}}}
 
@@ -301,8 +301,8 @@ class ConversationTests(unittest.TestCase):
 
     def test_description_then_comments_and_reviews_oldest_first(self):
         got = self.read(conversation())
-        self.assertEqual(got['description'], 'What this does.')
-        self.assertEqual([(c['author'], c['note'], c['text']) for c in got['comments']], [
+        self.assertEqual(got['description_html'], 'What this does.')
+        self.assertEqual([(c['author'], c['note'], c['html']) for c in got['comments']], [
             ('bob', 'Asked for changes', 'Please test it'),
             ('ann', '', 'Looks good'),
             ('', 'Approved', '')])
@@ -319,20 +319,18 @@ class ConversationTests(unittest.TestCase):
         data['repository']['pullRequest']['comments']['totalCount'] = 45
         self.assertEqual(self.read(data)['more'], 44)
 
-    def test_long_gaps_in_what_people_wrote_are_closed(self):
-        data = conversation(bodyText='\n\nSummary\n\n\n \n\nFile\nDescription\n\n\n\n')
-        data['repository']['pullRequest']['comments']['nodes'][0]['bodyText'] = 'One\n\n\n\nTwo'
-        got = self.read(data)
-        self.assertEqual(got['description'], 'Summary\n\nFile\nDescription')
-        self.assertIn('One\n\nTwo', [c['text'] for c in got['comments']])
+    def test_githubs_layout_is_kept_as_it_is(self):
+        table = '\n<h2>Summary</h2>\n<table><tr><td>a</td></tr></table>\n\n\n<pre>x\n\n\ny</pre>\n'
+        got = self.read(conversation(bodyHTML=table))
+        self.assertEqual(got['description_html'], table.strip())
 
     def test_long_text_is_cut(self):
-        got = self.read(conversation(bodyText='d' * 50_000))
-        self.assertEqual(len(got['description']), pd.DESCRIPTION_LENGTH)
+        got = self.read(conversation(bodyHTML='d' * 100_000))
+        self.assertEqual(len(got['description_html']), pd.DESCRIPTION_LENGTH)
 
     def test_a_pull_request_with_no_conversation_is_empty_not_an_error(self):
-        got = self.read({'repository': {'pullRequest': {'bodyText': ''}}})
-        self.assertEqual(got, {'description': '', 'comments': [], 'more': 0})
+        got = self.read({'repository': {'pullRequest': {'bodyHTML': ''}}})
+        self.assertEqual(got, {'description_html': '', 'comments': [], 'more': 0})
 
     def test_a_missing_pull_request_is_not_found(self):
         with self.assertRaises(PublishError) as ctx:
@@ -351,9 +349,9 @@ class ConversationTests(unittest.TestCase):
 
     def test_a_link_that_is_not_a_web_address_is_dropped(self):
         got = self.read(conversation(comments={'totalCount': 2, 'nodes': [
-            {'author': {'login': 'ann'}, 'bodyText': 'a', 'createdAt': '1',
+            {'author': {'login': 'ann'}, 'bodyHTML': 'a', 'createdAt': '1',
              'url': 'javascript:alert(1)'},
-            {'author': {'login': 'ann'}, 'bodyText': 'b', 'createdAt': '2',
+            {'author': {'login': 'ann'}, 'bodyHTML': 'b', 'createdAt': '2',
              'url': 'https://github.com/o/r/pull/7#issuecomment-2'}]}, reviews=None))
         self.assertEqual([c['url'] for c in got['comments']],
                          ['', 'https://github.com/o/r/pull/7#issuecomment-2'])

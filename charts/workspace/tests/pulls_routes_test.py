@@ -245,7 +245,7 @@ class PullListEndpointTests(EndpointTestCase):
         status, body = self.listing(projects=[{'repo': 'acme/app'}])
         self.assertEqual(status, 200)
         self.assertEqual(body, {'scope': 'ours', 'groups': [], 'total': 0, 'more': 0,
-                                'repos': [], 'stale': False, 'error': None})
+                                'more_by_repo': {}, 'repos': [], 'stale': False, 'error': None})
         self.reader.open_pulls.assert_not_called()
 
     def test_all_reads_the_open_pull_requests_of_the_project_repositories(self):
