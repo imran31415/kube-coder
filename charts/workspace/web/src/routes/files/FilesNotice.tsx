@@ -2,6 +2,7 @@ import { Button } from '../../components/primitives/Button';
 import { MutatorOnly } from '../../components/MutatorOnly';
 import { WORKSPACE_HOME, baseName, isHiddenPath, parentDir } from '../../util/workspacePaths';
 import type { FilesLoadError } from './useFilesLocation';
+import type { FileFindState } from './useFileFind';
 import { FILTER_INPUT_ID } from './PathFilter';
 
 /**
@@ -94,6 +95,70 @@ export function HiddenNotice({ dir, hiddenCount }: { dir: string; hiddenCount: n
     <div class="files-notice files-notice-quiet" role="note">
       {hiddenCount === 1 ? '1 hidden item isn’t shown.' : `${hiddenCount} hidden items aren’t shown.`}{' '}
       <label class="files-notice-link" for={FILTER_INPUT_ID}>Open one by path</label>
+    </div>
+  );
+}
+
+/**
+ * The search a chat link to a bare file name opened (`?find=`). Several
+ * matches become a picker, newest first; none, or a failed search, says so.
+ * One match never shows here: the page opens it directly.
+ */
+export function FindNotice({ state, onOpen, onDismiss }: {
+  state: FileFindState;
+  onOpen: (path: string) => void;
+  onDismiss: () => void;
+}) {
+  if (state.status === 'idle') return null;
+  const name = <code>{state.name}</code>;
+  if (state.status === 'searching') {
+    return (
+      <div class="files-notice" role="status">
+        <span class="files-notice-text">Looking for {name} in {WORKSPACE_HOME}…</span>
+      </div>
+    );
+  }
+  if (state.status === 'error') {
+    return (
+      <div class="files-notice files-notice-danger" role="alert">
+        <span class="files-notice-text">Couldn't search for {name}: {state.message}</span>
+        <div class="files-notice-actions">
+          <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
+        </div>
+      </div>
+    );
+  }
+  const partial = state.truncated ? ' (the search stopped early, so there may be more)' : '';
+  if (state.status === 'none') {
+    return (
+      <div class="files-notice files-notice-warn" role="status">
+        <span class="files-notice-text">
+          No file named {name} in {WORKSPACE_HOME}{partial}. Hidden folders aren't searched.
+        </span>
+        <div class="files-notice-actions">
+          <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div class="files-notice files-find" role="status">
+      <span class="files-notice-text">
+        {state.matches.length} items are named {name}{partial}. Pick one:
+      </span>
+      <ul class="files-find-list">
+        {state.matches.map((m) => (
+          <li key={m.path}>
+            <button type="button" class="files-find-item mono" onClick={() => onOpen(m.path)}>
+              {m.path}{m.kind === 'dir' ? '/' : ''}
+              <span class="files-find-meta">{new Date(m.mtime * 1000).toLocaleDateString()}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div class="files-notice-actions">
+        <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
+      </div>
     </div>
   );
 }

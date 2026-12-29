@@ -44,6 +44,7 @@ import mimetypes
 import os
 import re
 import sys
+import time
 import urllib.parse
 import zipfile
 
@@ -260,6 +261,92 @@ class FilesRoutes:
         body = {'path': self._rel_of(target), 'kind': kind, 'dir': self._rel_of(folder)}
         event('workspace', 'files_location_resolved', logging.INFO, **body)
         self.send_json(body)
+
+    # ── Find by name (chat file links) ─────────────────────────────────
+    # Folders a name search never enters: dependency trees and caches that
+    # hold thousands of files nobody means when they name one in chat.
+    FIND_SKIP_DIRS = frozenset({
+        'node_modules', '__pycache__', 'venv', 'site-packages', 'dist-packages',
+        'vendor', 'bower_components', 'target', 'Pods', 'DerivedData',
+    })
+    FIND_MAX_RESULTS = 20
+    FIND_MAX_DIRS = 20000
+    FIND_MAX_SECONDS = 2.0
+
+    def handle_file_find(self):
+        """GET /api/files/find?name=<file name> — where a file of that name is.
+
+        A chat reply often names a file without its folder (`NOTE-v1.md`).
+        When the chat's own steps never touched it, the link opens Files with
+        this search. Read-only and confined to /home/dev: the walk never
+        follows a symlink, never enters a hidden (dot) folder or a dependency
+        tree, and stops after FIND_MAX_DIRS folders or FIND_MAX_SECONDS, saying
+        so with `truncated`. The name is matched whole and case-insensitively
+        against files and folders. Matches come newest first:
+        {'name', 'matches': [{'path', 'kind', 'size', 'mtime'}], 'truncated'}.
+        In the public demo, the walk starts at PUBLIC_FILE_ROOT when one is set,
+        and hidden files are never listed, matching what the reads allow."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        qs = urllib.parse.urlparse(self.path).query
+        name = (urllib.parse.parse_qs(qs).get('name', [''])[0] or '').strip()
+        if not self._safe_filename(name):
+            self._send_files_error(400, 'bad_name', 'name must be one file name, without a folder',
+                                   'find', name)
+            return
+        root = self.HOME_DEV
+        public = handlers.server.AUTH_MODE == 'none'
+        if public and handlers.server.PUBLIC_FILE_ROOT:
+            try:
+                root = self._resolve_under_home_dev(handlers.server.PUBLIC_FILE_ROOT)
+            except ValueError:
+                root = self.HOME_DEV
+        # A hidden file is listed only when it was asked for by its dot-name.
+        want_hidden = name.startswith('.') and not public
+        needle = name.lower()
+        try:
+            matches, truncated = self._find_named(root, needle, want_hidden)
+        except OSError as e:
+            self._send_files_failure('find', name, e)
+            return
+        matches.sort(key=lambda m: (-m['mtime'], m['path']))
+        event('workspace', 'files_find', logging.INFO, name=name,
+              matches=len(matches), truncated=truncated)
+        self.send_json({'name': name, 'matches': matches, 'truncated': truncated})
+
+    def _find_named(self, root: str, needle: str, want_hidden: bool):
+        """Walk `root` for entries named `needle` (lowercase). Returns
+        (matches, truncated)."""
+        deadline = time.monotonic() + self.FIND_MAX_SECONDS
+        matches = []
+        dirs_seen = 0
+        truncated = False
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirs_seen += 1
+            if dirs_seen > self.FIND_MAX_DIRS or time.monotonic() > deadline:
+                truncated = True
+                break
+            # Prune before descending: no dot folders, no dependency trees.
+            dirnames[:] = sorted(d for d in dirnames
+                                 if not d.startswith('.') and d not in self.FIND_SKIP_DIRS)
+            hits = [(n, 'dir') for n in dirnames if n.lower() == needle]
+            hits += [(n, 'file') for n in filenames
+                     if n.lower() == needle and (want_hidden or not n.startswith('.'))]
+            for n, kind in hits:
+                full = os.path.join(dirpath, n)
+                try:
+                    # A link whose target leaves /home/dev is not a workspace file.
+                    self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
+                    st = os.stat(full)
+                except (ValueError, OSError):
+                    continue
+                matches.append({'path': self._rel_of(full), 'kind': kind,
+                                'size': st.st_size if kind == 'file' else 0,
+                                'mtime': int(st.st_mtime)})
+                if len(matches) >= self.FIND_MAX_RESULTS:
+                    return matches, True
+        return matches, truncated
 
     def handle_file_raw(self):
         """GET /api/files/raw?path=<rel> — stream a workspace MEDIA file.
@@ -892,6 +979,8 @@ ROUTES = RouteTable()
 ROUTES.add('GET', '/api/files/list', 'handle_files_list')
 # Where a Files deep link lands: dir, file (open its parent) or missing (#940).
 ROUTES.add('GET', '/api/files/stat', 'handle_file_stat')
+# Where a file of this name is: chat links to a name with no folder.
+ROUTES.add('GET', '/api/files/find', 'handle_file_find')
 # Stream a workspace media file (Hypervisor image/video rendering).
 ROUTES.add('GET', '/api/files/raw', 'handle_file_raw')
 # Download any workspace file as an attachment (Files manager).

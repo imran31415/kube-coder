@@ -239,3 +239,33 @@
   .files-body-split { flex-direction: column; }
   .files-body-split .files-preview { flex: 1 1 auto; width: 100%; }
 }
+
+/* `?find=` picker: several files share the name a chat link asked for. */
+.files-find { flex-wrap: wrap; }
+.files-find-list {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.files-find-item {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: var(--size-2);
+  padding: 4px 8px;
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  color: var(--accent);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.files-find-item:hover { border-color: var(--border); background: var(--surface-2); }
+.files-find-meta { flex-shrink: 0; color: var(--text-muted); }

@@ -77,6 +77,8 @@ import {
   type SpeechRecognitionLike,
 } from './voice';
 import { writeClipboard } from '../../util/clipboard';
+import { chatFileContext, documentFileContext, type FileLinkContext } from '../../util/fileRefs';
+import { filesLocation, toWorkspaceRel } from '../../util/workspacePaths';
 
 /** A user-attached file being uploaded to the workspace so the agent can read
  *  it — same mechanism as the Build tab: upload, then the file's absolute path
@@ -286,7 +288,9 @@ function MediaBlock({
   title?: string;
   height?: number;
 }) {
-  const src = url || (path ? `${withOauthPrefix('/api/files/raw')}?path=${encodeURIComponent(path)}` : '');
+  // An absolute /home/dev path works too: the API takes paths under /home/dev.
+  const rel = path ? toWorkspaceRel(path) ?? path : '';
+  const src = url || (rel ? `${withOauthPrefix('/api/files/raw')}?path=${encodeURIComponent(rel)}` : '');
   if (!src) return null;
   const maxH = height && height >= 40 ? height : 420;
   return (
@@ -306,8 +310,11 @@ const MARKDOWN_RE = /\.(md|markdown|mdx)$/i;
 /** A document/file the agent asked to show (via show_file). We classify it with
  *  /api/files/preview and render inline: markdown formatted, text/code in a
  *  scroll box, image/video like MediaBlock, and PDF/HTML/SVG in a sandboxed
- *  <iframe> served by /api/files/view. Anything else offers a download. */
-function FileBlock({ path, title, height }: { path: string; title?: string; height?: number }) {
+ *  <iframe> served by /api/files/view. Every card can open the file's place in
+ *  Files; one the card can't preview (a .docx) points there first. */
+function FileBlock({ path: rawPath, title, height }: { path: string; title?: string; height?: number }) {
+  // The agent may pass `/home/dev/x.md`; the Files API wants `x.md`.
+  const path = toWorkspaceRel(rawPath) ?? rawPath;
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -323,6 +330,12 @@ function FileBlock({ path, title, height }: { path: string; title?: string; heig
   }, [path]);
 
   const name = path.split('/').pop() || path;
+  const openInFiles = () => navigate(filesLocation(path));
+  const download = () => {
+    downloadFile(path, name).catch((e) => pushToast(e?.message || 'Download failed', { kind: 'danger' }));
+  };
+  // A file the card can't show: Files is where it lives and opens.
+  const noPreview = !!error || preview?.kind === 'binary';
   const frameH = height && height >= 80 ? height : 420;
   const mime = preview?.mime || '';
   const isPdf = mime === 'application/pdf';
@@ -334,15 +347,28 @@ function FileBlock({ path, title, height }: { path: string; title?: string; heig
       <span class="hv-file-name">
         <Icon name="files" size={12} /> {title || name}
       </span>
-      <button type="button" class="hv-file-btn" onClick={() => downloadFile(path, name)}>
-        Download <Icon name="download" size={11} />
-      </button>
+      {/* A card with no preview carries its actions in the body instead. */}
+      {!noPreview && (
+        <span class="hv-file-actions">
+          <button type="button" class="hv-file-btn" onClick={openInFiles} title={`Open ${path} in Files`}>
+            Open in Files <Icon name="files" size={11} />
+          </button>
+          <button type="button" class="hv-file-btn" onClick={download}>
+            Download <Icon name="download" size={11} />
+          </button>
+        </span>
+      )}
     </figcaption>
   );
 
   let body;
   if (error) {
-    body = <div class="hv-file-msg hv-file-err">Couldn’t load {name}: {error}</div>;
+    body = (
+      <div class="hv-file-msg hv-file-err">
+        Couldn’t load {name}: {error}{' '}
+        <button type="button" class="hv-file-link" onClick={openInFiles}>Find it in Files</button>
+      </div>
+    );
   } else if (!preview) {
     body = <div class="hv-file-msg">Loading {name}…</div>;
   } else if (preview.kind === 'image') {
@@ -368,7 +394,7 @@ function FileBlock({ path, title, height }: { path: string; title?: string; heig
         <div
           class="hv-prose hv-file-md"
           // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: renderMarkdown(preview.content) }}
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(preview.content, documentFileContext(path)) }}
         />
       );
     } else {
@@ -376,15 +402,23 @@ function FileBlock({ path, title, height }: { path: string; title?: string; heig
     }
   } else {
     body = (
-      <div class="hv-file-msg">
-        {name} is a binary file — <button type="button" class="hv-file-link" onClick={() => downloadFile(path, name)}>download it</button> to view.
+      <div class="hv-file-msg hv-file-nopreview">
+        <span>This file can’t be previewed here.</span>
+        <span class="hv-file-msg-actions">
+          <button type="button" class="hv-file-primary" onClick={openInFiles}>
+            <Icon name="files" size={12} /> Open in Files
+          </button>
+          <button type="button" class="hv-file-btn" onClick={download}>
+            Download <Icon name="download" size={11} />
+          </button>
+        </span>
       </div>
     );
   }
 
   const truncated = preview?.kind === 'text' && preview.truncated;
   return (
-    <figure class="hv-file">
+    <figure class={`hv-file${noPreview ? ' is-nopreview' : ''}`}>
       {head}
       {body}
       {truncated && <div class="hv-file-note">Preview truncated — download for the full file.</div>}
@@ -402,11 +436,13 @@ function ChoiceBlock({
   options,
   interactive,
   onChoose,
+  fileCtx,
 }: {
   question?: string;
   options: string[];
   interactive: boolean;
   onChoose: (text: string) => void;
+  fileCtx: FileLinkContext | null;
 }) {
   const disabled = !interactive || sending.value || activeStatus.value === 'running';
   return (
@@ -415,7 +451,7 @@ function ChoiceBlock({
         <div
           class="hv-choice-q"
           // eslint-disable-next-line react/no-danger
-          dangerouslySetInnerHTML={{ __html: renderMarkdown(question) }}
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(question, fileCtx) }}
         />
       )}
       <div class="hv-choice-opts">
@@ -485,8 +521,12 @@ function AgentBlocks({
   interactive,
   live,
   onChoose,
+  fileCtx,
 }: {
   blocks: Block[];
+  /** The chat's file context: names in prose link to the files its steps
+   *  touched (util/fileRefs.ts). */
+  fileCtx: FileLinkContext | null;
   interactive: boolean;
   /** This is the last turn and the agent is still working — lets the trailing
    *  activity group surface the tool it is running right now. */
@@ -504,7 +544,7 @@ function AgentBlocks({
                 key={i}
                 class="hv-prose"
                 // eslint-disable-next-line react/no-danger
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(b.text) }}
+                dangerouslySetInnerHTML={{ __html: renderMarkdown(b.text, fileCtx) }}
               />
             );
           case 'embed':
@@ -539,6 +579,7 @@ function AgentBlocks({
                 options={b.options}
                 interactive={interactive}
                 onChoose={onChoose}
+                fileCtx={fileCtx}
               />
             );
           case 'build':
@@ -853,6 +894,10 @@ export function Chat({
 
   // Only a running thread's last turn can still get a Build call's result (#1159).
   const turns = useMemo(() => buildTurns(evts, { running: status === 'running' }), [evts, status]);
+  // Which files this chat's steps touched, so a bare name in a reply can link
+  // to the right one. Relative names resolve against the thread's folder.
+  const threadWorkdir = threads.value.find((t) => t.id === active)?.workdir || config.value?.workdir;
+  const fileCtx = useMemo(() => chatFileContext(evts, threadWorkdir), [evts, threadWorkdir]);
   const hasAgentTail = turns.length > 0 && turns[turns.length - 1].role === 'agent';
   // Bounded render window over the tail of the transcript (#525).
   const { start: turnStart, hidden: hiddenTurns } = turnWindow(turns.length, visibleTurns);
@@ -1410,6 +1455,7 @@ export function Chat({
                       interactive={i === turns.length - 1 && !working}
                       live={i === turns.length - 1 && thinking}
                       onChoose={submit}
+                      fileCtx={fileCtx}
                     />
                     {(() => {
                       // Its provider refused the turn (#1142): the sign-in card,
