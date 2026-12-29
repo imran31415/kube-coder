@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   statFile: vi.fn(),
   previewFile: vi.fn(),
   makeDirectory: vi.fn(),
+  findFiles: vi.fn(),
 }));
 
 vi.mock('../../api/files', async (orig) => ({
@@ -16,6 +17,7 @@ vi.mock('../../api/files', async (orig) => ({
   statFile: mocks.statFile,
   previewFile: mocks.previewFile,
   makeDirectory: mocks.makeDirectory,
+  findFiles: mocks.findFiles,
   uploadBatch: mocks.uploadBatch,
   uploadZip: mocks.uploadZip,
 }));
@@ -285,3 +287,46 @@ describe('describeFilesError (#940)', () => {
     expect(describeFilesError(err)).toEqual({ message, canRetry });
   });
 });
+
+describe('Files ?find= (a chat link to a bare file name)', () => {
+  const match = (path: string, mtime = 1_700_000_000) => ({ path, kind: 'file' as const, size: 5, mtime });
+
+  beforeEach(() => mocks.findFiles.mockReset());
+
+  it('opens the only match straight away, replacing the search in history', async () => {
+    mocks.findFiles.mockResolvedValue({ name: 'NOTE-v1.md', matches: [match('jobs/NOTE-v1.md')], truncated: false });
+    at('?find=NOTE-v1.md');
+    render(<Files />);
+    await waitFor(() => expect(currentSearch.value).toBe('?path=jobs/NOTE-v1.md'));
+    expect(mocks.findFiles).toHaveBeenCalledWith('NOTE-v1.md');
+  });
+
+  it('offers a picker when several files share the name', async () => {
+    mocks.findFiles.mockResolvedValue({
+      name: 'README.md', matches: [match('a/README.md'), match('b/README.md')], truncated: false,
+    });
+    at('?find=README.md');
+    render(<Files />);
+    const first = await screen.findByRole('button', { name: /a\/README\.md/ });
+    expect(screen.getByRole('button', { name: /b\/README\.md/ })).toBeTruthy();
+    expect(screen.getByText(/2 items are named/)).toBeTruthy();
+    fireEvent.click(first);
+    expect(currentSearch.value).toBe('?path=a/README.md');
+  });
+
+  it('says so when nothing has that name', async () => {
+    mocks.findFiles.mockResolvedValue({ name: 'gone.docx', matches: [], truncated: false });
+    at('?find=gone.docx');
+    render(<Files />);
+    expect(await screen.findByText(/No file named/)).toBeTruthy();
+    expect(currentSearch.value).toBe('?find=gone.docx');
+  });
+
+  it('never asks the server for a name with a folder in it', async () => {
+    at('?find=../etc/passwd');
+    render(<Files />);
+    await act(async () => {});
+    expect(mocks.findFiles).not.toHaveBeenCalled();
+  });
+});
+

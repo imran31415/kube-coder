@@ -311,7 +311,7 @@ class FilesRoutes:
             self._send_files_failure('find', name, e)
             return
         matches.sort(key=lambda m: (-m['mtime'], m['path']))
-        event('workspace', 'files_find', logging.INFO, name=name,
+        event('workspace', 'files_find', logging.INFO, file_name=name,
               matches=len(matches), truncated=truncated)
         self.send_json({'name': name, 'matches': matches, 'truncated': truncated})
 

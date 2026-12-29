@@ -569,6 +569,98 @@ class FilesLocationTests(_Base):
         self.assertIsNotNone(logged[0].exc_info)
 
 
+class FilesFindTests(_Base):
+    """GET /api/files/find: where a file named in chat without its folder is.
+    Read-only, confined to HOME_DEV, never inside hidden folders or
+    dependency trees, newest first."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        t = cls.tmpdir
+        for rel, mtime in (('jobs/NOTE-v1.md', 1_700_000_000),
+                           ('old/NOTE-v1.md', 1_600_000_000),
+                           ('proj/node_modules/pkg/NOTE-v1.md', 1_800_000_000),
+                           ('.worktrees/wt/NOTE-v1.md', 1_800_000_000),
+                           ('jobs/resume.docx', 1_700_000_000),
+                           ('proj/.env', 1_700_000_000)):
+            full = os.path.join(t, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w') as f:
+                f.write('x\n')
+            os.utime(full, (mtime, mtime))
+        outside = tempfile.mkdtemp(prefix='kc-find-out-')
+        cls._outside = outside
+        with open(os.path.join(outside, 'escape.md'), 'w') as f:
+            f.write('outside\n')
+        os.symlink(os.path.join(outside, 'escape.md'), os.path.join(t, 'escape.md'))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._outside, ignore_errors=True)
+        super().tearDownClass()
+
+    def _find(self, name):
+        q = urllib.parse.quote(name, safe='')
+        return self._req('GET', f'/api/files/find?name={q}')[:2]
+
+    def test_finds_every_match_newest_first(self):
+        status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 200)
+        self.assertEqual([m['path'] for m in body['matches']], ['jobs/NOTE-v1.md', 'old/NOTE-v1.md'])
+        self.assertEqual(body['matches'][0]['kind'], 'file')
+        self.assertFalse(body['truncated'])
+
+    def test_matches_the_whole_name_case_insensitively(self):
+        self.assertEqual([m['path'] for m in self._find('RESUME.DOCX')[1]['matches']],
+                         ['jobs/resume.docx'])
+        self.assertEqual(self._find('resume')[1]['matches'], [])
+
+    def test_finds_folders_too(self):
+        self.assertEqual([m['path'] for m in self._find('jobs')[1]['matches']], ['jobs'])
+
+    def test_skips_hidden_folders_and_dependency_trees(self):
+        paths = [m['path'] for m in self._find('NOTE-v1.md')[1]['matches']]
+        self.assertNotIn('.worktrees/wt/NOTE-v1.md', paths)
+        self.assertNotIn('proj/node_modules/pkg/NOTE-v1.md', paths)
+
+    def test_a_hidden_file_only_when_asked_for_by_its_dot_name(self):
+        self.assertIn('proj/.env', [m['path'] for m in self._find('.env')[1]['matches']])
+        self.assertEqual(self._find('env')[1]['matches'], [])
+
+    def test_never_lists_a_link_that_leaves_home(self):
+        self.assertEqual(self._find('escape.md')[1]['matches'], [])
+
+    def test_refuses_a_name_with_a_folder_or_nothing(self):
+        for bad in ('../etc/passwd', 'a/b.md', '', '..'):
+            status, body = self._find(bad)
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(body['code'], 'bad_name', bad)
+
+    def test_stops_early_and_says_so(self):
+        with mock.patch.object(server.BrowserHandler, 'FIND_MAX_DIRS', 1):
+            status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 200)
+        self.assertTrue(body['truncated'])
+
+
+class FilesFindPublicDemoTests(_Base):
+    """In the public demo the search lists no hidden file, even by dot-name."""
+
+    READONLY = True
+    AUTH_MODE = 'none'
+
+    def test_public_find_never_lists_a_hidden_file(self):
+        status, body, _ = self._req('GET', '/api/files/find?name=.env')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['matches'], [])
+
+    def test_public_find_lists_ordinary_files(self):
+        status, body, _ = self._req('GET', '/api/files/find?name=nested.txt')
+        self.assertEqual(status, 200)
+        self.assertEqual([m['path'] for m in body['matches']], ['sub/nested.txt'])
+
+
 class UploadStorageTests(_Base):
     """The aggregate bounds on /api/files/upload (issue #556)."""
 
