@@ -17,7 +17,17 @@
   // earlier GHSA-3jxr-9vmj-r5cp / GHSA-mh99-v99m-4gvg pair the override was
   // first added for. serve-handler's minimatch@3 still tolerates the 5.x export
   // shape because our rewrite patterns contain no braces, so expand() is never
-  // invoked. The uuid moderate sits below this high+ gate. Keep the allowlist
+  // invoked.
+  //
+  // node-forge is NOT allowlisted either: it is forced to ^1.5.0 via an npm
+  // `override` in package.json (added 2026-12-30). Six highs landed against
+  // 1.4.5 — GHSA-54mv-5qqw-jjmg, GHSA-7v6x-962f-pq9p, GHSA-q5xr-2c22-5qfr,
+  // GHSA-wh4r-fjr5-fj52 (fixed in 1.4.6) and GHSA-6jp5-wpxx-g65c,
+  // GHSA-9qhm-wq3j-j774 (fixed in 1.5.0). Its only parents, @expo/cli and
+  // @expo/code-signing-certificates (build-machine tooling, not the device
+  // bundle), still declare ^1.4.0 at their latest releases, so the override
+  // holds the floor until they raise it. The uuid moderate sits below this
+  // high+ gate. Keep the allowlist
   // minimal so a genuinely new high/critical still fails the job.
   //
   // Each exception documents owner + reason + review date. Prune an entry once

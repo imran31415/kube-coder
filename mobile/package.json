@@ -50,7 +50,8 @@
       "@xmldom/xmldom": "^0.8.15"
     },
     "plist": "^5.0.1",
-    "vite": "6.4.6"
+    "vite": "6.4.6",
+    "node-forge": "^1.5.0"
   },
   "scripts": {
     "start": "expo start",
