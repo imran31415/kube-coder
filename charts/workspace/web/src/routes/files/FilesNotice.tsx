@@ -102,7 +102,8 @@ export function HiddenNotice({ dir, hiddenCount }: { dir: string; hiddenCount: n
 /**
  * The search a chat link to a bare file name opened (`?find=`). Several
  * matches become a picker, newest first; none, or a failed search, says so.
- * One match never shows here: the page opens it directly.
+ * One match shows here only when the search stopped early (there may be
+ * more); otherwise the page opens it directly.
  */
 export function FindNotice({ state, onOpen, onDismiss }: {
   state: FileFindState;
@@ -144,7 +145,8 @@ export function FindNotice({ state, onOpen, onDismiss }: {
   return (
     <div class="files-notice files-find" role="status">
       <span class="files-notice-text">
-        {state.matches.length} items are named {name}{partial}. Pick one:
+        {state.matches.length === 1 ? '1 item is' : `${state.matches.length} items are`} named {name}{partial}.
+        Pick one:
       </span>
       <ul class="files-find-list">
         {state.matches.map((m) => (
