@@ -397,6 +397,125 @@ describe('renderMarkdown workspace-path links (#940)', () => {
   });
 });
 
+describe('renderMarkdown chat file links (bare names, relative, ~/, markdown links)', () => {
+  const chat = { workdir: '/home/dev/proj', known: ['jobs/NOTE-v1-before-small-rooms.md', 'jobs/resume.pdf'] };
+  function links(md: string, ctx: typeof chat | null = chat): HTMLAnchorElement[] {
+    const host = document.createElement('div');
+    host.innerHTML = renderMarkdown(md, ctx);
+    return Array.from(host.querySelectorAll('a'));
+  }
+
+  it('still links an absolute path', () => {
+    const [a] = links('Saved `/home/dev/jobs/NOTE-v1.md` for you.');
+    expect(a.getAttribute('data-kc-file')).toBe('jobs/NOTE-v1.md');
+    expect(a.getAttribute('href')).toBe('/files?path=jobs/NOTE-v1.md');
+  });
+
+  it('links a bare name in a code span to the file the chat touched', () => {
+    const [a] = links('Updated `NOTE-v1-before-small-rooms.md` as asked.');
+    expect(a.getAttribute('data-kc-file')).toBe('jobs/NOTE-v1-before-small-rooms.md');
+    expect(a.querySelector('code')?.textContent).toBe('NOTE-v1-before-small-rooms.md');
+  });
+
+  it('links a bare name in prose to the file the chat touched', () => {
+    const [a] = links('I updated NOTE-v1-before-small-rooms.md, take a look.');
+    expect(a.textContent).toBe('NOTE-v1-before-small-rooms.md');
+    expect(a.getAttribute('data-kc-file')).toBe('jobs/NOTE-v1-before-small-rooms.md');
+  });
+
+  it('turns a name the chat never touched into a search', () => {
+    const [a] = links('Open `cover-letter.docx` when ready.');
+    expect(a.getAttribute('data-kc-file')).toBeNull();
+    expect(a.getAttribute('data-kc-file-find')).toBe('cover-letter.docx');
+    expect(a.getAttribute('href')).toBe('/files?find=cover-letter.docx');
+    expect(a.getAttribute('title')).toBe('Find in Files');
+  });
+
+  it('resolves a relative path against the chat folder', () => {
+    const [a] = links('Wrote `notes/today.md` just now.');
+    expect(a.getAttribute('data-kc-file')).toBe('proj/notes/today.md');
+  });
+
+  it('reads ~/ as /home/dev, in code and in prose', () => {
+    expect(links('Look in `~/jobs/x.md` now')[0].getAttribute('data-kc-file')).toBe('jobs/x.md');
+    expect(links('Look in ~/jobs/x.md now')[0].getAttribute('data-kc-file')).toBe('jobs/x.md');
+  });
+
+  it('makes a markdown link to a workspace file open Files', () => {
+    const [a] = links('Here is [your resume](resume.pdf) and more.');
+    expect(a.getAttribute('data-kc-file')).toBe('jobs/resume.pdf');
+    expect(a.textContent).toBe('your resume');
+    const [b] = links('See [the note](/home/dev/x.md) here.');
+    expect(b.getAttribute('href')).toBe('/files?path=x.md');
+  });
+
+  it('leaves an external link untouched', () => {
+    const [a] = links('Read [the docs](https://example.com/guide.md) first.');
+    expect(a.getAttribute('href')).toBe('https://example.com/guide.md');
+    expect(a.hasAttribute('data-kc-file')).toBe(false);
+    expect(a.hasAttribute('data-kc-file-find')).toBe(false);
+  });
+
+  it('leaves a link to a bare domain (no scheme) alone', () => {
+    for (const href of ['www.example.com', 'example.com', 'www.example.com/docs', 'docs.example.org/guide.md']) {
+      const [a] = links(`Visit [the site](${href}) now.`);
+      expect(a.getAttribute('href'), href).toBe(href);
+      expect(a.hasAttribute('data-kc-file'), href).toBe(false);
+      expect(a.hasAttribute('data-kc-file-find'), href).toBe(false);
+    }
+    // A file name with a known extension still opens Files.
+    expect(links('Open [notes](notes.txt).')[0].getAttribute('data-kc-file-find')).toBe('notes.txt');
+  });
+
+  it('does not link a name inside a link, a URL or a longer word', () => {
+    expect(links('See [NOTE-v1-before-small-rooms.md](https://example.com) ok')).toHaveLength(1);
+    expect(links('Fetch https://example.com/jobs/resume.pdf now')[0].getAttribute('href'))
+      .toBe('https://example.com/jobs/resume.pdf');
+    expect(links('x/resume.pdf is not relative to anything known here', null)).toHaveLength(0);
+  });
+
+  it('leaves ordinary words and commands alone', () => {
+    expect(links('Built with Node.js and Next.js, run `npm test`.')).toHaveLength(0);
+  });
+
+  it('escapes agent-supplied names in link text and attributes', () => {
+    const tricky = chat.known.concat([`jobs/a"b.md`, 'jobs/<b>x</b>.md']);
+    const ctx = { ...chat, known: tricky };
+    const host = document.createElement('div');
+    host.innerHTML = renderMarkdown(
+      [
+        'See [one](%22onmouseover=%22alert(1)%22.md) and [two](%3Cimg%20src=x%20onerror=alert(1)%3E.md),',
+        '[three](a&b%3Cs%3E.pdf), [four](javascript:alert(1)) and [five](JAVASCRIPT:alert(1).md),',
+        'then `a"b.md`, `<b>x</b>.md`, javascript:alert(1).md and ~/"x<y>&z.md.',
+      ].join(' '),
+      ctx,
+    );
+    for (const el of Array.from(host.querySelectorAll('*'))) {
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.name.startsWith('on'), `${el.tagName} ${attr.name}`).toBe(false);
+      }
+    }
+    expect(host.querySelector('img, script, b, s')).toBeNull();
+    // Every file link goes to Files; a `javascript:` target never becomes one
+    // (it keeps marked's default link, which DOMPurify strips in a browser:
+    // happy-dom's DOMPurify does not, so that part is not asserted here).
+    const fileLinks = Array.from(host.querySelectorAll('a.kc-file-link'));
+    for (const a of fileLinks) expect(a.getAttribute('href')).toMatch(/^\/files(\?|$)/);
+    for (const a of Array.from(host.querySelectorAll('a'))) {
+      if (/javascript:/i.test(a.getAttribute('href') ?? '')) expect(a.classList.contains('kc-file-link')).toBe(false);
+    }
+    // The names round-trip as text: escaped, not dropped.
+    const finds = fileLinks.map((a) => a.getAttribute('data-kc-file-find')).filter(Boolean);
+    expect(finds).toEqual(['"onmouseover="alert(1)".md', '<img src=x onerror=alert(1)>.md', 'a&b<s>.pdf']);
+    expect(host.textContent).toContain('<b>x</b>.md');
+  });
+
+  it('keeps Feed and scan reports (no chat context) to absolute paths only', () => {
+    expect(links('Updated `NOTE-v1-before-small-rooms.md` and [r](resume.pdf).', null)
+      .filter((a) => a.hasAttribute('data-kc-file') || a.hasAttribute('data-kc-file-find'))).toHaveLength(0);
+  });
+});
+
 describe('turnCopyText', () => {
   it('joins prose blocks and skips activity/embed blocks', () => {
     const blocks: Block[] = [

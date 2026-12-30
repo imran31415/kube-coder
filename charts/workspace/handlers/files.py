@@ -38,12 +38,14 @@ failure answers the shared `problem()` body: a safe message plus an
 to the log under that same id.
 """
 
+import heapq
 import json
 import logging
 import mimetypes
 import os
 import re
 import sys
+import time
 import urllib.parse
 import zipfile
 
@@ -52,6 +54,20 @@ import upload_storage
 from handlers.routing import RouteTable
 from observability_logging import event, problem
 
+
+
+class _LaterPathFirst(str):
+    """A path that sorts before the paths it would follow: in find's min-heap
+    of (mtime, path), an mtime tie drops the later path first, so the kept
+    matches are the newest, then the first by path."""
+
+    __slots__ = ()
+
+    def __lt__(self, other):
+        return str.__gt__(self, other)
+
+    def __gt__(self, other):
+        return str.__lt__(self, other)
 
 class FilesRoutes:
     """BrowserHandler methods backing `ROUTES`, plus their shared guards."""
@@ -260,6 +276,144 @@ class FilesRoutes:
         body = {'path': self._rel_of(target), 'kind': kind, 'dir': self._rel_of(folder)}
         event('workspace', 'files_location_resolved', logging.INFO, **body)
         self.send_json(body)
+
+    # ── Find by name (chat file links) ─────────────────────────────────
+    # Folders a name search never enters: dependency trees and caches that
+    # hold thousands of files nobody means when they name one in chat.
+    FIND_SKIP_DIRS = frozenset({
+        'node_modules', '__pycache__', 'venv', 'site-packages', 'dist-packages',
+        'vendor', 'bower_components', 'target', 'Pods', 'DerivedData',
+    })
+    FIND_MAX_RESULTS = 20
+    FIND_MAX_DIRS = 20000
+    FIND_MAX_SECONDS = 2.0
+
+    def handle_file_find(self):
+        """GET /api/files/find?name=<file name> — where a file of that name is.
+
+        A chat reply often names a file without its folder (`NOTE-v1.md`).
+        When the chat's own steps never touched it, the link opens Files with
+        this search. Read-only and confined to /home/dev: the walk never
+        follows a symlink, never enters a hidden (dot) folder or a dependency
+        tree, and stops after FIND_MAX_DIRS folders or FIND_MAX_SECONDS, saying
+        so with `truncated`. Hidden folders are never searched and never
+        matched, by design: a file inside `.config/` is not found, and neither
+        is a folder named `.git` (a hidden *file* is, when asked for by its
+        dot-name outside the public demo). The name is matched whole and
+        case-insensitively
+        against files and folders. The FIND_MAX_RESULTS newest matches come
+        back, newest first; `truncated` also says some were dropped or a
+        folder could not be read. A root that can't be listed is an error
+        (500), not an empty answer:
+        {'name', 'matches': [{'path', 'kind', 'size', 'mtime'}], 'truncated'}.
+        In the public demo, the walk starts at PUBLIC_FILE_ROOT when one is set,
+        and a match is listed only when the reads would serve it: inside that
+        root, no hidden segment, a symlink judged by its target. A
+        PUBLIC_FILE_ROOT that doesn't resolve fails closed (503), never a
+        search of all of /home/dev."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        qs = urllib.parse.urlparse(self.path).query
+        name = (urllib.parse.parse_qs(qs).get('name', [''])[0] or '').strip()
+        if not self._safe_filename(name):
+            self._send_files_error(400, 'bad_name', 'name must be one file name, without a folder',
+                                   'find', name)
+            return
+        root = self.HOME_DEV
+        public = handlers.server.AUTH_MODE == 'none'
+        if public and handlers.server.PUBLIC_FILE_ROOT:
+            try:
+                root = self._resolve_under_home_dev(handlers.server.PUBLIC_FILE_ROOT)
+            except ValueError:
+                # Never widen a public search to all of /home/dev.
+                event('workspace', 'files_find_public_root_invalid', logging.ERROR,
+                      public_file_root=handlers.server.PUBLIC_FILE_ROOT)
+                self.send_json({'error': 'File search is not available.',
+                                'code': 'search_unavailable'}, 503)
+                return
+        # A hidden file is listed only when it was asked for by its dot-name.
+        want_hidden = name.startswith('.') and not public
+        needle = name.lower()
+        try:
+            matches, truncated = self._find_named(root, needle, want_hidden,
+                                                  public_root=root if public else None)
+        except OSError as e:
+            self._send_files_failure('find', name, e)
+            return
+        event('workspace', 'files_find', logging.INFO, file_name=name,
+              matches=len(matches), truncated=truncated)
+        self.send_json({'name': name, 'matches': matches, 'truncated': truncated})
+
+    def _public_find_allows(self, real: str, public_root: str) -> bool:
+        """The public read rule (_reject_public_read) for a match's resolved
+        path: inside the public root, with no hidden segment."""
+        if real != public_root and not real.startswith(public_root + os.sep):
+            return False
+        return not self._path_has_hidden_segment(real)
+
+    def _find_named(self, root: str, needle: str, want_hidden: bool, public_root=None):
+        """Walk `root` for entries named `needle` (lowercase). Returns
+        (the FIND_MAX_RESULTS newest matches, newest first; truncated).
+
+        The walk goes on past FIND_MAX_RESULTS matches, within the folder and
+        time limits, so a newer match found late is not missed: a heap keeps
+        the newest, and dropping one sets `truncated`. Raises OSError when
+        `root` itself can't be listed; an unreadable subfolder only sets
+        `truncated` (and is logged). `public_root` (public demo only) applies the
+        read endpoints' rule to each match's resolved target, so a visibly
+        named link to a dotfile or out of the public root is not listed."""
+        deadline = time.monotonic() + self.FIND_MAX_SECONDS
+        newest = []  # min-heap of (mtime, _LaterPathFirst(path), match): the oldest on top
+        dirs_seen = 0
+        truncated = False
+        unreadable = []
+        root_error = []
+
+        def on_error(err: OSError) -> None:
+            if err.filename == root:
+                root_error.append(err)
+            else:
+                unreadable.append(err.filename)
+
+        for dirpath, dirnames, filenames in os.walk(root, onerror=on_error, followlinks=False):
+            dirs_seen += 1
+            if dirs_seen > self.FIND_MAX_DIRS or time.monotonic() > deadline:
+                truncated = True
+                break
+            # Prune before descending: no dot folders, no dependency trees.
+            dirnames[:] = sorted(d for d in dirnames
+                                 if not d.startswith('.') and d not in self.FIND_SKIP_DIRS)
+            hits = [(n, 'dir') for n in dirnames if n.lower() == needle]
+            hits += [(n, 'file') for n in filenames
+                     if n.lower() == needle and (want_hidden or not n.startswith('.'))]
+            for n, kind in hits:
+                full = os.path.join(dirpath, n)
+                try:
+                    # A link whose target leaves /home/dev is not a workspace file.
+                    real = self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
+                    if public_root is not None and not self._public_find_allows(real, public_root):
+                        continue
+                    st = os.stat(full)
+                except (ValueError, OSError):
+                    continue
+                match = {'path': self._rel_of(full), 'kind': kind,
+                         'size': st.st_size if kind == 'file' else 0,
+                         'mtime': int(st.st_mtime)}
+                item = (match['mtime'], _LaterPathFirst(match['path']), match)
+                if len(newest) < self.FIND_MAX_RESULTS:
+                    heapq.heappush(newest, item)
+                else:
+                    heapq.heappushpop(newest, item)
+                    truncated = True
+        if root_error:
+            raise root_error[0]
+        if unreadable:
+            truncated = True
+            event('workspace', 'files_find_unreadable', logging.WARNING,
+                  folders=len(unreadable), first=self._rel_of(unreadable[0]) if unreadable[0] else '')
+        matches = [m for _, _, m in sorted(newest, reverse=True)]
+        return matches, truncated
 
     def handle_file_raw(self):
         """GET /api/files/raw?path=<rel> — stream a workspace MEDIA file.
@@ -892,6 +1046,8 @@ ROUTES = RouteTable()
 ROUTES.add('GET', '/api/files/list', 'handle_files_list')
 # Where a Files deep link lands: dir, file (open its parent) or missing (#940).
 ROUTES.add('GET', '/api/files/stat', 'handle_file_stat')
+# Where a file of this name is: chat links to a name with no folder.
+ROUTES.add('GET', '/api/files/find', 'handle_file_find')
 # Stream a workspace media file (Hypervisor image/video rendering).
 ROUTES.add('GET', '/api/files/raw', 'handle_file_raw')
 # Download any workspace file as an attachment (Files manager).

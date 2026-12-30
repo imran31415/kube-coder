@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { currentPath, currentSearch } from '../store/router';
-import { fileLinkHtml, handleFileLinkClick } from './fileLinks';
+import { fileLinkHtml, fileRefHtml, handleFileLinkClick } from './fileLinks';
 
 function linkFrom(html: string): HTMLAnchorElement {
   const host = document.createElement('div');
@@ -78,5 +78,20 @@ describe('handleFileLinkClick', () => {
   it('ignores ordinary links', () => {
     const e = click(linkFrom('<a href="/docs">x</a>'));
     expect(e.defaultPrevented).toBe(false);
+  });
+
+  it('opens a name search in Files for a name the chat never touched', () => {
+    const a = linkFrom(fileRefHtml({ kind: 'find', name: 'cover letter.docx' }, 'cover letter.docx', true));
+    expect(a.getAttribute('href')).toBe('/files?find=cover%20letter.docx');
+    const e = click(a);
+    expect(e.defaultPrevented).toBe(true);
+    expect(currentPath.value).toBe('/files');
+    expect(currentSearch.value).toBe('?find=cover%20letter.docx');
+  });
+
+  it('ignores a search link whose name carries a folder', () => {
+    const e = click(linkFrom('<a href="/files" data-kc-file-find="../etc/passwd">x</a>'));
+    expect(e.defaultPrevented).toBe(false);
+    expect(currentPath.value).toBe('/hypervisor');
   });
 });

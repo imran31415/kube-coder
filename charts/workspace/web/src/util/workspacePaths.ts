@@ -35,6 +35,20 @@ export function filesLocation(rel: string): string {
   return rel ? `/files?path=${encodeURIComponent(rel).replace(/%2F/g, '/')}` : '/files';
 }
 
+/** The app URL that searches the workspace for a file named `name`: what a
+ *  name in chat opens when the chat never touched a file of that name. */
+export function filesFindLocation(name: string): string {
+  return `/files?find=${encodeURIComponent(name)}`;
+}
+
+/** The file name a Files URL searches for, or null when it asks for none.
+ *  A value with a slash or a control character is not a file name. */
+export function filesFindFromSearch(search: string): string | null {
+  const value = new URLSearchParams(search).get('find')?.trim();
+  if (!value || value === '.' || value === '..' || /[/\\\u0000-\u001f]/.test(value)) return null;
+  return value;
+}
+
 /** The path a Files URL asks for: '' when it names none, null when its `path`
  *  is not a workspace path. Absolute paths work too (`?path=/home/dev/x`). */
 export function filesPathFromSearch(search: string): string | null {

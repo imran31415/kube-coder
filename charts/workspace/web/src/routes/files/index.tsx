@@ -23,7 +23,8 @@ import { ConfirmDialog, PromptDialog } from '../../components/ConfirmDialog';
 import { currentSearch, navigate } from '../../store/router';
 import { WORKSPACE_HOME, baseName, filesLocation, parentDir } from '../../util/workspacePaths';
 import { useFilesLocation } from './useFilesLocation';
-import { HiddenNotice, LoadErrorNotice, MissingNotice, SlowNotice } from './FilesNotice';
+import { useFileFind } from './useFileFind';
+import { FindNotice, HiddenNotice, LoadErrorNotice, MissingNotice, SlowNotice } from './FilesNotice';
 import { PathFilter } from './PathFilter';
 import './files.css';
 
@@ -48,6 +49,8 @@ export function FilesRoute() {
   // The URL (`/files?path=…`) decides what is on screen (#940): browsing
   // writes the URL, the hook resolves and loads it.
   const { state, reload } = useFilesLocation(currentSearch.value);
+  // `?find=<name>`: a chat link to a file named without its folder.
+  const find = useFileFind(currentSearch.value);
   const dir = state.dir;
   const selected = state.file;
   // True while an upload, mkdir, rename or delete is running.
@@ -321,6 +324,7 @@ export function FilesRoute() {
 
       <PathFilter value={filter} onChange={setFilter} onJump={openDir} />
 
+      <FindNotice state={find} onOpen={openDir} onDismiss={() => navigate(filesLocation(dir), true)} />
       {state.error && <LoadErrorNotice error={state.error} onRetry={reload} onHome={() => openDir('')} />}
       {state.slow && state.status === 'loading' && <SlowNotice onRetry={reload} />}
       {/* Notices stay up while the next load runs, like the table does. */}

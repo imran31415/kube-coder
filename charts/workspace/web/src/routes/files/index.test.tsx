@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   statFile: vi.fn(),
   previewFile: vi.fn(),
   makeDirectory: vi.fn(),
+  findFiles: vi.fn(),
 }));
 
 vi.mock('../../api/files', async (orig) => ({
@@ -16,6 +17,7 @@ vi.mock('../../api/files', async (orig) => ({
   statFile: mocks.statFile,
   previewFile: mocks.previewFile,
   makeDirectory: mocks.makeDirectory,
+  findFiles: mocks.findFiles,
   uploadBatch: mocks.uploadBatch,
   uploadZip: mocks.uploadZip,
 }));
@@ -33,6 +35,7 @@ import { currentPath, currentSearch, navigate } from '../../store/router';
 import type { SystemMetrics } from '../../api/metrics';
 import type { FileEntry, FileStat } from '../../api/files';
 import { SLOW_AFTER_MS, describeFilesError } from './useFilesLocation';
+import { useFileFind } from './useFileFind';
 
 const Files = FilesRoute.FilesRoute;
 const MSG = 'Upload storage is full: raise files.uploadQuota in the chart values.';
@@ -285,3 +288,129 @@ describe('describeFilesError (#940)', () => {
     expect(describeFilesError(err)).toEqual({ message, canRetry });
   });
 });
+
+describe('Files ?find= (a chat link to a bare file name)', () => {
+  const match = (path: string, mtime = 1_700_000_000) => ({ path, kind: 'file' as const, size: 5, mtime });
+
+  // A block body: a beforeEach that returns the mock has vitest call it as a
+  // cleanup hook, which throws once the mock rejects.
+  beforeEach(() => {
+    mocks.findFiles.mockReset();
+  });
+
+  it('opens the only match straight away, replacing the search in history', async () => {
+    mocks.findFiles.mockResolvedValue({ name: 'NOTE-v1.md', matches: [match('jobs/NOTE-v1.md')], truncated: false });
+    at('?find=NOTE-v1.md');
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    try {
+      render(<Files />);
+      await waitFor(() => expect(currentSearch.value).toBe('?path=jobs/NOTE-v1.md'));
+      expect(mocks.findFiles).toHaveBeenCalledWith('NOTE-v1.md');
+      // Replaced, not pushed: Back returns to the chat, not to the search.
+      expect(replace).toHaveBeenCalledWith({}, '', '/files?path=jobs/NOTE-v1.md');
+      expect(push).not.toHaveBeenCalled();
+    } finally {
+      push.mockRestore();
+      replace.mockRestore();
+    }
+  });
+
+  it('offers a single match as a picker when the search stopped early', async () => {
+    mocks.findFiles.mockResolvedValue({ name: 'NOTE-v1.md', matches: [match('jobs/NOTE-v1.md')], truncated: true });
+    at('?find=NOTE-v1.md');
+    render(<Files />);
+    const only = await screen.findByRole('button', { name: /jobs\/NOTE-v1\.md/ });
+    expect(screen.getByText(/1 item is named/)).toBeTruthy();
+    expect(screen.getByText(/the search stopped early/)).toBeTruthy();
+    expect(currentSearch.value).toBe('?find=NOTE-v1.md');
+    fireEvent.click(only);
+    expect(currentSearch.value).toBe('?path=jobs/NOTE-v1.md');
+  });
+
+  it('says so when the search itself fails', async () => {
+    mocks.findFiles.mockRejectedValue(new ApiError('File search is not available.', 503, null));
+    at('?find=NOTE-v1.md');
+    render(<Files />);
+    expect((await screen.findByRole('alert')).textContent)
+      .toContain("Couldn't search for NOTE-v1.md: File search is not available.");
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(currentSearch.value).not.toContain('find=');
+  });
+
+  it('can be dismissed while searching, and ignores the late answer', async () => {
+    let answer: (r: unknown) => void = () => {};
+    mocks.findFiles.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    at('?find=NOTE-v1.md');
+    render(<Files />);
+    await screen.findByText(/Looking for/);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    const dismissedAt = currentSearch.value;
+    expect(dismissedAt).not.toContain('find=');
+    await act(async () => {
+      answer({ name: 'NOTE-v1.md', matches: [match('jobs/NOTE-v1.md')], truncated: false });
+    });
+    expect(currentSearch.value).toBe(dismissedAt);
+    expect(screen.queryByText(/Looking for/)).toBeNull();
+  });
+
+  it('announces the picker line, not the whole list', async () => {
+    mocks.findFiles.mockResolvedValue({
+      name: 'README.md', matches: [match('a/README.md'), match('b/README.md')], truncated: false,
+    });
+    at('?find=README.md');
+    const { container } = render(<Files />);
+    await screen.findByRole('button', { name: /a\/README\.md/ });
+    const notice = container.querySelector('.files-find') as HTMLElement;
+    expect(notice.hasAttribute('role')).toBe(false);
+    expect(notice.querySelector('.files-notice-text')?.getAttribute('role')).toBe('status');
+  });
+
+  it('never shows the last search’s result for a new name', async () => {
+    mocks.findFiles.mockResolvedValueOnce({
+      name: 'README.md', matches: [match('a/README.md'), match('b/README.md')], truncated: false,
+    });
+    mocks.findFiles.mockReturnValueOnce(new Promise(() => {}));
+    const seen: string[] = [];
+    function Probe({ search }: { search: string }) {
+      const s = useFileFind(search);
+      seen.push(s.status === 'idle' ? 'idle' : `${s.status}:${s.name}`);
+      return null;
+    }
+    const { rerender } = render(<Probe search="?find=README.md" />);
+    await waitFor(() => expect(seen.at(-1)).toBe('several:README.md'));
+    const from = seen.length;
+    rerender(<Probe search="?find=other.md" />);
+    await act(async () => {});
+    expect(seen.slice(from).every((s) => s === 'searching:other.md')).toBe(true);
+  });
+
+  it('offers a picker when several files share the name', async () => {
+    mocks.findFiles.mockResolvedValue({
+      name: 'README.md', matches: [match('a/README.md'), match('b/README.md')], truncated: false,
+    });
+    at('?find=README.md');
+    render(<Files />);
+    const first = await screen.findByRole('button', { name: /a\/README\.md/ });
+    expect(screen.getByRole('button', { name: /b\/README\.md/ })).toBeTruthy();
+    expect(screen.getByText(/2 items are named/)).toBeTruthy();
+    fireEvent.click(first);
+    expect(currentSearch.value).toBe('?path=a/README.md');
+  });
+
+  it('says so when nothing has that name', async () => {
+    mocks.findFiles.mockResolvedValue({ name: 'gone.docx', matches: [], truncated: false });
+    at('?find=gone.docx');
+    render(<Files />);
+    expect(await screen.findByText(/No file named/)).toBeTruthy();
+    expect(currentSearch.value).toBe('?find=gone.docx');
+  });
+
+  it('never asks the server for a name with a folder in it', async () => {
+    at('?find=../etc/passwd');
+    render(<Files />);
+    await act(async () => {});
+    expect(mocks.findFiles).not.toHaveBeenCalled();
+  });
+});
+

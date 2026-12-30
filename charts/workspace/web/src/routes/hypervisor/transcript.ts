@@ -2,8 +2,16 @@ import { coerceProviderAuth, type ProviderAuth } from '../../util/providerAuth';
 import { Marked, Renderer, type TokenizerAndRendererExtension } from 'marked';
 import DOMPurify from 'dompurify';
 import { escapeHtml } from '../../util/html';
-import { fileLinkHtml } from '../../util/fileLinks';
-import { WORKSPACE_HOME, codeSpanPath, matchWorkspacePathAt } from '../../util/workspacePaths';
+import { fileRefHtml, fileRefOpenTag } from '../../util/fileLinks';
+import {
+  matchProseRefAt,
+  ProseRefHinter,
+  resolveFileRef,
+  resolveLinkHref,
+  type FileLinkContext,
+  type FileRef,
+} from '../../util/fileRefs';
+import { WORKSPACE_HOME, matchWorkspacePathAt } from '../../util/workspacePaths';
 
 /**
  * Turn the Hypervisor's canonical event stream (see hypervisor_session.py) into
@@ -391,29 +399,62 @@ export function turnCopyText(blocks: Block[]): string {
     .join('\n\n');
 }
 
+/** The chat context of the render in progress (renderMarkdown sets it for the
+ *  one synchronous parse). Null outside a chat: only absolute /home/dev paths
+ *  link then, as before. */
+let renderCtx: FileLinkContext | null = null;
+/** The prose start hint of the render in progress (fresh per render). */
+let renderHint: ProseRefHinter | null = null;
+/** How far the absolute-path hint looks per call (see proseRefStart). */
+const ABS_HINT_WINDOW = 256;
+
+/** Text before a file name in prose has to end at a word boundary. Tested on
+ *  the last character only: the text token before is the whole run of merged
+ *  text so far, and an end-anchored regex over it costs O(n) per call. */
+const PROSE_BOUNDARY = /[\s(["'>]/;
+
 /**
- * A bare /home/dev/… path in prose becomes a Files link (#940). Code spans are
- * handled by the `codespan` renderer below; fenced blocks are left alone so
- * Copy still copies exactly what the agent wrote.
+ * A file named in prose becomes a Files link: a bare /home/dev/… path (#940)
+ * and, in chat, `~/…` paths, relative paths and file names (resolved from the
+ * chat's own steps, see util/fileRefs.ts). Code spans are handled by the
+ * `codespan` renderer below; fenced blocks are left alone so Copy still copies
+ * exactly what the agent wrote.
  */
 const workspacePathInProse: TokenizerAndRendererExtension = {
   name: 'workspacePath',
   level: 'inline',
   start(src) {
-    const i = src.indexOf(WORKSPACE_HOME);
-    return i === -1 ? undefined : i;
+    // Both hints look at a bounded window: the lexer calls this once per text
+    // chunk on all the text left, so a full scan each time is O(n²).
+    const head = src.length > ABS_HINT_WINDOW ? src.slice(0, ABS_HINT_WINDOW + WORKSPACE_HOME.length) : src;
+    let abs = head.indexOf(WORKSPACE_HOME);
+    if (abs < 0 && head.length < src.length) abs = ABS_HINT_WINDOW;
+    const rel = renderHint ? renderHint.start(src) : -1;
+    const hits = [abs, rel].filter((i) => i >= 0);
+    return hits.length ? Math.min(...hits) : undefined;
   },
   tokenizer(src, tokens) {
     // Never a link inside a link ([see /home/dev/x](…)), and never the tail of
     // a longer word (`x/home/dev`): the path has to start its run of text.
     if (this.lexer.state.inLink) return undefined;
     const prev = tokens.at(-1);
-    if (prev?.type === 'text' && /\w$/.test(prev.raw)) return undefined;
-    const hit = matchWorkspacePathAt(src);
-    return hit ? { type: 'workspacePath', raw: hit.raw, rel: hit.rel } : undefined;
+    if (src.startsWith(WORKSPACE_HOME)) {
+      if (prev?.type === 'text' && /\w$/.test(prev.raw)) return undefined;
+      const hit = matchWorkspacePathAt(src);
+      return hit ? { type: 'workspacePath', raw: hit.raw, ref: { kind: 'path', rel: hit.rel } } : undefined;
+    }
+    if (!renderCtx) return undefined;
+    if (prev?.type === 'text') {
+      // Reading prev.raw flattens the merged text run, O(n) per chunk: ask the
+      // hint first, which already knows most positions cannot start a name.
+      if (renderHint?.ruledOut(src)) return undefined;
+      if (!PROSE_BOUNDARY.test(prev.raw.slice(-1))) return undefined;
+    }
+    const hit = matchProseRefAt(src, renderCtx);
+    return hit ? { type: 'workspacePath', raw: hit.raw, ref: hit.ref } : undefined;
   },
   renderer(token) {
-    return fileLinkHtml(token.rel as string, token.raw, false);
+    return fileRefHtml(token.ref as FileRef, token.raw, false);
   },
 };
 
@@ -445,19 +486,38 @@ md.use({
     table(token) {
       return `<div class="hv-tablewrap">${Renderer.prototype.table.call(this, token)}</div>`;
     },
-    // A code span that is exactly one workspace path opens it in Files
-    // (#940). Anything else (commands, other paths) keeps the default render.
+    // A code span that is exactly one file reference opens it in Files
+    // (#940): an absolute /home/dev path anywhere; in chat also `~/…`, a
+    // relative path or a file name. Commands and other text keep the default.
     codespan({ text }) {
-      const rel = codeSpanPath(text);
-      return rel === null ? false : fileLinkHtml(rel, text, true);
+      const ref = resolveFileRef(text, renderCtx, 'code');
+      return ref ? fileRefHtml(ref, text, true) : false;
+    },
+    // A markdown link to a workspace file (`[resume](resume.pdf)`,
+    // `[x](/home/dev/x.md)`) opens Files instead of a download or a dead page.
+    // http(s), mailto, anchors and in-app routes keep the default link.
+    link(token) {
+      const ref = resolveLinkHref(token.href, renderCtx);
+      if (!ref) return false;
+      return `${fileRefOpenTag(ref)}${this.parser.parseInline(token.tokens)}</a>`;
     },
   },
   extensions: [workspacePathInProse],
 });
 
 /** Render assistant prose as safe HTML — same marked+DOMPurify approach the
- *  Docs tab uses, so bullets / `code` / **bold** look native. */
-export function renderMarkdown(text: string): string {
-  const html = md.parse(text, { async: false }) as string;
+ *  Docs tab uses, so bullets / `code` / **bold** look native. `ctx` is the
+ *  chat's file context (util/fileRefs.ts): with it, file names, relative and
+ *  `~/` paths link to Files too. */
+export function renderMarkdown(text: string, ctx: FileLinkContext | null = null): string {
+  renderCtx = ctx;
+  renderHint = ctx ? new ProseRefHinter() : null;
+  let html: string;
+  try {
+    html = md.parse(text, { async: false }) as string;
+  } finally {
+    renderCtx = null;
+    renderHint = null;
+  }
   return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
 }

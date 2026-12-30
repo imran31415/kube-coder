@@ -32,6 +32,21 @@ preview (text only — binaries show a download link).
   folder with the file selected. If the file doesn't exist yet, Files
   opens the nearest folder that does and offers to create the missing
   folders.
+- **File names in chat are clickable too.** In the chat, a bare name
+  (`NOTE-v1.md`) links to the file the chat's own steps read, wrote or
+  showed. When the chat never touched a file of that name, the link
+  searches the workspace for it (`/files?find=NOTE-v1.md`): one match
+  opens it, several give you a list to pick from (the 20 newest). The
+  search never looks inside hidden (dot) folders, and never matches a
+  hidden folder by name, so a file under `.config/` is not found; it
+  also skips dependency folders like `node_modules`. A
+  relative path (`jobs/x.md`) is read from the chat's folder. `~/...`
+  means `/home/dev` here, because chat agents run there. A markdown
+  link to a workspace file (`[resume](resume.pdf)`) opens Files too;
+  web links are unchanged.
+- **File cards in chat** have **Open in Files** next to **Download**.
+  For a file the card can't preview (a `.docx`, say), Open in Files is
+  the main action.
 - **Filter or jump.** Type in the box above the list to filter the
   current folder; paste a full `/home/dev/...` path and press Enter to
   go straight there.

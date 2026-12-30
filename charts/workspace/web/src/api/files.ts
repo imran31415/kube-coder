@@ -26,6 +26,23 @@ export interface FileStat {
 
 export const statFile = (path: string) => apiGet<FileStat>('/api/files/stat', { path });
 
+/** Where a file of one name is (GET /api/files/find): what a chat link to a
+ *  bare name opens when the chat never touched that file. Newest first;
+ *  `truncated` when the walk stopped before covering the whole workspace. */
+export interface FileFindMatch {
+  path: string;
+  kind: 'dir' | 'file';
+  size: number;
+  mtime: number;
+}
+export interface FileFindResult {
+  name: string;
+  matches: FileFindMatch[];
+  truncated: boolean;
+}
+
+export const findFiles = (name: string) => apiGet<FileFindResult>('/api/files/find', { name });
+
 /** Preview descriptor returned by GET /api/files/preview. Text files carry
  *  their (size-capped) content; images/video signal an inline render via the
  *  raw endpoint; binary/undecodable content signals "download instead". */

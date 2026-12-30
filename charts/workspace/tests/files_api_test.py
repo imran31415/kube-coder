@@ -569,6 +569,238 @@ class FilesLocationTests(_Base):
         self.assertIsNotNone(logged[0].exc_info)
 
 
+class FilesFindTests(_Base):
+    """GET /api/files/find: where a file named in chat without its folder is.
+    Read-only, confined to HOME_DEV, never inside hidden folders or
+    dependency trees, newest first."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        t = cls.tmpdir
+        for rel, mtime in (('jobs/NOTE-v1.md', 1_700_000_000),
+                           ('old/NOTE-v1.md', 1_600_000_000),
+                           ('proj/node_modules/pkg/NOTE-v1.md', 1_800_000_000),
+                           ('.worktrees/wt/NOTE-v1.md', 1_800_000_000),
+                           ('jobs/resume.docx', 1_700_000_000),
+                           ('proj/.env', 1_700_000_000)):
+            full = os.path.join(t, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w') as f:
+                f.write('x\n')
+            os.utime(full, (mtime, mtime))
+        outside = tempfile.mkdtemp(prefix='kc-find-out-')
+        cls._outside = outside
+        with open(os.path.join(outside, 'escape.md'), 'w') as f:
+            f.write('outside\n')
+        os.symlink(os.path.join(outside, 'escape.md'), os.path.join(t, 'escape.md'))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._outside, ignore_errors=True)
+        super().tearDownClass()
+
+    def _find(self, name):
+        q = urllib.parse.quote(name, safe='')
+        return self._req('GET', f'/api/files/find?name={q}')[:2]
+
+    def test_finds_every_match_newest_first(self):
+        status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 200)
+        self.assertEqual([m['path'] for m in body['matches']], ['jobs/NOTE-v1.md', 'old/NOTE-v1.md'])
+        self.assertEqual(body['matches'][0]['kind'], 'file')
+        self.assertFalse(body['truncated'])
+
+    def test_matches_the_whole_name_case_insensitively(self):
+        self.assertEqual([m['path'] for m in self._find('RESUME.DOCX')[1]['matches']],
+                         ['jobs/resume.docx'])
+        self.assertEqual(self._find('resume')[1]['matches'], [])
+
+    def test_finds_folders_too(self):
+        self.assertEqual([m['path'] for m in self._find('jobs')[1]['matches']], ['jobs'])
+
+    def test_skips_hidden_folders_and_dependency_trees(self):
+        paths = [m['path'] for m in self._find('NOTE-v1.md')[1]['matches']]
+        self.assertNotIn('.worktrees/wt/NOTE-v1.md', paths)
+        self.assertNotIn('proj/node_modules/pkg/NOTE-v1.md', paths)
+
+    def test_never_matches_a_hidden_folder_by_name(self):
+        # Documented behaviour: hidden folders are never searched or matched.
+        self.assertEqual(self._find('.worktrees')[1]['matches'], [])
+
+    def test_a_hidden_file_only_when_asked_for_by_its_dot_name(self):
+        self.assertIn('proj/.env', [m['path'] for m in self._find('.env')[1]['matches']])
+        self.assertEqual(self._find('env')[1]['matches'], [])
+
+    def test_never_lists_a_link_that_leaves_home(self):
+        self.assertEqual(self._find('escape.md')[1]['matches'], [])
+
+    def test_refuses_a_name_with_a_folder_or_nothing(self):
+        for bad in ('../etc/passwd', 'a/b.md', '', '..'):
+            status, body = self._find(bad)
+            self.assertEqual(status, 400, bad)
+            self.assertEqual(body['code'], 'bad_name', bad)
+
+    def test_keeps_the_newest_matches_when_there_are_too_many(self):
+        # 24 old matches walked first, the newest one walked last.
+        made = []
+        for i in range(24):
+            made.append(os.path.join(self.tmpdir, 'many', f'd{i:02d}', 'many.md'))
+        made.append(os.path.join(self.tmpdir, 'many', 'zz', 'many.md'))
+        for i, full in enumerate(made):
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w') as f:
+                f.write('x\n')
+            mtime = 1_900_000_000 if full.endswith('zz/many.md') else 1_600_000_000 + i
+            os.utime(full, (mtime, mtime))
+        self.addCleanup(shutil.rmtree, os.path.join(self.tmpdir, 'many'), True)
+        status, body = self._find('many.md')
+        self.assertEqual(status, 200)
+        paths = [m['path'] for m in body['matches']]
+        self.assertEqual(len(paths), server.BrowserHandler.FIND_MAX_RESULTS)
+        self.assertEqual(paths[0], 'many/zz/many.md')
+        # The rest are the newest of the others, newest first.
+        self.assertEqual(paths[1:4], ['many/d23/many.md', 'many/d22/many.md', 'many/d21/many.md'])
+        self.assertTrue(body['truncated'])
+
+    def test_a_root_that_cannot_be_listed_is_an_error_not_no_matches(self):
+        missing = os.path.join(self.tmpdir, 'no-such-home')
+        with mock.patch.object(server.BrowserHandler, 'HOME_DEV', missing):
+            status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 500)
+        self.assertNotIn('matches', body)
+        self.assertIn('error_id', body)
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root reads any folder')
+    def test_an_unreadable_folder_marks_the_answer_incomplete_and_is_logged(self):
+        locked = os.path.join(self.tmpdir, 'locked')
+        os.makedirs(locked, exist_ok=True)
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        with self.assertLogs('workspace', level='WARNING') as cm:
+            status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 200)
+        self.assertEqual([m['path'] for m in body['matches']], ['jobs/NOTE-v1.md', 'old/NOTE-v1.md'])
+        self.assertTrue(body['truncated'])
+        self.assertTrue(any('files_find_unreadable' in line for line in cm.output))
+
+    def test_stops_early_and_says_so(self):
+        with mock.patch.object(server.BrowserHandler, 'FIND_MAX_DIRS', 1):
+            status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 200)
+        self.assertTrue(body['truncated'])
+
+
+class FilesFindPublicDemoTests(_Base):
+    """In the public demo the search lists no hidden file, even by dot-name."""
+
+    READONLY = True
+    AUTH_MODE = 'none'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Matches the walk can reach, so the hidden-file tests below cannot
+        # pass just because there is nothing to find: a dotfile in an ordinary
+        # folder, and an ordinary name inside a hidden folder.
+        with open(os.path.join(cls.tmpdir, 'sub', '.env'), 'w') as f:
+            f.write('API_KEY=sk-secret\n')
+        os.makedirs(os.path.join(cls.tmpdir, '.hidden', 'dir'))
+        with open(os.path.join(cls.tmpdir, '.hidden', 'dir', 'nested.txt'), 'w') as f:
+            f.write('hidden\n')
+
+    def test_the_hidden_matches_exist_for_an_authed_search(self):
+        handler = server.BrowserHandler.__new__(server.BrowserHandler)
+        matches, _ = handler._find_named(self.tmpdir, '.env', want_hidden=True)
+        self.assertIn('sub/.env', [m['path'] for m in matches])
+        self.assertTrue(os.path.isfile(os.path.join(self.tmpdir, '.hidden', 'dir', 'nested.txt')))
+
+    def test_public_find_never_lists_a_hidden_file(self):
+        status, body, _ = self._req('GET', '/api/files/find?name=.env')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['matches'], [])
+
+    def test_public_find_lists_ordinary_files(self):
+        status, body, _ = self._req('GET', '/api/files/find?name=nested.txt')
+        self.assertEqual(status, 200)
+        self.assertEqual([m['path'] for m in body['matches']], ['sub/nested.txt'])
+
+    def test_public_find_never_lists_a_link_to_a_dotfile(self):
+        link = os.path.join(self.tmpdir, 'sub', 'token.txt')
+        os.symlink(os.path.join(self.tmpdir, '.claude-tasks', '.api-token'), link)
+        self.addCleanup(os.unlink, link)
+        status, body, _ = self._req('GET', '/api/files/find?name=token.txt')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['matches'], [])
+
+
+class FilesFindPublicRootTests(_Base):
+    """With PUBLIC_FILE_ROOT set, find lists only what the public reads serve:
+    a link is judged by where it points, not by its visible name."""
+
+    READONLY = True
+    AUTH_MODE = 'none'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        demo = os.path.join(cls.tmpdir, 'demo')
+        os.makedirs(demo)
+        with open(os.path.join(demo, 'sample.txt'), 'w') as f:
+            f.write('sample\n')
+        os.symlink(os.path.join(cls.tmpdir, 'hello.txt'), os.path.join(demo, 'outside.txt'))
+        os.symlink(os.path.join(cls.tmpdir, '.env'), os.path.join(demo, 'env.txt'))
+        os.symlink(os.path.join(demo, 'sample.txt'), os.path.join(demo, 'inside.txt'))
+        cls._pfr_save = server.PUBLIC_FILE_ROOT
+        server.PUBLIC_FILE_ROOT = 'demo'
+
+    @classmethod
+    def tearDownClass(cls):
+        server.PUBLIC_FILE_ROOT = cls._pfr_save
+        super().tearDownClass()
+
+    def _paths(self, name):
+        status, body, _ = self._req('GET', f'/api/files/find?name={name}')
+        self.assertEqual(status, 200)
+        return [m['path'] for m in body['matches']]
+
+    def test_a_link_out_of_the_public_root_is_not_listed(self):
+        self.assertEqual(self._paths('outside.txt'), [])
+
+    def test_a_link_to_a_dotfile_is_not_listed(self):
+        self.assertEqual(self._paths('env.txt'), [])
+
+    def test_a_link_inside_the_public_root_is_listed(self):
+        self.assertEqual(self._paths('inside.txt'), ['demo/inside.txt'])
+        self.assertEqual(self._paths('sample.txt'), ['demo/sample.txt'])
+
+
+class FilesFindPublicBadRootTests(_Base):
+    """A public demo whose PUBLIC_FILE_ROOT doesn't resolve must not fall back
+    to searching all of /home/dev: find fails closed."""
+
+    READONLY = True
+    AUTH_MODE = 'none'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._pfr_save = server.PUBLIC_FILE_ROOT
+        server.PUBLIC_FILE_ROOT = '../outside-home'
+
+    @classmethod
+    def tearDownClass(cls):
+        server.PUBLIC_FILE_ROOT = cls._pfr_save
+        super().tearDownClass()
+
+    def test_find_fails_closed_and_logs(self):
+        with self.assertLogs('workspace', level='ERROR') as logs:
+            status, body, _ = self._req('GET', '/api/files/find?name=nested.txt')
+        self.assertEqual(status, 503)
+        self.assertEqual(body, {'error': 'File search is not available.', 'code': 'search_unavailable'})
+        self.assertTrue(any('files_find_public_root_invalid' in line for line in logs.output))
+
+
 class UploadStorageTests(_Base):
     """The aggregate bounds on /api/files/upload (issue #556)."""
 

@@ -981,6 +981,9 @@
 .hv-prose pre code { padding: 0; border: 0; background: none; font-size: var(--text-sm); }
 .hv-prose strong { font-weight: var(--weight-bold); }
 .hv-prose a { color: var(--accent); text-decoration: underline; }
+/* A file named in chat opens it in Files; a code-span name keeps its box, and
+   the box takes the link colour on hover so it reads as clickable. */
+.hv-prose a.kc-file-link:hover > code { border-color: var(--accent); }
 
 /* Copy affordances (issue #351) — quiet ghost buttons on every message. Always
    visible on touch (no hover to discover them); hover/focus-revealed where a
@@ -1594,6 +1597,40 @@
   cursor: pointer;
 }
 .hv-file-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.hv-file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+/* A card that can't preview its file: "Open in Files" is the main action. */
+.hv-file-nopreview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+.hv-file-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hv-file-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--accent-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.hv-file-primary:hover { background: var(--accent-strong); }
 .hv-file-frame {
   display: block;
   width: 100%;
