@@ -313,8 +313,11 @@ const MARKDOWN_RE = /\.(md|markdown|mdx)$/i;
  *  <iframe> served by /api/files/view. Every card can open the file's place in
  *  Files; one the card can't preview (a .docx) points there first. */
 function FileBlock({ path: rawPath, title, height }: { path: string; title?: string; height?: number }) {
-  // The agent may pass `/home/dev/x.md`; the Files API wants `x.md`.
-  const path = toWorkspaceRel(rawPath) ?? rawPath;
+  // The agent may pass `/home/dev/x.md`; the Files API wants `x.md`. A path
+  // outside the workspace has no place in Files: no Open in Files for it.
+  const rel = toWorkspaceRel(rawPath);
+  const path = rel ?? rawPath;
+  const canOpen = rel !== null;
   const [preview, setPreview] = useState<FilePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -350,9 +353,11 @@ function FileBlock({ path: rawPath, title, height }: { path: string; title?: str
       {/* A card with no preview carries its actions in the body instead. */}
       {!noPreview && (
         <span class="hv-file-actions">
-          <button type="button" class="hv-file-btn" onClick={openInFiles} title={`Open ${path} in Files`}>
-            Open in Files <Icon name="files" size={11} />
-          </button>
+          {canOpen && (
+            <button type="button" class="hv-file-btn" onClick={openInFiles} title={`Open ${path} in Files`}>
+              Open in Files <Icon name="files" size={11} />
+            </button>
+          )}
           <button type="button" class="hv-file-btn" onClick={download}>
             Download <Icon name="download" size={11} />
           </button>
@@ -366,7 +371,11 @@ function FileBlock({ path: rawPath, title, height }: { path: string; title?: str
     body = (
       <div class="hv-file-msg hv-file-err">
         Couldn’t load {name}: {error}{' '}
-        <button type="button" class="hv-file-link" onClick={openInFiles}>Find it in Files</button>
+        {canOpen && (
+          <button type="button" class="hv-file-link" onClick={openInFiles}>Find it in Files</button>
+        )}{' '}
+        {/* The preview failing doesn't mean the download will: keep it. */}
+        <button type="button" class="hv-file-link" onClick={download}>Download</button>
       </div>
     );
   } else if (!preview) {
@@ -405,9 +414,11 @@ function FileBlock({ path: rawPath, title, height }: { path: string; title?: str
       <div class="hv-file-msg hv-file-nopreview">
         <span>This file can’t be previewed here.</span>
         <span class="hv-file-msg-actions">
-          <button type="button" class="hv-file-primary" onClick={openInFiles}>
-            <Icon name="files" size={12} /> Open in Files
-          </button>
+          {canOpen && (
+            <button type="button" class="hv-file-primary" onClick={openInFiles}>
+              <Icon name="files" size={12} /> Open in Files
+            </button>
+          )}
           <button type="button" class="hv-file-btn" onClick={download}>
             Download <Icon name="download" size={11} />
           </button>

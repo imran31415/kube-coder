@@ -15,6 +15,12 @@ const realFetch = globalThis.fetch;
 const realIO = globalThis.IntersectionObserver;
 const requested: string[] = [];
 
+/** Paths whose preview the server refuses (a broken file, a path outside
+ *  /home/dev). */
+function previewFails(url: string): boolean {
+  return url.includes('broken.md') || url.includes('%2Fetc%2F');
+}
+
 function previewAnswer(url: string): unknown {
   if (url.includes('note.md')) {
     return { kind: 'text', path: 'jobs/note.md', mime: 'text/markdown', size: 10, content: '# Note\n\nhello', truncated: false };
@@ -36,10 +42,19 @@ beforeEach(() => {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     requested.push(url);
+    if (url.includes('/api/files/preview') && previewFails(url)) {
+      return {
+        ok: false,
+        status: 500,
+        statusText: 'Server Error',
+        headers: { get: (): string => 'application/json' },
+        json: async () => ({ error: 'could not read it' }),
+      };
+    }
     return {
       ok: true,
       status: 200,
-      headers: { get: () => 'application/json' },
+      headers: { get: (): string => 'application/json' },
       json: async () => (url.includes('/api/files/preview') ? previewAnswer(url) : {}),
     };
   }) as unknown as typeof fetch;
@@ -83,6 +98,22 @@ describe('Chat file card', () => {
     expect(container.querySelectorAll('.hv-file-head button')).toHaveLength(0);
     fireEvent.click(actions[0]);
     expect(currentSearch.value).toBe('?path=jobs/resume.docx');
+  });
+
+  it('keeps Download when the preview fails', async () => {
+    events.value = showFile('jobs/broken.md');
+    const { container, findByText } = render(<Chat />);
+    await findByText(/Couldn’t load broken\.md/);
+    const actions = Array.from(container.querySelectorAll('.hv-file-err button')).map((b) => b.textContent?.trim());
+    expect(actions).toEqual(['Find it in Files', 'Download']);
+  });
+
+  it('offers no Open in Files for a path outside the workspace', async () => {
+    events.value = showFile('/etc/passwd');
+    const { container, findByText } = render(<Chat />);
+    await findByText(/Couldn’t load passwd/);
+    const labels = Array.from(container.querySelectorAll('.hv-file button')).map((b) => b.textContent?.trim());
+    expect(labels).toEqual(['Download']);
   });
 
   it('accepts an absolute /home/dev path from the agent', async () => {

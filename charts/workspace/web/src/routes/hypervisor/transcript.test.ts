@@ -478,6 +478,38 @@ describe('renderMarkdown chat file links (bare names, relative, ~/, markdown lin
     expect(links('Built with Node.js and Next.js, run `npm test`.')).toHaveLength(0);
   });
 
+  it('escapes agent-supplied names in link text and attributes', () => {
+    const tricky = chat.known.concat([`jobs/a"b.md`, 'jobs/<b>x</b>.md']);
+    const ctx = { ...chat, known: tricky };
+    const host = document.createElement('div');
+    host.innerHTML = renderMarkdown(
+      [
+        'See [one](%22onmouseover=%22alert(1)%22.md) and [two](%3Cimg%20src=x%20onerror=alert(1)%3E.md),',
+        '[three](a&b%3Cs%3E.pdf), [four](javascript:alert(1)) and [five](JAVASCRIPT:alert(1).md),',
+        'then `a"b.md`, `<b>x</b>.md`, javascript:alert(1).md and ~/"x<y>&z.md.',
+      ].join(' '),
+      ctx,
+    );
+    for (const el of Array.from(host.querySelectorAll('*'))) {
+      for (const attr of Array.from(el.attributes)) {
+        expect(attr.name.startsWith('on'), `${el.tagName} ${attr.name}`).toBe(false);
+      }
+    }
+    expect(host.querySelector('img, script, b, s')).toBeNull();
+    // Every file link goes to Files; a `javascript:` target never becomes one
+    // (it keeps marked's default link, which DOMPurify strips in a browser:
+    // happy-dom's DOMPurify does not, so that part is not asserted here).
+    const fileLinks = Array.from(host.querySelectorAll('a.kc-file-link'));
+    for (const a of fileLinks) expect(a.getAttribute('href')).toMatch(/^\/files(\?|$)/);
+    for (const a of Array.from(host.querySelectorAll('a'))) {
+      if (/javascript:/i.test(a.getAttribute('href') ?? '')) expect(a.classList.contains('kc-file-link')).toBe(false);
+    }
+    // The names round-trip as text: escaped, not dropped.
+    const finds = fileLinks.map((a) => a.getAttribute('data-kc-file-find')).filter(Boolean);
+    expect(finds).toEqual(['"onmouseover="alert(1)".md', '<img src=x onerror=alert(1)>.md', 'a&b<s>.pdf']);
+    expect(host.textContent).toContain('<b>x</b>.md');
+  });
+
   it('keeps Feed and scan reports (no chat context) to absolute paths only', () => {
     expect(links('Updated `NOTE-v1-before-small-rooms.md` and [r](resume.pdf).', null)
       .filter((a) => a.hasAttribute('data-kc-file') || a.hasAttribute('data-kc-file-find'))).toHaveLength(0);
