@@ -419,6 +419,17 @@ describe('Factory page: errors are one short line with one action', () => {
     expect(currentPath.value).toBe('/mission');
   });
 
+  it('a plain /board does not stick on a source disconnected since it was open', async () => {
+    // Open earlier in this session, then disconnected.
+    selectedBoardId.value = 'gone';
+    navigate('/board', true);
+    window.history.replaceState({}, '', '/board');
+    render(<FactoryRoute />);
+    await waitFor(() => expect(selectedBoardId.value).toBe('splitpot'));
+    expect(screen.queryByText("That source isn't connected anymore.")).toBeNull();
+    expect(viewEntry('splitpot').getAttribute('aria-current')).toBe('page');
+  });
+
   it('does not call a new source gone because of an older list', async () => {
     // Read before the page opened, and without the source the link names.
     boards.value = [BOARDS[0]] as typeof boards.value;

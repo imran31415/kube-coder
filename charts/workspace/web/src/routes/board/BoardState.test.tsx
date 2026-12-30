@@ -163,6 +163,15 @@ describe('/board remembers which board you were on', () => {
     expect(selectedBoardId.value).toBe('acme-jira');
   });
 
+  it('treats a selected board that has been disconnected as nothing selected', async () => {
+    // Selected earlier in this session; removed since. /board would otherwise
+    // keep it and say "That source isn't connected anymore".
+    boards.value = [mkBoard(), mkBoard({ id: 'kube-coder-gh' })];
+    selectedBoardId.value = 'gone';
+    await restoreBoardSelection();
+    expect(selectedBoardId.value).toBe('acme-jira');
+  });
+
   it('never overrides a deep link that already selected a board', async () => {
     // /board?board=…&review=… is the waiting badge's landing. The remembered
     // board must not steal that arrival.

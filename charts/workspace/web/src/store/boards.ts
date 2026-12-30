@@ -191,12 +191,17 @@ export async function selectBoard(id: string | null, fetchItems = true): Promise
  * never the better answer.
  *
  * A deep link (`?board=`) is the exception and is applied by the route
- * instead, so this no-ops once something is already selected.
+ * instead, so this no-ops once a connected source is selected.
  */
 export async function restoreBoardSelection(): Promise<void> {
-  if (selectedBoardId.value) return;
   const list = boards.value;
   if (list.length === 0) return;
+  // A selection the list no longer has is no selection: it would only say
+  // "That source isn't connected anymore" on a plain /board, where the first
+  // source is the better answer. A link that names a gone source still says
+  // so, because the route does not call this for one.
+  const current = selectedBoardId.value;
+  if (current && list.some((b) => b.id === current)) return;
   const remembered = readLastBoard();
   const target = list.find((b) => b.id === remembered) ?? list[0];
   await selectBoard(target.id);

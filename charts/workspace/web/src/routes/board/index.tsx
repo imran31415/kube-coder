@@ -107,7 +107,10 @@ export function BoardRoute() {
     void refreshBoards().then(() => {
       // Otherwise pick up where the last visit left off, rather than opening a
       // picker in front of the one board this workspace has (#712). This needs
-      // the list, so it waits for it — and no-ops if anything is selected.
+      // the list, so it waits for it — and no-ops if a connected source is
+      // selected. A link that names a source keeps it, even a gone one: the
+      // page then says it is gone rather than quietly opening another.
+      if (new URLSearchParams(window.location.search).get('board')) return;
       void restoreBoardSelection();
     });
     startBoardsEvents();
