@@ -637,6 +637,28 @@ class FilesFindTests(_Base):
             self.assertEqual(status, 400, bad)
             self.assertEqual(body['code'], 'bad_name', bad)
 
+    def test_keeps_the_newest_matches_when_there_are_too_many(self):
+        # 24 old matches walked first, the newest one walked last.
+        made = []
+        for i in range(24):
+            made.append(os.path.join(self.tmpdir, 'many', f'd{i:02d}', 'many.md'))
+        made.append(os.path.join(self.tmpdir, 'many', 'zz', 'many.md'))
+        for i, full in enumerate(made):
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w') as f:
+                f.write('x\n')
+            mtime = 1_900_000_000 if full.endswith('zz/many.md') else 1_600_000_000 + i
+            os.utime(full, (mtime, mtime))
+        self.addCleanup(shutil.rmtree, os.path.join(self.tmpdir, 'many'), True)
+        status, body = self._find('many.md')
+        self.assertEqual(status, 200)
+        paths = [m['path'] for m in body['matches']]
+        self.assertEqual(len(paths), server.BrowserHandler.FIND_MAX_RESULTS)
+        self.assertEqual(paths[0], 'many/zz/many.md')
+        # The rest are the newest of the others, newest first.
+        self.assertEqual(paths[1:4], ['many/d23/many.md', 'many/d22/many.md', 'many/d21/many.md'])
+        self.assertTrue(body['truncated'])
+
     def test_stops_early_and_says_so(self):
         with mock.patch.object(server.BrowserHandler, 'FIND_MAX_DIRS', 1):
             status, body = self._find('NOTE-v1.md')

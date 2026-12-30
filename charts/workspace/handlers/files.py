@@ -38,6 +38,7 @@ failure answers the shared `problem()` body: a safe message plus an
 to the log under that same id.
 """
 
+import heapq
 import json
 import logging
 import mimetypes
@@ -53,6 +54,20 @@ import upload_storage
 from handlers.routing import RouteTable
 from observability_logging import event, problem
 
+
+
+class _LaterPathFirst(str):
+    """A path that sorts before the paths it would follow: in find's min-heap
+    of (mtime, path), an mtime tie drops the later path first, so the kept
+    matches are the newest, then the first by path."""
+
+    __slots__ = ()
+
+    def __lt__(self, other):
+        return str.__gt__(self, other)
+
+    def __gt__(self, other):
+        return str.__lt__(self, other)
 
 class FilesRoutes:
     """BrowserHandler methods backing `ROUTES`, plus their shared guards."""
@@ -282,7 +297,8 @@ class FilesRoutes:
         follows a symlink, never enters a hidden (dot) folder or a dependency
         tree, and stops after FIND_MAX_DIRS folders or FIND_MAX_SECONDS, saying
         so with `truncated`. The name is matched whole and case-insensitively
-        against files and folders. Matches come newest first:
+        against files and folders. The FIND_MAX_RESULTS newest matches come
+        back, newest first; `truncated` also says some were dropped:
         {'name', 'matches': [{'path', 'kind', 'size', 'mtime'}], 'truncated'}.
         In the public demo, the walk starts at PUBLIC_FILE_ROOT when one is set,
         and a match is listed only when the reads would serve it: inside that
@@ -319,7 +335,6 @@ class FilesRoutes:
         except OSError as e:
             self._send_files_failure('find', name, e)
             return
-        matches.sort(key=lambda m: (-m['mtime'], m['path']))
         event('workspace', 'files_find', logging.INFO, file_name=name,
               matches=len(matches), truncated=truncated)
         self.send_json({'name': name, 'matches': matches, 'truncated': truncated})
@@ -333,11 +348,15 @@ class FilesRoutes:
 
     def _find_named(self, root: str, needle: str, want_hidden: bool, public_root=None):
         """Walk `root` for entries named `needle` (lowercase). Returns
-        (matches, truncated). `public_root` (public demo only) applies the
+        (the FIND_MAX_RESULTS newest matches, newest first; truncated).
+
+        The walk goes on past FIND_MAX_RESULTS matches, within the folder and
+        time limits, so a newer match found late is not missed: a heap keeps
+        the newest, and dropping one sets `truncated`. `public_root` (public demo only) applies the
         read endpoints' rule to each match's resolved target, so a visibly
         named link to a dotfile or out of the public root is not listed."""
         deadline = time.monotonic() + self.FIND_MAX_SECONDS
-        matches = []
+        newest = []  # min-heap of (mtime, _LaterPathFirst(path), match): the oldest on top
         dirs_seen = 0
         truncated = False
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
@@ -361,11 +380,16 @@ class FilesRoutes:
                     st = os.stat(full)
                 except (ValueError, OSError):
                     continue
-                matches.append({'path': self._rel_of(full), 'kind': kind,
-                                'size': st.st_size if kind == 'file' else 0,
-                                'mtime': int(st.st_mtime)})
-                if len(matches) >= self.FIND_MAX_RESULTS:
-                    return matches, True
+                match = {'path': self._rel_of(full), 'kind': kind,
+                         'size': st.st_size if kind == 'file' else 0,
+                         'mtime': int(st.st_mtime)}
+                item = (match['mtime'], _LaterPathFirst(match['path']), match)
+                if len(newest) < self.FIND_MAX_RESULTS:
+                    heapq.heappush(newest, item)
+                else:
+                    heapq.heappushpop(newest, item)
+                    truncated = True
+        matches = [m for _, _, m in sorted(newest, reverse=True)]
         return matches, truncated
 
     def handle_file_raw(self):
