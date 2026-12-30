@@ -103,7 +103,7 @@ export function HiddenNotice({ dir, hiddenCount }: { dir: string; hiddenCount: n
  * The search a chat link to a bare file name opened (`?find=`). Several
  * matches become a picker, newest first; none, or a failed search, says so.
  * One match shows here only when the search stopped early (there may be
- * more); otherwise the page opens it directly.
+ * more); otherwise the page opens it directly. Every state can be dismissed.
  */
 export function FindNotice({ state, onOpen, onDismiss }: {
   state: FileFindState;
@@ -113,9 +113,13 @@ export function FindNotice({ state, onOpen, onDismiss }: {
   if (state.status === 'idle') return null;
   const name = <code>{state.name}</code>;
   if (state.status === 'searching') {
+    // Dismiss changes the URL, which drops the search: a late answer is ignored.
     return (
       <div class="files-notice" role="status">
         <span class="files-notice-text">Looking for {name} in {WORKSPACE_HOME}…</span>
+        <div class="files-notice-actions">
+          <Button variant="ghost" size="sm" onClick={onDismiss}>Dismiss</Button>
+        </div>
       </div>
     );
   }
@@ -143,8 +147,9 @@ export function FindNotice({ state, onOpen, onDismiss }: {
     );
   }
   return (
-    <div class="files-notice files-find" role="status">
-      <span class="files-notice-text">
+    <div class="files-notice files-find">
+      {/* Only the line is announced, not every entry of the list. */}
+      <span class="files-notice-text" role="status">
         {state.matches.length === 1 ? '1 item is' : `${state.matches.length} items are`} named {name}{partial}.
         Pick one:
       </span>

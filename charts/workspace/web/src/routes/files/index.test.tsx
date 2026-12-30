@@ -338,6 +338,34 @@ describe('Files ?find= (a chat link to a bare file name)', () => {
     expect(currentSearch.value).not.toContain('find=');
   });
 
+  it('can be dismissed while searching, and ignores the late answer', async () => {
+    let answer: (r: unknown) => void = () => {};
+    mocks.findFiles.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    at('?find=NOTE-v1.md');
+    render(<Files />);
+    await screen.findByText(/Looking for/);
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    const dismissedAt = currentSearch.value;
+    expect(dismissedAt).not.toContain('find=');
+    await act(async () => {
+      answer({ name: 'NOTE-v1.md', matches: [match('jobs/NOTE-v1.md')], truncated: false });
+    });
+    expect(currentSearch.value).toBe(dismissedAt);
+    expect(screen.queryByText(/Looking for/)).toBeNull();
+  });
+
+  it('announces the picker line, not the whole list', async () => {
+    mocks.findFiles.mockResolvedValue({
+      name: 'README.md', matches: [match('a/README.md'), match('b/README.md')], truncated: false,
+    });
+    at('?find=README.md');
+    const { container } = render(<Files />);
+    await screen.findByRole('button', { name: /a\/README\.md/ });
+    const notice = container.querySelector('.files-find') as HTMLElement;
+    expect(notice.hasAttribute('role')).toBe(false);
+    expect(notice.querySelector('.files-notice-text')?.getAttribute('role')).toBe('status');
+  });
+
   it('never shows the last search’s result for a new name', async () => {
     mocks.findFiles.mockResolvedValueOnce({
       name: 'README.md', matches: [match('a/README.md'), match('b/README.md')], truncated: false,
