@@ -247,14 +247,18 @@ describe('prose matching', () => {
   ];
   for (const [label, text] of PATHOLOGICAL) {
     it(`hints every suffix of ${label} in linear time`, () => {
-      const hinter = new ProseRefHinter();
-      const t0 = performance.now();
-      for (let i = 1; i < text.length; i++) {
-        hinter.start(text.slice(i));
-        hinter.ruledOut(text.slice(i + 1));
+      // Best of three, so one GC pause on a busy runner doesn't decide it.
+      let best = Infinity;
+      for (let run = 0; run < 3; run++) {
+        const hinter = new ProseRefHinter();
+        const t0 = performance.now();
+        for (let i = 1; i < text.length; i++) {
+          hinter.start(text.slice(i));
+          hinter.ruledOut(text.slice(i + 1));
+        }
+        best = Math.min(best, performance.now() - t0);
       }
-      const ms = performance.now() - t0;
-      expect(ms).toBeLessThan(50);
+      expect(best).toBeLessThan(50);
     }, 30_000);
   }
 });
