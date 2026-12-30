@@ -348,9 +348,29 @@ class ConversationTests(unittest.TestCase):
         got = self.read(conversation(bodyHTML='d' * 100_000))
         self.assertEqual(len(got['description_html']), pd.DESCRIPTION_LENGTH)
 
+    def test_a_body_that_was_cut_says_so(self):
+        data = conversation(bodyHTML='d' * 100_000, bodyText='d' * 100_000)
+        data['repository']['pullRequest']['comments']['nodes'][0]['bodyHTML'] = 'c' * 30_000
+        got = self.read(data)
+        self.assertTrue(got['description_truncated'])
+        self.assertEqual([(c['author'], c['truncated']) for c in got['comments']],
+                         [('bob', False), ('ann', True), ('', False)])
+
+    def test_a_body_that_fits_is_not_marked_cut(self):
+        # Exactly at the limit, with the spaces around it GitHub adds.
+        got = self.read(conversation(bodyHTML='\n' + 'd' * pd.DESCRIPTION_LENGTH + '\n'))
+        self.assertFalse(got['description_truncated'])
+        self.assertEqual({c['truncated'] for c in got['comments']}, {False})
+
+    def test_plain_text_that_was_cut_also_says_so(self):
+        got = self.read(conversation(bodyText='t' * (pd.DESCRIPTION_LENGTH + 1)))
+        self.assertTrue(got['description_truncated'])
+        self.assertEqual(len(got['description']), pd.DESCRIPTION_LENGTH)
+
     def test_a_pull_request_with_no_conversation_is_empty_not_an_error(self):
         got = self.read({'repository': {'pullRequest': {'bodyHTML': ''}}})
-        self.assertEqual(got, {'description': '', 'description_html': '', 'comments': [], 'more': 0})
+        self.assertEqual(got, {'description': '', 'description_html': '', 'description_truncated': False,
+                               'comments': [], 'more': 0})
 
     def test_a_missing_pull_request_is_not_found(self):
         with self.assertRaises(PublishError) as ctx:

@@ -14,7 +14,12 @@ export function DescriptionTab({ repo, number }: { repo: string; number: number 
       {(data) => (
         <>
           {data.description_html ? (
-            <PullText html={data.description_html} />
+            <>
+              <PullText html={data.description_html} />
+              {data.description_truncated && (
+                <Shortened href={`https://github.com/${repo}/pull/${number}`} />
+              )}
+            </>
           ) : (
             <p class="pulls-hint muted">No description.</p>
           )}
@@ -59,6 +64,23 @@ function Comment({ comment }: { comment: PullComment }) {
         )}
       </p>
       {comment.html && <PullText html={comment.html} />}
+      {comment.truncated && <Shortened href={href} />}
     </li>
+  );
+}
+
+/** Under text whose end was left out for length. */
+function Shortened({ href }: { href: string | null }) {
+  return (
+    <p class="pulls-hint muted">
+      {'… shortened, '}
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer noopener">
+          open on GitHub
+        </a>
+      ) : (
+        'the rest is on GitHub'
+      )}
+    </p>
   );
 }

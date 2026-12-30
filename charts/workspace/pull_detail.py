@@ -223,20 +223,30 @@ def _plain(text, length):
     return _GAPS.sub('\n\n', str(text or '')).strip()[:length]
 
 
+def _cut(node, length):
+    """True when `_plain` or `_html` would leave the end of `node`'s body out."""
+    return (len(_plain(node.get('bodyText'), length + 1)) > length
+            or len(_html(node.get('bodyHTML'), length + 1)) > length)
+
+
 def _entry(node, at, note=''):
     return {'author': str((node.get('author') or {}).get('login') or ''),
             'text': _plain(node.get('bodyText'), TEXT_LENGTH),
             'html': _html(node.get('bodyHTML'), TEXT_LENGTH),
+            'truncated': _cut(node, TEXT_LENGTH),
             'note': note, 'at': str(node.get(at) or ''),
             'url': safe_url(node.get('url')) or ''}
 
 
 def fetch_conversation(github, repo, number):
     """The description, then comments and reviews, oldest first →
-    `{'description', 'description_html', 'comments', 'more'}`.
+    `{'description', 'description_html', 'description_truncated',
+    'comments', 'more'}`.
 
     Each body is sent twice: as plain text (`description`, a comment's
     `text`) and as the HTML GitHub made of it (`description_html`, `html`).
+    `description_truncated`, and a comment's `truncated`, are True when its
+    end was left out for length: the whole of it is only on GitHub.
 
     A review with nothing written and no verdict (only comments on lines of
     code) is left out. `more` counts older entries that were not read."""
@@ -255,5 +265,6 @@ def _conversation(node):
     total = int(comments.get('totalCount') or 0) + int(reviews.get('totalCount') or 0)
     return {'description': _plain(node.get('bodyText'), DESCRIPTION_LENGTH),
             'description_html': _html(node.get('bodyHTML'), DESCRIPTION_LENGTH),
+            'description_truncated': _cut(node, DESCRIPTION_LENGTH),
             'comments': sorted(entries, key=lambda e: e['at']),
             'more': max(0, total - read)}

@@ -374,6 +374,35 @@ describe('One pull request: description and changes', () => {
     expect(getPullFiles).not.toHaveBeenCalled();
   });
 
+  it('says when a description or comment was shortened, with a way to read it all', async () => {
+    vi.mocked(getPullConversation).mockResolvedValue({
+      description: 'Long',
+      description_html: '<p>Long</p>',
+      description_truncated: true,
+      comments: [
+        {
+          author: 'ann',
+          text: 'Also long',
+          html: '<p>Also long</p>',
+          note: '',
+          at: '2026-12-02T10:00:00Z',
+          url: 'https://github.com/acme/app/pull/42#issuecomment-7',
+          truncated: true,
+        },
+        { author: 'bob', text: 'Short', html: '<p>Short</p>', note: '', at: '2026-12-03T10:00:00Z', url: '', truncated: false },
+      ],
+      more: 0,
+    });
+    showPull();
+    expect(await screen.findByText('Long')).toBeInTheDocument();
+    const links = screen.getAllByRole('link', { name: 'open on GitHub' });
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://github.com/acme/app/pull/42',
+      'https://github.com/acme/app/pull/42#issuecomment-7',
+    ]);
+    expect(screen.getAllByText(/shortened/)).toHaveLength(2);
+  });
+
   it('says so when there is no description', async () => {
     vi.mocked(getPullConversation).mockResolvedValue({ description: '', description_html: '', comments: [], more: 0 });
     showPull();
