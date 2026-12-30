@@ -697,6 +697,24 @@ class FilesFindPublicDemoTests(_Base):
     READONLY = True
     AUTH_MODE = 'none'
 
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # Matches the walk can reach, so the hidden-file tests below cannot
+        # pass just because there is nothing to find: a dotfile in an ordinary
+        # folder, and an ordinary name inside a hidden folder.
+        with open(os.path.join(cls.tmpdir, 'sub', '.env'), 'w') as f:
+            f.write('API_KEY=sk-secret\n')
+        os.makedirs(os.path.join(cls.tmpdir, '.hidden', 'dir'))
+        with open(os.path.join(cls.tmpdir, '.hidden', 'dir', 'nested.txt'), 'w') as f:
+            f.write('hidden\n')
+
+    def test_the_hidden_matches_exist_for_an_authed_search(self):
+        handler = server.BrowserHandler.__new__(server.BrowserHandler)
+        matches, _ = handler._find_named(self.tmpdir, '.env', want_hidden=True)
+        self.assertIn('sub/.env', [m['path'] for m in matches])
+        self.assertTrue(os.path.isfile(os.path.join(self.tmpdir, '.hidden', 'dir', 'nested.txt')))
+
     def test_public_find_never_lists_a_hidden_file(self):
         status, body, _ = self._req('GET', '/api/files/find?name=.env')
         self.assertEqual(status, 200)
