@@ -659,6 +659,27 @@ class FilesFindTests(_Base):
         self.assertEqual(paths[1:4], ['many/d23/many.md', 'many/d22/many.md', 'many/d21/many.md'])
         self.assertTrue(body['truncated'])
 
+    def test_a_root_that_cannot_be_listed_is_an_error_not_no_matches(self):
+        missing = os.path.join(self.tmpdir, 'no-such-home')
+        with mock.patch.object(server.BrowserHandler, 'HOME_DEV', missing):
+            status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 500)
+        self.assertNotIn('matches', body)
+        self.assertIn('error_id', body)
+
+    @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root reads any folder')
+    def test_an_unreadable_folder_marks_the_answer_incomplete_and_is_logged(self):
+        locked = os.path.join(self.tmpdir, 'locked')
+        os.makedirs(locked, exist_ok=True)
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        with self.assertLogs('workspace', level='WARNING') as cm:
+            status, body = self._find('NOTE-v1.md')
+        self.assertEqual(status, 200)
+        self.assertEqual([m['path'] for m in body['matches']], ['jobs/NOTE-v1.md', 'old/NOTE-v1.md'])
+        self.assertTrue(body['truncated'])
+        self.assertTrue(any('files_find_unreadable' in line for line in cm.output))
+
     def test_stops_early_and_says_so(self):
         with mock.patch.object(server.BrowserHandler, 'FIND_MAX_DIRS', 1):
             status, body = self._find('NOTE-v1.md')

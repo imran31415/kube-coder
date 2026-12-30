@@ -298,7 +298,9 @@ class FilesRoutes:
         tree, and stops after FIND_MAX_DIRS folders or FIND_MAX_SECONDS, saying
         so with `truncated`. The name is matched whole and case-insensitively
         against files and folders. The FIND_MAX_RESULTS newest matches come
-        back, newest first; `truncated` also says some were dropped:
+        back, newest first; `truncated` also says some were dropped or a
+        folder could not be read. A root that can't be listed is an error
+        (500), not an empty answer:
         {'name', 'matches': [{'path', 'kind', 'size', 'mtime'}], 'truncated'}.
         In the public demo, the walk starts at PUBLIC_FILE_ROOT when one is set,
         and a match is listed only when the reads would serve it: inside that
@@ -352,14 +354,25 @@ class FilesRoutes:
 
         The walk goes on past FIND_MAX_RESULTS matches, within the folder and
         time limits, so a newer match found late is not missed: a heap keeps
-        the newest, and dropping one sets `truncated`. `public_root` (public demo only) applies the
+        the newest, and dropping one sets `truncated`. Raises OSError when
+        `root` itself can't be listed; an unreadable subfolder only sets
+        `truncated` (and is logged). `public_root` (public demo only) applies the
         read endpoints' rule to each match's resolved target, so a visibly
         named link to a dotfile or out of the public root is not listed."""
         deadline = time.monotonic() + self.FIND_MAX_SECONDS
         newest = []  # min-heap of (mtime, _LaterPathFirst(path), match): the oldest on top
         dirs_seen = 0
         truncated = False
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        unreadable = []
+        root_error = []
+
+        def on_error(err: OSError) -> None:
+            if err.filename == root:
+                root_error.append(err)
+            else:
+                unreadable.append(err.filename)
+
+        for dirpath, dirnames, filenames in os.walk(root, onerror=on_error, followlinks=False):
             dirs_seen += 1
             if dirs_seen > self.FIND_MAX_DIRS or time.monotonic() > deadline:
                 truncated = True
@@ -389,6 +402,12 @@ class FilesRoutes:
                 else:
                     heapq.heappushpop(newest, item)
                     truncated = True
+        if root_error:
+            raise root_error[0]
+        if unreadable:
+            truncated = True
+            event('workspace', 'files_find_unreadable', logging.WARNING,
+                  folders=len(unreadable), first=self._rel_of(unreadable[0]) if unreadable[0] else '')
         matches = [m for _, _, m in sorted(newest, reverse=True)]
         return matches, truncated
 
