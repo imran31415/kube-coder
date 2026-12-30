@@ -624,6 +624,10 @@ class FilesFindTests(_Base):
         self.assertNotIn('.worktrees/wt/NOTE-v1.md', paths)
         self.assertNotIn('proj/node_modules/pkg/NOTE-v1.md', paths)
 
+    def test_never_matches_a_hidden_folder_by_name(self):
+        # Documented behaviour: hidden folders are never searched or matched.
+        self.assertEqual(self._find('.worktrees')[1]['matches'], [])
+
     def test_a_hidden_file_only_when_asked_for_by_its_dot_name(self):
         self.assertIn('proj/.env', [m['path'] for m in self._find('.env')[1]['matches']])
         self.assertEqual(self._find('env')[1]['matches'], [])

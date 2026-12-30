@@ -296,7 +296,11 @@ class FilesRoutes:
         this search. Read-only and confined to /home/dev: the walk never
         follows a symlink, never enters a hidden (dot) folder or a dependency
         tree, and stops after FIND_MAX_DIRS folders or FIND_MAX_SECONDS, saying
-        so with `truncated`. The name is matched whole and case-insensitively
+        so with `truncated`. Hidden folders are never searched and never
+        matched, by design: a file inside `.config/` is not found, and neither
+        is a folder named `.git` (a hidden *file* is, when asked for by its
+        dot-name outside the public demo). The name is matched whole and
+        case-insensitively
         against files and folders. The FIND_MAX_RESULTS newest matches come
         back, newest first; `truncated` also says some were dropped or a
         folder could not be read. A root that can't be listed is an error

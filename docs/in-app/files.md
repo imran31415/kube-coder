@@ -36,8 +36,10 @@ preview (text only — binaries show a download link).
   (`NOTE-v1.md`) links to the file the chat's own steps read, wrote or
   showed. When the chat never touched a file of that name, the link
   searches the workspace for it (`/files?find=NOTE-v1.md`): one match
-  opens it, several give you a list to pick from. The search skips
-  hidden folders and dependency folders like `node_modules`. A
+  opens it, several give you a list to pick from (the 20 newest). The
+  search never looks inside hidden (dot) folders, and never matches a
+  hidden folder by name, so a file under `.config/` is not found; it
+  also skips dependency folders like `node_modules`. A
   relative path (`jobs/x.md`) is read from the chat's folder. `~/...`
   means `/home/dev` here, because chat agents run there. A markdown
   link to a workspace file (`[resume](resume.pdf)`) opens Files too;
