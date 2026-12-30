@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { PullsRoute } from './index';
 import { getPull, getPullConversation, getPullFiles, getPulls } from '../../api/pulls';
 import { ApiError } from '../../api/client';
-import { pullList, pullListError, pullScope } from '../../store/pulls';
+import { pullList, pullListError, pullRepo, pullScope } from '../../store/pulls';
 import { currentPath } from '../../store/router';
 import { serverMode } from '../../store/server-mode';
 import { mkCheck, mkListed, mkPull, mkPullList } from '../../test/pulls';
@@ -41,8 +41,9 @@ beforeEach(() => {
   vi.mocked(getPullFiles).mockReset();
   vi.mocked(getPullConversation)
     .mockReset()
-    .mockResolvedValue({ description: 'What this does.', comments: [], more: 0 });
+    .mockResolvedValue({ description: 'What this does.', description_html: '<p>What this does.</p>', comments: [], more: 0 });
   pullScope.value = 'ours';
+  pullRepo.value = '';
   pullList.value = null;
   pullListError.value = null;
 });
@@ -124,6 +125,59 @@ describe('Pull requests list', () => {
     expect(screen.getByText('Change 10')).toBeInTheDocument();
   });
 
+  it('shows one repository at a time when asked', async () => {
+    const site = mkListed({ repo: 'Acme/Site', number: 3, title: 'New footer', summary: '' });
+    vi.mocked(getPulls).mockResolvedValue(
+      mkPullList(
+        { needs_you: [failing], ready: [ready, site] },
+        { repos: ['acme/app', 'acme/site', 'acme/empty'], more: 9, more_by_repo: { 'acme/app': 9, 'acme/site': 0, 'acme/empty': 0 } },
+      ),
+    );
+    show();
+    const filter = await screen.findByRole('combobox', { name: 'Repository' });
+    expect(screen.getByText('9 more are open on GitHub.')).toBeInTheDocument();
+
+    fireEvent.change(filter, { target: { value: 'acme/site' } });
+    // The choice names the repository, so the row does not, and a group
+    // with nothing in it goes.
+    expect(await screen.findByText('#3')).toBeInTheDocument();
+    expect(screen.queryByText('Add dark mode')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Needs you/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/more are open on GitHub/)).not.toBeInTheDocument();
+
+    fireEvent.change(filter, { target: { value: 'acme/empty' } });
+    expect(await screen.findByText('Nothing is open in acme/empty.')).toBeInTheDocument();
+
+    fireEvent.change(filter, { target: { value: '' } });
+    expect(await screen.findByText('acme/app #9 · 5 passed')).toBeInTheDocument();
+  });
+
+  it('shows everything when the chosen repository is no longer in the list', async () => {
+    pullRepo.value = 'acme/gone';
+    vi.mocked(getPulls).mockResolvedValue(
+      mkPullList({ ready: [ready, mkListed({ repo: 'acme/site', number: 3 })] }),
+    );
+    show();
+    expect(await screen.findByRole('combobox', { name: 'Repository' })).toHaveValue('');
+    expect(screen.getByText('Add dark mode')).toBeInTheDocument();
+  });
+
+  it('has no repository choice when there is only one', async () => {
+    vi.mocked(getPulls).mockResolvedValue(mkPullList({ ready: [ready] }));
+    show();
+    await screen.findByText('Add dark mode');
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('shows code in a title as code, without its backticks', async () => {
+    vi.mocked(getPulls).mockResolvedValue(
+      mkPullList({ ready: [mkListed({ title: 'Speed up `kc build` twice' })] }),
+    );
+    show();
+    expect((await screen.findByText('kc build')).tagName).toBe('CODE');
+    expect(screen.getByRole('link', { name: /Speed up kc build twice/ })).toBeInTheDocument();
+  });
+
   it('gives one line and Retry when the list cannot be loaded', async () => {
     vi.mocked(getPulls).mockRejectedValueOnce(new Error('network'));
     show();
@@ -186,11 +240,17 @@ describe('Pull requests list', () => {
 });
 
 describe('One pull request', () => {
-  it('shows its title, its checks already open, and the way back to its Build', async () => {
+  it('shows its title, the failed check already open, and the way back to its Build', async () => {
     pullList.value = mkPullList({ needs_you: [failing] });
     vi.mocked(getPulls).mockResolvedValue(pullList.value);
     vi.mocked(getPull).mockResolvedValue(
-      mkPull({ number: 7, title: 'Fix the login page', label: 'checks_failing', label_text: 'Checks failing' }),
+      mkPull({
+        number: 7,
+        title: 'Fix the login page',
+        label: 'checks_failing',
+        label_text: 'Checks failing',
+        checks: { items: [mkCheck('lint', 'failed'), mkCheck('build')] } as never,
+      }),
     );
     show('/pulls/acme/app/7');
 
@@ -206,6 +266,17 @@ describe('One pull request', () => {
       'href',
       expect.stringMatching(/\/pulls$/),
     );
+  });
+
+  it('keeps the checks folded when they all passed', async () => {
+    vi.mocked(getPull).mockResolvedValue(mkPull());
+    show('/pulls/acme/app/42');
+    const line = await screen.findByRole('button', { name: /Ready/ });
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('lint')).not.toBeInTheDocument();
+    // The heading has the number; the line does not say it again.
+    expect(screen.getAllByText('#42')).toHaveLength(1);
+    expect(screen.queryByText('PR #42')).not.toBeInTheDocument();
   });
 
   it('offers Fix with agent only when a check has failed', async () => {
@@ -237,7 +308,7 @@ describe('One pull request', () => {
     expect(screen.getByRole('status', { name: 'Loading title' })).toBeInTheDocument();
     expect(await screen.findByText('Fix auth timeout')).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Loading title' })).not.toBeInTheDocument();
-    expect(screen.getByText('acme/app · kc/fix into main')).toBeInTheDocument();
+    expect(screen.getByText(/^acme\/app · kc\/fix into main · updated .+/)).toBeInTheDocument();
     expect(getPulls).not.toHaveBeenCalled();
   });
 
@@ -253,6 +324,8 @@ describe('One pull request', () => {
     expect(await screen.findByText('This pull request no longer exists.')).toBeInTheDocument();
     // Nothing is loading any more, so nothing may look as if it were.
     expect(screen.queryByRole('status', { name: 'Loading title' })).not.toBeInTheDocument();
+    // Said once: there is no description or change left to open.
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   });
 
   it('falls back to the list for an address that names no pull request', async () => {
@@ -272,15 +345,17 @@ describe('One pull request: description and changes', () => {
   it('opens on the description, with comments and reviews under it', async () => {
     vi.mocked(getPullConversation).mockResolvedValue({
       description: 'Fixes the login timeout.',
+      description_html: '<p>Fixes the login timeout.</p>',
       comments: [
         {
           author: 'bob',
           text: 'Please add a test',
+          html: '<p>Please add a test</p>',
           note: 'Asked for changes',
           at: '2026-12-02T10:00:00Z',
           url: 'https://github.com/acme/app/pull/42#pullrequestreview-1',
         },
-        { author: '', text: '', note: 'Approved', at: '2026-12-04T10:00:00Z', url: '' },
+        { author: '', text: '', html: '', note: 'Approved', at: '2026-12-04T10:00:00Z', url: '' },
       ],
       more: 3,
     });
@@ -299,8 +374,37 @@ describe('One pull request: description and changes', () => {
     expect(getPullFiles).not.toHaveBeenCalled();
   });
 
+  it('says when a description or comment was shortened, with a way to read it all', async () => {
+    vi.mocked(getPullConversation).mockResolvedValue({
+      description: 'Long',
+      description_html: '<p>Long</p>',
+      description_truncated: true,
+      comments: [
+        {
+          author: 'ann',
+          text: 'Also long',
+          html: '<p>Also long</p>',
+          note: '',
+          at: '2026-12-02T10:00:00Z',
+          url: 'https://github.com/acme/app/pull/42#issuecomment-7',
+          truncated: true,
+        },
+        { author: 'bob', text: 'Short', html: '<p>Short</p>', note: '', at: '2026-12-03T10:00:00Z', url: '', truncated: false },
+      ],
+      more: 0,
+    });
+    showPull();
+    expect(await screen.findByText('Long')).toBeInTheDocument();
+    const links = screen.getAllByRole('link', { name: 'open on GitHub' });
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://github.com/acme/app/pull/42',
+      'https://github.com/acme/app/pull/42#issuecomment-7',
+    ]);
+    expect(screen.getAllByText(/shortened/)).toHaveLength(2);
+  });
+
   it('says so when there is no description', async () => {
-    vi.mocked(getPullConversation).mockResolvedValue({ description: '', comments: [], more: 0 });
+    vi.mocked(getPullConversation).mockResolvedValue({ description: '', description_html: '', comments: [], more: 0 });
     showPull();
     expect(await screen.findByText('No description.')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Comments/ })).not.toBeInTheDocument();
@@ -360,6 +464,7 @@ describe('One pull request: description and changes', () => {
   it('keeps an old answer on screen and says it is old', async () => {
     vi.mocked(getPullConversation).mockResolvedValue({
       description: 'Fixes the login timeout.',
+      description_html: '<p>Fixes the login timeout.</p>',
       comments: [],
       more: 0,
       stale: true,

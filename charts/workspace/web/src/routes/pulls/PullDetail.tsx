@@ -1,12 +1,15 @@
 import { useState } from 'preact/hooks';
-import type { Pull, PullOrigin } from '../../api/pulls';
+import type { Pull, PullError, PullOrigin } from '../../api/pulls';
+import { agoLabel } from '../../api/scans';
 import { AppLink } from '../../components/AppLink';
+import { Icon } from '../../components/Icon';
 import { PrStatus } from '../../components/PrStatus';
 import { listedPull } from '../../store/pulls';
 import { ChangesTab } from './ChangesTab';
 import { DescriptionTab } from './DescriptionTab';
 import { FixWithAgent } from './FixWithAgent';
 import { PullActions } from './PullActions';
+import { PullTitle } from './PullText';
 
 const TABS = [
   { id: 'description', label: 'Description' },
@@ -23,46 +26,51 @@ export function PullDetail({ repo, number }: { repo: string; number: number }) {
   // The strip does the reading and the refreshing; this page borrows what it
   // read for the title, so there is one request and one source of truth.
   const [pull, setPull] = useState<Pull | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<PullError | null>(null);
   const [tab, setTab] = useState<TabId>('description');
   // Counts the changes made from this page: each one reads the status again.
   const [changes, setChanges] = useState(0);
   const listed = listedPull(repo, number);
   const title = pull?.title ?? listed?.title;
+  // Nothing to describe and nothing changed: the status line says it all.
+  const gone = !pull && failed?.code === 'not_found';
+  const about = [repo];
+  if (pull) {
+    about.push(`${pull.branch} into ${pull.base}`);
+    if (pull.updated_at) about.push(`updated ${agoLabel(Date.parse(pull.updated_at) / 1000)}`);
+  }
 
   return (
     <div class="route pulls-route">
       <header class="route-header">
-        <h1 class="route-title">
-          <AppLink class="pulls-back" path="/pulls">
-            Pull requests
-          </AppLink>{' '}
-          <span class="muted">/ #{number}</span>
-        </h1>
-        {title ? (
-          <p class="pulls-detail-title">{title}</p>
-        ) : (
-          !failed && (
+        <AppLink class="pulls-back" path="/pulls">
+          <Icon name="chevron-left" size={14} /> Pull requests
+        </AppLink>
+        <h1 class="route-title pulls-title">
+          {title ? (
+            <PullTitle text={title} />
+          ) : failed ? (
+            'Pull request'
+          ) : (
             <span
               class="kc-skel-bar pulls-title-skel"
               role="status"
               aria-busy="true"
               aria-label="Loading title"
             />
-          )
-        )}
-        <p class="route-subtitle muted">
-          {repo}
-          {pull ? ` · ${pull.branch} into ${pull.base}` : ''}
-        </p>
+          )}{' '}
+          <span class="pulls-title-number">#{number}</span>
+        </h1>
+        <p class="route-subtitle muted">{about.join(' · ')}</p>
       </header>
       <PrStatus
         repo={repo}
         number={number}
         url={listed?.url}
         onPull={setPull}
-        onError={() => setFailed(true)}
+        onError={setFailed}
         reloadKey={changes}
+        numbered={false}
         defaultOpen
       />
       {pull?.state === 'open' && (
@@ -73,34 +81,38 @@ export function PullDetail({ repo, number }: { repo: string; number: number }) {
       )}
       {listed?.origin && <OriginLink origin={listed.origin} />}
 
-      <div class="pulls-tabs" role="tablist" aria-label="Pull request">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`pulls-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls="pulls-tabpanel"
-            class={`pulls-tab ${tab === t.id ? 'pulls-tab-on' : ''}`}
-            onClick={() => setTab(t.id)}
+      {!gone && (
+        <>
+          <div class="pulls-tabs" role="tablist" aria-label="Pull request">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                id={`pulls-tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls="pulls-tabpanel"
+                class={`pulls-tab ${tab === t.id ? 'pulls-tab-on' : ''}`}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div
+            class="pulls-tabpanel"
+            id="pulls-tabpanel"
+            role="tabpanel"
+            aria-labelledby={`pulls-tab-${tab}`}
           >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <div
-        class="pulls-tabpanel"
-        id="pulls-tabpanel"
-        role="tabpanel"
-        aria-labelledby={`pulls-tab-${tab}`}
-      >
-        {tab === 'description' ? (
-          <DescriptionTab repo={repo} number={number} />
-        ) : (
-          <ChangesTab repo={repo} number={number} />
-        )}
-      </div>
+            {tab === 'description' ? (
+              <DescriptionTab repo={repo} number={number} />
+            ) : (
+              <ChangesTab repo={repo} number={number} />
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 }

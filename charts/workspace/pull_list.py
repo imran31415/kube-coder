@@ -156,7 +156,7 @@ def build_list(reader, origins, extra_repos, scope, fresh=False):
     with ThreadPoolExecutor(max_workers=4) as pool:
         answers = list(pool.map(lambda repo: _read_repo(read, repo), repos))
 
-    pulls, read_repos, more, stale, error = [], [], 0, False, None
+    pulls, more, stale, error = [], {}, False, None
     for repo, (answer, code) in zip(repos, answers):
         if answer is None:
             # A project's remote may be on another git host, or be a
@@ -166,13 +166,13 @@ def build_list(reader, origins, extra_repos, scope, fresh=False):
             if code != 'permission_denied' or repo.lower() in opened:
                 error = error or _list_error(code, repo)
             continue
-        read_repos.append(repo)
-        more += answer['more']
+        more[repo] = answer['more']
         stale = stale or bool(answer.get('stale'))
         error = error or answer.get('error')
         for pull in answer['pulls']:
             if pull['state'] == 'open':
                 pulls.append({**pull, 'origin': origins.get(_key(pull['repo'], pull['number']))})
     return {'scope': scope, 'groups': github_pulls.group_pulls(pulls),
-            'total': len(pulls), 'more': more, 'repos': read_repos,
+            'total': len(pulls), 'more': sum(more.values()), 'more_by_repo': more,
+            'repos': list(more),
             'stale': stale, 'error': error}

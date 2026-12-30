@@ -91,7 +91,7 @@ function Review({ taskId }: { taskId: string }) {
       : safeHref(status.pr.url)
         ? <a class="publish-action" href={safeHref(status.pr.url) ?? undefined} target="_blank" rel="noopener noreferrer">Open PR #{status.pr.number} · {status.pr.state}</a>
         : <span class="publish-action">PR #{status.pr.number} · {status.pr.state}</span>)}
-    {status.operation && <p role="status" aria-live="polite">Publishing: {status.operation.stage.replaceAll('_', ' ')}{status.operation.commit_sha && ` · ${status.operation.commit_sha.slice(0, 7)}`}</p>}
+    {status.operation && <p role="status" aria-live="polite">{status.operation.stage === 'published' ? 'Published' : `Publishing: ${status.operation.stage.replaceAll('_', ' ')}`}{status.operation.commit_sha && ` · ${status.operation.commit_sha.slice(0, 7)}`}</p>}
     {status.operation?.error && <p role="alert">{status.operation.error.message}</p>}
     {checkResults.length > 0 && (
       <div class="publish-checks-list">
@@ -170,7 +170,7 @@ function Review({ taskId }: { taskId: string }) {
         </div>
       )}
       {p.summary_error && <p role="status">{p.summary_error}</p>}
-      <details><summary>Reviewed snapshot · {p.files.length} files</summary>
+      <details><summary>Reviewed snapshot · {p.files.length} {p.files.length === 1 ? 'file' : 'files'}</summary>
         {p.files.map(f => <button key={f.path} class="publish-file" onClick={async () => {
           const n = ++fileRequest.current;
           setDiff({ file: f.path, text: 'Loading…' });
@@ -183,9 +183,13 @@ function Review({ taskId }: { taskId: string }) {
       <label>PR summary<textarea value={body} maxLength={20000} rows={7} disabled={active} onInput={e => setBody(e.currentTarget.value)} /></label>
       <label class="publish-check"><input type="checkbox" checked={draft} disabled={active} onChange={e => setDraft(e.currentTarget.checked)} />Create as draft PR</label>
       <button disabled={active || !changed || !title.trim()} onClick={() => void act(saved)}>Save description</button>
-      <div class="publish-footer">{status.pr && status.operation?.stage === 'published' && status.operation.preparation_id === p.id
-        ? <a class="publish-action" href={status.pr.url} target="_blank" rel="noopener noreferrer">View PR</a>
-        : <button disabled={active || !title.trim() || !status.eligibility.can_publish || (needsEntropyAck && !ackEntropy)} onClick={() => void act(() => submit(false))}>{publishing(status) ? 'Publishing…' : status.pr ? 'Push updates' : 'Push & Open PR'}</button>}</div>
+      {/* Once this review is published there is nothing left to press: the
+          pull request's own line, at the top, has the link. */}
+      {!(status.pr && status.operation?.stage === 'published' && status.operation.preparation_id === p.id) && (
+        <div class="publish-footer">
+          <button disabled={active || !title.trim() || !status.eligibility.can_publish || (needsEntropyAck && !ackEntropy)} onClick={() => void act(() => submit(false))}>{publishing(status) ? 'Publishing…' : status.pr ? 'Push updates' : 'Push & Open PR'}</button>
+        </div>
+      )}
     </>}
   </section>;
 }

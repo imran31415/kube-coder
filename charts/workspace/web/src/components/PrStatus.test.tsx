@@ -100,6 +100,34 @@ describe('PrStatus', () => {
     expect(screen.queryByRole('button', { name: /Show/ })).not.toBeInTheDocument();
   });
 
+  it('opens by itself only for a check that needs a look, and then does as it is told', async () => {
+    const failing = mkPull({ checks: { items: [mkCheck('unit-tests', 'failed')] } as never });
+    vi.mocked(getPull).mockResolvedValue(failing);
+    const { rerender } = render(<PrStatus repo="acme/app" number={42} defaultOpen reloadKey={0} />);
+    expect(await screen.findByText('unit-tests')).toBeInTheDocument();
+
+    // Closed by hand: the next read must not open it again.
+    fireEvent.click(screen.getByRole('button', { expanded: true }));
+    expect(screen.queryByText('unit-tests')).not.toBeInTheDocument();
+    rerender(<PrStatus repo="acme/app" number={42} defaultOpen reloadKey={1} />);
+    await waitFor(() => expect(getPull).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('unit-tests')).not.toBeInTheDocument();
+
+    cleanup();
+    vi.mocked(getPull).mockResolvedValue(mkPull());
+    render(<PrStatus repo="acme/app" number={42} defaultOpen />);
+    expect(await screen.findByRole('button', { name: /Ready/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('leaves the number out where the page already has it', async () => {
+    vi.mocked(getPull).mockRejectedValue(
+      failure('not_found', 'This pull request no longer exists.', '', 404),
+    );
+    render(<PrStatus repo="acme/app" number={42} numbered={false} />);
+    expect(await screen.findByText('This pull request no longer exists.')).toBeInTheDocument();
+    expect(screen.queryByText('PR #42')).not.toBeInTheDocument();
+  });
+
   it('says the one thing in the way, only when there is one', async () => {
     vi.mocked(getPull).mockResolvedValue(
       mkPull({ label: 'review_needed', label_text: 'Review needed', note: 'Waiting for a review.' }),

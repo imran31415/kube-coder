@@ -42,8 +42,10 @@ PATCH_LINES = 400
 PATCH_BUDGET = 300_000
 
 MAX_COMMENTS = 30
-TEXT_LENGTH = 5000
-DESCRIPTION_LENGTH = 20_000
+#: Characters of HTML, and of the plain text beside it. A tag cut in half at
+#: the end is dropped by the page.
+TEXT_LENGTH = 20_000
+DESCRIPTION_LENGTH = 60_000
 
 _TIMESTAMP = re.compile(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ')
 _COLOUR = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
@@ -57,23 +59,24 @@ _CLEANUP = 'Post job cleanup.'
 #: tsc and rustc `error`.
 _FAILURE = re.compile(r'^\s*(?:--- )?(?:FAIL|FAILED|ERROR|error)\b[\s:\[(]')
 
-_REVIEW_NOTE = {'APPROVED': 'Approved', 'CHANGES_REQUESTED': 'Asked for changes'}
-#: GitHub's plain text leaves a run of empty lines where a table or an image
-#: was. One empty line says "new paragraph" just as well.
+#: Three or more line breaks in plain text, with only spaces between them.
 _GAPS = re.compile(r'\n\s*\n\s*\n+')
+
+_REVIEW_NOTE = {'APPROVED': 'Approved', 'CHANGES_REQUESTED': 'Asked for changes'}
 
 _CONVERSATION_QUERY = '''
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      bodyHTML
       bodyText
       comments(last: %d) {
         totalCount
-        nodes { author { login } bodyText createdAt url }
+        nodes { author { login } bodyHTML bodyText createdAt url }
       }
       reviews(last: %d) {
         totalCount
-        nodes { author { login } state bodyText submittedAt url }
+        nodes { author { login } state bodyHTML bodyText submittedAt url }
       }
     }
   }
@@ -207,21 +210,43 @@ def _files(rows):
 
 # ── the conversation ────────────────────────────────────────────────────────
 
+def _html(text, length):
+    """Text someone wrote, laid out by GitHub (headings, tables, links,
+    pictures) and cut to `length`. It is still text from a stranger: whoever
+    shows it sanitises it."""
+    return str(text or '').strip()[:length]
+
+
 def _plain(text, length):
-    """Text someone wrote, with long gaps closed and cut to `length`."""
+    """The same text without its layout, for scripts that read the API: long
+    gaps closed and cut to `length`."""
     return _GAPS.sub('\n\n', str(text or '')).strip()[:length]
+
+
+def _cut(node, length):
+    """True when `_plain` or `_html` would leave the end of `node`'s body out."""
+    return (len(_plain(node.get('bodyText'), length + 1)) > length
+            or len(_html(node.get('bodyHTML'), length + 1)) > length)
 
 
 def _entry(node, at, note=''):
     return {'author': str((node.get('author') or {}).get('login') or ''),
             'text': _plain(node.get('bodyText'), TEXT_LENGTH),
+            'html': _html(node.get('bodyHTML'), TEXT_LENGTH),
+            'truncated': _cut(node, TEXT_LENGTH),
             'note': note, 'at': str(node.get(at) or ''),
             'url': safe_url(node.get('url')) or ''}
 
 
 def fetch_conversation(github, repo, number):
     """The description, then comments and reviews, oldest first →
-    `{'description', 'comments', 'more'}`.
+    `{'description', 'description_html', 'description_truncated',
+    'comments', 'more'}`.
+
+    Each body is sent twice: as plain text (`description`, a comment's
+    `text`) and as the HTML GitHub made of it (`description_html`, `html`).
+    `description_truncated`, and a comment's `truncated`, are True when its
+    end was left out for length: the whole of it is only on GitHub.
 
     A review with nothing written and no verdict (only comments on lines of
     code) is left out. `more` counts older entries that were not read."""
@@ -234,10 +259,12 @@ def _conversation(node):
     entries = [_entry(c, 'createdAt') for c in comments.get('nodes') or [] if c]
     for review in reviews.get('nodes') or []:
         note = _REVIEW_NOTE.get((review or {}).get('state'), '')
-        if review and (note or review.get('bodyText')):
+        if review and (note or review.get('bodyHTML')):
             entries.append(_entry(review, 'submittedAt', note))
     read = len(comments.get('nodes') or []) + len(reviews.get('nodes') or [])
     total = int(comments.get('totalCount') or 0) + int(reviews.get('totalCount') or 0)
     return {'description': _plain(node.get('bodyText'), DESCRIPTION_LENGTH),
+            'description_html': _html(node.get('bodyHTML'), DESCRIPTION_LENGTH),
+            'description_truncated': _cut(node, DESCRIPTION_LENGTH),
             'comments': sorted(entries, key=lambda e: e['at']),
             'more': max(0, total - read)}

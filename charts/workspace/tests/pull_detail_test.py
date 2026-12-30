@@ -276,16 +276,18 @@ class FilesTests(unittest.TestCase):
 
 def conversation(**over):
     return {'repository': {'pullRequest': {
-        'bodyText': 'What this does.',
+        'bodyHTML': '<p>What this does.</p>', 'bodyText': 'What this does.',
         'comments': {'totalCount': 1, 'nodes': [
-            {'author': {'login': 'ann'}, 'bodyText': 'Looks good', 'createdAt': '2026-12-03T10:00:00Z',
+            {'author': {'login': 'ann'}, 'bodyHTML': '<p>Looks good</p>', 'bodyText': 'Looks good',
+             'createdAt': '2026-12-03T10:00:00Z',
              'url': 'https://github.com/o/r/pull/7#issuecomment-1'}]},
         'reviews': {'totalCount': 3, 'nodes': [
-            {'author': {'login': 'bob'}, 'state': 'CHANGES_REQUESTED', 'bodyText': 'Please test it',
+            {'author': {'login': 'bob'}, 'state': 'CHANGES_REQUESTED', 'bodyHTML': '<p>Please test it</p>',
+             'bodyText': 'Please test it',
              'submittedAt': '2026-12-02T10:00:00Z', 'url': 'https://github.com/o/r/pull/7#pullrequestreview-1'},
-            {'author': {'login': 'bob'}, 'state': 'COMMENTED', 'bodyText': '',
+            {'author': {'login': 'bob'}, 'state': 'COMMENTED', 'bodyHTML': '', 'bodyText': '',
              'submittedAt': '2026-12-02T11:00:00Z', 'url': 'u'},
-            {'author': None, 'state': 'APPROVED', 'bodyText': '',
+            {'author': None, 'state': 'APPROVED', 'bodyHTML': '', 'bodyText': '',
              'submittedAt': '2026-12-04T10:00:00Z', 'url': 'u'}]},
         **over}}}
 
@@ -301,14 +303,32 @@ class ConversationTests(unittest.TestCase):
 
     def test_description_then_comments_and_reviews_oldest_first(self):
         got = self.read(conversation())
-        self.assertEqual(got['description'], 'What this does.')
-        self.assertEqual([(c['author'], c['note'], c['text']) for c in got['comments']], [
-            ('bob', 'Asked for changes', 'Please test it'),
-            ('ann', '', 'Looks good'),
+        self.assertEqual(got['description_html'], '<p>What this does.</p>')
+        self.assertEqual([(c['author'], c['note'], c['html']) for c in got['comments']], [
+            ('bob', 'Asked for changes', '<p>Please test it</p>'),
+            ('ann', '', '<p>Looks good</p>'),
             ('', 'Approved', '')])
         self.assertEqual(got['more'], 0)
         (_, variables), _ = self.github.graphql.call_args
         self.assertEqual(variables, {'owner': 'o', 'name': 'r', 'number': 7})
+
+    def test_plain_text_is_sent_beside_the_html(self):
+        # `description` and `text` are part of the documented API
+        # (docs/claude-task-api.md): scripts read them, not the HTML.
+        got = self.read(conversation())
+        self.assertEqual(got['description'], 'What this does.')
+        self.assertEqual([c['text'] for c in got['comments']],
+                         ['Please test it', 'Looks good', ''])
+        query, _ = self.github.graphql.call_args.args
+        self.assertEqual(query.count('bodyText'), 3)
+        self.assertEqual(query.count('bodyHTML'), 3)
+
+    def test_long_gaps_in_the_plain_text_are_closed(self):
+        data = conversation(bodyText='\n\nSummary\n\n\n \n\nFile\nDescription\n\n\n\n')
+        data['repository']['pullRequest']['comments']['nodes'][0]['bodyText'] = 'One\n\n\n\nTwo'
+        got = self.read(data)
+        self.assertEqual(got['description'], 'Summary\n\nFile\nDescription')
+        self.assertIn('One\n\nTwo', [c['text'] for c in got['comments']])
 
     def test_a_review_with_nothing_said_and_no_verdict_is_left_out(self):
         got = self.read(conversation())
@@ -319,20 +339,38 @@ class ConversationTests(unittest.TestCase):
         data['repository']['pullRequest']['comments']['totalCount'] = 45
         self.assertEqual(self.read(data)['more'], 44)
 
-    def test_long_gaps_in_what_people_wrote_are_closed(self):
-        data = conversation(bodyText='\n\nSummary\n\n\n \n\nFile\nDescription\n\n\n\n')
-        data['repository']['pullRequest']['comments']['nodes'][0]['bodyText'] = 'One\n\n\n\nTwo'
-        got = self.read(data)
-        self.assertEqual(got['description'], 'Summary\n\nFile\nDescription')
-        self.assertIn('One\n\nTwo', [c['text'] for c in got['comments']])
+    def test_githubs_layout_is_kept_as_it_is(self):
+        table = '\n<h2>Summary</h2>\n<table><tr><td>a</td></tr></table>\n\n\n<pre>x\n\n\ny</pre>\n'
+        got = self.read(conversation(bodyHTML=table))
+        self.assertEqual(got['description_html'], table.strip())
 
     def test_long_text_is_cut(self):
-        got = self.read(conversation(bodyText='d' * 50_000))
+        got = self.read(conversation(bodyHTML='d' * 100_000))
+        self.assertEqual(len(got['description_html']), pd.DESCRIPTION_LENGTH)
+
+    def test_a_body_that_was_cut_says_so(self):
+        data = conversation(bodyHTML='d' * 100_000, bodyText='d' * 100_000)
+        data['repository']['pullRequest']['comments']['nodes'][0]['bodyHTML'] = 'c' * 30_000
+        got = self.read(data)
+        self.assertTrue(got['description_truncated'])
+        self.assertEqual([(c['author'], c['truncated']) for c in got['comments']],
+                         [('bob', False), ('ann', True), ('', False)])
+
+    def test_a_body_that_fits_is_not_marked_cut(self):
+        # Exactly at the limit, with the spaces around it GitHub adds.
+        got = self.read(conversation(bodyHTML='\n' + 'd' * pd.DESCRIPTION_LENGTH + '\n'))
+        self.assertFalse(got['description_truncated'])
+        self.assertEqual({c['truncated'] for c in got['comments']}, {False})
+
+    def test_plain_text_that_was_cut_also_says_so(self):
+        got = self.read(conversation(bodyText='t' * (pd.DESCRIPTION_LENGTH + 1)))
+        self.assertTrue(got['description_truncated'])
         self.assertEqual(len(got['description']), pd.DESCRIPTION_LENGTH)
 
     def test_a_pull_request_with_no_conversation_is_empty_not_an_error(self):
-        got = self.read({'repository': {'pullRequest': {'bodyText': ''}}})
-        self.assertEqual(got, {'description': '', 'comments': [], 'more': 0})
+        got = self.read({'repository': {'pullRequest': {'bodyHTML': ''}}})
+        self.assertEqual(got, {'description': '', 'description_html': '', 'description_truncated': False,
+                               'comments': [], 'more': 0})
 
     def test_a_missing_pull_request_is_not_found(self):
         with self.assertRaises(PublishError) as ctx:
@@ -351,9 +389,9 @@ class ConversationTests(unittest.TestCase):
 
     def test_a_link_that_is_not_a_web_address_is_dropped(self):
         got = self.read(conversation(comments={'totalCount': 2, 'nodes': [
-            {'author': {'login': 'ann'}, 'bodyText': 'a', 'createdAt': '1',
+            {'author': {'login': 'ann'}, 'bodyHTML': 'a', 'createdAt': '1',
              'url': 'javascript:alert(1)'},
-            {'author': {'login': 'ann'}, 'bodyText': 'b', 'createdAt': '2',
+            {'author': {'login': 'ann'}, 'bodyHTML': 'b', 'createdAt': '2',
              'url': 'https://github.com/o/r/pull/7#issuecomment-2'}]}, reviews=None))
         self.assertEqual([c['url'] for c in got['comments']],
                          ['', 'https://github.com/o/r/pull/7#issuecomment-2'])

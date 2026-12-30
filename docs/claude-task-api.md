@@ -1520,7 +1520,7 @@ The token behind these reads also publishes Builds and reads GitHub Issues board
 | `groups[].pulls[]` | The same fields as one pull request, with check counts but no `checks.items`, plus `origin`. |
 | `origin` | Where KubeCoder opened it: `{kind: "build", task_id, title}` or `{kind: "factory", board_id, item_id, title}`. `null` for a pull request KubeCoder did not open. `task_id` is empty when that Build was deleted. |
 | `total`, `more` | How many are listed, and how many further open ones GitHub has that are not. Under `all` a repository lists its 20 most recently updated. Under `ours` a pull request already stored as merged or closed is not read; the rest are read newest first, 20 a request, until 20 open ones are found or 3 requests were made, and `more` counts only the ones not read, which may still be open. |
-| `repos` | The repositories that answered. At most 8 are read. |
+| `repos`, `more_by_repo` | The repositories that answered, and `more` for each of them. At most 8 are read. |
 | `stale`, `error` | As for one pull request. When one repository cannot be read, the others are still listed and `error` says why, naming the repository when GitHub refused it. A repository that only a project points at and that GitHub does not show to this login is skipped without an error: the project may be on another git host. |
 
 The list costs one GitHub request per repository and is cached for 30 seconds per repository (`KC_PULL_LIST_TTL`). `?fresh=1` and the backoff after a failure work per repository, exactly as for one pull request.
@@ -1533,7 +1533,7 @@ Three reads under `/api/pulls/{owner}/{repo}/{number}`, each one GitHub request,
 | --- | --- |
 | `GET .../checks/{id}/log` | Why a check failed: `step` (the command of the step that failed, or `""`) and `excerpt`, at most about 100 lines. `id` is the check's `id` from the pull request's `checks.items`. The excerpt is the lines where the test runner names what failed, not the end of the log, which is clean-up noise. |
 | `GET .../files` | `files`, each with `path`, `status` (GitHub's word: `added`, `modified`, `removed`, `renamed`), `additions`, `deletions`, `patch` and `patch_cut`; and `truncated` when more than 100 files changed. A diff is cut at 400 lines. A binary or very large file has an empty `patch`. |
-| `GET .../comments` | `description` (plain text), `comments` oldest first (`author`, `text`, `note`, `at`, `url`), and `more` for older ones that were not read. A review's verdict is in `note` (`Approved`, `Asked for changes`). A review with only comments on lines of code is left out. |
+| `GET .../comments` | `description` (plain text), `description_html` and `description_truncated`, `comments` oldest first (`author`, `text`, `html`, `truncated`, `note`, `at`, `url`), and `more` for older ones that were not read. A review's verdict is in `note` (`Approved`, `Asked for changes`). A review with only comments on lines of code is left out. `description` and `text` are plain text with long gaps closed; `description_html` and `html` are GitHub's own rendering of the same words. Each is cut at 60,000 characters for the description and 20,000 for a comment; `description_truncated` / `truncated` is `true` when the end was left out, and the whole text is then only on GitHub. Anyone may have written it: sanitise the HTML before showing it. |
 
 ### Fix with agent
 

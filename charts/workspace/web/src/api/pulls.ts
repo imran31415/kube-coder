@@ -137,7 +137,12 @@ export interface PullFiles extends MaybeStale {
 
 export interface PullComment {
   author: string;
+  /** What they wrote, as plain text. */
   text: string;
+  /** GitHub's HTML of what they wrote. Show it with `PullText` only. */
+  html: string;
+  /** Its end was left out for length; the whole of it is on GitHub. */
+  truncated?: boolean;
   /** A review's verdict in words ("Approved"), or ''. */
   note: string;
   /** ISO time. */
@@ -146,7 +151,12 @@ export interface PullComment {
 }
 
 export interface PullConversation extends MaybeStale {
+  /** The description as plain text. */
   description: string;
+  /** GitHub's HTML of the description. Show it with `PullText` only. */
+  description_html: string;
+  /** Its end was left out for length; the whole of it is on GitHub. */
+  description_truncated?: boolean;
   /** Oldest first. */
   comments: PullComment[];
   /** Older ones GitHub has that are not listed. */
@@ -243,6 +253,8 @@ export interface PullList {
   total: number;
   /** Further open pull requests on GitHub that are not listed. */
   more: number;
+  /** The same count for each of `repos`. */
+  more_by_repo: Record<string, number>;
   repos: string[];
   stale: boolean;
   error: PullError | null;
