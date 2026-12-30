@@ -42,7 +42,8 @@ PATCH_LINES = 400
 PATCH_BUDGET = 300_000
 
 MAX_COMMENTS = 30
-#: Characters of HTML. A tag cut in half at the end is dropped by the page.
+#: Characters of HTML, and of the plain text beside it. A tag cut in half at
+#: the end is dropped by the page.
 TEXT_LENGTH = 20_000
 DESCRIPTION_LENGTH = 60_000
 
@@ -58,6 +59,9 @@ _CLEANUP = 'Post job cleanup.'
 #: tsc and rustc `error`.
 _FAILURE = re.compile(r'^\s*(?:--- )?(?:FAIL|FAILED|ERROR|error)\b[\s:\[(]')
 
+#: Three or more line breaks in plain text, with only spaces between them.
+_GAPS = re.compile(r'\n\s*\n\s*\n+')
+
 _REVIEW_NOTE = {'APPROVED': 'Approved', 'CHANGES_REQUESTED': 'Asked for changes'}
 
 _CONVERSATION_QUERY = '''
@@ -65,13 +69,14 @@ query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       bodyHTML
+      bodyText
       comments(last: %d) {
         totalCount
-        nodes { author { login } bodyHTML createdAt url }
+        nodes { author { login } bodyHTML bodyText createdAt url }
       }
       reviews(last: %d) {
         totalCount
-        nodes { author { login } state bodyHTML submittedAt url }
+        nodes { author { login } state bodyHTML bodyText submittedAt url }
       }
     }
   }
@@ -212,8 +217,15 @@ def _html(text, length):
     return str(text or '').strip()[:length]
 
 
+def _plain(text, length):
+    """The same text without its layout, for scripts that read the API: long
+    gaps closed and cut to `length`."""
+    return _GAPS.sub('\n\n', str(text or '')).strip()[:length]
+
+
 def _entry(node, at, note=''):
     return {'author': str((node.get('author') or {}).get('login') or ''),
+            'text': _plain(node.get('bodyText'), TEXT_LENGTH),
             'html': _html(node.get('bodyHTML'), TEXT_LENGTH),
             'note': note, 'at': str(node.get(at) or ''),
             'url': safe_url(node.get('url')) or ''}
@@ -221,7 +233,10 @@ def _entry(node, at, note=''):
 
 def fetch_conversation(github, repo, number):
     """The description, then comments and reviews, oldest first →
-    `{'description_html', 'comments', 'more'}`.
+    `{'description', 'description_html', 'comments', 'more'}`.
+
+    Each body is sent twice: as plain text (`description`, a comment's
+    `text`) and as the HTML GitHub made of it (`description_html`, `html`).
 
     A review with nothing written and no verdict (only comments on lines of
     code) is left out. `more` counts older entries that were not read."""
@@ -238,6 +253,7 @@ def _conversation(node):
             entries.append(_entry(review, 'submittedAt', note))
     read = len(comments.get('nodes') or []) + len(reviews.get('nodes') or [])
     total = int(comments.get('totalCount') or 0) + int(reviews.get('totalCount') or 0)
-    return {'description_html': _html(node.get('bodyHTML'), DESCRIPTION_LENGTH),
+    return {'description': _plain(node.get('bodyText'), DESCRIPTION_LENGTH),
+            'description_html': _html(node.get('bodyHTML'), DESCRIPTION_LENGTH),
             'comments': sorted(entries, key=lambda e: e['at']),
             'more': max(0, total - read)}

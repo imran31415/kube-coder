@@ -180,6 +180,25 @@ class PullDetailEndpointTests(EndpointTestCase):
                 fetch('the-github-client')
             real.assert_called_once_with('the-github-client', 'octo/widgets', target)
 
+    def test_the_conversation_carries_plain_text_and_html(self):
+        # The documented bearer-token shape of GET .../comments, through the
+        # real route and the real `pull_detail.fetch_conversation`.
+        github = mock.Mock()
+        github.graphql.return_value = ({'repository': {'pullRequest': {
+            'bodyHTML': '<p>Fixes <b>it</b></p>', 'bodyText': 'Fixes it',
+            'comments': {'totalCount': 1, 'nodes': [
+                {'author': {'login': 'ann'}, 'bodyHTML': '<p>ok</p>', 'bodyText': 'ok',
+                 'createdAt': '2026-12-03T10:00:00Z', 'url': 'https://github.com/o/r/pull/1'}]},
+            'reviews': {'totalCount': 0, 'nodes': []}}}}, [])
+        reader = mock.Mock()
+        reader.read.side_effect = lambda key, fetch, fresh, **where: fetch(github)
+        status, body = self.read(PULL + '/comments', reader)
+        self.assertEqual(status, 200)
+        self.assertEqual((body['description'], body['description_html']),
+                         ('Fixes it', '<p>Fixes <b>it</b></p>'))
+        self.assertEqual([(c['author'], c['text'], c['html']) for c in body['comments']],
+                         [('ann', 'ok', '<p>ok</p>')])
+
     def test_fresh_skips_the_cache(self):
         reader = mock.Mock()
         reader.read.return_value = {}

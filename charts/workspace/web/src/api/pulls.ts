@@ -137,6 +137,8 @@ export interface PullFiles extends MaybeStale {
 
 export interface PullComment {
   author: string;
+  /** What they wrote, as plain text. */
+  text: string;
   /** GitHub's HTML of what they wrote. Show it with `PullText` only. */
   html: string;
   /** A review's verdict in words ("Approved"), or ''. */
@@ -147,6 +149,8 @@ export interface PullComment {
 }
 
 export interface PullConversation extends MaybeStale {
+  /** The description as plain text. */
+  description: string;
   /** GitHub's HTML of the description. Show it with `PullText` only. */
   description_html: string;
   /** Oldest first. */

@@ -41,7 +41,7 @@ beforeEach(() => {
   vi.mocked(getPullFiles).mockReset();
   vi.mocked(getPullConversation)
     .mockReset()
-    .mockResolvedValue({ description_html: '<p>What this does.</p>', comments: [], more: 0 });
+    .mockResolvedValue({ description: 'What this does.', description_html: '<p>What this does.</p>', comments: [], more: 0 });
   pullScope.value = 'ours';
   pullRepo.value = '';
   pullList.value = null;
@@ -344,16 +344,18 @@ describe('One pull request: description and changes', () => {
 
   it('opens on the description, with comments and reviews under it', async () => {
     vi.mocked(getPullConversation).mockResolvedValue({
+      description: 'Fixes the login timeout.',
       description_html: '<p>Fixes the login timeout.</p>',
       comments: [
         {
           author: 'bob',
+          text: 'Please add a test',
           html: '<p>Please add a test</p>',
           note: 'Asked for changes',
           at: '2026-12-02T10:00:00Z',
           url: 'https://github.com/acme/app/pull/42#pullrequestreview-1',
         },
-        { author: '', html: '', note: 'Approved', at: '2026-12-04T10:00:00Z', url: '' },
+        { author: '', text: '', html: '', note: 'Approved', at: '2026-12-04T10:00:00Z', url: '' },
       ],
       more: 3,
     });
@@ -373,7 +375,7 @@ describe('One pull request: description and changes', () => {
   });
 
   it('says so when there is no description', async () => {
-    vi.mocked(getPullConversation).mockResolvedValue({ description_html: '', comments: [], more: 0 });
+    vi.mocked(getPullConversation).mockResolvedValue({ description: '', description_html: '', comments: [], more: 0 });
     showPull();
     expect(await screen.findByText('No description.')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: /Comments/ })).not.toBeInTheDocument();
@@ -432,6 +434,7 @@ describe('One pull request: description and changes', () => {
 
   it('keeps an old answer on screen and says it is old', async () => {
     vi.mocked(getPullConversation).mockResolvedValue({
+      description: 'Fixes the login timeout.',
       description_html: '<p>Fixes the login timeout.</p>',
       comments: [],
       more: 0,
