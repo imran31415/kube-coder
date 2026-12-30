@@ -33,7 +33,8 @@ export type FileRef = { kind: 'path'; rel: string } | { kind: 'find'; name: stri
  *  - `code`:  the whole code span (`NOTE.md`, `jobs/x.md`, `~/x`)
  *  - `prose`: a word in running text. Stricter: "Node.js" must stay a word.
  *  - `link`:  the target of a markdown link. Anything without a scheme is
- *             meant as a file, so only URLs are left alone.
+ *             meant as a file, so only URLs and bare domains
+ *             (`www.example.com`) are left alone.
  */
 export type RefMode = 'code' | 'prose' | 'link';
 
@@ -170,7 +171,7 @@ export function resolveFileRef(input: string, ctx: FileLinkContext | null, mode:
 
   const known = ctx.known;
   if (isRelativePathShape(token, seg)) {
-    if (mode !== 'link' && startsWithHost(token)) return null;
+    if (startsWithHost(token)) return null;
     const last = baseName(token.replace(/\/$/, ''));
     const ext = extOf(last);
     const looksLikeFile =
@@ -201,7 +202,9 @@ export function resolveFileRef(input: string, ctx: FileLinkContext | null, mode:
     if (mode === 'prose' && !ext) return null;
     return { kind: 'path', rel: hit };
   }
-  const isFileName = mode === 'link' || DOC_EXT.has(ext) || (mode === 'code' && CODE_EXT.has(ext));
+  // A link to `www.example.com` (no scheme) is a site, not a file to find.
+  const isFileName =
+    (mode === 'link' && !startsWithHost(token)) || DOC_EXT.has(ext) || (mode === 'code' && CODE_EXT.has(ext));
   return isFileName ? { kind: 'find', name: token } : null;
 }
 

@@ -456,6 +456,17 @@ describe('renderMarkdown chat file links (bare names, relative, ~/, markdown lin
     expect(a.hasAttribute('data-kc-file-find')).toBe(false);
   });
 
+  it('leaves a link to a bare domain (no scheme) alone', () => {
+    for (const href of ['www.example.com', 'example.com', 'www.example.com/docs', 'docs.example.org/guide.md']) {
+      const [a] = links(`Visit [the site](${href}) now.`);
+      expect(a.getAttribute('href'), href).toBe(href);
+      expect(a.hasAttribute('data-kc-file'), href).toBe(false);
+      expect(a.hasAttribute('data-kc-file-find'), href).toBe(false);
+    }
+    // A file name with a known extension still opens Files.
+    expect(links('Open [notes](notes.txt).')[0].getAttribute('data-kc-file-find')).toBe('notes.txt');
+  });
+
   it('does not link a name inside a link, a URL or a longer word', () => {
     expect(links('See [NOTE-v1-before-small-rooms.md](https://example.com) ok')).toHaveLength(1);
     expect(links('Fetch https://example.com/jobs/resume.pdf now')[0].getAttribute('href'))

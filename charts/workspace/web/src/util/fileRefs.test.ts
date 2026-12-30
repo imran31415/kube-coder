@@ -167,6 +167,15 @@ describe('resolveLinkHref', () => {
     }
   });
 
+  it('leaves a bare domain without a scheme alone', () => {
+    for (const h of ['www.example.com', 'example.com', 'www.example.com/docs', 'docs.example.org/guide.md']) {
+      expect(resolveLinkHref(h, ctx()), h).toBeNull();
+    }
+    // A file of a known type is still a file, and a name the chat touched wins.
+    expect(resolveLinkHref('notes.txt', ctx())).toEqual({ kind: 'find', name: 'notes.txt' });
+    expect(resolveLinkHref('report', ctx())).toEqual({ kind: 'find', name: 'report' });
+  });
+
   it('links only absolute workspace paths without a chat context', () => {
     expect(resolveLinkHref('resume.pdf', null)).toBeNull();
     expect(resolveLinkHref('~/x.md', null)).toBeNull();
