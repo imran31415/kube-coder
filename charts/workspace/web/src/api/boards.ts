@@ -66,6 +66,9 @@ export interface Board {
   base_url: string;
   credential_ref: string;
   credential_set: boolean;
+  /** Decisions waiting on a person. Only on the list; null when the workspace
+   *  could not read it, absent on an older server. */
+  open_reviews?: number | null;
   credential?: BoardCredentialStatus;
   actions_allowed?: string[];
   actions?: Record<string, unknown>;

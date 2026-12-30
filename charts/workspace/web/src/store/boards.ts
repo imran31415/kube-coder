@@ -61,6 +61,9 @@ import {
 export const boards = signal<Board[]>([]);
 export const boardsLoading = signal(false);
 export const boardsError = signal<string | null>(null);
+/** When the read that produced `boards` was SENT, not when it came back: a
+ *  read that left before something changed can land after it and still be
+ *  older than the change. */
 export const boardsLastFetch = signal<number | null>(null);
 
 export const selectedBoardId = signal<string | null>(null);
@@ -103,17 +106,30 @@ export const filteredItems = computed<BoardItem[]>(() => {
 let boardsInFlight: Promise<void> | null = null;
 export const boardHandoffEnabled = signal(false);
 
-export async function refreshBoards(): Promise<void> {
-  if (boardsInFlight) return boardsInFlight;
+/**
+ * Read the list of sources. Calls made while a read is on its way share it,
+ * unless `fresh`: then the answer must come from a read sent after the call,
+ * so one already on its way is waited out and another sent.
+ */
+export async function refreshBoards(opts: { fresh?: boolean } = {}): Promise<void> {
+  if (boardsInFlight) {
+    if (!opts.fresh) return boardsInFlight;
+    await boardsInFlight;
+    // Whatever is on its way now was sent after this call: share it.
+    return refreshBoards();
+  }
   boardsLoading.value = true;
   boardsInFlight = (async () => {
+    const sentAt = Date.now();
     try {
       const res = await listBoards();
       boardHandoffEnabled.value = res.handoff_enabled === true;
       boards.value = res.boards ?? [];
       boardsError.value = null;
-      boardsLastFetch.value = Date.now();
+      boardsLastFetch.value = sentAt;
     } catch (err) {
+      // The page shows one short line; the reason is kept here.
+      if (!boardsError.value) console.warn('[boards] could not read the sources', err);
       boardsError.value = err instanceof Error ? err.message : String(err);
     } finally {
       boardsLoading.value = false;
@@ -189,12 +205,17 @@ export async function selectBoard(id: string | null, fetchItems = true): Promise
  * never the better answer.
  *
  * A deep link (`?board=`) is the exception and is applied by the route
- * instead, so this no-ops once something is already selected.
+ * instead, so this no-ops once a connected source is selected.
  */
 export async function restoreBoardSelection(): Promise<void> {
-  if (selectedBoardId.value) return;
   const list = boards.value;
   if (list.length === 0) return;
+  // A selection the list no longer has is no selection: it would only say
+  // "That source isn't connected anymore" on a plain /board, where the first
+  // source is the better answer. A link that names a gone source still says
+  // so, because the route does not call this for one.
+  const current = selectedBoardId.value;
+  if (current && list.some((b) => b.id === current)) return;
   const remembered = readLastBoard();
   const target = list.find((b) => b.id === remembered) ?? list[0];
   await selectBoard(target.id);
@@ -895,6 +916,48 @@ export function stopBoardsEvents(): void {
   }
 }
 
+const LIST_FALLBACK_MS = 15000;
+
+/**
+ * Keep the list of sources, and what waits on a person in each, current while
+ * it is on screen. Returns the function that stops it.
+ *
+ * Separate from startBoardsEvents, which also reloads the open board's items:
+ * that is a call to a tracker, and the workspace view shows no items. This
+ * only re-reads the list, which is the workspace's own files. The timer works
+ * only while the event stream is down.
+ */
+export function watchBoardList(): () => void {
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const unsubscribe = subscribeEvents((ev) => {
+    if (ev.type !== 'boards.review' && ev.type !== 'boards.changed') return;
+    if (pending != null) return;
+    pending = setTimeout(() => {
+      pending = null;
+      void refreshBoards();
+    }, 250);
+  });
+  const fallback = setInterval(() => {
+    if (document.hidden || eventStreamConnected.value) return;
+    void refreshBoards();
+  }, LIST_FALLBACK_MS);
+  // Events sent while the stream was down are not sent again, so read the list
+  // once when it comes back.
+  let wasUp = eventStreamConnected.value;
+  let dropped = false;
+  const stopReconnectWatch = eventStreamConnected.subscribe((up) => {
+    if (up && dropped) void refreshBoards();
+    dropped = !up && (wasUp || dropped);
+    wasUp = up;
+  });
+  return () => {
+    unsubscribe();
+    stopReconnectWatch();
+    clearInterval(fallback);
+    if (pending != null) clearTimeout(pending);
+  };
+}
+
 /** True when SSE is up, so the UI can say "live" instead of implying a poll. */
 export const boardsLive = computed(() => eventStreamConnected.value);
 
@@ -1195,6 +1258,7 @@ export function _resetBoardsForTest(): void {
   templatesError.value = null;
   boards.value = [];
   boardsLoading.value = false;
+  boardsLastFetch.value = null;
   try {
     localStorage.removeItem(LAST_BOARD_KEY);
   } catch {

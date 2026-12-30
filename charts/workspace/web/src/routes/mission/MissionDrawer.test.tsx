@@ -3,7 +3,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { MissionDrawer, knownFailureDraft } from './MissionDrawer';
 import { serverMode } from '../../store/server-mode';
 import { memoryDraft } from '../../store/memory';
-import { currentPath } from '../../store/router';
+import { currentPath, currentSearch } from '../../store/router';
 import type { MissionCard, MissionDetail } from '../../api/mission';
 
 const now = Math.floor(Date.now() / 1000);
@@ -79,6 +79,32 @@ describe('MissionDrawer', () => {
     expect(screen.getByText('All tests green')).toBeInTheDocument();
     expect(screen.getByLabelText('Follow-up message')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open full session' })).toBeInTheDocument();
+  });
+
+  it('carries the same label as the card it was opened from', async () => {
+    const board = { id: 'splitpot', item_id: '8' };
+    const labelOf = async (over: Partial<MissionCard>) => {
+      stubFetch(detail({ card: card(over) }));
+      const drawer = render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+      await screen.findByText('Started');
+      const text = document.querySelector('.mission-drawer-meta .mission-kind')?.textContent;
+      drawer.unmount();
+      return text;
+    };
+    expect(await labelOf({ board })).toBe('FACTORY');
+    expect(await labelOf({})).toBe('BUILD');
+    expect(await labelOf({ kind: 'subagent' })).toBe('SUB-AGENT');
+    // Without the Factory there is no source to open, so it is a plain Build.
+    serverMode.value = { ...serverMode.value, boardEnabled: false };
+    expect(await labelOf({ board })).toBe('BUILD');
+  });
+
+  it('opens the source from the FACTORY label', async () => {
+    stubFetch(detail({ card: card({ board: { id: 'splitpot', item_id: '8' } }) }));
+    render(<MissionDrawer cardId="build:t1" onClose={() => {}} />);
+    (await screen.findByRole('button', { name: 'FACTORY' })).click();
+    expect(currentPath.value).toBe('/board');
+    expect(currentSearch.value).toBe('?board=splitpot');
   });
 
   it('sends a follow-up to the task message endpoint', async () => {

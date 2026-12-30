@@ -1,0 +1,8 @@
+.error-line {
+  display: flex;
+  align-items: center;
+  gap: var(--size-3);
+  margin: 0 0 var(--size-3);
+  color: var(--danger);
+  font-size: var(--text-sm);
+}

@@ -6,12 +6,14 @@ import {
   visibleNavGroups,
   inWorkspace,
   navLabel,
+  navPathFor,
   NAV_TOP,
   WORKSPACE_GROUP_ID,
   WORKSPACE_TAIL,
   type NavGroup,
 } from '../store/router';
 import { serverMode } from '../store/server-mode';
+import { FACTORY_PATH, factoryEntryPath } from '../store/factoryView';
 import {
   railCollapsed,
   previewFullscreen,
@@ -40,7 +42,8 @@ function RailItem({
     <button
       type="button"
       class={`rail-item ${isActive ? 'rail-item-active' : ''}`}
-      onClick={() => navigate(path)}
+      // "Factory" reopens the view that was open last (workspace or source).
+      onClick={() => navigate(path === FACTORY_PATH ? factoryEntryPath() : path)}
       aria-current={isActive ? 'page' : undefined}
       title={railCollapsed.value ? label : undefined}
     >
@@ -142,7 +145,9 @@ function WorkspaceGroup({
 }
 
 export function Rail() {
-  const active = matchRoute(currentPath.value).path;
+  const active = navPathFor(matchRoute(currentPath.value).path, {
+    boardEnabled: serverMode.value.boardEnabled,
+  });
   const collapsed = railCollapsed.value;
   // Hide capability-gated items (AI CTO when disabled server-side, #467).
   const groups = visibleNavGroups({

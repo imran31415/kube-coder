@@ -41,6 +41,7 @@ from tests.http_harness import (  # noqa: E402
 #: so none may resolve in the task table.
 _HOISTED_OVER = (
     ('GET', '/api/missioncontrol/queue'),
+    ('GET', '/api/missioncontrol/summary'),
     ('GET', '/api/missioncontrol/cards/build:b1'),
     ('GET', '/api/claude/apps/session'),
     ('GET', '/api/hypervisor/config'),

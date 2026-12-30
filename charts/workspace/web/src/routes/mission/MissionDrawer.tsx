@@ -20,7 +20,7 @@ import { pushToast } from '../../store/ui';
 import { Drawer } from '../../components/Drawer';
 import { Button } from '../../components/primitives/Button';
 import { MutatorOnly } from '../../components/MutatorOnly';
-import { rel, cardHref, EvidenceChips, PrivilegedOpsSummary } from './MissionCard';
+import { rel, cardHref, EvidenceChips, KindLabel, PrivilegedOpsSummary } from './MissionCard';
 import { useContinue } from '../tasks/useContinue';
 import { fmtDuration } from '../hypervisor/activity';
 
@@ -173,7 +173,7 @@ export function MissionDrawer({
       {card && detail && (
         <div class="mission-drawer">
           <div class="mission-drawer-meta">
-            <span class="mission-kind">{card.kind.toUpperCase()}</span>
+            <KindLabel card={card} />
             <span class={`mission-drawer-state mission-drawer-state-${card.state}`}>
               {card.state}
             </span>

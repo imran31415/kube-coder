@@ -354,7 +354,7 @@ Every workspace exposes the same set of surfaces, all behind a single GitHub OAu
 The dashboard at `/` is a single Preact app:
 
 - **Desktop** — your workspace home: a centered ask-anything / start-a-build composer, a Mission Control strip of recent agents, and a dock of pinned shortcuts.
-- **Mission Control** — every agent across builds, chats, and sub-agents on one board: waiting on you, running, and done.
+- **Mission Control** — every agent across builds, chats, and sub-agents on one board: waiting on you, running, and done. It opens from **Factory**, as the page's "Workspace overview" view.
 - **Build** — live + past agent sessions on the left, a detail pane on the right with **Terminal**, **Preview** (split ttyd ┃ noVNC), **Send message** (chat mirror of the tmux pane, with image paste), **Info**, and **Subagents** tabs.
 - **Memory** — persistent, SQLite-backed memory with history + relations, mirrored over MCP.
 - **Triggers** — webhooks + cron jobs that spawn builds on a schedule or an inbound POST.

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { currentPath } from '../../store/router';
+import { currentPath, currentSearch, navigate } from '../../store/router';
 import { parseBoardRunPath } from './runLinks';
 import {
   boardMetrics,
-  boardsError,
+  boards,
+  boardsLastFetch,
   boardsLive,
   boardStanding,
   boardTab,
@@ -27,16 +28,18 @@ import {
 } from '../../store/boards';
 import { dispositionLabel, elapsedLabel } from '../../api/boards';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { ErrorLine } from '../../components/ErrorLine';
+import { WORKSPACE_PATH } from '../../store/factoryView';
+import { useRailCollapsed } from './useRailCollapsed';
 import { BoardRail } from './BoardRail';
 import { ItemList } from './ItemList';
 import { ItemDetail } from './ItemDetail';
 import { ReviewPanel } from './ReviewPanel';
 import { RunsPanel } from './RunsPanel';
 import { CredentialsPanel } from './CredentialsPanel';
+import { SourcesError } from './SourcesError';
 import { ConnectBoard } from './ConnectBoard';
 import './board.css';
-
-const RAIL_COLLAPSED_KEY = 'kc.boardRailCollapsed';
 
 /** The store names the same four tabs, because `boardStanding` has to be able
  *  to point at one. Aliasing rather than restating it keeps them from
@@ -49,14 +52,6 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'review', label: 'Review' },
   { id: 'credentials', label: 'Credentials' },
 ];
-
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(RAIL_COLLAPSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
 
 /**
  * The Board Processor surface (#588/#589).
@@ -78,7 +73,7 @@ export function BoardRoute() {
     void openRun(link.boardId, link.runId);
   }, [path]);
   const narrow = useMediaQuery('(max-width: 860px)');
-  const [railCollapsed, setRailCollapsed] = useState(readCollapsed);
+  const [railCollapsed, toggleRail] = useRailCollapsed();
   // In the store, not here: the Runs table opens a Review card, and a trip out
   // through "View session" should come back to the tab it left from (#704).
   const tab = boardTab.value;
@@ -86,7 +81,11 @@ export function BoardRoute() {
     boardTab.value = t;
   };
   const [connecting, setConnecting] = useState(false);
+  const [openedAt] = useState(() => Date.now());
 
+  // Read again whenever the query changes: picking another source, or Back,
+  // changes the address without leaving the page.
+  const search = currentSearch.value;
   useEffect(() => {
     // A feed link or the waiting badge deep-links straight to one item's
     // review card: /board?board=<id>&review=<item_id>. Arriving anywhere else
@@ -102,11 +101,19 @@ export function BoardRoute() {
       void selectBoard(deepLinked);
       if (reviewItem !== null) openReviewFor(reviewItem);
     }
-    void refreshBoards().then(() => {
+  }, [search]);
+
+  useEffect(() => {
+    // Fresh: a read already on its way was sent before this page opened, and
+    // the "isn't connected anymore" check below waits for one sent after.
+    void refreshBoards({ fresh: true }).then(() => {
       // Otherwise pick up where the last visit left off, rather than opening a
       // picker in front of the one board this workspace has (#712). This needs
-      // the list, so it waits for it — and no-ops if anything is selected.
-      if (!deepLinked) void restoreBoardSelection();
+      // the list, so it waits for it — and no-ops if a connected source is
+      // selected. A link that names a source keeps it, even a gone one: the
+      // page then says it is gone rather than quietly opening another.
+      if (new URLSearchParams(window.location.search).get('board')) return;
+      void restoreBoardSelection();
     });
     startBoardsEvents();
     return () => stopBoardsEvents();
@@ -135,18 +142,6 @@ export function BoardRoute() {
     }
   }, [boardId]);
 
-  function toggleRail() {
-    setRailCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(RAIL_COLLAPSED_KEY, next ? '1' : '0');
-      } catch {
-        /* private mode — the preference just doesn't persist */
-      }
-      return next;
-    });
-  }
-
   const pending = openReviewCount.value;
   const pendingLabel =
     pending === 0
@@ -162,6 +157,14 @@ export function BoardRoute() {
   // column at all — it collapses so the list gets the space back instead of
   // reserving 340px of "Select an item to see it in full."
   const detailOpen = tab === 'items' && !!selectedItemId.value;
+
+  // A link can name a source that has since been disconnected. Said once the
+  // list is back, never while it is still loading, and in place of the tabs'
+  // content: every read of that source fails, and one line says why.
+  // A list read before this page opened may be older than the source, even
+  // one that lands after it opened: the read sent on arrival decides.
+  const listIsFresh = boardsLastFetch.value !== null && boardsLastFetch.value >= openedAt;
+  const sourceGone = !!boardId && listIsFresh && !boards.value.some((b) => b.id === boardId);
 
   return (
     <div
@@ -190,7 +193,7 @@ export function BoardRoute() {
               it (the standing strip) says the rest; this is what a glance
               gets, and its tooltip is the same sentence for a reader who
               hovers before scrolling (#712). */}
-          {selectedBoardId.value && (
+          {selectedBoardId.value && !sourceGone && (
             <span
               class={`board-state-badge board-state-badge-${standing.state}`}
               role="status"
@@ -206,52 +209,63 @@ export function BoardRoute() {
           <p class="board-subtitle">
             Turn external issues into verified PRs and staged updates.
           </p>
-          <nav class="board-tabs" aria-label="Factory sections">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                class={`board-tab ${tab === t.id ? 'is-active' : ''}`}
-                aria-current={tab === t.id ? 'page' : undefined}
-                aria-label={
-                  t.id === 'review' && pending > 0
-                    ? `${t.label}, ${pendingLabel}`
-                    : undefined
-                }
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-                {t.id === 'review' && pending > 0 && (
-                  <span class="board-tab-badge mono" title={pendingLabel}>
-                    {pending}
-                  </span>
-                )}
-                {/* A run in flight is the one thing that changes while you are
-                    looking at another tab, so it is the one thing the tab strip
-                    has to be able to say from anywhere. */}
-                {t.id === 'runs' && standing.live && (
-                  <span
-                    class="board-tab-live"
-                    title="A run is in flight"
-                    aria-label="A run is in flight"
-                  />
-                )}
-              </button>
-            ))}
-          </nav>
+          {!sourceGone && (
+            <nav class="board-tabs" aria-label="Factory sections">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  class={`board-tab ${tab === t.id ? 'is-active' : ''}`}
+                  aria-current={tab === t.id ? 'page' : undefined}
+                  aria-label={
+                    t.id === 'review' && pending > 0
+                      ? `${t.label}, ${pendingLabel}`
+                      : undefined
+                  }
+                  onClick={() => setTab(t.id)}
+                >
+                  {t.label}
+                  {t.id === 'review' && pending > 0 && (
+                    <span class="board-tab-badge mono" title={pendingLabel}>
+                      {pending}
+                    </span>
+                  )}
+                  {/* A run in flight is the one thing that changes while you are
+                      looking at another tab, so it is the one thing the tab strip
+                      has to be able to say from anywhere. */}
+                  {t.id === 'runs' && standing.live && (
+                    <span
+                      class="board-tab-live"
+                      title="A run is in flight"
+                      aria-label="A run is in flight"
+                    />
+                  )}
+                </button>
+              ))}
+            </nav>
+          )}
         </header>
-        {boardsError.value && <p class="board-error">{boardsError.value}</p>}
+        <SourcesError />
+        {sourceGone ? (
+          <ErrorLine
+            message="That source isn't connected anymore."
+            actionLabel="Open workspace overview"
+            onAction={() => navigate(WORKSPACE_PATH)}
+          />
+        ) : (
+          <>
+            <StandingStrip tab={tab} onGo={setTab} />
+            <FactoryThroughputStrip />
 
-        <StandingStrip tab={tab} onGo={setTab} />
-        <FactoryThroughputStrip />
-
-        {tab === 'items' && <ItemList />}
-        {tab === 'runs' && <RunsPanel />}
-        {tab === 'review' && <ReviewPanel />}
-        {tab === 'credentials' && <CredentialsPanel />}
+            {tab === 'items' && <ItemList />}
+            {tab === 'runs' && <RunsPanel />}
+            {tab === 'review' && <ReviewPanel />}
+            {tab === 'credentials' && <CredentialsPanel />}
+          </>
+        )}
       </section>
 
-      {tab === 'items' && <ItemDetail />}
+      {tab === 'items' && !sourceGone && <ItemDetail />}
 
       <ConnectBoard open={connecting} onClose={() => setConnecting(false)} />
     </div>

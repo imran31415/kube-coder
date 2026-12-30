@@ -1,0 +1,23 @@
+/* The workspace view of the Factory page: the Factory's left list beside the
+   overview of every agent. The grid itself is .route-board's (board.css). */
+.factory-workspace-main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* The overview is a page of its own when the Factory is off. Inside the grid
+   the frame is already drawn, so it keeps only the Factory view's padding. */
+.factory-workspace-main > .route {
+  margin: 0;
+  padding: var(--size-3) var(--size-4);
+}
+/* Four columns need the room the left list takes. The page drops the reading
+   width cap that suits a text page, and the columns may get a little
+   narrower before the board starts to scroll sideways. */
+.route.route-board.factory-workspace { max-width: none; }
+/* Above the width where the overview stacks its columns (mission.css). */
+@media (min-width: 721px) {
+  .factory-workspace-main .mission-board {
+    grid-template-columns: repeat(4, minmax(180px, 1fr));
+  }
+}

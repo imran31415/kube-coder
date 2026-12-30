@@ -29,9 +29,10 @@ import './Shell.css';
 const TasksRoute = lazyRoute(() => import('./tasks/index').then((m) => m.TasksRoute));
 const PullsRoute = lazyRoute(() => import('./pulls/index').then((m) => m.PullsRoute));
 const DesktopRoute = lazyRoute(() => import('./desktop/index').then((m) => m.DesktopRoute));
-const MissionRoute = lazyRoute(() => import('./mission/index').then((m) => m.MissionRoute));
 const CtoRoute = lazyRoute(() => import('./cto/index').then((m) => m.CtoRoute));
-const BoardRoute = lazyRoute(() => import('./board/index').then((m) => m.BoardRoute));
+// One page for three paths: `/mission` is its workspace view, `/board` and
+// its alias `/factory` a Factory source. The page reads the path itself.
+const FactoryRoute = lazyRoute(() => import('./factory/index').then((m) => m.FactoryRoute));
 const FeedRoute = lazyRoute(() => import('./feed/index').then((m) => m.FeedRoute));
 const HypervisorRoute = lazyRoute(() => import('./hypervisor/index').then((m) => m.HypervisorRoute));
 const WalkieRoute = lazyRoute(() => import('./walkie/index').then((m) => m.WalkieRoute));
@@ -49,10 +50,10 @@ const ROUTE_COMPONENTS: Record<string, ComponentType> = {
   '/tasks': TasksRoute,
   '/pulls': PullsRoute,
   '/desktop': DesktopRoute,
-  '/mission': MissionRoute,
+  '/mission': FactoryRoute,
   '/cto': CtoRoute,
-  '/board': BoardRoute,
-  '/factory': BoardRoute,
+  '/board': FactoryRoute,
+  '/factory': FactoryRoute,
   '/feed': FeedRoute,
   '/hypervisor': HypervisorRoute,
   '/walkie': WalkieRoute,

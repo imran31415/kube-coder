@@ -62,14 +62,15 @@ it.
 
 | Surface | What it's for |
 | --- | --- |
+| **Factory** | One page, two views, switched from the list on its left. **Workspace overview** is every agent in one queue. Each source below it is an issue tracker the Factory works through. |
 | **Feed** | *What changed · what matters* — briefings, news, activity, and decisions your CTO and workspace post as things happen. |
 | **Builds** | Create and watch individual build tasks. Each runs in its own tmux session with a Chat and a raw Terminal view. |
 | **Walkie-Talkie** | A voice-first, push-to-talk channel to your workspace — speak, and a real agent turn answers back on a card and aloud. |
 | **Triggers** | Webhooks and cron jobs that fire builds on a schedule or an external event. |
 
-The **Mission Control** board itself (**Overview**) is one queue of
-*every* agent across builds, chats, and sub-agents — with "waiting on
-you" pulled to the front.
+The **Workspace overview** is one queue of *every* agent across builds,
+chats, and sub-agents — with "waiting on you" pulled to the front. In a
+workspace without the Factory it has its own menu entry, **Overview**.
 
 ### Workspace → Machine
 
