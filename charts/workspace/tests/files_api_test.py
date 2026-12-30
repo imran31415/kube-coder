@@ -661,6 +661,32 @@ class FilesFindPublicDemoTests(_Base):
         self.assertEqual([m['path'] for m in body['matches']], ['sub/nested.txt'])
 
 
+class FilesFindPublicBadRootTests(_Base):
+    """A public demo whose PUBLIC_FILE_ROOT doesn't resolve must not fall back
+    to searching all of /home/dev: find fails closed."""
+
+    READONLY = True
+    AUTH_MODE = 'none'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._pfr_save = server.PUBLIC_FILE_ROOT
+        server.PUBLIC_FILE_ROOT = '../outside-home'
+
+    @classmethod
+    def tearDownClass(cls):
+        server.PUBLIC_FILE_ROOT = cls._pfr_save
+        super().tearDownClass()
+
+    def test_find_fails_closed_and_logs(self):
+        with self.assertLogs('workspace', level='ERROR') as logs:
+            status, body, _ = self._req('GET', '/api/files/find?name=nested.txt')
+        self.assertEqual(status, 503)
+        self.assertEqual(body, {'error': 'File search is not available.', 'code': 'search_unavailable'})
+        self.assertTrue(any('files_find_public_root_invalid' in line for line in logs.output))
+
+
 class UploadStorageTests(_Base):
     """The aggregate bounds on /api/files/upload (issue #556)."""
 

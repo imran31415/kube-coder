@@ -285,7 +285,9 @@ class FilesRoutes:
         against files and folders. Matches come newest first:
         {'name', 'matches': [{'path', 'kind', 'size', 'mtime'}], 'truncated'}.
         In the public demo, the walk starts at PUBLIC_FILE_ROOT when one is set,
-        and hidden files are never listed, matching what the reads allow."""
+        and hidden files are never listed, matching what the reads allow. A
+        PUBLIC_FILE_ROOT that doesn't resolve fails closed (503), never a
+        search of all of /home/dev."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
@@ -301,7 +303,12 @@ class FilesRoutes:
             try:
                 root = self._resolve_under_home_dev(handlers.server.PUBLIC_FILE_ROOT)
             except ValueError:
-                root = self.HOME_DEV
+                # Never widen a public search to all of /home/dev.
+                event('workspace', 'files_find_public_root_invalid', logging.ERROR,
+                      public_file_root=handlers.server.PUBLIC_FILE_ROOT)
+                self.send_json({'error': 'File search is not available.',
+                                'code': 'search_unavailable'}, 503)
+                return
         # A hidden file is listed only when it was asked for by its dot-name.
         want_hidden = name.startswith('.') and not public
         needle = name.lower()
