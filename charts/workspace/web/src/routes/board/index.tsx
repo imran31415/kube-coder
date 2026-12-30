@@ -104,7 +104,9 @@ export function BoardRoute() {
   }, [search]);
 
   useEffect(() => {
-    void refreshBoards().then(() => {
+    // Fresh: a read already on its way was sent before this page opened, and
+    // the "isn't connected anymore" check below waits for one sent after.
+    void refreshBoards({ fresh: true }).then(() => {
       // Otherwise pick up where the last visit left off, rather than opening a
       // picker in front of the one board this workspace has (#712). This needs
       // the list, so it waits for it — and no-ops if a connected source is
@@ -159,7 +161,8 @@ export function BoardRoute() {
   // A link can name a source that has since been disconnected. Said once the
   // list is back, never while it is still loading, and in place of the tabs'
   // content: every read of that source fails, and one line says why.
-  // A list read before this page opened may be older than the source.
+  // A list read before this page opened may be older than the source, even
+  // one that lands after it opened: the read sent on arrival decides.
   const listIsFresh = boardsLastFetch.value !== null && boardsLastFetch.value >= openedAt;
   const sourceGone = !!boardId && listIsFresh && !boards.value.some((b) => b.id === boardId);
 

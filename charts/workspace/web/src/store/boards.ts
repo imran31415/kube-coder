@@ -61,6 +61,9 @@ import {
 export const boards = signal<Board[]>([]);
 export const boardsLoading = signal(false);
 export const boardsError = signal<string | null>(null);
+/** When the read that produced `boards` was SENT, not when it came back: a
+ *  read that left before something changed can land after it and still be
+ *  older than the change. */
 export const boardsLastFetch = signal<number | null>(null);
 
 export const selectedBoardId = signal<string | null>(null);
@@ -103,16 +106,27 @@ export const filteredItems = computed<BoardItem[]>(() => {
 let boardsInFlight: Promise<void> | null = null;
 export const boardHandoffEnabled = signal(false);
 
-export async function refreshBoards(): Promise<void> {
-  if (boardsInFlight) return boardsInFlight;
+/**
+ * Read the list of sources. Calls made while a read is on its way share it,
+ * unless `fresh`: then the answer must come from a read sent after the call,
+ * so one already on its way is waited out and another sent.
+ */
+export async function refreshBoards(opts: { fresh?: boolean } = {}): Promise<void> {
+  if (boardsInFlight) {
+    if (!opts.fresh) return boardsInFlight;
+    await boardsInFlight;
+    // Whatever is on its way now was sent after this call: share it.
+    return refreshBoards();
+  }
   boardsLoading.value = true;
   boardsInFlight = (async () => {
+    const sentAt = Date.now();
     try {
       const res = await listBoards();
       boardHandoffEnabled.value = res.handoff_enabled === true;
       boards.value = res.boards ?? [];
       boardsError.value = null;
-      boardsLastFetch.value = Date.now();
+      boardsLastFetch.value = sentAt;
     } catch (err) {
       // The page shows one short line; the reason is kept here.
       if (!boardsError.value) console.warn('[boards] could not read the sources', err);

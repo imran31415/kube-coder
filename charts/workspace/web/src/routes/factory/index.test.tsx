@@ -3,7 +3,13 @@ import { render, screen, cleanup, waitFor, within } from '@testing-library/preac
 import { FactoryRoute } from './index';
 import { currentPath, currentSearch, navigate } from '../../store/router';
 import { serverMode, serverModeLoaded } from '../../store/server-mode';
-import { _resetBoardsForTest, boards, boardsLastFetch, selectedBoardId } from '../../store/boards';
+import {
+  _resetBoardsForTest,
+  boards,
+  boardsLastFetch,
+  refreshBoards,
+  selectedBoardId,
+} from '../../store/boards';
 import {
   missionCards,
   missionError,
@@ -454,6 +460,37 @@ describe('Factory page: errors are one short line with one action', () => {
     await waitFor(() => expect(selectedBoardId.value).toBe('splitpot'));
     expect(screen.queryByText("That source isn't connected anymore.")).toBeNull();
     expect(viewEntry('splitpot').getAttribute('aria-current')).toBe('page');
+  });
+
+  it('waits for its own read of the list when an older one lands after it opened', async () => {
+    // A read of the list sent before this page opened, without the source the
+    // link names, is still on its way when the page opens.
+    boards.value = [BOARDS[0]] as typeof boards.value;
+    boardsLastFetch.value = Date.now() - 60_000;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let listReads = 0;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (/\/api\/boards(\?|$)/.test(url) && listReads++ === 0) {
+        return held.then(() => reply({ boards: [BOARDS[0]] }));
+      }
+      return fakeFetch(input);
+    }) as unknown as typeof fetch;
+    const older = refreshBoards();
+    await new Promise((r) => setTimeout(r, 5));
+
+    navigate('/board?board=support', true);
+    window.history.replaceState({}, '', '/board?board=support');
+    render(<FactoryRoute />);
+    release();
+    await older;
+    expect(screen.queryByText("That source isn't connected anymore.")).toBeNull();
+    await waitFor(() => expect(boards.value).toHaveLength(2));
+    expect(screen.queryByText("That source isn't connected anymore.")).toBeNull();
+    await waitFor(() =>
+      expect(viewEntry('Support desk').getAttribute('aria-current')).toBe('page'),
+    );
   });
 
   it('does not call a new source gone because of an older list', async () => {
