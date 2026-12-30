@@ -191,8 +191,12 @@ export interface MissionPulse {
   generated_at: number;
 }
 
+/** Only the waiting counts, read from the task files alone: cheap enough to
+ *  poll where the overview itself is not open. */
+export type MissionSummary = Pick<MissionPulse, 'waiting' | 'needs_you'>;
+
 /** How many waiting cards need a person. An older server sends only `waiting`. */
-export function needsYouCount(pulse: MissionPulse): number {
+export function needsYouCount(pulse: MissionSummary): number {
   return pulse.needs_you ?? pulse.waiting;
 }
 
@@ -204,6 +208,9 @@ export interface MissionQueue {
 /** Cards arrive pre-sorted: waiting → running → review → done, newest first
  *  within each group. Pure read — safe to poll. */
 export const getMissionQueue = () => apiGet<MissionQueue>('/api/missioncontrol/queue');
+
+/** The waiting counts without the queue: no tmux capture, no chat listing. */
+export const getMissionSummary = () => apiGet<MissionSummary>('/api/missioncontrol/summary');
 
 /** One normalized activity-timeline entry in the card detail drawer. Chats
  *  derive theirs from the hypervisor activity classifier (#298); tasks from

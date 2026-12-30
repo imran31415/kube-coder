@@ -8,7 +8,8 @@ rather than to any one feature.
     which UI to hide. Deliberately unauthenticated so a read-only public demo
     can reach it without an auth proxy in front.
   * `/api/events` — the SSE firehose of task.created / task.status.
-  * `/api/missioncontrol/*` — the normalized card queue and one card's detail.
+  * `/api/missioncontrol/*` — the normalized card queue, its waiting counts
+    alone, and one card's detail.
   * `/api/workspace/dirs`, `/api/subagents`,
     `/api/security/instruction-scan`.
 
@@ -27,6 +28,7 @@ import urllib.parse
 
 import handlers
 import instruction_scan
+import mission_summary
 import task_status
 from handlers.routing import RouteTable
 
@@ -84,6 +86,16 @@ class WorkspaceRoutes:
             self.send_json({'error': 'Unauthorized'}, 401)
             return
         self.send_json(handlers.server.missioncontrol_queue())
+
+    def handle_missioncontrol_summary(self):
+        """Only the counts of agents waiting on a person: what the Factory
+        page's left list shows while the overview itself is not open. Reads
+        task.json files and nothing else (see mission_summary), so it is
+        cheap to poll where the queue is not."""
+        if not self.check_claude_auth():
+            self.send_json({'error': 'Unauthorized'}, 401)
+            return
+        self.send_json(mission_summary.summary())
 
     def handle_missioncontrol_card(self, card_id):
         """Drawer detail for one Mission Control card (#425 phase 3): the
@@ -308,6 +320,7 @@ ROUTES.add('GET', '/api/security/instruction-scan', '_handle_instruction_scan')
 # Mission Control (#425): the normalized card queue, and one card's detail.
 # A card id is `<kind>:<id>`, and the kind is an allowlist.
 ROUTES.add('GET', '/api/missioncontrol/queue', 'handle_missioncontrol_queue')
+ROUTES.add('GET', '/api/missioncontrol/summary', 'handle_missioncontrol_summary')
 ROUTES.add('GET', re.compile(
     r'^/api/missioncontrol/cards/((?:build|chat|subagent):[A-Za-z0-9_-]+)$'),
     'handle_missioncontrol_card')

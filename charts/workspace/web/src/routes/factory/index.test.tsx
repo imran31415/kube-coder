@@ -9,7 +9,10 @@ import {
   missionError,
   missionLastFetch,
   missionPulse,
+  missionSummary,
+  missionSummaryError,
   stopMissionPolling,
+  stopMissionSummaryPolling,
 } from '../../store/mission';
 import type { MissionCard } from '../../api/mission';
 import { eventStreamConnected } from '../../api/events';
@@ -41,6 +44,7 @@ const FACTORY_BUILD = {
 /** What the fake workspace answers. Each test changes only what it is about. */
 let answers: {
   queueFails: boolean;
+  summaryFails: boolean;
   boardsFail: boolean;
   needsYou: number;
   cards: MissionCard[];
@@ -72,6 +76,10 @@ function fakeFetch(input: RequestInfo | URL) {
       }),
     );
   }
+  if (url.includes('/api/missioncontrol/summary')) {
+    if (answers.summaryFails) return Promise.resolve(reply({ error: 'boom' }, false));
+    return Promise.resolve(reply({ waiting: answers.needsYou, needs_you: answers.needsYou }));
+  }
   if (/\/api\/boards(\?|$)/.test(url)) {
     if (answers.boardsFail) return Promise.resolve(reply({ error: 'boom' }, false));
     return Promise.resolve(
@@ -102,9 +110,11 @@ beforeEach(() => {
   missionPulse.value = null;
   missionError.value = null;
   missionLastFetch.value = null;
+  missionSummary.value = null;
+  missionSummaryError.value = null;
   serverMode.value = { ...initialMode, boardEnabled: true };
   serverModeLoaded.value = true;
-  answers = { queueFails: false, boardsFail: false, needsYou: 0, cards: [], openReviews: {} };
+  answers = { queueFails: false, summaryFails: false, boardsFail: false, needsYou: 0, cards: [], openReviews: {} };
   globalThis.fetch = vi.fn(fakeFetch) as unknown as typeof fetch;
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -112,6 +122,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   stopMissionPolling();
+  stopMissionSummaryPolling();
   _resetBoardsForTest();
   serverMode.value = initialMode;
   globalThis.fetch = realFetch;
@@ -292,16 +303,49 @@ describe('Factory page: the view you are not on can still need you', () => {
     eventStreamConnected.value = false;
   });
 
-  it('shows no number while the overview cannot be read', async () => {
+  it('shows no number while the count cannot be read', async () => {
+    answers.summaryFails = true;
+    missionSummary.value = { waiting: 3, needs_you: 3 };
+    navigate('/board', true);
+    render(<FactoryRoute />);
+    await waitFor(() => expect(missionSummaryError.value).not.toBeNull());
+    expect(within(viewEntry('Workspace overview')).queryByLabelText(/waiting on you/)).toBeNull();
+  });
+
+  it('the overview shows no number while the overview cannot be read', async () => {
     answers.queueFails = true;
     missionPulse.value = {
       running: 0, waiting: 3, needs_you: 3, review: 0, done_today: 0,
       oldest_wait_s: 0, generated_at: 1,
     };
-    navigate('/board', true);
+    navigate('/mission', true);
     render(<FactoryRoute />);
     await waitFor(() => expect(missionError.value).not.toBeNull());
     expect(within(viewEntry('Workspace overview')).queryByLabelText(/waiting on you/)).toBeNull();
+  });
+
+  it('a source view reads the waiting count, never the whole overview queue', async () => {
+    // The queue runs a tmux capture per waiting Build on the server; the
+    // source view only needs the one number beside "Workspace overview".
+    answers.needsYou = 2;
+    eventStreamConnected.value = false;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      navigate('/board', true);
+      render(<FactoryRoute />);
+      await waitFor(() =>
+        expect(within(viewEntry('Workspace overview')).getByLabelText('2 waiting on you')).toBeInTheDocument(),
+      );
+      // Several polls later, with the event stream down (the busiest case).
+      await vi.advanceTimersByTimeAsync(35_000);
+      const asked = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) =>
+        String(c[0]),
+      );
+      expect(asked.filter((u) => u.includes('/api/missioncontrol/summary')).length).toBeGreaterThan(1);
+      expect(asked.some((u) => u.includes('/api/missioncontrol/queue'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

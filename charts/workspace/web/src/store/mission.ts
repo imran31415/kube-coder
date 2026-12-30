@@ -6,7 +6,9 @@ import {
 } from '../api/events';
 import {
   getMissionQueue,
+  getMissionSummary,
   type MissionCard,
+  type MissionSummary,
   type MissionKind,
   type MissionPulse,
 } from '../api/mission';
@@ -130,4 +132,69 @@ export function stopMissionPolling() {
     document.removeEventListener('visibilitychange', visibilityHandler);
     visibilityHandler = null;
   }
+}
+
+// ── the waiting count alone ─────────────────────────────────────────────────
+//
+// The Factory page's left list badges the overview with how many agents wait
+// on you, in both views. Only the overview view needs the queue itself, which
+// runs a tmux capture per waiting Build on the server; every other view reads
+// this summary instead. Same hybrid as above: task events, coalesced, with a
+// timer as the safety net.
+
+export const missionSummary = signal<MissionSummary | null>(null);
+export const missionSummaryError = signal<string | null>(null);
+
+let summaryInFlight: Promise<void> | null = null;
+let summaryLastFetch = 0;
+let stopSummary: (() => void) | null = null;
+
+export async function refreshMissionSummary(): Promise<void> {
+  if (summaryInFlight) return summaryInFlight;
+  summaryInFlight = (async () => {
+    try {
+      missionSummary.value = await getMissionSummary();
+      missionSummaryError.value = null;
+      summaryLastFetch = Date.now();
+    } catch (err) {
+      missionSummaryError.value = err instanceof Error ? err.message : String(err);
+    } finally {
+      summaryInFlight = null;
+    }
+  })();
+  return summaryInFlight;
+}
+
+export function startMissionSummaryPolling(intervalMs = 10000): void {
+  stopMissionSummaryPolling();
+  void refreshMissionSummary();
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const unsubscribe = subscribeEvents((ev) => {
+    if (ev.type !== 'task.created' && ev.type !== 'task.status') return;
+    if (pending != null) return;
+    pending = setTimeout(() => {
+      pending = null;
+      void refreshMissionSummary();
+    }, 200);
+  });
+  const timer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (eventStreamConnected.value && Date.now() - summaryLastFetch < FALLBACK_REFRESH_MS) return;
+    void refreshMissionSummary();
+  }, intervalMs);
+  const onVisible = () => {
+    if (!document.hidden) void refreshMissionSummary();
+  };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+  stopSummary = () => {
+    unsubscribe();
+    clearInterval(timer);
+    if (pending != null) clearTimeout(pending);
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
+export function stopMissionSummaryPolling(): void {
+  stopSummary?.();
+  stopSummary = null;
 }

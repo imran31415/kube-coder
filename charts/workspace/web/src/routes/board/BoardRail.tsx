@@ -12,8 +12,12 @@ import { WORKSPACE_PATH, type FactoryView } from '../../store/factoryView';
 import {
   missionError,
   missionPulse,
+  missionSummary,
+  missionSummaryError,
   startMissionPolling,
+  startMissionSummaryPolling,
   stopMissionPolling,
+  stopMissionSummaryPolling,
 } from '../../store/mission';
 import { needsYouCount } from '../../api/mission';
 import type { Board } from '../../api/boards';
@@ -62,23 +66,28 @@ export function BoardRail({
    *  twice (narrow and wide) and two dialogs would be one too many. */
   onConnect?: () => void;
 }) {
+  const onWorkspace = view === 'workspace';
   // The counts are read while this list is on screen, in either view. Both
-  // reads are of the workspace's own files, never of a tracker.
+  // reads are of the workspace's own files, never of a tracker. Only the
+  // overview reads the whole queue, which costs a tmux capture per waiting
+  // Build; a source view needs one number and reads just that.
   useEffect(() => {
-    startMissionPolling();
+    if (onWorkspace) startMissionPolling();
+    else startMissionSummaryPolling();
     const stopWatching = watchBoardList();
     return () => {
-      stopMissionPolling();
+      if (onWorkspace) stopMissionPolling();
+      else stopMissionSummaryPolling();
       stopWatching();
     };
-  }, []);
+  }, [onWorkspace]);
 
   const list = boards.value;
-  const onWorkspace = view === 'workspace';
   const openId = onWorkspace ? null : selectedBoardId.value;
-  // No number while the overview cannot be read: an old one would be a guess.
-  const pulse = missionPulse.value;
-  const agentsWaiting = pulse && !missionError.value ? needsYouCount(pulse) : 0;
+  // No number while the count cannot be read: an old one would be a guess.
+  const counts = onWorkspace ? missionPulse.value : missionSummary.value;
+  const countError = onWorkspace ? missionError.value : missionSummaryError.value;
+  const agentsWaiting = counts && !countError ? needsYouCount(counts) : 0;
   // The open source has its review queue loaded, so its entry and the Review
   // tab's badge read one number and cannot disagree.
   const decisionsWaiting = (b: Board) =>

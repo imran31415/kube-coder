@@ -133,6 +133,7 @@ class WorkspaceRouteTests(DomainRouteTests, unittest.TestCase):
                 ('/api/subagents', 'handle_subagents_list'),
                 ('/api/security/instruction-scan', '_handle_instruction_scan'),
                 ('/api/missioncontrol/queue', 'handle_missioncontrol_queue'),
+                ('/api/missioncontrol/summary', 'handle_missioncontrol_summary'),
                 ('/api/missioncontrol/cards/build:b1',
                  'handle_missioncontrol_card')):
             self.assertEqual(self.resolve('GET', path), handler, path)
@@ -257,6 +258,7 @@ class FinalEndpointBehaviourTests(DomainEndpointTests, EndpointTestCase):
                      '/api/subagents', '/api/workspace/dirs',
                      '/api/security/instruction-scan',
                      '/api/missioncontrol/queue',
+                     '/api/missioncontrol/summary',
                      '/api/missioncontrol/cards/build:b1',
                      '/api/devcontainer', '/api/devcontainer/scan'):
             self.assertEqual(self.get(path)[0], 401, path)
