@@ -5,6 +5,7 @@ import {
   collectChatPaths,
   documentFileContext,
   matchProseRefAt,
+  ProseRefHinter,
   proseRefStart,
   resolveFileRef,
   resolveLinkHref,
@@ -184,6 +185,69 @@ describe('prose matching', () => {
     expect(proseRefStart('see ~/jobs')).toBe(4);
     expect(proseRefStart('nothing here')).toBe(-1);
   });
+
+  it('hints every shape a prose name can have', () => {
+    expect(proseRefStart('see ~ there')).toBe(4);
+    expect(proseRefStart('see ../notes/today')).toBe(4);
+    expect(proseRefStart('see ./x')).toBe(4);
+    expect(proseRefStart('see a~b.md')).toBe(4);
+  });
+
+  it('does not treat an underscore as a word boundary', () => {
+    expect(proseRefStart('snake_NOTE.md')).toBe(0);
+    expect(proseRefStart('x snake_NOTE.md', 'y'.charCodeAt(0))).toBe(2);
+    expect(proseRefStart('_NOTE.md', 'a'.charCodeAt(0))).toBe(-1);
+  });
+
+  it('looks through a bounded window and says where to ask again', () => {
+    const long = `${'_'.repeat(5000)} NOTE.md`;
+    expect(proseRefStart(long)).toBe(256);
+    expect(proseRefStart('x'.repeat(300))).toBe(256);
+    expect(proseRefStart('word '.repeat(10))).toBe(-1);
+  });
+
+  it('ignores a word too long to be a file name', () => {
+    expect(matchProseRefAt(`${'a'.repeat(300)}.md`, ctx())).toBeNull();
+    expect(matchProseRefAt(`${'a'.repeat(200)}.md`, ctx())?.raw).toBe(`${'a'.repeat(200)}.md`);
+    expect(matchProseRefAt(`x.md${'.'.repeat(50)}`, ctx())?.raw).toBe('x.md');
+  });
+
+  it('knows the character in front when called on the tail of its last text', () => {
+    const hinter = new ProseRefHinter();
+    const hint = (src: string) => hinter.start(src);
+    const text = ' see a.b/a.b/a.b/c.md';
+    expect(hint(text)).toBe(5);
+    // The lexer's next call starts inside the word: not a start any more.
+    expect(hint(text.slice(6))).toBe(-1);
+    expect(hinter.ruledOut(text.slice(7))).toBe(true);
+    // Unrelated text: position 0 counts as a start again.
+    expect(hint('NOTE.md here and x.md')).toBe(0);
+    // A tail before a known start keeps that start.
+    expect(hint('NOTE.md here and x.md'.slice(2))).toBe(15);
+    expect(hint('NOTE.md here and x.md'.slice(17))).toBe(0);
+  });
+
+  // The lexer calls the hint once per text chunk on all the text left, and an
+  // underscore ends a chunk. Each call has to be cheap whatever is left.
+  const PATHOLOGICAL: [string, string][] = [
+    ['5,000 underscores', `Sign: ${'_'.repeat(5000)}`],
+    ['a_a_… at 10k characters', 'a_'.repeat(5000)],
+    ['10k dots', `Sign: ${'.'.repeat(10000)}`],
+    ['10k dots then a letter', `Sign: ${'.'.repeat(10000)}a`],
+    ['a long path-like word', `See ${'d.r/'.repeat(2500)}x.md`],
+  ];
+  for (const [label, text] of PATHOLOGICAL) {
+    it(`hints every suffix of ${label} in linear time`, () => {
+      const hinter = new ProseRefHinter();
+      const t0 = performance.now();
+      for (let i = 1; i < text.length; i++) {
+        hinter.start(text.slice(i));
+        hinter.ruledOut(text.slice(i + 1));
+      }
+      const ms = performance.now() - t0;
+      expect(ms).toBeLessThan(50);
+    }, 30_000);
+  }
 });
 
 describe('documentFileContext', () => {

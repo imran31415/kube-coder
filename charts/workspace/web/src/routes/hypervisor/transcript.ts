@@ -5,7 +5,7 @@ import { escapeHtml } from '../../util/html';
 import { fileRefHtml, fileRefOpenTag } from '../../util/fileLinks';
 import {
   matchProseRefAt,
-  proseRefStart,
+  ProseRefHinter,
   resolveFileRef,
   resolveLinkHref,
   type FileLinkContext,
@@ -403,9 +403,15 @@ export function turnCopyText(blocks: Block[]): string {
  *  one synchronous parse). Null outside a chat: only absolute /home/dev paths
  *  link then, as before. */
 let renderCtx: FileLinkContext | null = null;
+/** The prose start hint of the render in progress (fresh per render). */
+let renderHint: ProseRefHinter | null = null;
+/** How far the absolute-path hint looks per call (see proseRefStart). */
+const ABS_HINT_WINDOW = 256;
 
-/** Text before a file name in prose has to end at a word boundary. */
-const PROSE_BOUNDARY = /[\s(["'>]$/;
+/** Text before a file name in prose has to end at a word boundary. Tested on
+ *  the last character only: the text token before is the whole run of merged
+ *  text so far, and an end-anchored regex over it costs O(n) per call. */
+const PROSE_BOUNDARY = /[\s(["'>]/;
 
 /**
  * A file named in prose becomes a Files link: a bare /home/dev/… path (#940)
@@ -418,8 +424,12 @@ const workspacePathInProse: TokenizerAndRendererExtension = {
   name: 'workspacePath',
   level: 'inline',
   start(src) {
-    const abs = src.indexOf(WORKSPACE_HOME);
-    const rel = renderCtx ? proseRefStart(src) : -1;
+    // Both hints look at a bounded window: the lexer calls this once per text
+    // chunk on all the text left, so a full scan each time is O(n²).
+    const head = src.length > ABS_HINT_WINDOW ? src.slice(0, ABS_HINT_WINDOW + WORKSPACE_HOME.length) : src;
+    let abs = head.indexOf(WORKSPACE_HOME);
+    if (abs < 0 && head.length < src.length) abs = ABS_HINT_WINDOW;
+    const rel = renderHint ? renderHint.start(src) : -1;
     const hits = [abs, rel].filter((i) => i >= 0);
     return hits.length ? Math.min(...hits) : undefined;
   },
@@ -434,7 +444,12 @@ const workspacePathInProse: TokenizerAndRendererExtension = {
       return hit ? { type: 'workspacePath', raw: hit.raw, ref: { kind: 'path', rel: hit.rel } } : undefined;
     }
     if (!renderCtx) return undefined;
-    if (prev?.type === 'text' && !PROSE_BOUNDARY.test(prev.raw)) return undefined;
+    if (prev?.type === 'text') {
+      // Reading prev.raw flattens the merged text run, O(n) per chunk: ask the
+      // hint first, which already knows most positions cannot start a name.
+      if (renderHint?.ruledOut(src)) return undefined;
+      if (!PROSE_BOUNDARY.test(prev.raw.slice(-1))) return undefined;
+    }
     const hit = matchProseRefAt(src, renderCtx);
     return hit ? { type: 'workspacePath', raw: hit.raw, ref: hit.ref } : undefined;
   },
@@ -496,11 +511,13 @@ md.use({
  *  `~/` paths link to Files too. */
 export function renderMarkdown(text: string, ctx: FileLinkContext | null = null): string {
   renderCtx = ctx;
+  renderHint = ctx ? new ProseRefHinter() : null;
   let html: string;
   try {
     html = md.parse(text, { async: false }) as string;
   } finally {
     renderCtx = null;
+    renderHint = null;
   }
   return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } });
 }

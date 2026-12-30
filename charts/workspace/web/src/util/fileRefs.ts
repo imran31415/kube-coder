@@ -216,12 +216,39 @@ export function resolveLinkHref(href: string, ctx: FileLinkContext | null): File
 
 // ── Names in running text ────────────────────────────────────────────
 
+/** The longest word in prose that can be a file reference. A longer run of
+ *  name characters (`____…`, `a.a.a.…`) is not a name and is not examined. */
+const MAX_PROSE_TOKEN = 255;
 /** A candidate in prose runs until whitespace, a quote, a bracket or markup;
  *  `*` ends it so `**NOTE.md**` is left to the emphasis rules. */
-const PROSE_TOKEN = /^[^\s<>"'`()[\]{}|\\^*]+/;
-const PROSE_TRAILING = /[.,:;!?]+$/;
-/** Where a relative path, `~/` path or file name could start in prose. */
-const PROSE_START = /(^|[\s(["'>*_])(~\/|[\w.@+-]+(?:\/[\w.@+-]+)*\.[A-Za-z\d]{1,10}(?![\w]))/;
+const PROSE_TOKEN = new RegExp(`^[^\\s<>"'\`()[\\]{}|\\\\^*]{1,${MAX_PROSE_TOKEN + 1}}`);
+/** Sentence punctuation after a name in prose: `See NOTE.md.` */
+const PROSE_TRAILING = '.,:;!?';
+/** How far one proseRefStart call looks for a start. The markdown lexer calls
+ *  it again on the rest of the text at every text chunk (each `_` or `*` ends
+ *  one), so an unbounded scan would cost O(n) per chunk, O(n²) per message. */
+const PROSE_HINT_WINDOW = 256;
+
+/** ASCII codes of the characters a prose name is made of (SEGMENT and `/`). */
+const NAME_CHAR = new Uint8Array(128);
+for (const c of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.@+~-/') NAME_CHAR[c.charCodeAt(0)] = 1;
+/** ASCII codes of letters and digits: what follows the dot of an extension. */
+const ALNUM = new Uint8Array(128);
+for (const c of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') ALNUM[c.charCodeAt(0)] = 1;
+/** ASCII codes text before a prose name can end with: a superset of the
+ *  tokenizer's (transcript.ts), plus `*` for `**bold**NOTE.md`. Not `_`: it is
+ *  a name character too, so as a boundary every underscore started a fresh
+ *  match (the #1172 freeze). */
+const BOUNDARY_CHAR = new Uint8Array(128);
+for (const c of ' \t\n\v\f\r(["\'>*') BOUNDARY_CHAR[c.charCodeAt(0)] = 1;
+
+function isNameChar(code: number): boolean {
+  return code < 128 && NAME_CHAR[code] === 1;
+}
+
+function isProseBoundary(code: number): boolean {
+  return code < 128 ? BOUNDARY_CHAR[code] === 1 : /\s/.test(String.fromCharCode(code));
+}
 
 /**
  * A file reference at the very start of `src` (running text), minus the
@@ -229,18 +256,106 @@ const PROSE_START = /(^|[\s(["'>*_])(~\/|[\w.@+-]+(?:\/[\w.@+-]+)*\.[A-Za-z\d]{1
  */
 export function matchProseRefAt(src: string, ctx: FileLinkContext): { raw: string; ref: FileRef } | null {
   const token = PROSE_TOKEN.exec(src)?.[0];
-  if (!token) return null;
-  const raw = token.replace(PROSE_TRAILING, '');
+  if (!token || token.length > MAX_PROSE_TOKEN) return null;
+  let end = token.length;
+  while (end > 0 && PROSE_TRAILING.includes(token[end - 1])) end--;
+  const raw = token.slice(0, end);
   if (!raw) return null;
   const ref = resolveFileRef(raw, ctx, 'prose');
   return ref ? { raw, ref } : null;
 }
 
-/** The first index in `src` where matchProseRefAt might succeed, or -1. A hint
- *  for the markdown lexer: the tokenizer makes the real decision. */
-export function proseRefStart(src: string): number {
-  const m = PROSE_START.exec(src);
-  return m ? m.index + m[1].length : -1;
+/**
+ * The first index in `src` where matchProseRefAt might succeed, at the start
+ * or after a boundary: a `~`, a `./` or `../`, or a word of name characters
+ * with a `.ext` in it. Every name matchProseRefAt accepts has one of those
+ * shapes, so where this finds nothing it would match nothing. A hint for the
+ * markdown lexer; the tokenizer makes the real decision.
+ *
+ * Linear and bounded: one pass over at most PROSE_HINT_WINDOW starts (plus
+ * the word under the last one), each word walked once. When nothing turns up
+ * there it returns the window's end, so the lexer asks again from that point;
+ * -1 when the text ends first. `before` is the character code in front of
+ * `src`, or -1 when unknown (then position 0 counts as after a boundary).
+ */
+export function proseRefStart(src: string, before = -1): number {
+  const end = Math.min(src.length, PROSE_HINT_WINDOW);
+  let i = 0;
+  while (i < end) {
+    const prev = i > 0 ? src.charCodeAt(i - 1) : before;
+    if (prev >= 0 && !isProseBoundary(prev)) {
+      i++;
+      continue;
+    }
+    if (src[i] === '~' || src.startsWith('./', i) || src.startsWith('../', i)) return i;
+    // Walk this word once: a dot after its first character followed by a
+    // letter or digit makes it a candidate.
+    const stop = Math.min(src.length, i + MAX_PROSE_TOKEN);
+    let j = i;
+    while (j < stop) {
+      const c = src.charCodeAt(j);
+      if (!isNameChar(c)) break;
+      if (c === 46 && j > i && ALNUM[src.charCodeAt(j + 1)] === 1) return i;
+      j++;
+    }
+    // No start inside the word: the next one is after it.
+    i = Math.max(j, i + 1);
+  }
+  return end < src.length ? end : -1;
+}
+
+/**
+ * proseRefStart for one markdown render. The lexer calls `start` once per
+ * text chunk on all the text left (each `_` or `*` ends a chunk), and never
+ * shows what precedes position 0. Mostly a call is the previous call's text
+ * minus a few characters, so what that call found still holds: its start, or
+ * its "nothing before here", moves back by the characters dropped, and the
+ * character in front of position 0 is known. That keeps a render linear:
+ * without it a long word like `a.b/a.b/…` was hinted at each of its
+ * characters, and `____…` rescanned a window per `_`.
+ */
+export class ProseRefHinter {
+  private last = '';
+  /** The last answer: a start, "nothing before here", or -1 (nothing at all). */
+  private lastHint = -1;
+  /** lastHint is a candidate start, not just "nothing before here". */
+  private lastIsStart = false;
+
+  /** How far `src` is into the last text scanned, or -1 when it is not a
+   *  tail of it. */
+  private offset(src: string): number {
+    const k = this.last.length - src.length;
+    return k >= 0 && this.last.startsWith(src.slice(0, 32), k) ? k : -1;
+  }
+
+  /** The lexer's start hook: see proseRefStart. */
+  start(src: string): number {
+    const k = this.offset(src);
+    let hint: number;
+    let isStart: boolean;
+    if (k > 0 && this.lastHint === -1) {
+      hint = -1; // the last call saw no start in all of this text
+      isStart = false;
+    } else if (k > 0 && (this.lastHint > k || (this.lastHint === k && this.lastIsStart))) {
+      hint = this.lastHint - k;
+      isStart = this.lastIsStart;
+    } else {
+      hint = proseRefStart(src, k > 0 ? this.last.charCodeAt(k - 1) : -1);
+      isStart = hint >= 0 && hint < PROSE_HINT_WINDOW;
+    }
+    this.last = src;
+    this.lastHint = hint;
+    this.lastIsStart = isStart;
+    return hint;
+  }
+
+  /** True when the last scan already showed `src` (a tail of it) cannot start
+   *  with a name, given the text in front of it. The tokenizer asks this before
+   *  it reads the previous text token, which costs O(length) per call. */
+  ruledOut(src: string): boolean {
+    const k = this.offset(src);
+    return k >= 0 && (this.lastHint === -1 || this.lastHint > k);
+  }
 }
 
 // ── Collecting the paths a chat touched ─────────────────────────────────
