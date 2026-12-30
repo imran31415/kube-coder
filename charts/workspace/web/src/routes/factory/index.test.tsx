@@ -189,6 +189,32 @@ describe('Factory page: the URL picks the view', () => {
     await waitFor(() => expect(selectedBoardId.value).toBe('splitpot'));
   });
 
+  it('picking the source the address already names adds no history entry', async () => {
+    navigate('/board?board=splitpot', true);
+    render(<FactoryRoute />);
+    await waitFor(() => expect(viewEntry('splitpot').getAttribute('aria-current')).toBe('page'));
+    const before = window.history.length;
+    viewEntry('splitpot').click();
+    expect(window.history.length).toBe(before);
+    expect(window.location.search).toBe('?board=splitpot');
+    // Another source still gets its own entry, so Back returns to this one.
+    viewEntry('Support desk').click();
+    expect(window.history.length).toBe(before + 1);
+  });
+
+  it('picking a source the address names while another is open opens it, without a new entry', async () => {
+    navigate('/board?board=splitpot', true);
+    render(<FactoryRoute />);
+    await waitFor(() => expect(viewEntry('splitpot').getAttribute('aria-current')).toBe('page'));
+    // The address and the open source can disagree for a moment, e.g. while a
+    // run link opens its own source.
+    selectedBoardId.value = 'support';
+    const before = window.history.length;
+    viewEntry('splitpot').click();
+    await waitFor(() => expect(selectedBoardId.value).toBe('splitpot'));
+    expect(window.history.length).toBe(before);
+  });
+
   it('remembers the view for the next click on Factory', () => {
     navigate('/mission', true);
     const first = render(<FactoryRoute />);
