@@ -660,6 +660,55 @@ class FilesFindPublicDemoTests(_Base):
         self.assertEqual(status, 200)
         self.assertEqual([m['path'] for m in body['matches']], ['sub/nested.txt'])
 
+    def test_public_find_never_lists_a_link_to_a_dotfile(self):
+        link = os.path.join(self.tmpdir, 'sub', 'token.txt')
+        os.symlink(os.path.join(self.tmpdir, '.claude-tasks', '.api-token'), link)
+        self.addCleanup(os.unlink, link)
+        status, body, _ = self._req('GET', '/api/files/find?name=token.txt')
+        self.assertEqual(status, 200)
+        self.assertEqual(body['matches'], [])
+
+
+class FilesFindPublicRootTests(_Base):
+    """With PUBLIC_FILE_ROOT set, find lists only what the public reads serve:
+    a link is judged by where it points, not by its visible name."""
+
+    READONLY = True
+    AUTH_MODE = 'none'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        demo = os.path.join(cls.tmpdir, 'demo')
+        os.makedirs(demo)
+        with open(os.path.join(demo, 'sample.txt'), 'w') as f:
+            f.write('sample\n')
+        os.symlink(os.path.join(cls.tmpdir, 'hello.txt'), os.path.join(demo, 'outside.txt'))
+        os.symlink(os.path.join(cls.tmpdir, '.env'), os.path.join(demo, 'env.txt'))
+        os.symlink(os.path.join(demo, 'sample.txt'), os.path.join(demo, 'inside.txt'))
+        cls._pfr_save = server.PUBLIC_FILE_ROOT
+        server.PUBLIC_FILE_ROOT = 'demo'
+
+    @classmethod
+    def tearDownClass(cls):
+        server.PUBLIC_FILE_ROOT = cls._pfr_save
+        super().tearDownClass()
+
+    def _paths(self, name):
+        status, body, _ = self._req('GET', f'/api/files/find?name={name}')
+        self.assertEqual(status, 200)
+        return [m['path'] for m in body['matches']]
+
+    def test_a_link_out_of_the_public_root_is_not_listed(self):
+        self.assertEqual(self._paths('outside.txt'), [])
+
+    def test_a_link_to_a_dotfile_is_not_listed(self):
+        self.assertEqual(self._paths('env.txt'), [])
+
+    def test_a_link_inside_the_public_root_is_listed(self):
+        self.assertEqual(self._paths('inside.txt'), ['demo/inside.txt'])
+        self.assertEqual(self._paths('sample.txt'), ['demo/sample.txt'])
+
 
 class FilesFindPublicBadRootTests(_Base):
     """A public demo whose PUBLIC_FILE_ROOT doesn't resolve must not fall back

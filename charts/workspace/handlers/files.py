@@ -285,7 +285,8 @@ class FilesRoutes:
         against files and folders. Matches come newest first:
         {'name', 'matches': [{'path', 'kind', 'size', 'mtime'}], 'truncated'}.
         In the public demo, the walk starts at PUBLIC_FILE_ROOT when one is set,
-        and hidden files are never listed, matching what the reads allow. A
+        and a match is listed only when the reads would serve it: inside that
+        root, no hidden segment, a symlink judged by its target. A
         PUBLIC_FILE_ROOT that doesn't resolve fails closed (503), never a
         search of all of /home/dev."""
         if not self.check_claude_auth():
@@ -313,7 +314,8 @@ class FilesRoutes:
         want_hidden = name.startswith('.') and not public
         needle = name.lower()
         try:
-            matches, truncated = self._find_named(root, needle, want_hidden)
+            matches, truncated = self._find_named(root, needle, want_hidden,
+                                                  public_root=root if public else None)
         except OSError as e:
             self._send_files_failure('find', name, e)
             return
@@ -322,9 +324,18 @@ class FilesRoutes:
               matches=len(matches), truncated=truncated)
         self.send_json({'name': name, 'matches': matches, 'truncated': truncated})
 
-    def _find_named(self, root: str, needle: str, want_hidden: bool):
+    def _public_find_allows(self, real: str, public_root: str) -> bool:
+        """The public read rule (_reject_public_read) for a match's resolved
+        path: inside the public root, with no hidden segment."""
+        if real != public_root and not real.startswith(public_root + os.sep):
+            return False
+        return not self._path_has_hidden_segment(real)
+
+    def _find_named(self, root: str, needle: str, want_hidden: bool, public_root=None):
         """Walk `root` for entries named `needle` (lowercase). Returns
-        (matches, truncated)."""
+        (matches, truncated). `public_root` (public demo only) applies the
+        read endpoints' rule to each match's resolved target, so a visibly
+        named link to a dotfile or out of the public root is not listed."""
         deadline = time.monotonic() + self.FIND_MAX_SECONDS
         matches = []
         dirs_seen = 0
@@ -344,7 +355,9 @@ class FilesRoutes:
                 full = os.path.join(dirpath, n)
                 try:
                     # A link whose target leaves /home/dev is not a workspace file.
-                    self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
+                    real = self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
+                    if public_root is not None and not self._public_find_allows(real, public_root):
+                        continue
                     st = os.stat(full)
                 except (ValueError, OSError):
                     continue
