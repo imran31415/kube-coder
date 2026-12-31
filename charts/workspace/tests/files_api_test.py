@@ -1222,9 +1222,12 @@ class FilesApiPublicDemoTests(_Base):
         self.assertEqual(body['kind'], 'text')
 
     def test_public_traversal_still_rejected(self):
+        # Refused with the 404 a missing file gets, not a 400 (review of
+        # #1175): in the public demo the answer never depends on the path.
         q = urllib.parse.quote('../../etc/passwd', safe='')
-        status, _body, _ = self._req('GET', f'/api/files/download?path={q}')
-        self.assertEqual(status, 400)
+        status, body, _ = self._req('GET', f'/api/files/download?path={q}')
+        self.assertEqual((status, body), (404, {'error': 'not a file'}))
+        self.assertEqual(self._req('GET', '/api/files/download?path=nope.txt')[:2], (status, body))
 
     def test_public_symlink_escape_still_rejected(self):
         outside = os.path.realpath(tempfile.mkdtemp(prefix='kc-outside-'))
@@ -1234,8 +1237,8 @@ class FilesApiPublicDemoTests(_Base):
             link = os.path.join(self.tmpdir, 'escape')
             os.symlink(outside, link)
             q = urllib.parse.quote('escape/secret', safe='')
-            status, _body, _ = self._req('GET', f'/api/files/download?path={q}')
-            self.assertEqual(status, 400)
+            status, body, _ = self._req('GET', f'/api/files/download?path={q}')
+            self.assertEqual((status, body), (404, {'error': 'not a file'}))
         finally:
             shutil.rmtree(outside, ignore_errors=True)
             link = os.path.join(self.tmpdir, 'escape')

@@ -16,12 +16,15 @@ Run with:
     cd charts/workspace && python3 -m unittest tests.files_public_gate_test
 """
 
+import json
 import logging
 import os
 import shutil
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from unittest import mock
 
 from tests.files_api_test import _Base, server  # noqa: E402
@@ -98,9 +101,10 @@ class PublicBadRootReadTests(_PublicBase):
         self._assert_unavailable('list', '')
         self._assert_unavailable('list', 'sub')
 
-    def test_a_path_that_leaves_home_is_still_a_400(self):
-        status, _ = self._get('download', '../../etc/passwd')
-        self.assertEqual(status, 400)
+    def test_a_path_that_leaves_home_gets_the_same_answer(self):
+        # Not a 400: in the public demo the answer never depends on the path.
+        self._assert_unavailable('download', '../../etc/passwd')
+        self._assert_unavailable('stat', '.ssh/../..')
 
 
 class PublicSymlinkedRootTests(_PublicBase):
@@ -249,6 +253,152 @@ class PublicNestedRootTests(_PublicBase):
         self.assertEqual(self._get('stat', 'site/private')[0], 404)
         self.assertEqual(self._get('stat', 'site/secret.txt')[0], 404)
         self.assertEqual(self._get('download', 'site/secret.txt')[0], 404)
+
+
+class _ProbeBase(_PublicBase):
+    """Review of #1175: whether a path exists must not change a public answer.
+    Each probe asks the same request with a symlink in place and again with
+    it removed, and compares status, content type and body byte for byte."""
+
+    def _raw(self, endpoint, query):
+        url = self._url(f'/api/files/{endpoint}?{query}')
+        try:
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                return resp.status, resp.headers.get('Content-Type'), resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers.get('Content-Type'), e.read()
+
+    def _probe(self, link, target, endpoint, query):
+        """(answer with the link, answer without it)."""
+        path = os.path.join(self.tmpdir, link)
+        os.symlink(target, path)
+        try:
+            with_link = self._raw(endpoint, query)
+        finally:
+            os.unlink(path)
+        return with_link, self._raw(endpoint, query)
+
+    def _assert_same(self, link, target, endpoint, rel):
+        q = 'path=' + urllib.parse.quote(rel, safe='')
+        with_link, without = self._probe(link, target, endpoint, q)
+        self.assertEqual(with_link, without, f'{endpoint} {rel}')
+        return without
+
+
+class PublicSymlinkProbeTests(_ProbeBase):
+    """No root set: hidden links, dot-dot through them, links out of home."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.outside = os.path.realpath(tempfile.mkdtemp(prefix='kc-outside-'))
+        with open(os.path.join(cls.outside, 'secret'), 'w') as f:
+            f.write('x\n')
+        with open(os.path.join(cls.tmpdir, 'pic.png'), 'wb') as f:
+            f.write(b'\x89PNG\r\n')
+        with open(os.path.join(cls.tmpdir, 'doc.pdf'), 'wb') as f:
+            f.write(b'%PDF-1.4\n')
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.outside, ignore_errors=True)
+        super().tearDownClass()
+
+    def test_dot_dot_through_a_hidden_link_lists_and_stats_the_same(self):
+        # Real pods create /home/dev/.ssh as a symlink at boot.
+        ssh = os.path.join(self.tmpdir, '.ssh')
+        for endpoint in ('stat', 'list'):
+            with self.subTest(endpoint=endpoint):
+                status, _, _ = self._assert_same('.sshlink', ssh, endpoint, '.sshlink/..')
+                self.assertEqual(status, 404)
+
+    def test_reads_through_a_hidden_link_answer_the_same(self):
+        # The link goes two levels down, like .ssh -> .credentials/.ssh, so
+        # ../.. through it lands back in home; without it, the path escapes.
+        gh = os.path.join(self.tmpdir, '.config', 'gh')
+        for endpoint, name in (('download', 'hello.txt'), ('preview', 'hello.txt'),
+                               ('raw', 'pic.png'), ('view', 'doc.pdf')):
+            with self.subTest(endpoint=endpoint):
+                status, _, _ = self._assert_same('.ghlink', gh, endpoint, f'.ghlink/../../{name}')
+                self.assertEqual(status, 404)
+
+    def test_a_hidden_link_out_of_home_answers_like_a_missing_one(self):
+        for endpoint in ('stat', 'list', 'download', 'preview', 'raw', 'view'):
+            with self.subTest(endpoint=endpoint):
+                status, _, _ = self._assert_same('.outlink', self.outside, endpoint, '.outlink/secret')
+                self.assertEqual(status, 404)
+
+    def test_a_visible_link_out_of_home_answers_like_a_missing_one(self):
+        for endpoint in ('stat', 'list', 'download', 'preview', 'raw', 'view'):
+            with self.subTest(endpoint=endpoint):
+                self._assert_same('escape', self.outside, endpoint, 'escape/secret')
+
+    def test_a_visible_link_to_a_hidden_target_answers_like_a_missing_one(self):
+        token = os.path.join(self.tmpdir, '.claude-tasks', '.api-token')
+        ssh = os.path.join(self.tmpdir, '.ssh')
+        for endpoint in ('stat', 'list', 'download', 'preview'):
+            with self.subTest(endpoint=endpoint):
+                self._assert_same('sub/token.txt', token, endpoint, 'sub/token.txt')
+                self._assert_same('keys', ssh, endpoint, 'keys')
+                self._assert_same('keys', ssh, endpoint, 'keys/id_ed25519')
+
+    def test_a_stat_through_a_visible_private_link_reads_as_missing(self):
+        token = os.path.join(self.tmpdir, '.claude-tasks', '.api-token')
+        _, _, body = self._assert_same('sub/token.txt', token, 'stat', 'sub/token.txt')
+        self.assertEqual(json.loads(body), {'path': 'sub/token.txt', 'kind': 'missing', 'dir': 'sub'})
+
+    def test_a_path_out_of_home_is_the_public_404(self):
+        missing = self._raw('download', 'path=no-such-file')
+        for endpoint in ('download', 'stat'):
+            with self.subTest(endpoint=endpoint):
+                status, _, _ = self._raw(endpoint, 'path=' + urllib.parse.quote('../../etc/passwd'))
+                self.assertEqual(status, 404)
+        self.assertEqual(self._raw('download', 'path=' + urllib.parse.quote('../../etc/passwd')), missing)
+        self.assertEqual(self._raw('list', 'path=..'), self._raw('list', 'path=no-such-dir'))
+
+    def test_find_answers_the_same_for_a_hidden_link(self):
+        ssh = os.path.join(self.tmpdir, '.ssh')
+        with_link, without = self._probe('.sshlink', ssh, 'find', 'name=.sshlink')
+        self.assertEqual(with_link, without)
+        self.assertEqual(json.loads(without[2])['matches'], [])
+
+
+class PublicRootSymlinkProbeTests(_ProbeBase):
+    """With a root set: the same probes inside it."""
+
+    PUBLIC_FILE_ROOT = 'demo'
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        os.makedirs(os.path.join(cls.tmpdir, 'demo'))
+        with open(os.path.join(cls.tmpdir, 'demo', 'ok.txt'), 'w') as f:
+            f.write('ok\n')
+
+    def test_dot_dot_through_a_hidden_link_in_the_root(self):
+        gh = os.path.join(self.tmpdir, '.config', 'gh')
+        for endpoint in ('download', 'stat', 'list'):
+            with self.subTest(endpoint=endpoint):
+                status, _, _ = self._assert_same('.ghlink', gh, endpoint, '.ghlink/../../demo/ok.txt')
+                self.assertEqual(status, 404)
+
+    def test_a_link_in_the_root_to_outside_it_reads_as_missing(self):
+        hello = os.path.join(self.tmpdir, 'hello.txt')
+        sub = os.path.join(self.tmpdir, 'sub')
+        for endpoint in ('stat', 'download', 'preview'):
+            with self.subTest(endpoint=endpoint):
+                self._assert_same('demo/out.txt', hello, endpoint, 'demo/out.txt')
+        for endpoint in ('stat', 'list'):
+            with self.subTest(endpoint=endpoint):
+                self._assert_same('demo/outdir', sub, endpoint, 'demo/outdir')
+                self._assert_same('demo/outdir', sub, endpoint, 'demo/outdir/nested.txt')
+
+    def test_a_link_to_home_is_not_a_way_in(self):
+        # Home lists only the way to the root, but only when reached by name:
+        # a link to it answers like a missing folder.
+        self._assert_same('demo/up', self.tmpdir, 'list', 'demo/up')
+        self._assert_same('homelink', self.tmpdir, 'list', 'homelink')
+        self._assert_same('homelink', self.tmpdir, 'stat', 'homelink')
 
 
 class AuthedListUnchangedTests(_Base):
