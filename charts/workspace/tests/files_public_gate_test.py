@@ -242,6 +242,14 @@ class PublicNestedRootTests(_PublicBase):
         self.assertEqual(self._names('site'), ['public'])
         self.assertEqual(self._get('list', 'site/private'), (404, NOT_A_DIR))
 
+    def test_stat_answers_for_the_folders_the_listing_shows(self):
+        # The Files page stats each folder it opens before listing it.
+        self.assertEqual(self._get('stat', 'site'), (200, {'path': 'site', 'kind': 'dir', 'dir': 'site'}))
+        self.assertEqual(self._get('stat', 'site/public')[0], 200)
+        self.assertEqual(self._get('stat', 'site/private')[0], 404)
+        self.assertEqual(self._get('stat', 'site/secret.txt')[0], 404)
+        self.assertEqual(self._get('download', 'site/secret.txt')[0], 404)
+
 
 class AuthedListUnchangedTests(_Base):
     """The public gate never touches an authed listing: hidden folders list and

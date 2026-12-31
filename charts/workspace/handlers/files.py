@@ -303,6 +303,17 @@ class FilesRoutes:
             return None
         return os.path.relpath(public_root, folder).split(os.sep)[0]
 
+    def _is_public_step(self, target: str) -> bool:
+        """In the public demo, whether `target` is a folder above a valid
+        PUBLIC_FILE_ROOT: stat answers for it, as the listing shows it, so the
+        Files page can walk from home down to a nested root."""
+        if handlers.server.AUTH_MODE != 'none':
+            return False
+        try:
+            return self._public_step_toward(target, self._public_root()) is not None
+        except ValueError:
+            return False
+
     def _send_listing(self, target: str, names, public_root) -> None:
         """Answer the listing of `target` from `names`. Dot names are skipped
         and counted in hidden_count. With `public_root` set (public demo), an
@@ -354,7 +365,8 @@ class FilesRoutes:
         hidden) from a missing file. A missing path is an answer (kind
         'missing'), not a 404. In the public demo, hidden paths and paths
         outside PUBLIC_FILE_ROOT 404 through the same gate as direct reads,
-        whether or not they exist, so this reveals nothing the reads don't."""
+        whether or not they exist, so this reveals nothing the reads don't.
+        A folder above the root answers, as the listing shows it (#1174)."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
@@ -364,7 +376,7 @@ class FilesRoutes:
         except ValueError as e:
             self._send_files_error(400, 'outside_home', str(e), 'stat', rel)
             return
-        if self._reject_public_read(target, 'stat'):
+        if not self._is_public_step(target) and self._reject_public_read(target, 'stat'):
             event('workspace', 'files_request_refused', logging.INFO,
                   endpoint='stat', status=404, code='public_read_refused', path=rel)
             return
