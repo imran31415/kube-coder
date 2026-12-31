@@ -67,7 +67,7 @@ def log_public_file_root(setting: str) -> None:
         event('workspace', 'files_public_root_invalid', logging.WARNING,
               public_file_root=setting,
               effect='public file access is disabled: with AUTH_MODE=none every public '
-                     'file read answers 503 until PUBLIC_FILE_ROOT names a folder '
+                     'file read and listing answers 503 until PUBLIC_FILE_ROOT names a folder '
                      'under /home/dev')
         return
     legacy_log('workspace', f'[server.py] PUBLIC_FILE_ROOT={setting!r} — public file reads '
@@ -248,7 +248,15 @@ class FilesRoutes:
         """GET /api/files/list?path=<rel> — one folder's entries, dirs first.
 
         Dot entries are skipped and counted in `hidden_count`, so the page can
-        say why something the agent named isn't in the list (#940)."""
+        say why something the agent named isn't in the list (#940).
+
+        In the public demo (#1174) the folder goes through the same rule as the
+        reads: inside PUBLIC_FILE_ROOT, no hidden segment, else 404 exactly as
+        for a missing folder. Each entry is judged by where it resolves, so a
+        link to a hidden or out-of-root target is left out rather than listed
+        with its target's size and mtime. A folder above the root (home, when
+        the root is `demo`) lists only the folder that leads to the root, so
+        the Files page can open at home and walk in."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
@@ -258,34 +266,80 @@ class FilesRoutes:
         except ValueError as e:
             self._send_files_error(400, 'outside_home', str(e), 'list', rel_dir)
             return
+        public_root = None
+        if handlers.server.AUTH_MODE == 'none':
+            try:
+                public_root = self._public_root()
+            except ValueError:
+                self._send_public_root_invalid('list')
+                return
+            if not self._public_allows(target, public_root):
+                step = self._public_step_toward(target, public_root)
+                if step is None:
+                    event('workspace', 'files_request_refused', logging.INFO, endpoint='list',
+                          status=404, code='public_read_refused', path=rel_dir)
+                    self.send_json({'error': 'not a directory', 'code': 'not_a_directory'}, 404)
+                    return
+                self._send_listing(target, [step], None)
+                return
         if not os.path.isdir(target):
             self._send_files_error(404, 'not_a_directory', 'not a directory', 'list', rel_dir)
             return
-        entries = []
-        hidden_count = 0
         try:
-            for name in sorted(os.listdir(target), key=str.lower):
-                if name.startswith('.'):  # hide dotfiles
-                    hidden_count += 1
-                    continue
-                full = os.path.join(target, name)
-                try:
-                    st = os.stat(full)
-                except OSError:
-                    continue
-                entries.append({
-                    'name': name,
-                    'kind': 'dir' if os.path.isdir(full) else 'file',
-                    'size': st.st_size,
-                    'mtime': int(st.st_mtime),
-                })
+            names = sorted(os.listdir(target), key=str.lower)
         except OSError as e:
             self._send_files_failure('list', rel_dir, e)
             return
+        self._send_listing(target, names, public_root)
+
+    def _public_step_toward(self, folder: str, public_root: str):
+        """The one entry a public listing of `folder` may show when `folder`
+        is a strict ancestor of the public root: the name of its child on the
+        way to the root. None when `folder` is not such an ancestor, or the
+        root is hidden (nothing under it is ever served)."""
+        if folder == public_root or not public_root.startswith(folder.rstrip(os.sep) + os.sep):
+            return None
+        if self._path_has_hidden_segment(public_root):
+            return None
+        return os.path.relpath(public_root, folder).split(os.sep)[0]
+
+    def _send_listing(self, target: str, names, public_root) -> None:
+        """Answer the listing of `target` from `names`. Dot names are skipped
+        and counted in hidden_count. With `public_root` set (public demo), an
+        entry is also left out, uncounted, when it resolves somewhere the
+        public reads wouldn't serve; its target's size and mtime never show."""
+        entries = []
+        hidden_count = 0
+        for name in names:
+            if name.startswith('.'):  # hide dotfiles
+                hidden_count += 1
+                continue
+            full = os.path.join(target, name)
+            if public_root is not None and not self._public_target_ok(full, public_root):
+                continue
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            entries.append({
+                'name': name,
+                'kind': 'dir' if os.path.isdir(full) else 'file',
+                'size': st.st_size,
+                'mtime': int(st.st_mtime),
+            })
         # Surface dirs first so the UI can render a sensible tree.
         entries.sort(key=lambda e: (0 if e['kind'] == 'dir' else 1, e['name'].lower()))
         self.send_json({'path': self._rel_of(target), 'entries': entries,
                         'hidden_count': hidden_count})
+
+    def _public_target_ok(self, full: str, public_root: str) -> bool:
+        """Whether the public reads would serve what `full` resolves to: a
+        link is judged by its target, and one that leaves /home/dev is not."""
+        try:
+            real = self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
+        except ValueError:
+            return False
+        return self._public_allows(real, public_root)
 
     def handle_file_stat(self):
         """GET /api/files/stat?path=<rel> — where a Files deep link lands (#940).
