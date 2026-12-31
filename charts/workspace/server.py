@@ -1180,9 +1180,8 @@ def _check_safety_invariants():
         legacy_log('workspace', '[server.py] READONLY_MODE active — mutating endpoints will 403.', file=sys.stderr)
     if AUTH_MODE == 'none':
         legacy_log('workspace', '[server.py] AUTH_MODE=none — check_claude_auth short-circuits to True.', file=sys.stderr)
-    if PUBLIC_FILE_ROOT:
-        legacy_log('workspace', f'[server.py] PUBLIC_FILE_ROOT={PUBLIC_FILE_ROOT!r} — public file reads '
-              'are confined to this subdir of /home/dev.', file=sys.stderr)
+    if PUBLIC_FILE_ROOT:  # confined to it, or a warning that it doesn't resolve (#1174)
+        files_routes.log_public_file_root(PUBLIC_FILE_ROOT)
     if _public_demo_needs_ack():
         legacy_log('workspace',
             '[server.py] WARNING: public-demo mode (AUTH_MODE=none + READONLY_MODE=true) '

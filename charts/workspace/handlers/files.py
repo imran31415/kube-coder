@@ -17,7 +17,7 @@ take JSON bodies or headers, so they match plain paths like the reads.
 ## What stays a guard rather than a route
 
 The traversal confinement (`_resolve_under_home_dev`), the public-demo
-confidentiality gate (`_reject_public_read`) and the dotfile/filename checks
+confidentiality gate (`_public_lookup`) and the dotfile/filename checks
 are per-handler guards, not dispatch. They move with the handlers unchanged —
 `HOME_DEV` and the size limits stay class attributes on the mixin, so the
 suites that pin them to a tempdir (`server.BrowserHandler.HOME_DEV = …`) keep
@@ -52,8 +52,50 @@ import zipfile
 import handlers
 import upload_storage
 from handlers.routing import RouteTable
-from observability_logging import event, problem
+from observability_logging import event, legacy_log, problem
 
+
+
+# What a PUBLIC_FILE_ROOT that resolves but can't be used does to the public
+# demo; logged at startup, and docs/environment-variables.md says the same.
+_UNUSABLE_ROOT_EFFECT = {
+    'hidden': 'nothing is served: with AUTH_MODE=none every file read and listing '
+              'answers 404, home included, because hidden paths are never public',
+    'missing': 'nothing is served: with AUTH_MODE=none home lists nothing and every '
+               'other file read and listing answers 404 until the folder exists',
+    'not_a_folder': 'with AUTH_MODE=none only that one file can be read; home lists '
+                    'just its name and every other read and listing answers 404',
+}
+
+
+def log_public_file_root(setting: str) -> None:
+    """The startup line for a set PUBLIC_FILE_ROOT: where public reads are
+    confined, or a warning that it doesn't resolve under /home/dev (public
+    file access is off rather than widened, #1174), or that it resolves to a
+    hidden path, nothing, or a file. server.py calls this next to its
+    PUBLIC_DEMO_ACK warning. The requests resolve the root again each time,
+    so a folder created after boot is picked up; this only reports boot."""
+    try:
+        root = FilesRoutes._resolve_under_home_dev(setting)
+    except ValueError:
+        event('workspace', 'files_public_root_invalid', logging.WARNING,
+              public_file_root=setting,
+              effect='public file access is disabled: with AUTH_MODE=none every public '
+                     'file read and listing answers 503 until PUBLIC_FILE_ROOT names a folder '
+                     'under /home/dev')
+        return
+    if FilesRoutes._path_has_hidden_segment(root):
+        problem = 'hidden'
+    elif not os.path.exists(root):
+        problem = 'missing'
+    elif not os.path.isdir(root):
+        problem = 'not_a_folder'
+    else:
+        legacy_log('workspace', f'[server.py] PUBLIC_FILE_ROOT={setting!r} — public file reads '
+                   'are confined to this subdir of /home/dev.', file=sys.stderr)
+        return
+    event('workspace', 'files_public_root_unusable', logging.WARNING,
+          public_file_root=setting, problem=problem, effect=_UNUSABLE_ROOT_EFFECT[problem])
 
 
 class _LaterPathFirst(str):
@@ -110,33 +152,98 @@ class FilesRoutes:
         return any(seg.startswith('.') for seg in rel.split(os.sep)
                    if seg not in ('', '.', '..'))
 
-    def _reject_public_read(self, target: str) -> bool:
-        """Public-demo confidentiality gate for direct file reads. In
-        AUTH_MODE=none (the unauthenticated public demo) refuse to serve a file
-        whose resolved path contains a hidden (dot) segment, and — when the
-        operator set PUBLIC_FILE_ROOT — anything outside that subdir. This closes
-        finding 3: READONLY_MODE protects integrity, not confidentiality, so the
-        credential/config dotfiles that directory listings already hide must not
-        be reachable via a direct download/preview/view/raw request. Authed modes
-        (oauth2/basic) are untouched, so a logged-in user keeps full access to
-        their own dotfiles. Returns True — and sends a 404, matching a
-        nonexistent file so existence isn't confirmed — when the read must be
-        refused; the caller then stops. Traversal/symlink-escape protection is
-        handled earlier by _resolve_under_home_dev and stays intact."""
+    def _public_lookup(self, rel: str, endpoint: str):
+        """The public demo's view of a `?path=`: the confidentiality gate of
+        finding 3. READONLY_MODE protects integrity, not confidentiality, so
+        in AUTH_MODE=none (the unauthenticated public demo) a hidden (dot)
+        path, and anything outside PUBLIC_FILE_ROOT when one is set, must not
+        be readable, listable, or even confirmed to exist. Authed modes are
+        untouched: this returns None there and the caller goes on as before.
+
+        In the public demo it returns False after answering — 503 when
+        PUBLIC_FILE_ROOT doesn't resolve (#1174), the endpoint's missing-path
+        404 for a raw path with a dot segment — or (root, target, visible):
+        `target` the resolved path (None when it leaves /home/dev) and
+        `visible` whether the public may see it.
+
+        The raw path is judged before it is resolved (review of #1175): a
+        segment starting with a dot (`.ssh`, `..`) answers the missing-path
+        404 whether or not anything is there, so a hidden symlink can't change
+        the answer, and a path that leaves /home/dev is not a 400 here, which
+        a missing path would never get. Callers run this before they look at
+        the file, and answer a target that isn't visible exactly as they
+        answer a missing one."""
         if handlers.server.AUTH_MODE != 'none':
+            return None
+        try:
+            root = self._public_root()
+        except ValueError:
+            self._send_public_root_invalid(endpoint)
             return False
-        if handlers.server.PUBLIC_FILE_ROOT:
-            try:
-                root = self._resolve_under_home_dev(handlers.server.PUBLIC_FILE_ROOT)
-            except ValueError:
-                root = self.HOME_DEV
-            if target != root and not target.startswith(root + os.sep):
-                self.send_json({'error': 'not a file'}, 404)
-                return True
-        if self._path_has_hidden_segment(target):
-            self.send_json({'error': 'not a file'}, 404)
+        if any(seg.startswith('.') and seg != '.' for seg in rel.strip().lstrip('/').split('/')):
+            self._send_public_not_found(endpoint, rel)
+            return False
+        try:
+            target = self._resolve_under_home_dev(rel)
+        except ValueError:
+            return root, None, False
+        return root, target, self._public_visible(target, root, rel)
+
+    def _public_read_refused(self, rel: str, endpoint: str) -> bool:
+        """The gate for the file reads (raw, download, preview, view): True
+        when it has answered and the caller stops. A path the public may not
+        see gets the 404 a missing file gets."""
+        looked = self._public_lookup(rel, endpoint)
+        if looked is None:
+            return False
+        if looked and not looked[2]:
+            self._send_public_not_found(endpoint, rel)
+        return not (looked and looked[2])
+
+    def _public_visible(self, real: str, public_root: str, rel: str) -> bool:
+        """Whether the public may see resolved path `real`, asked for as
+        `rel`: inside the root with no hidden segment, or a folder above the
+        root reached by name, not through a link."""
+        if self._public_allows(real, public_root):
             return True
-        return False
+        named = os.path.normpath(os.path.join(self.HOME_DEV, rel.strip().lstrip('/')))
+        return real == named and self._public_step_toward(real, public_root) is not None
+
+    def _send_public_not_found(self, endpoint: str, rel: str) -> None:
+        """The 404 a missing path gets from `endpoint`, byte for byte."""
+        event('workspace', 'files_request_refused', logging.INFO, endpoint=endpoint,
+              status=404, code='public_read_refused', path=rel)
+        if endpoint == 'list':
+            self.send_json({'error': 'not a directory', 'code': 'not_a_directory'}, 404)
+        else:
+            self.send_json({'error': 'not a file'}, 404)
+
+    @classmethod
+    def _public_root(cls) -> str:
+        """Where public reads are confined: PUBLIC_FILE_ROOT resolved under
+        HOME_DEV, or HOME_DEV itself when it is empty. Raises ValueError when
+        it is set but resolves outside HOME_DEV (`../srv`, or a symlink out).
+        The one place the reads, the listing and find resolve the root, so
+        they can't disagree about it. Resolved per request (one realpath), so
+        a root folder created after boot counts."""
+        setting = handlers.server.PUBLIC_FILE_ROOT
+        if not setting:
+            return cls.HOME_DEV
+        return cls._resolve_under_home_dev(setting)
+
+    def _public_allows(self, real: str, public_root: str) -> bool:
+        """The public read rule for a resolved path: inside the public root,
+        with no hidden segment."""
+        if real != public_root and not real.startswith(public_root + os.sep):
+            return False
+        return not self._path_has_hidden_segment(real)
+
+    def _send_public_root_invalid(self, endpoint: str) -> None:
+        """Refuse a public read because PUBLIC_FILE_ROOT doesn't resolve: the
+        same fixed answer for every path, and an error naming the setting."""
+        event('workspace', 'files_public_root_invalid', logging.ERROR,
+              endpoint=endpoint, public_file_root=handlers.server.PUBLIC_FILE_ROOT)
+        self.send_json({'error': 'Files are not available.', 'code': 'files_unavailable'}, 503)
 
     @staticmethod
     def _safe_filename(name: str) -> bool:
@@ -202,44 +309,101 @@ class FilesRoutes:
         """GET /api/files/list?path=<rel> — one folder's entries, dirs first.
 
         Dot entries are skipped and counted in `hidden_count`, so the page can
-        say why something the agent named isn't in the list (#940)."""
+        say why something the agent named isn't in the list (#940); the public
+        demo always gets 0.
+
+        In the public demo (#1174) the folder goes through the same rule as the
+        reads: inside PUBLIC_FILE_ROOT, no hidden segment, else 404 exactly as
+        for a missing folder. Each entry is judged by where it resolves, so a
+        link to a hidden or out-of-root target is left out rather than listed
+        with its target's size and mtime. A folder above the root (home, when
+        the root is `demo`) lists only the folder that leads to the root, so
+        the Files page can open at home and walk in."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
         rel_dir = self._query_rel()
-        try:
-            target = self._resolve_under_home_dev(rel_dir)
-        except ValueError as e:
-            self._send_files_error(400, 'outside_home', str(e), 'list', rel_dir)
+        looked = self._public_lookup(rel_dir, 'list')
+        if looked is False:
             return
+        public_root = None
+        if looked:
+            public_root, target, visible = looked
+            if not visible:
+                self._send_public_not_found('list', rel_dir)
+                return
+            step = self._public_step_toward(target, public_root)
+            if step is not None:
+                self._send_listing(target, [step], None, step=True)
+                return
+        else:
+            try:
+                target = self._resolve_under_home_dev(rel_dir)
+            except ValueError as e:
+                self._send_files_error(400, 'outside_home', str(e), 'list', rel_dir)
+                return
         if not os.path.isdir(target):
             self._send_files_error(404, 'not_a_directory', 'not a directory', 'list', rel_dir)
             return
-        entries = []
-        hidden_count = 0
         try:
-            for name in sorted(os.listdir(target), key=str.lower):
-                if name.startswith('.'):  # hide dotfiles
-                    hidden_count += 1
-                    continue
-                full = os.path.join(target, name)
-                try:
-                    st = os.stat(full)
-                except OSError:
-                    continue
-                entries.append({
-                    'name': name,
-                    'kind': 'dir' if os.path.isdir(full) else 'file',
-                    'size': st.st_size,
-                    'mtime': int(st.st_mtime),
-                })
+            names = sorted(os.listdir(target), key=str.lower)
         except OSError as e:
             self._send_files_failure('list', rel_dir, e)
             return
+        self._send_listing(target, names, public_root)
+
+    def _public_step_toward(self, folder: str, public_root: str):
+        """The one entry a public listing of `folder` may show when `folder`
+        is a strict ancestor of the public root: the name of its child on the
+        way to the root. None when `folder` is not such an ancestor, or the
+        root is hidden (nothing under it is ever served)."""
+        if folder == public_root or not public_root.startswith(folder.rstrip(os.sep) + os.sep):
+            return None
+        if self._path_has_hidden_segment(public_root):
+            return None
+        return os.path.relpath(public_root, folder).split(os.sep)[0]
+
+    def _send_listing(self, target: str, names, public_root, step=False) -> None:
+        """Answer the listing of `target` from `names`. Dot names are skipped
+        and counted in hidden_count. With `public_root` set (public demo), an
+        entry is also left out when it resolves somewhere the public reads
+        wouldn't serve, so its target's size and mtime never show, and
+        hidden_count is 0: the public isn't told what it can't see. A `step`
+        listing (a folder above the root) is public too, and its one entry
+        has size and mtime 0, so it doesn't say when the folder last changed."""
+        public = step or public_root is not None
+        entries = []
+        hidden_count = 0
+        for name in names:
+            if name.startswith('.'):  # hide dotfiles
+                hidden_count += 1
+                continue
+            full = os.path.join(target, name)
+            if public_root is not None and not self._public_target_ok(full, public_root):
+                continue
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            entries.append({
+                'name': name,
+                'kind': 'dir' if os.path.isdir(full) else 'file',
+                'size': 0 if step else st.st_size,
+                'mtime': 0 if step else int(st.st_mtime),
+            })
         # Surface dirs first so the UI can render a sensible tree.
         entries.sort(key=lambda e: (0 if e['kind'] == 'dir' else 1, e['name'].lower()))
         self.send_json({'path': self._rel_of(target), 'entries': entries,
-                        'hidden_count': hidden_count})
+                        'hidden_count': 0 if public else hidden_count})
+
+    def _public_target_ok(self, full: str, public_root: str) -> bool:
+        """Whether the public reads would serve what `full` resolves to: a
+        link is judged by its target, and one that leaves /home/dev is not."""
+        try:
+            real = self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
+        except ValueError:
+            return False
+        return self._public_allows(real, public_root)
 
     def handle_file_stat(self):
         """GET /api/files/stat?path=<rel> — where a Files deep link lands (#940).
@@ -254,26 +418,64 @@ class FilesRoutes:
         hidden) from a missing file. A missing path is an answer (kind
         'missing'), not a 404. In the public demo, hidden paths and paths
         outside PUBLIC_FILE_ROOT 404 through the same gate as direct reads,
-        whether or not they exist, so this reveals nothing the reads don't."""
+        whether or not they exist, so this reveals nothing the reads don't.
+        A folder above the root answers, as the listing shows it (#1174), and
+        a path that reaches a private place through a visible link answers as
+        though the link weren't there (_send_public_stat_as_missing)."""
         if not self.check_claude_auth():
             self.send_json({'error': 'Unauthorized'}, 401)
             return
         rel = self._query_rel()
-        try:
-            target = self._resolve_under_home_dev(rel)
-        except ValueError as e:
-            self._send_files_error(400, 'outside_home', str(e), 'stat', rel)
+        looked = self._public_lookup(rel, 'stat')
+        if looked is False:
             return
-        if self._reject_public_read(target):
-            event('workspace', 'files_request_refused', logging.INFO,
-                  endpoint='stat', status=404, code='public_read_refused', path=rel)
-            return
+        if looked:
+            root, target, visible = looked
+            if not visible:
+                self._send_public_stat_as_missing(rel, root)
+                return
+        else:
+            try:
+                target = self._resolve_under_home_dev(rel)
+            except ValueError as e:
+                self._send_files_error(400, 'outside_home', str(e), 'stat', rel)
+                return
         try:
             kind, folder = self._locate(target)
         except OSError as e:
             self._send_files_failure('stat', rel, e)
             return
         body = {'path': self._rel_of(target), 'kind': kind, 'dir': self._rel_of(folder)}
+        event('workspace', 'files_location_resolved', logging.INFO, **body)
+        self.send_json(body)
+
+    def _send_public_stat_as_missing(self, rel: str, root: str) -> None:
+        """Public stat for a path the public may not see: the answer the same
+        path would get if the first link on it that leads somewhere private
+        (or out of /home/dev) didn't exist — 'missing' under the nearest
+        folder before it, or the 404 a missing path outside the root gets.
+        Walks `rel` one name at a time; the raw path has no dot segment."""
+        names = [n for n in rel.strip().lstrip('/').split('/') if n not in ('', '.')]
+        here = self.HOME_DEV
+        pretend = None
+        for i, name in enumerate(names):
+            step = os.path.join(here, name)
+            step_rel = os.path.relpath(step, self.HOME_DEV)
+            try:
+                real = self._resolve_under_home_dev(step_rel)
+            except ValueError:
+                real = None
+            if real is None or not self._public_visible(real, root, step_rel):
+                pretend = os.path.join(step, *names[i + 1:])
+                break
+            here = real
+        if pretend is None or not self._public_allows(pretend, root):
+            self._send_public_not_found('stat', rel)
+            return
+        folder = here
+        while folder != self.HOME_DEV and not os.path.isdir(folder):
+            folder = os.path.dirname(folder)
+        body = {'path': self._rel_of(pretend), 'kind': 'missing', 'dir': self._rel_of(folder)}
         event('workspace', 'files_location_resolved', logging.INFO, **body)
         self.send_json(body)
 
@@ -322,9 +524,9 @@ class FilesRoutes:
             return
         root = self.HOME_DEV
         public = handlers.server.AUTH_MODE == 'none'
-        if public and handlers.server.PUBLIC_FILE_ROOT:
+        if public:
             try:
-                root = self._resolve_under_home_dev(handlers.server.PUBLIC_FILE_ROOT)
+                root = self._public_root()
             except ValueError:
                 # Never widen a public search to all of /home/dev.
                 event('workspace', 'files_find_public_root_invalid', logging.ERROR,
@@ -332,6 +534,11 @@ class FilesRoutes:
                 self.send_json({'error': 'File search is not available.',
                                 'code': 'search_unavailable'}, 503)
                 return
+        if public and name.startswith('.'):
+            # Never a match in the public demo, so no walk: the answer can't
+            # depend on what is there.
+            self.send_json({'name': name, 'matches': [], 'truncated': False})
+            return
         # A hidden file is listed only when it was asked for by its dot-name.
         want_hidden = name.startswith('.') and not public
         needle = name.lower()
@@ -344,13 +551,6 @@ class FilesRoutes:
         event('workspace', 'files_find', logging.INFO, file_name=name,
               matches=len(matches), truncated=truncated)
         self.send_json({'name': name, 'matches': matches, 'truncated': truncated})
-
-    def _public_find_allows(self, real: str, public_root: str) -> bool:
-        """The public read rule (_reject_public_read) for a match's resolved
-        path: inside the public root, with no hidden segment."""
-        if real != public_root and not real.startswith(public_root + os.sep):
-            return False
-        return not self._path_has_hidden_segment(real)
 
     def _find_named(self, root: str, needle: str, want_hidden: bool, public_root=None):
         """Walk `root` for entries named `needle` (lowercase). Returns
@@ -392,7 +592,7 @@ class FilesRoutes:
                 try:
                     # A link whose target leaves /home/dev is not a workspace file.
                     real = self._resolve_under_home_dev(os.path.relpath(full, self.HOME_DEV))
-                    if public_root is not None and not self._public_find_allows(real, public_root):
+                    if public_root is not None and not self._public_allows(real, public_root):
                         continue
                     st = os.stat(full)
                 except (ValueError, OSError):
@@ -434,6 +634,8 @@ class FilesRoutes:
             return
         qs = urllib.parse.urlparse(self.path).query
         rel = (urllib.parse.parse_qs(qs).get('path', [''])[0] or '').strip()
+        if self._public_read_refused(rel, 'raw'):
+            return
         try:
             target = self._resolve_under_home_dev(rel)
         except ValueError as e:
@@ -441,8 +643,6 @@ class FilesRoutes:
             return
         if not os.path.isfile(target):
             self.send_json({'error': 'not a file'}, 404)
-            return
-        if self._reject_public_read(target):
             return
         ctype = mimetypes.guess_type(target)[0] or ''
         if not (ctype.startswith('image/') or ctype.startswith('video/')):
@@ -756,6 +956,8 @@ class FilesRoutes:
             return
         qs = urllib.parse.urlparse(self.path).query
         rel = (urllib.parse.parse_qs(qs).get('path', [''])[0] or '').strip()
+        if self._public_read_refused(rel, 'download'):
+            return
         try:
             target = self._resolve_under_home_dev(rel)
         except ValueError as e:
@@ -763,8 +965,6 @@ class FilesRoutes:
             return
         if not os.path.isfile(target):
             self.send_json({'error': 'not a file'}, 404)
-            return
-        if self._reject_public_read(target):
             return
         name = os.path.basename(target)
         # RFC 6266: ASCII fallback (with quotes/backslashes/control chars
@@ -807,6 +1007,8 @@ class FilesRoutes:
             return
         qs = urllib.parse.urlparse(self.path).query
         rel = (urllib.parse.parse_qs(qs).get('path', [''])[0] or '').strip()
+        if self._public_read_refused(rel, 'preview'):
+            return
         try:
             target = self._resolve_under_home_dev(rel)
         except ValueError as e:
@@ -814,8 +1016,6 @@ class FilesRoutes:
             return
         if not os.path.isfile(target):
             self.send_json({'error': 'not a file'}, 404)
-            return
-        if self._reject_public_read(target):
             return
         rel_out = os.path.relpath(target, self.HOME_DEV)
         try:
@@ -885,6 +1085,8 @@ class FilesRoutes:
             return
         qs = urllib.parse.urlparse(self.path).query
         rel = (urllib.parse.parse_qs(qs).get('path', [''])[0] or '').strip()
+        if self._public_read_refused(rel, 'view'):
+            return
         try:
             target = self._resolve_under_home_dev(rel)
         except ValueError as e:
@@ -892,8 +1094,6 @@ class FilesRoutes:
             return
         if not os.path.isfile(target):
             self.send_json({'error': 'not a file'}, 404)
-            return
-        if self._reject_public_read(target):
             return
         ctype = mimetypes.guess_type(target)[0] or ''
         if ctype not in self.VIEW_INLINE_MIME:
