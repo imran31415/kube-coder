@@ -309,7 +309,8 @@ class FilesRoutes:
         """GET /api/files/list?path=<rel> — one folder's entries, dirs first.
 
         Dot entries are skipped and counted in `hidden_count`, so the page can
-        say why something the agent named isn't in the list (#940).
+        say why something the agent named isn't in the list (#940); the public
+        demo always gets 0.
 
         In the public demo (#1174) the folder goes through the same rule as the
         reads: inside PUBLIC_FILE_ROOT, no hidden segment, else 404 exactly as
@@ -333,7 +334,7 @@ class FilesRoutes:
                 return
             step = self._public_step_toward(target, public_root)
             if step is not None:
-                self._send_listing(target, [step], None)
+                self._send_listing(target, [step], None, step=True)
                 return
         else:
             try:
@@ -362,11 +363,15 @@ class FilesRoutes:
             return None
         return os.path.relpath(public_root, folder).split(os.sep)[0]
 
-    def _send_listing(self, target: str, names, public_root) -> None:
+    def _send_listing(self, target: str, names, public_root, step=False) -> None:
         """Answer the listing of `target` from `names`. Dot names are skipped
         and counted in hidden_count. With `public_root` set (public demo), an
-        entry is also left out, uncounted, when it resolves somewhere the
-        public reads wouldn't serve; its target's size and mtime never show."""
+        entry is also left out when it resolves somewhere the public reads
+        wouldn't serve, so its target's size and mtime never show, and
+        hidden_count is 0: the public isn't told what it can't see. A `step`
+        listing (a folder above the root) is public too, and its one entry
+        has size and mtime 0, so it doesn't say when the folder last changed."""
+        public = step or public_root is not None
         entries = []
         hidden_count = 0
         for name in names:
@@ -383,13 +388,13 @@ class FilesRoutes:
             entries.append({
                 'name': name,
                 'kind': 'dir' if os.path.isdir(full) else 'file',
-                'size': st.st_size,
-                'mtime': int(st.st_mtime),
+                'size': 0 if step else st.st_size,
+                'mtime': 0 if step else int(st.st_mtime),
             })
         # Surface dirs first so the UI can render a sensible tree.
         entries.sort(key=lambda e: (0 if e['kind'] == 'dir' else 1, e['name'].lower()))
         self.send_json({'path': self._rel_of(target), 'entries': entries,
-                        'hidden_count': hidden_count})
+                        'hidden_count': 0 if public else hidden_count})
 
     def _public_target_ok(self, full: str, public_root: str) -> bool:
         """Whether the public reads would serve what `full` resolves to: a

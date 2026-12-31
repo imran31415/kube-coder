@@ -176,7 +176,15 @@ class PublicListHiddenTests(_PublicBase):
         self.assertEqual(status, 200)
         self.assertEqual([e['name'] for e in body['entries']],
                          ['emptydir', 'sub', 'binary.bin', 'hello.txt'])
-        self.assertEqual(body['hidden_count'], 4)
+        # Home has four dot entries; the public isn't told even that.
+        self.assertEqual(body['hidden_count'], 0)
+
+    def test_no_public_listing_counts_hidden_entries(self):
+        with open(os.path.join(self.tmpdir, 'sub', '.secret'), 'w') as f:
+            f.write('x\n')
+        self.addCleanup(os.unlink, os.path.join(self.tmpdir, 'sub', '.secret'))
+        status, body = self._get('list', 'sub')
+        self.assertEqual((status, body['hidden_count']), (200, 0))
 
 
 class PublicListRootTests(_PublicBase):
@@ -218,9 +226,15 @@ class PublicListRootTests(_PublicBase):
         # shows nothing else, not even how many hidden entries it has.
         status, body = self._get('list', '')
         self.assertEqual(status, 200)
-        self.assertEqual([e['name'] for e in body['entries']], ['demo'])
-        self.assertEqual(body['entries'][0]['kind'], 'dir')
+        self.assertEqual(body['entries'], [{'name': 'demo', 'kind': 'dir', 'size': 0, 'mtime': 0}])
         self.assertEqual(body['hidden_count'], 0)
+
+    def test_the_root_listing_counts_no_hidden_entries(self):
+        with open(os.path.join(self.tmpdir, 'demo', '.env'), 'w') as f:
+            f.write('x\n')
+        self.addCleanup(os.unlink, os.path.join(self.tmpdir, 'demo', '.env'))
+        status, body = self._get('list', 'demo')
+        self.assertEqual((status, body['hidden_count']), (200, 0))
 
     def test_reads_outside_the_root_still_404(self):
         self.assertEqual(self._get('download', 'hello.txt')[0], 404)
@@ -244,6 +258,16 @@ class PublicNestedRootTests(_PublicBase):
     def test_each_folder_above_the_root_leads_to_it(self):
         self.assertEqual(self._names(''), ['site'])
         self.assertEqual(self._names('site'), ['public'])
+
+    def test_a_step_entry_shows_no_size_or_change_time(self):
+        # The folder's mtime would say when something next to the root last
+        # changed; size and mtime are 0 on every step.
+        for rel, name in (('', 'site'), ('site', 'public')):
+            with self.subTest(rel=rel):
+                status, body = self._get('list', rel)
+                self.assertEqual(status, 200)
+                self.assertEqual(body['entries'], [{'name': name, 'kind': 'dir', 'size': 0, 'mtime': 0}])
+                self.assertEqual(body['hidden_count'], 0)
         self.assertEqual(self._get('list', 'site/private'), (404, NOT_A_DIR))
 
     def test_stat_answers_for_the_folders_the_listing_shows(self):
