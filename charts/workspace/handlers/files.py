@@ -56,13 +56,27 @@ from observability_logging import event, legacy_log, problem
 
 
 
+# What a PUBLIC_FILE_ROOT that resolves but can't be used does to the public
+# demo; logged at startup, and docs/environment-variables.md says the same.
+_UNUSABLE_ROOT_EFFECT = {
+    'hidden': 'nothing is served: with AUTH_MODE=none every file read and listing '
+              'answers 404, home included, because hidden paths are never public',
+    'missing': 'nothing is served: with AUTH_MODE=none home lists nothing and every '
+               'other file read and listing answers 404 until the folder exists',
+    'not_a_folder': 'with AUTH_MODE=none only that one file can be read; home lists '
+                    'just its name and every other read and listing answers 404',
+}
+
+
 def log_public_file_root(setting: str) -> None:
     """The startup line for a set PUBLIC_FILE_ROOT: where public reads are
-    confined, or a warning that it doesn't resolve under /home/dev, so public
-    file access is off rather than widened (#1174). server.py calls this next
-    to its PUBLIC_DEMO_ACK warning."""
+    confined, or a warning that it doesn't resolve under /home/dev (public
+    file access is off rather than widened, #1174), or that it resolves to a
+    hidden path, nothing, or a file. server.py calls this next to its
+    PUBLIC_DEMO_ACK warning. The requests resolve the root again each time,
+    so a folder created after boot is picked up; this only reports boot."""
     try:
-        FilesRoutes._resolve_under_home_dev(setting)
+        root = FilesRoutes._resolve_under_home_dev(setting)
     except ValueError:
         event('workspace', 'files_public_root_invalid', logging.WARNING,
               public_file_root=setting,
@@ -70,8 +84,18 @@ def log_public_file_root(setting: str) -> None:
                      'file read and listing answers 503 until PUBLIC_FILE_ROOT names a folder '
                      'under /home/dev')
         return
-    legacy_log('workspace', f'[server.py] PUBLIC_FILE_ROOT={setting!r} — public file reads '
-               'are confined to this subdir of /home/dev.', file=sys.stderr)
+    if FilesRoutes._path_has_hidden_segment(root):
+        problem = 'hidden'
+    elif not os.path.exists(root):
+        problem = 'missing'
+    elif not os.path.isdir(root):
+        problem = 'not_a_folder'
+    else:
+        legacy_log('workspace', f'[server.py] PUBLIC_FILE_ROOT={setting!r} — public file reads '
+                   'are confined to this subdir of /home/dev.', file=sys.stderr)
+        return
+    event('workspace', 'files_public_root_unusable', logging.WARNING,
+          public_file_root=setting, problem=problem, effect=_UNUSABLE_ROOT_EFFECT[problem])
 
 
 class _LaterPathFirst(str):

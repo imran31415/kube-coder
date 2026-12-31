@@ -428,11 +428,14 @@ class AuthedListUnchangedTests(_Base):
 
 
 class PublicFileRootStartupLogTests(unittest.TestCase):
-    """The pod's startup log says when PUBLIC_FILE_ROOT is set but invalid."""
+    """The pod's startup log says when PUBLIC_FILE_ROOT is set but unusable:
+    it doesn't resolve under /home/dev, or it is hidden, missing or a file."""
 
-    def _boot_lines(self, setting):
+    def _boot_lines(self, setting, make=None):
         home = os.path.realpath(tempfile.mkdtemp(prefix='kc-boot-'))
         self.addCleanup(shutil.rmtree, home, True)
+        if make:
+            make(home)
         with mock.patch.object(server.files_routes.FilesRoutes, 'HOME_DEV', home), \
                 mock.patch.object(server, 'PUBLIC_FILE_ROOT', setting), \
                 mock.patch.object(server, 'AUTH_MODE', 'none'), \
@@ -441,19 +444,95 @@ class PublicFileRootStartupLogTests(unittest.TestCase):
             server._check_safety_invariants()
         return logs
 
+    @staticmethod
+    def _events(logs, name):
+        return [r for r in logs.records if getattr(r, 'event', None) == name]
+
     def test_an_invalid_root_warns_at_startup(self):
         logs = self._boot_lines('../srv')
-        warned = [r for r in logs.records if getattr(r, 'event', None) == 'files_public_root_invalid']
+        warned = self._events(logs, 'files_public_root_invalid')
         self.assertEqual(len(warned), 1, logs.output)
         self.assertEqual(warned[0].levelno, logging.WARNING)
         self.assertEqual(warned[0].fields['public_file_root'], '../srv')
         self.assertIn('disabled', warned[0].fields['effect'])
 
+    def _assert_unusable(self, setting, problem, make=None):
+        logs = self._boot_lines(setting, make)
+        warned = self._events(logs, 'files_public_root_unusable')
+        self.assertEqual(len(warned), 1, logs.output)
+        self.assertEqual(warned[0].levelno, logging.WARNING)
+        self.assertEqual(warned[0].fields['public_file_root'], setting)
+        self.assertEqual(warned[0].fields['problem'], problem)
+        self.assertFalse(any('confined to' in line for line in logs.output), logs.output)
+
+    def test_a_hidden_root_warns_at_startup(self):
+        self._assert_unusable('.demo', 'hidden', lambda h: os.makedirs(os.path.join(h, '.demo')))
+        self._assert_unusable('site/.demo', 'hidden',
+                              lambda h: os.makedirs(os.path.join(h, 'site', '.demo')))
+
+    def test_a_missing_root_warns_at_startup(self):
+        self._assert_unusable('demo', 'missing')
+
+    def test_a_file_root_warns_at_startup(self):
+        def make(home):
+            with open(os.path.join(home, 'demo.txt'), 'w') as f:
+                f.write('x\n')
+        self._assert_unusable('demo.txt', 'not_a_folder', make)
+
     def test_a_valid_root_logs_the_confinement(self):
-        logs = self._boot_lines('demo')
-        self.assertFalse([r for r in logs.records
-                          if getattr(r, 'event', None) == 'files_public_root_invalid'])
+        logs = self._boot_lines('demo', lambda h: os.makedirs(os.path.join(h, 'demo')))
+        self.assertFalse(self._events(logs, 'files_public_root_invalid'))
+        self.assertFalse(self._events(logs, 'files_public_root_unusable'))
         self.assertTrue(any("PUBLIC_FILE_ROOT='demo'" in line for line in logs.output), logs.output)
+
+
+class _UnusableRootBase(_PublicBase):
+    def _assert_404(self, endpoint, rel):
+        self.assertEqual(self._get(endpoint, rel)[0], 404, f'{endpoint} {rel}')
+
+
+class PublicHiddenRootTests(_UnusableRootBase):
+    """What docs/environment-variables.md says a hidden root does: nothing
+    is served or listed, home included."""
+
+    PUBLIC_FILE_ROOT = '.config'
+
+    def test_everything_is_a_404(self):
+        self._assert_404('list', '')
+        self._assert_404('list', 'sub')
+        self._assert_404('download', 'hello.txt')
+        self._assert_404('download', '.config/gh/hosts.yml')
+        self._assert_404('stat', '')
+
+
+class PublicMissingRootTests(_UnusableRootBase):
+    """A missing root: home lists nothing, every read and listing is a 404."""
+
+    PUBLIC_FILE_ROOT = 'no-such-root'
+
+    def test_home_is_empty_and_the_rest_404s(self):
+        status, body = self._get('list', '')
+        self.assertEqual((status, body['entries']), (200, []))
+        self._assert_404('list', 'no-such-root')
+        self._assert_404('list', 'sub')
+        self._assert_404('download', 'hello.txt')
+
+
+class PublicFileRootTests(_UnusableRootBase):
+    """A root that is a file: that one file is readable, nothing is listed
+    but its name at home."""
+
+    PUBLIC_FILE_ROOT = 'hello.txt'
+
+    def test_only_that_file_is_served(self):
+        status, body = self._get('list', '')
+        self.assertEqual(status, 200)
+        self.assertEqual([e['name'] for e in body['entries']], ['hello.txt'])
+        self._assert_404('list', 'hello.txt')
+        self._assert_404('list', 'sub')
+        self._assert_404('download', 'binary.bin')
+        self.assertEqual(self._req('GET', '/api/files/download?path=hello.txt')[:2],
+                         (200, b'hello world\n'))
 
 
 if __name__ == '__main__':
